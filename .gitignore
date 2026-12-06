@@ -1,0 +1,46 @@
+# Dependencies and builds
+node_modules/
+dist/
+target/
+coverage/
+*.tsbuildinfo
+src-tauri/gen/
+
+# Local configuration
+.env
+.env.*
+!.env.example
+*.local
+.npmrc
+
+# Credentials and signing material
+*.pem
+*.key
+*.p12
+*.p8
+*.mobileprovision
+
+# Logs and caches
+*.log
+.cache/
+.turbo/
+.vite/
+
+# OS and editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Agent config (private for now; split public/private before release)
+AGENTS.md
+AGENTS.local.md
+AGENTS.override.md
+CLAUDE.md
+CLAUDE.local.md
+GEMINI.md
+.agents/
+.claude/
+.gemini/
+.codex/
