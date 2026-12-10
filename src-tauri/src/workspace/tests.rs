@@ -1183,3 +1183,64 @@ fn the_reply_is_saved_while_a_background_job_process_holds_a_write_on_the_profil
         "Jobs started"
     );
 }
+
+#[test]
+fn a_sent_attachment_stays_with_its_message_after_reopening() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Files"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let png = b"\x89PNG\r\n\x1a\nimage";
+    let stored =
+        crate::storage::media::store(&mut db, &id, "shot.png", std::io::Cursor::new(png.to_vec()))
+            .unwrap();
+    let notes = crate::storage::media::store(
+        &mut db,
+        &id,
+        "notes.txt",
+        std::io::Cursor::new(b"alpha".to_vec()),
+    )
+    .unwrap();
+    let req = Turn {
+        id: id.clone(),
+        request: "files".into(),
+        text: "Look at this".into(),
+    };
+    let opts: crate::workspace::Options = serde_json::from_value(json!({
+        "runner":"codex","model":"","effort":null,
+        "attachments":[{"digest":stored.digest,"name":"shot.png"},{"digest":notes.digest,"name":"notes.txt"}]
+    }))
+    .unwrap();
+    super::turn_with_options(&mut db, &req, &opts, |_| Ok("Seen".into())).unwrap();
+    drop(db);
+    let db = database(root.path()).unwrap();
+    let rows = lookup(&db, json!({"kind":"messages","id":id}));
+    let sent = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "user")
+        .unwrap();
+    assert_eq!(
+        sent["attachments"],
+        json!([
+            {"id":stored.digest,"name":"shot.png","mime":"image/png","size":png.len()},
+            {"id":notes.digest,"name":"notes.txt","mime":"application/octet-stream","size":5}
+        ])
+    );
+    let page = super::feed::page(&db, &id, None, None, None).unwrap();
+    assert_eq!(page["messages"][0]["attachments"], sent["attachments"]);
+    let reply = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "assistant")
+        .unwrap();
+    assert_eq!(reply["attachments"], json!([]));
+}

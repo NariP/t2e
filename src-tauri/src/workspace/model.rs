@@ -28,6 +28,16 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 pub type Result<T> = std::result::Result<T, String>;
+pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
+pub(crate) fn with_file_types(list: &mut Value) {
+    for message in list.as_array_mut().into_iter().flatten() {
+        for file in message["attachments"].as_array_mut().into_iter().flatten() {
+            let mime = crate::storage::media::mime(file["name"].as_str().unwrap_or(""))
+                .unwrap_or("application/octet-stream");
+            file["mime"] = json!(mime);
+        }
+    }
+}
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -47,7 +57,9 @@ pub fn database(root: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS thread_run_settings(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, request TEXT NOT NULL, settings TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS deliveries(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,text TEXT NOT NULL,state TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread,id);
-        INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');").map_err(error)?;
+        INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
+        CREATE TABLE IF NOT EXISTS message_attachments(message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(message,digest,name));").map_err(error)?;
+    crate::storage::media::setup(&db)?;
     db.execute_batch(crate::external_logs::SCHEMA)
         .map_err(error)?;
     db.execute_batch(decisions::SCHEMA).map_err(error)?;
@@ -344,7 +356,11 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
          WHERE t.space=? AND t.archived=? AND instr(lower(t.title),lower(?))>0 ORDER BY t.rowid DESC",params![space,archived,search]),
         Query::Thread{id}=>rows(db,"SELECT json_object('id',id,'space',space,'title',title,'draft',draft,'lastRun',json((SELECT settings FROM thread_run_settings WHERE thread=threads.id)),'permission',coalesce((SELECT mode FROM permissions WHERE thread=threads.id),'risky')) FROM threads WHERE id=?",[id])?.as_array_mut().and_then(|v|v.pop()).ok_or_else(||"Conversation not found.".into()),
         Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM run_activities WHERE thread=? ORDER BY id",[id]),
-        Query::Messages{id,before}=>rows(db,"SELECT json_object('id',id,'role',role,'text',body,'rating',rating,'feedback',feedback) FROM (SELECT * FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) ORDER BY id",params![id,before.unwrap_or(i64::MAX)])
+        Query::Messages{id,before}=>{
+            let mut list=rows(db,&format!("SELECT {MESSAGE_JSON} FROM (SELECT * FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
+            with_file_types(&mut list);
+            Ok(list)
+        }
     }
 }
 pub(crate) fn new_thread(tx: &Connection, space: &str, title: &str) -> Result<String> {
@@ -798,12 +814,14 @@ pub fn turn_with_options(
     let settings = json!({"request":request.request,"runner":options.runner,"model":options.model,"effort":options.effort});
     tx.execute("INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET request=excluded.request,settings=excluded.settings",params![request.id,request.request,settings.to_string()]).map_err(error)?;
     let switched = fallback::root(&tx, &request.id, &request.request)?;
+    let mut sent = None;
     if switched.is_none() && !compact {
         tx.execute(
             "INSERT INTO messages(thread,role,body)VALUES(?,'user',?)",
             params![request.id, text],
         )
         .map_err(error)?;
+        sent = Some(tx.last_insert_rowid());
     }
     if uuid::Uuid::parse_str(&request.request).is_ok() {
         crate::today::proposals::note(&tx, tx.last_insert_rowid(), chrono::Utc::now().timestamp())?;
@@ -825,6 +843,13 @@ pub fn turn_with_options(
                 params![request.id, file.digest, file.name],
             )
             .map_err(error)?;
+            if let Some(message) = sent {
+                tx.execute(
+                    "INSERT OR IGNORE INTO message_attachments(message,digest,name) VALUES(?,?,?)",
+                    params![message, file.digest, file.name],
+                )
+                .map_err(error)?;
+            }
         }
     }
     tx.commit().map_err(error)?;

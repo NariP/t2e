@@ -42,7 +42,12 @@ type Index = { projects: Project[]; sessions: Thread[]; bots: NativeBot[] };
 type Page = {
   cursor: { message: number; edit: number };
   more: boolean;
-  messages: { id: number; role: string; text: string }[];
+  messages: {
+    id: number;
+    role: string;
+    text: string;
+    attachments?: Session["messages"][number]["attachments"];
+  }[];
   context?: {
     used: number | null;
     window: number | null;
@@ -218,8 +223,14 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
       const key = String(row.id);
       const index = history.positions.get(key) ?? history.messages.length;
       const old = history.messages[index];
-      if (old?.text === row.text && old.role === row.role) continue;
-      const message = { id: key, role: row.role, text: row.text };
+      const attachments = row.attachments?.length ? row.attachments : undefined;
+      if (
+        old?.text === row.text &&
+        old.role === row.role &&
+        JSON.stringify(old.attachments) === JSON.stringify(attachments)
+      )
+        continue;
+      const message = { id: key, role: row.role, text: row.text, attachments };
       history.positions.set(key, index);
       history.messages[index] = message;
       changes.set(index, message);

@@ -68,4 +68,19 @@ test("files chosen, a pasted image and a dropped file wait under the composer, a
   );
   assert.equal(second.options.attachments, undefined, "earlier files are not sent again");
   assert.deepEqual(problems(app), []);
+
+  const reopened = await app.restart();
+  const again = dom(reopened);
+  await again.openProjects();
+  await again.click("sample-app");
+  await again.openSession("Review these files");
+  const sent = () =>
+    [...reopened.doc.querySelectorAll(".sent-attachments")].map((box) =>
+      [...box.querySelectorAll(".attachment-chip span")].map((el) => el.textContent).join("|"),
+    );
+  await until(
+    () => sent().join(" / ") === "notes.txt|screenshot.png|data.csv",
+    "files stay under the message they were sent with after reopening",
+  );
+  assert.deepEqual(problems(app), []);
 });

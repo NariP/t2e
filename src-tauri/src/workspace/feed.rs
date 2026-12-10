@@ -1,4 +1,4 @@
-use super::{error, rows, Result};
+use super::{error, rows, Result, MESSAGE_JSON};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -57,21 +57,21 @@ pub fn page(
         )
         .map_err(error)?;
     let (messages, cursor, more) = if let Some(mut cursor) = cursor {
-        let fresh=rows(&tx,"SELECT json_object('id',id,'role',role,'text',body,'rating',rating,'feedback',feedback) FROM messages WHERE thread=? AND id>? ORDER BY id LIMIT 50",params![id,cursor.message])?;
+        let fresh=rows(&tx,&format!("SELECT {MESSAGE_JSON} FROM messages m WHERE m.thread=? AND m.id>? ORDER BY m.id LIMIT 50"),params![id,cursor.message])?;
         let mut array = fresh.as_array().cloned().unwrap_or_default();
         let next = array
             .last()
             .and_then(|m| m["id"].as_i64())
             .unwrap_or(cursor.message);
         if cursor.edit < edits {
-            let changed=rows(&tx,"SELECT json_object('id',id,'role',role,'text',body,'rating',rating,'feedback',feedback) FROM messages WHERE thread=? AND edit_version>? AND id BETWEEN ? AND ? ORDER BY id",params![id,cursor.edit,oldest.unwrap_or(i64::MAX),cursor.message])?;
+            let changed=rows(&tx,&format!("SELECT {MESSAGE_JSON} FROM messages m WHERE m.thread=? AND m.edit_version>? AND m.id BETWEEN ? AND ? ORDER BY m.id"),params![id,cursor.edit,oldest.unwrap_or(i64::MAX),cursor.message])?;
             array.extend(changed.as_array().into_iter().flatten().cloned());
         }
         cursor.message = next;
         cursor.edit = edits;
         (Value::Array(array), cursor, next < last)
     } else {
-        let page=rows(&tx,"SELECT json_object('id',id,'role',role,'text',body,'rating',rating,'feedback',feedback) FROM (SELECT * FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) ORDER BY id",params![id,before.unwrap_or(i64::MAX)])?;
+        let page=rows(&tx,&format!("SELECT {MESSAGE_JSON} FROM (SELECT * FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
         let oldest = page
             .as_array()
             .and_then(|v| v.first())
@@ -103,6 +103,8 @@ pub fn page(
         .optional()
         .map_err(error)?;
     tx.commit().map_err(error)?;
+    let mut messages = messages;
+    super::with_file_types(&mut messages);
     Ok(
         json!({"messages":messages,"cursor":cursor,"more":more,"context":context,"suggestion":suggestion}),
     )
