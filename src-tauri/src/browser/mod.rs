@@ -130,16 +130,34 @@ fn hide(app: &AppHandle) -> Result<(), String> {
     }
     Ok(())
 }
+pub(crate) fn sub_space(org: &str) -> Result<Option<String>, String> {
+    let Some((name, rest)) = org.split_once(':') else {
+        return Ok(None);
+    };
+    let invalid = || "Choose a login profile".to_owned();
+    if name.is_empty()
+        || name.len() > 32
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    {
+        return Err(invalid());
+    }
+    let (owner, profile) = rest.split_once(':').ok_or_else(invalid)?;
+    if profile.is_empty() || profile.len() > 256 || profile.contains(':') {
+        return Err(invalid());
+    }
+    let owner = percent_encoding::percent_decode_str(owner)
+        .decode_utf8()
+        .map_err(|_| "Invalid organization")?;
+    if owner.is_empty() || owner.contains(':') {
+        return Err(invalid());
+    }
+    Ok(Some(owner.into_owned()))
+}
 pub(crate) fn scope(app: &AppHandle, org: &str) -> Result<[u8; 16], String> {
     let root = app.state::<ProfileRoot>();
-    if let Some(space) = org.strip_prefix("yt:") {
-        let (owner, profile) = space.split_once(':').ok_or("Choose a YouTube profile")?;
-        let owner = percent_encoding::percent_decode_str(owner)
-            .decode_utf8()
-            .map_err(|_| "Invalid organization")?;
-        if owner.starts_with("yt:") || profile.is_empty() || profile.len() > 256 {
-            return Err("Choose a YouTube profile".into());
-        }
+    if let Some(owner) = sub_space(org)? {
         scope(app, &owner)?;
         return scope_id(&root.0, org);
     }

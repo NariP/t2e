@@ -119,3 +119,23 @@ fn browser_publish_receipt_preserves_uncertain_delivery_and_never_repeats_a_tick
         "dispatched"
     );
 }
+#[test]
+fn a_named_login_space_belongs_to_its_organization_whatever_the_add_on() {
+    assert_eq!(
+        sub_space("player:personal:main").unwrap(),
+        Some("personal".to_owned())
+    );
+    assert_eq!(
+        sub_space("notes:team%20a:work").unwrap(),
+        Some("team a".to_owned())
+    );
+    assert_eq!(sub_space("personal").unwrap(), None);
+    for bad in [
+        "player:personal:",
+        "player:a:b:c%3A",
+        "Bad!:personal:x",
+        "player:x%3Ay:z",
+    ] {
+        assert!(sub_space(bad).is_err(), "{bad}");
+    }
+}
