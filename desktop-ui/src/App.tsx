@@ -10,6 +10,7 @@ import { OrganizationTagSelect } from "@/components/organization-tag-select";
 import { ProjectContextPanel } from "@/components/project-context-panel";
 import { ProviderBalances } from "@/components/provider-balances";
 import { CreativePanel, ProviderPanel } from "@/components/provider-panel";
+import { ReleaseButton } from "@/components/release-button";
 import { ReviewPanel } from "@/components/review-panel";
 import { SecretEntry } from "@/components/secret-entry";
 import { SettingsPanel } from "@/components/settings-panel";
@@ -758,6 +759,7 @@ export default function App() {
               })}
             </time>
             <div className="topbar-right">
+              <ReleaseButton />
               <YoutubePopover
                 org={panelTags.youtube ?? (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL))}
                 onVisibilityChange={setYoutubeMiniOpen}

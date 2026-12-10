@@ -6,11 +6,19 @@ mod github_fixture;
 mod mcp_fixture;
 #[path = "support/organization_fixture.rs"]
 mod organization_fixture;
+#[path = "support/update_fixture.rs"]
+mod update_fixture;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use t2e::{profile::ProfileRoot, workspace::model};
+use tauri::{
+    ipc::{CallbackFn, InvokeBody, InvokeResponseBody},
+    test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY},
+    webview::InvokeRequest,
+    App, WebviewWindow, WebviewWindowBuilder,
+};
 
 fn runner_tools(
     root: &std::path::Path,
@@ -254,6 +262,89 @@ fn connector_double(
     }
     Err("Unexpected mock connector target".into())
 }
+#[tauri::command]
+async fn migration_preview(root: tauri::State<'_, ProfileRoot>) -> Result<Option<Value>, String> {
+    let Some(source) = std::env::var_os("T2E_FIXTURE_BACKUP").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let preview = t2e::migration::preview_selected(&root.0, &source)?;
+    serde_json::to_value(preview)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn chrome_pair_start(
+    root: tauri::State<'_, ProfileRoot>,
+    organization_id: String,
+    profile_id: String,
+) -> Result<t2e::chrome::PairCode, String> {
+    let package = root.0.join("chrome-extension");
+    t2e::chrome::pair_start(&root, &organization_id, &profile_id, package)
+}
+type Forwarder = (App<MockRuntime>, WebviewWindow<MockRuntime>);
+fn forwarder(path: &Path) -> Result<Forwarder, String> {
+    let app = mock_builder()
+        .manage(ProfileRoot::open(path.to_owned()).map_err(|e| e.to_string())?)
+        .manage(t2e::storage::Maintenance::default())
+        .invoke_handler(tauri::generate_handler![
+            t2e::usage::catalog::model_catalog,
+            t2e::usage::usage_tokens,
+            t2e::usage::renderer_report::get_usage,
+            t2e::renderer::read_app_data,
+            t2e::renderer::save_app_data,
+            t2e::renderer::mutate_app_record,
+            t2e::onboarding::engines::engines_status,
+            t2e::onboarding::onboarding_candidates,
+            chrome_pair_start,
+            t2e::chrome::chrome_pair_status,
+            t2e::chrome::chrome_pair_revoke,
+            migration_preview,
+            t2e::migration::migration_apply,
+            t2e::migration::migration_last_report,
+            t2e::migration::migration_id_page,
+            t2e::migration::migration_cancel,
+            t2e::youtube::youtube_library,
+            update_fixture::release_status,
+            update_fixture::release_install
+        ])
+        .build(mock_context(noop_assets()))
+        .map_err(|e| e.to_string())?;
+    let view = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok((app, view))
+}
+fn forward(
+    view: &WebviewWindow<MockRuntime>,
+    command: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    let reply = get_ipc_response(
+        view,
+        InvokeRequest {
+            cmd: command.to_owned(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "tauri://localhost".parse().map_err(|_| "Bad fixture URL")?,
+            body: InvokeBody::Json(args.clone()),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.into(),
+        },
+    );
+    match reply {
+        Ok(InvokeResponseBody::Json(text)) => {
+            serde_json::from_str(&text).map_err(|e| e.to_string())
+        }
+        Ok(InvokeResponseBody::Raw(bytes)) => Ok(json!(bytes)),
+        Err(Value::String(error))
+            if error.eq_ignore_ascii_case(&format!("command {command} not found")) =>
+        {
+            Err(format!("Unexpected fixture host command: {command}"))
+        }
+        Err(Value::String(error)) => Err(error),
+        Err(error) => Err(error.to_string()),
+    }
+}
 fn main() -> Result<(), String> {
     if let Some(r) = t2e::organizations::background::headless() {
         return r;
@@ -280,6 +371,7 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     let mut db = model::database(&root.0)?;
+    let (_app, real) = forwarder(&root.0)?;
     let telegram = t2e::artifacts::telegram::Logins::default();
     let mut mcp = mcp_fixture::Mcp::default();
     let mut env_preview = None;
@@ -644,13 +736,20 @@ fn main() -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
                     Ok(Value::Null)
                 }
-                "onboarding_connect" | "release_status" | "storage_notice" => Ok(Value::Null),
+                "onboarding_connect" | "storage_notice" | "browser_control" => Ok(Value::Null),
+                "fixture_extension_pair" => {
+                    let mut stream =
+                        std::os::unix::net::UnixStream::connect(t2e_chrome_host::socket(&root.0)?)
+                            .map_err(|e| e.to_string())?;
+                    t2e_chrome_host::write_frame(
+                        &mut stream,
+                        &json!({"protocol":1,"action":"pair","code":args["code"]}),
+                    )?;
+                    t2e_chrome_host::read_frame(&mut stream)
+                }
                 "media_selection" => Ok(json!([])),
                 "media_list" => Ok(json!([])),
-                _ => Err(format!(
-                    "Unexpected fixture host command: {}",
-                    request.command
-                )),
+                command => forward(&real, command, args),
             }
         })();
         let envelope = match reply {

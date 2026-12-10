@@ -111,6 +111,9 @@ export function mountDesktop(code, profile, { events = false, path = "/" } = {})
     ResizeObserver: Observer,
     IntersectionObserver: Observer,
   });
+  w.Element.prototype.scrollIntoView ??= () => {};
+  w.Element.prototype.scrollTo ??= () => {};
+  w.scrollTo = () => {};
   w.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   new Script(code).runInContext(dom.getInternalVMContext());
   const doc = w.document;

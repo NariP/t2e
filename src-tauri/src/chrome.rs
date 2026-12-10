@@ -58,15 +58,6 @@ pub fn chrome_pair_start(
     organization_id: String,
     profile_id: String,
 ) -> Result<PairCode, String> {
-    let registry = if env::var_os("T2E_PROFILE_ROOT").is_some() {
-        root.0.join("chrome/NativeMessagingHosts")
-    } else {
-        home()?.join("Library/Application Support/Google/Chrome/NativeMessagingHosts")
-    };
-    let exe = env::current_exe().map_err(|e| e.to_string())?;
-    host::start_listener(&root.0)?;
-    let code = host::issue(&root.0, &organization_id, &profile_id, host::now())?;
-    host::register(&registry, &exe)?;
     let packaged = app
         .path()
         .resource_dir()
@@ -85,6 +76,23 @@ pub fn chrome_pair_start(
     } else {
         packaged
     };
+    pair_start(&root, &organization_id, &profile_id, package_path)
+}
+pub fn pair_start(
+    root: &ProfileRoot,
+    organization_id: &str,
+    profile_id: &str,
+    package_path: PathBuf,
+) -> Result<PairCode, String> {
+    let registry = if env::var_os("T2E_PROFILE_ROOT").is_some() {
+        root.0.join("chrome/NativeMessagingHosts")
+    } else {
+        home()?.join("Library/Application Support/Google/Chrome/NativeMessagingHosts")
+    };
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    host::start_listener(&root.0)?;
+    let code = host::issue(&root.0, organization_id, profile_id, host::now())?;
+    host::register(&registry, &exe)?;
     Ok(PairCode {
         code,
         expires_in_seconds: 300,

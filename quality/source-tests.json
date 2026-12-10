@@ -1176,5 +1176,58 @@
     "ids": [
       "F01-02"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/onboarding-guide.test.mjs",
+    "name": "a new install starts the guide in English, offers language only after the AI connects and applies built-in Korean without an AI call",
+    "ids": [
+      "AC-01",
+      "N-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/onboarding-guide.test.mjs",
+    "name": "the guide continues in the same dialog after the AI connects; choosing the work Chrome profile pairs exactly that profile",
+    "ids": [
+      "AC-34",
+      "N-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/onboarding-guide.test.mjs",
+    "name": "deferring Chrome finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired",
+    "ids": [
+      "AC-35",
+      "N-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/app-update.test.mjs",
+    "name": "a published v0.2.0 shows one update button that keeps the app usable, starts the installer on one click and disappears after reopening on v0.2.0",
+    "ids": [
+      "AC-41",
+      "N-13"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/first-run.test.mjs",
+    "name": "skipping import on a Mac with existing agent and Git app data keeps only what the user sets on the new profile across a reopen",
+    "ids": [
+      "AC-31",
+      "N-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/migration.test.mjs",
+    "name": "a backup preview maps hobby to Personal and each company to its own organization, keeps one editable shared account, and copies conversations with an ID report",
+    "ids": [
+      "N-15"
+    ]
   }
 ]

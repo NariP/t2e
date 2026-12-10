@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { openApp } from "./app.mjs";
+
+async function existingMac(t) {
+  const home = await mkdtemp(join(tmpdir(), "t2e-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const legacy = join(home, "Library/Application Support/legacy-agent.example");
+  await mkdir(legacy, { recursive: true });
+  const db = new DatabaseSync(join(legacy, "workspace.sqlite"));
+  db.exec("CREATE TABLE workspace_entities(kind TEXT,id TEXT,body TEXT,PRIMARY KEY(kind,id))");
+  db.prepare("INSERT INTO workspace_entities VALUES(?,?,?)").run(
+    "project",
+    "legacy-p1",
+    JSON.stringify({ id: "legacy-p1", org: "hobby", name: "Legacy Atlas", path: "/synthetic" }),
+  );
+  db.close();
+  const git = join(home, "Library/Application Support/legacy-git.example");
+  await mkdir(git, { recursive: true });
+  await writeFile(
+    join(git, "profiles.json"),
+    JSON.stringify([{ name: "Legacy Author", email: "legacy@example.invalid" }]),
+  );
+  await writeFile(
+    join(home, ".gitconfig"),
+    "[user]\n\tname = Legacy Author\n\temail = legacy@example.invalid\n",
+  );
+  return home;
+}
+
+async function filesIn(dir) {
+  const rows = [];
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true }))
+    if (entry.isFile()) rows.push(join(entry.parentPath, entry.name));
+  return rows;
+}
+
+async function send(view, text) {
+  const box = await view.find(() => view.doc.querySelector("textarea"), "composer");
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set;
+  setter.call(box, text);
+  box.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
+  await view.click("요청 보내기");
+}
+
+test("skipping import on a Mac with existing agent and Git app data keeps only what the user sets on the new profile across a reopen", async (t) => {
+  const home = await existingMac(t);
+  const app = await openApp(t, { env: { HOME: home } });
+  let view = app.view;
+  const guide = await view.find(() => view.doc.querySelector(".connection-guide"), "guide");
+  await view.click("Codex");
+  await view.click("한국어");
+  await view.find(() => guide.textContent.includes("백업 가져오기"), "import offer");
+  await view.click("나중에 연결");
+  await view.find(() => !view.doc.querySelector(".connection-guide"), "guide finished");
+  await send(view, "다크 모드로 바꿔줘");
+  await view.find(() => view.doc.body.textContent.includes("이렇게 바꿀까요?"), "confirmation");
+  await view.click("적용");
+  for (let i = 0; ; i++) {
+    const saved = await app.backend.invoke("read_profile_section", { section: "preferences" });
+    if (saved?.theme === "dark") break;
+    assert.ok(i < 100, "the confirmed preference is saved");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  view = await app.restart();
+  await view.find(
+    () => view.doc.body.textContent.includes("프로젝트를 연결해 주세요"),
+    "empty Today after reopen",
+  );
+  assert.ok(!view.doc.querySelector(".connection-guide"), "the finished guide stays closed");
+  await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark theme kept");
+  assert.match(view.doc.body.textContent, /0개 프로젝트/);
+  const index = await app.backend.invoke("workspace_query", {
+    request: { kind: "rendererIndex" },
+    summary: true,
+  });
+  assert.deepEqual(index.rows?.projects ?? [], []);
+  assert.deepEqual(index.rows?.sessions ?? [], []);
+  assert.deepEqual(index.rows?.bots ?? [], []);
+  const imports = app.backend.calls.filter((call) => /^migration_/.test(call.command));
+  assert.deepEqual(
+    imports.map((call) => call.command),
+    [],
+  );
+  const preferences = await app.backend.invoke("read_profile_section", { section: "preferences" });
+  assert.equal(preferences.theme, "dark");
+  const onboarding = await app.backend.invoke("read_profile_section", { section: "onboarding" });
+  assert.deepEqual(onboarding, {
+    runner: "codex",
+    language: "ko",
+    guideFinished: true,
+    chrome: {},
+  });
+  const directory = await app.backend.invoke("read_profile_section", { section: "organizations" });
+  assert.deepEqual(directory?.accounts ?? [], []);
+  assert.deepEqual(directory?.git?.profiles ?? [], []);
+  for (const file of await filesIn(app.root)) {
+    const text = await readFile(file).then((data) => data.toString("latin1"));
+    for (const marker of ["Legacy Atlas", "Legacy Author", "legacy@example.invalid", "legacy-p1"])
+      assert.ok(!text.includes(marker), `${marker} leaked into ${file}`);
+  }
+});

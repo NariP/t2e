@@ -1,0 +1,73 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildDesktop, mountDesktop } from "./dom-fixture.mjs";
+import { buildFixtureBinary, host } from "./fixture-host.mjs";
+
+let bundle;
+export const desktopCode = () => {
+  bundle ??= buildDesktop();
+  return bundle;
+};
+
+export async function openApp(t, { sections = {}, language, env = {}, path, root } = {}) {
+  const profile = root ?? (await mkdtemp(join(tmpdir(), "t2e-app-")));
+  await writeFile(join(profile, "fixture-marker"), "synthetic");
+  const binary = buildFixtureBinary("workspace-fixture");
+  const source = await desktopCode();
+  const errors = [];
+  let backend;
+  let view;
+  const start = async (seed) => {
+    backend = host(binary, profile, env);
+    for (const [section, value] of Object.entries(seed))
+      await backend.invoke("write_profile_section", { section, value });
+    const current = backend;
+    view = mountDesktop(
+      source,
+      {
+        invoke: (command, args) =>
+          current.invoke(command, args).catch((error) => {
+            errors.push([command, error.message]);
+            throw error;
+          }),
+      },
+      { events: true, path },
+    );
+  };
+  const stop = async () => {
+    const closing = view;
+    view = undefined;
+    try {
+      closing?.close();
+    } finally {
+      await backend?.close();
+    }
+  };
+  t.after(async () => {
+    try {
+      await stop();
+    } finally {
+      if (!root) await rm(profile, { recursive: true, force: true });
+    }
+  });
+  const seed = { ...sections };
+  if (language) seed.onboarding ??= { runner: "codex", language, guideFinished: true, chrome: {} };
+  await start(seed);
+  return {
+    root: profile,
+    errors,
+    get backend() {
+      return backend;
+    },
+    get view() {
+      return view;
+    },
+    text: () => view.doc.body.textContent,
+    async restart() {
+      await stop();
+      await start({});
+      return view;
+    },
+  };
+}
