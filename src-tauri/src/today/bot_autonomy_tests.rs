@@ -137,3 +137,44 @@ fn a_bot_task_that_fails_before_it_starts_gives_its_place_back() {
     .unwrap();
     assert_eq!(held(&db), 0);
 }
+#[test]
+fn a_bot_and_the_tasks_it_handed_off_share_its_do_not_ask_list_and_lead_tier() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',1);INSERT INTO bot_ask(bot,kind) VALUES('b','merge'),('b','publish');").unwrap();
+    let first =
+        model::delegation::create(&db, "parent", "p", "Design the release summary", "initial")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    assert_eq!(
+        crate::today::bots::allowed_actions(&db, "parent").unwrap(),
+        vec!["merge".to_owned(), "publish".to_owned()]
+    );
+    assert_eq!(
+        crate::today::bots::allowed_actions(&db, &first).unwrap(),
+        vec!["merge".to_owned(), "publish".to_owned()]
+    );
+    db.execute(
+        "INSERT INTO threads(id,space,title) VALUES('loose','p','Other')",
+        [],
+    )
+    .unwrap();
+    assert!(crate::today::bots::allowed_actions(&db, "loose")
+        .unwrap()
+        .is_empty());
+    crate::profile::ProfileRoot(home.path().to_owned())
+        .write("onboarding", &json!({"runner":"codex"}))
+        .unwrap();
+    crate::profile::ProfileRoot(home.path().to_owned())
+        .write(
+            "preferences",
+            &json!({"tiers":{"lead":{"codex":{"model":"gpt-lead","effort":"medium"}}}}),
+        )
+        .unwrap();
+    model::delegation::report(&db, &first, "initial", "Design complete", "done").unwrap();
+    let start = begin(home.path(), &mut db, false).unwrap().unwrap();
+    assert_eq!(start.job.kind, "review");
+    assert_eq!(start.options.unwrap().model(), "gpt-lead");
+}

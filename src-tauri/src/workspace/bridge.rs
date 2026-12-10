@@ -24,6 +24,7 @@ pub struct Agent {
     pub permission: String,
     pub org: String,
     pub bot: bool,
+    pub allow: Vec<String>,
 }
 
 pub struct Finished {
@@ -158,7 +159,7 @@ fn start(request: &Request, resume: Option<&str>) -> Value {
         "readOnly":false,
         "botChat":agent.bot,
         "appTools":true,
-        "allowActions":[],
+        "allowActions":agent.allow,
         "attachments":request.attachments,
         "devServerRoot":request.root.join("dev-servers"),
         "codexStorageRoot":request.root.join("codex"),

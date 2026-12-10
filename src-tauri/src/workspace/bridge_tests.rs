@@ -44,6 +44,7 @@ fn agent(permission: &str) -> Agent {
         permission: permission.into(),
         org: "personal".into(),
         bot: false,
+        allow: vec!["publish".into()],
     }
 }
 fn fake(dir: &Path, body: &str) -> Command {
@@ -118,6 +119,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(start["readOnly"], false);
     assert_eq!(start["prompt"], "Fix the failing check");
     assert_eq!(start["context"], "Follow the workspace rules.");
+    assert_eq!(start["allowActions"], json!(["publish"]));
     assert_eq!(start["conversationHistory"], agent.history);
     assert_eq!(start["resume"], Value::Null);
     assert_eq!(start["model"], "example-model");

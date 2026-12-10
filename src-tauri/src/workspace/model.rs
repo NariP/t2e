@@ -740,6 +740,7 @@ pub fn turn_with_options(
             permission,
             org,
             bot: kind == "bot",
+            allow: crate::today::bots::allowed_actions(&tx, &request.id)?,
         })
     };
     tx.execute(

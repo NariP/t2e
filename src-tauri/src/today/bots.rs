@@ -436,6 +436,17 @@ pub fn covers(db: &Connection, id: &str, org: &str, project: &str) -> Result<boo
     let d = definition(db, org, id)?;
     Ok(d.projects.is_empty() || d.projects.iter().any(|x| x == project))
 }
+pub fn allowed_actions(db: &Connection, thread: &str) -> Result<Vec<String>> {
+    let mut stmt = db
+        .prepare("SELECT kind FROM bot_ask WHERE bot IN (SELECT t.space FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND s.kind='bot' UNION SELECT p.space FROM tasks k JOIN threads p ON p.id=k.parent JOIN spaces s ON s.id=p.space WHERE k.child=?1 AND s.kind='bot') ORDER BY kind")
+        .map_err(err)?;
+    let kinds = stmt
+        .query_map([thread], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(kinds)
+}
 pub fn may_skip_ask(db: &Connection, thread: &str, category: &str) -> Result<bool> {
     db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN bot_ask b ON b.bot=t.space JOIN spaces s ON s.id=b.bot WHERE t.id=? AND s.kind='bot' AND b.kind=?)",params![thread,category],|r|r.get(0)).map_err(err)
 }

@@ -363,6 +363,7 @@ fn run(f: &Fixture, script: &str) -> Outcome {
         permission: "allow".into(),
         org: "work".into(),
         bot: false,
+        allow: vec![],
     };
     let reply = bridge::run(
         cmd,
