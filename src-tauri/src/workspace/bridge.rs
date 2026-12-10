@@ -131,7 +131,11 @@ fn start(request: &Request, resume: Option<&str>) -> Value {
         "org":agent.org,
         "cwd":request.cwd,
         "prompt":agent.message,
-        "context":agent.preface,
+        "context":format!(
+            "{}\nOf the t2e tool actions, only these reach the app for now: {}. help, wait, task_result and ui_catalog also work. Every other action returns an error, so do not plan around it.",
+            agent.preface,
+            super::tools::AVAILABLE.join(", ")
+        ),
         "contextUpdate":agent.memory,
         "conversationHistory":if resume.is_some() || agent.history.is_empty() { Value::Null } else { json!(agent.history) },
         "resume":resume,
@@ -140,7 +144,7 @@ fn start(request: &Request, resume: Option<&str>) -> Value {
         "permissionMode":mode(&agent.permission),
         "readOnly":false,
         "botChat":agent.bot,
-        "appTools":false,
+        "appTools":true,
         "allowActions":[],
         "attachments":request.attachments,
         "devServerRoot":request.root.join("dev-servers"),
@@ -463,10 +467,20 @@ pub fn run(
             "approval" => ask(&db, request, &event)?,
             "resolved" => resolved(&db, event["id"].as_str().unwrap_or(""))?,
             "usage" => meter(&event["data"], &mut usage),
-            "app_tool" => send(
-                &input,
-                &json!({"type":"tool_result","id":event["id"],"error":"This action is not available yet."}),
-            )?,
+            "app_tool" => {
+                let mut reply = json!({"type":"tool_result","id":event["id"]});
+                let result = super::tools::call(
+                    &db,
+                    request.thread,
+                    event["action"].as_str().unwrap_or(""),
+                    &event["args"],
+                );
+                match result.get("error").and_then(Value::as_str) {
+                    Some(message) => reply["error"] = json!(message),
+                    None => reply["result"] = result,
+                }
+                send(&input, &reply)?
+            }
             "done" => {
                 return match event["status"].as_str() {
                     Some("completed") => Ok(Finished {

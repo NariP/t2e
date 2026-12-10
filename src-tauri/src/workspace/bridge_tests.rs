@@ -112,7 +112,10 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(start["permissionMode"], "bypass");
     assert_eq!(start["readOnly"], false);
     assert_eq!(start["prompt"], "Fix the failing check");
-    assert_eq!(start["context"], "Follow the workspace rules.");
+    assert!(start["context"]
+        .as_str()
+        .unwrap()
+        .starts_with("Follow the workspace rules.\n"));
     assert_eq!(start["conversationHistory"], agent.history);
     assert_eq!(start["resume"], Value::Null);
     assert_eq!(start["model"], "example-model");
@@ -306,4 +309,40 @@ printf '%s\n' '{"type":"done","status":"failed","error":"limit","code":"usage_li
         silent.err().unwrap(),
         "The runner ended without reporting a result."
     );
+}
+#[test]
+fn a_tool_call_from_the_agent_is_answered_within_the_run() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s' "$start" > "$OUT/start"
+printf '%s\n' '{"type":"app_tool","id":"call-1","action":"sessions","args":{}}'
+IFS= read -r listed
+printf '%s' "$listed" > "$OUT/listed"
+printf '%s\n' '{"type":"app_tool","id":"call-2","action":"terminal","args":{"action":"open"}}'
+IFS= read -r refused
+printf '%s' "$refused" > "$OUT/refused"
+printf '%s\n' '{"type":"message","id":"a","text":"Done"}'
+printf '%s\n' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let agent = agent("allow");
+    run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    let read = |name: &str| -> Value {
+        serde_json::from_str(&fs::read_to_string(out.path().join(name)).unwrap()).unwrap()
+    };
+    assert_eq!(read("start")["appTools"], true);
+    let context = read("start")["context"].as_str().unwrap().to_owned();
+    assert!(context.starts_with("Follow the workspace rules."));
+    assert!(context.contains("memory_save"));
+    let listed = read("listed");
+    assert_eq!(listed["type"], "tool_result");
+    assert_eq!(listed["id"], "call-1");
+    assert_eq!(listed["result"]["sessions"][0]["id"], json!(fixture.thread));
+    let refused = read("refused");
+    assert_eq!(refused["id"], "call-2");
+    assert!(refused["error"].as_str().unwrap().contains("sessions"));
+    assert!(refused.get("result").is_none());
 }
