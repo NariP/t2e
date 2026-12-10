@@ -4,6 +4,7 @@ import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { act, conversationApp, dom, folder, until } from "./conversation-helpers.mjs";
+import { cleanup } from "./fixture-host.mjs";
 
 const alive = (pid) => {
   try {
@@ -47,7 +48,7 @@ test("a dev server the conversation started keeps running after the answer and a
       { encoding: "utf8" },
     ),
   );
-  t.after(() => {
+  cleanup(t, () => {
     if (alive(started.pid)) process.kill(-started.pid, "SIGKILL");
   });
   assert.equal(started.status, "running");

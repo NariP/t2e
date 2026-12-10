@@ -52,11 +52,14 @@ async function send(view, text) {
 
 const headings = (view, heading) =>
   [...view.doc.querySelectorAll("p")].filter((p) => p.textContent.includes(heading));
-function readReported(view, heading, count, seen) {
+function readReported(view, heading, count, after) {
   return view.find(() => {
-    const found = headings(view, heading);
-    if (found.length <= seen) return null;
-    const list = found.at(-1)?.nextElementSibling;
+    const last = headings(view, heading).at(-1);
+    const anchor = after && headings(view, after).at(-1);
+    if (!last || (after && !anchor)) return null;
+    if (anchor && !(anchor.compareDocumentPosition(last) & last.DOCUMENT_POSITION_FOLLOWING))
+      return null;
+    const list = last.nextElementSibling;
     const rows = {};
     for (const li of list?.querySelectorAll("li") ?? []) {
       const m = /\(([a-z][a-z0-9.-]*)\): (.*?)(?: · .*)?$/.exec(li.textContent.trim());
@@ -65,10 +68,10 @@ function readReported(view, heading, count, seen) {
     return Object.keys(rows).length >= count ? rows : null;
   }, heading);
 }
-async function reported(view, heading, count, seen = 0) {
+async function reported(view, heading, count, after = null) {
   for (let i = 0; ; i++)
     try {
-      return await readReported(view, heading, count, seen);
+      return await readReported(view, heading, count, after);
     } catch (error) {
       if (i === 10) throw error;
     }
@@ -190,9 +193,8 @@ test("chat reports every user setting, changes each one, and the settings screen
   view = await app.restart();
   await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark after reopen");
   await check(view);
-  const earlier = headings(view, "현재 설정").length;
   await send(view, ASK);
-  const reopened = await reported(view, "현재 설정", keys.length, earlier);
+  const reopened = await reported(view, "현재 설정", keys.length, "바꾼 설정");
   for (const [key, value] of Object.entries(changes))
     assert.equal(reopened[key], value, `${key} keeps its value after reopening`);
 

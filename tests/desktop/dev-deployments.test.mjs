@@ -6,6 +6,7 @@ import test from "node:test";
 import { openApp } from "./app.mjs";
 import { dom, ledger, organizations, until } from "./conversation-helpers.mjs";
 import { fakeClis } from "./dev-tools-helpers.mjs";
+import { cleanup } from "./fixture-host.mjs";
 
 const GCP = "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a";
 const VERCEL = "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b";
@@ -25,7 +26,7 @@ const account = (id, label, service, identity, serviceScope = "") => ({
 
 async function deploymentApp(t, responses, extra = []) {
   const root = await mkdtemp(join(tmpdir(), "t2e-deploy-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  cleanup(t, () => rm(root, { recursive: true, force: true }));
   const bin = await fakeClis(root, ["gcloud", "vercel", "oci", "gh"], responses);
   const app = await openApp(t, {
     root,

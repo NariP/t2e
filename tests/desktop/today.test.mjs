@@ -7,7 +7,7 @@ import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { desktopCode, openApp } from "./app.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
-import { makeWorkspaceHost } from "./fixture-host.mjs";
+import { cleanup, makeWorkspaceHost } from "./fixture-host.mjs";
 
 const organizations = {
   organizations: [
@@ -319,7 +319,7 @@ test("saved request drafts are listed in My work, open from quick search and mov
   ];
   const code = `localStorage.setItem("my-agent.tasks", ${JSON.stringify(JSON.stringify(saved))});\n${await desktopCode()}`;
   const view = mountDesktop(code, host, { events: true, visible: true });
-  t.after(() => view.close());
+  cleanup(t, () => view.close());
   const stored = () => JSON.parse(view.doc.defaultView.localStorage.getItem("my-agent.tasks"));
   await view.click("빠르게 찾기");
   await view.click("나의 작업");

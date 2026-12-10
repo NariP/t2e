@@ -1145,3 +1145,41 @@ fn a_limit_moves_to_the_next_installed_runner_with_a_continue_prompt() {
         assert_eq!(runner, to);
     }
 }
+
+#[test]
+fn the_reply_is_saved_while_a_background_job_process_holds_a_write_on_the_profile() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Jobs"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let req = Turn {
+        id: id.clone(),
+        request: "jobs".into(),
+        text: "Start the jobs".into(),
+    };
+    let opts: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let mut job = None;
+    super::turn_with_options(&mut db, &req, &opts, |_| {
+        let other = database(root.path())?;
+        other.execute_batch("BEGIN IMMEDIATE").map_err(error)?;
+        job = Some(std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            other.execute_batch("COMMIT").unwrap();
+        }));
+        Ok("Jobs started".into())
+    })
+    .unwrap();
+    job.unwrap().join().unwrap();
+    let rows = lookup(&db, json!({"kind":"messages","id":id}));
+    assert_eq!(
+        rows.as_array().unwrap().last().unwrap()["text"],
+        "Jobs started"
+    );
+}

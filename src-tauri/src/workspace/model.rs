@@ -845,7 +845,9 @@ pub fn turn_with_options(
         Ok(v) => ("assistant", v, "done"),
         Err(e) => ("error", e, "failed"),
     };
-    let tx = db.transaction().map_err(error)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
     let root = switched.unwrap_or(decisions::root_request(&tx, &request.id, &request.request)?);
     let fallback = if result
         .as_ref()

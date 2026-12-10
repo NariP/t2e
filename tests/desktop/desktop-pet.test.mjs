@@ -14,6 +14,7 @@ import {
   until,
 } from "./conversation-helpers.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
+import { cleanup } from "./fixture-host.mjs";
 
 async function installPet(app) {
   const read = async (path) => JSON.parse(await readFile(join("addons/desktop-pet", path), "utf8"));
@@ -42,7 +43,7 @@ async function petWindow(t, app) {
     },
     { events: true, path: "/?pet=1" },
   );
-  t.after(() => view.close());
+  cleanup(t, () => view.close());
   return { view, calls };
 }
 

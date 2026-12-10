@@ -7,6 +7,7 @@ import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { dom, models, projectWith, until } from "./conversation-helpers.mjs";
+import { cleanup } from "./fixture-host.mjs";
 
 const organizations = {
   organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
@@ -77,7 +78,7 @@ function device({ failHandoff = false } = {}) {
 async function openSimulator(t, options) {
   const sim = device(options);
   const root = await mkdtemp(join(tmpdir(), "t2e-simulator-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  cleanup(t, () => rm(root, { recursive: true, force: true }));
   const ready = { installed: true, subscription: true };
   await writeFile(join(root, "fixture-models.json"), JSON.stringify(models));
   await writeFile(

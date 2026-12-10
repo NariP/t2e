@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildDesktop, mountDesktop } from "./dom-fixture.mjs";
-import { buildFixtureBinary, host } from "./fixture-host.mjs";
+import { buildFixtureBinary, cleanup, host } from "./fixture-host.mjs";
 
 let bundle;
 export const desktopCode = () => {
@@ -52,7 +52,7 @@ export async function openApp(
       await backend?.close();
     }
   };
-  t.after(async () => {
+  cleanup(t, async () => {
     try {
       await stop();
     } finally {

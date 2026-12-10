@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Script, createContext } from "node:vm";
 import { build } from "esbuild";
-import { makeWorkspaceHost } from "./fixture-host.mjs";
+import { cleanup, makeWorkspaceHost } from "./fixture-host.mjs";
 
 async function adapter(backend) {
   const out = await build({
@@ -41,7 +41,7 @@ test("an opened conversation shows the tool activity its runs reported, oldest f
   });
   const { id: thread } = await act({ kind: "newThread", space: project, title: "Report" });
   const db = new DatabaseSync(join(backend.root, "workspace.sqlite3"));
-  t.after(() => db.close());
+  cleanup(t, () => db.close());
   const add = db.prepare(
     "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
   );

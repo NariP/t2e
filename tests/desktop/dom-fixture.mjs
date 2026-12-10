@@ -93,10 +93,12 @@ export function mountDesktop(code, profile, { events = false, path = "/", visibl
   }
   w.navigator.sendBeacon = blocked;
   const ports = [];
+  let closed = false;
   class LocalChannel extends MessageChannel {
     constructor() {
       super();
       ports.push(this.port1, this.port2);
+      if (closed) for (const port of ports.splice(0)) port.close();
     }
   }
   class Observer {
@@ -185,10 +187,11 @@ export function mountDesktop(code, profile, { events = false, path = "/", visibl
     click,
     field,
     close: () => {
+      closed = true;
       try {
         dom.window.close();
       } finally {
-        for (const port of ports) port.close();
+        for (const port of ports.splice(0)) port.close();
       }
       assert.deepEqual(external, []);
     },

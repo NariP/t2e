@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
-import { buildWorkerBinary } from "./fixture-host.mjs";
+import { buildWorkerBinary, cleanup } from "./fixture-host.mjs";
 
 const org = "personal";
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -20,7 +20,7 @@ async function server(t) {
   await mkdir(data, { recursive: true });
   const service = spawn(binary, ["serve"], { env: { T2E_WORKER_ROOT: data }, stdio: "ignore" });
   const stopped = new Promise((done) => service.once("close", done));
-  t.after(async () => {
+  cleanup(t, async () => {
     service.kill("SIGCONT");
     service.kill();
     await stopped;

@@ -79,6 +79,7 @@ test("the pull request stack shows each PR as a card, restacks the branch onto t
   await ui.choose("Allow service credentials for this origin", "github");
   await ui.choose("Account for this connector", `GitHub API · ${API.slice(0, 8)}`);
   await ui.click("Save credential binding");
+  await ui.button("Connector credentials");
   await ui.click("PR 불러오기");
   await ui.shows("#1 Foundation");
   await ui.shows("#2 Next feature");

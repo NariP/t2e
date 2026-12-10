@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { openApp } from "./app.mjs";
 import { act, dom, folder, models, until } from "./conversation-helpers.mjs";
+import { cleanup } from "./fixture-host.mjs";
 
 const organizations = {
   organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
@@ -23,7 +24,7 @@ const url = `https://sample-mac.tailnet.invalid/api/preview/${previewId}`;
 async function artifacts(t, share) {
   const calls = [];
   const root = await mkdtemp(join(tmpdir(), "t2e-preview-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  cleanup(t, () => rm(root, { recursive: true, force: true }));
   const ready = { installed: true, subscription: true };
   await writeFile(join(root, "fixture-models.json"), JSON.stringify(models));
   await writeFile(

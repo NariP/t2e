@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { buildFeed } from "../../scripts/create-update.mjs";
 import { openApp } from "./app.mjs";
+import { cleanup } from "./fixture-host.mjs";
 
 const app = "UpdateFixture.app";
 async function bundle(dir, destination, version) {
@@ -27,7 +28,7 @@ async function bundle(dir, destination, version) {
 
 async function releaseFeed(t) {
   const dir = await mkdtemp(join(tmpdir(), "t2e-update-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dir, { recursive: true, force: true }));
   const root = join(dir, "profile");
   await mkdir(root);
   await writeFile(join(root, "update-fixture"), "synthetic");

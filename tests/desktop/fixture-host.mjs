@@ -4,6 +4,20 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
+const cleanups = new WeakMap();
+export function cleanup(t, task) {
+  let tasks = cleanups.get(t);
+  if (!tasks) {
+    tasks = [];
+    cleanups.set(t, tasks);
+    t.after(async () => {
+      const failures = [];
+      for (const task of tasks.reverse()) await task().catch((e) => failures.push(e));
+      if (failures.length) throw failures[0];
+    });
+  }
+  tasks.push(async () => task());
+}
 export function host(binary, root, env = {}) {
   const proc = spawn(binary, [root], {
     env: { ...process.env, ...env, T2E_PROFILE_ROOT: root },
@@ -50,7 +64,7 @@ export function host(binary, root, env = {}) {
 }
 export function cleanupProfile(t, directory) {
   let active;
-  t.after(async () => {
+  cleanup(t, async () => {
     await active?.close();
     await rm(directory, { recursive: true, force: true });
   });
@@ -105,7 +119,7 @@ export async function makeWorkspaceHost(t, env = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-dom-fixture-"));
   await writeFile(join(root, "fixture-marker"), "synthetic");
   const bridge = host(buildFixtureBinary("workspace-fixture"), root, env);
-  t.after(async () => {
+  cleanup(t, async () => {
     await bridge.close();
     return rm(root, { recursive: true, force: true });
   });

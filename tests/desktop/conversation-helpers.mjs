@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { openApp } from "./app.mjs";
+import { cleanup } from "./fixture-host.mjs";
 
 export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 export const organizations = {
@@ -33,6 +34,7 @@ export async function until(read, name, ms = 30000) {
 
 export async function conversationApp(t, sections = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-conversations-"));
+  cleanup(t, () => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, "fixture-models.json"), JSON.stringify(models));
   await writeFile(
     join(root, "fixture-engines.json"),
@@ -44,7 +46,6 @@ export async function conversationApp(t, sections = {}) {
     visible: true,
     sections: { organizations, ...sections },
   });
-  t.after(() => rm(root, { recursive: true, force: true }));
   return app;
 }
 

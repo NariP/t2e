@@ -11,6 +11,10 @@ const saved = (app, key) =>
         .map((c) => c.args.value),
     ),
   );
+const stored = (value) =>
+  JSON.parse(JSON.stringify(value), (_, v) =>
+    typeof v === "number" ? Number(v.toPrecision(12)) : v,
+  );
 
 test("turning on the stall meter in settings records a frozen screen and typing delay to the profile, keeps the choice after a restart and stops recording when turned off", async (t) => {
   const app = await conversationApp(t);
@@ -46,7 +50,10 @@ test("turning on the stall meter in settings records a frozen screen and typing 
   );
   assert.ok(record.keys.count >= 1, "typing delay is measured");
   assert.ok(record.dom.nodes > 0 || Object.keys(record.dom).length > 0);
-  assert.deepEqual(await app.backend.invoke("read_app_data", { key: "jank-probe" }), record);
+  assert.deepEqual(
+    stored(await app.backend.invoke("read_app_data", { key: "jank-probe" })),
+    stored(record),
+  );
 
   view = await app.restart();
   ui = dom(view);

@@ -8,7 +8,7 @@ import test from "node:test";
 import { ui as panels } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { dom, organizations, until } from "./conversation-helpers.mjs";
-import { buildWorkerBinary } from "./fixture-host.mjs";
+import { buildWorkerBinary, cleanup } from "./fixture-host.mjs";
 
 async function cloudServer(t) {
   const root = await mkdtemp(join(tmpdir(), "t2e-compose-"));
@@ -17,7 +17,7 @@ async function cloudServer(t) {
   await mkdir(data, { recursive: true });
   const service = spawn(binary, ["serve"], { env: { T2E_WORKER_ROOT: data }, stdio: "ignore" });
   const stopped = new Promise((done) => service.once("close", done));
-  t.after(async () => {
+  cleanup(t, async () => {
     service.kill();
     await stopped;
     await rm(root, { recursive: true, force: true });

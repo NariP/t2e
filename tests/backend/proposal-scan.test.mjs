@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { makeWorkspaceHost } from "../desktop/fixture-host.mjs";
+import { cleanup, makeWorkspaceHost } from "../desktop/fixture-host.mjs";
 
 test("daily review reads actual saved requests, announces suggestions in briefing text and saves only the explicitly chosen card as a draft", async (t) => {
   const host = await makeWorkspaceHost(t);
@@ -15,7 +15,7 @@ test("daily review reads actual saved requests, announces suggestions in briefin
   const month = 11;
   const now = (day, hour) => new Date(year, month, day, hour).getTime() / 1000;
   const sql = new DatabaseSync(join(host.root, "workspace.sqlite3"));
-  t.after(() => sql.close());
+  cleanup(t, () => sql.close());
   for (let day = 1; day <= 3; day++) {
     for (const [text, hour] of [
       ["summarize weekly sales figures", 9],

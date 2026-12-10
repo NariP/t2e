@@ -12,6 +12,7 @@ import {
   problems,
   until,
 } from "./conversation-helpers.mjs";
+import { cleanup } from "./fixture-host.mjs";
 
 const render = "while [ ! -f release-render ]; do sleep 0.05; done; echo rendered synthetic frames";
 
@@ -19,6 +20,14 @@ test("an agent's background_run starts the project's package.json script by name
   const app = await conversationApp(t);
   const path = await folder(app, "render-site", {
     "package.json": JSON.stringify({ scripts: { render, lint: "echo lint ok" } }),
+  });
+  let jobs = async () => [];
+  cleanup(t, async () => {
+    await writeFile(join(path, "release-render"), "go");
+    await until(
+      async () => (await jobs()).every((r) => !["queued", "starting", "running"].includes(r.state)),
+      "background jobs to stop",
+    );
   });
   const { id: project } = await act(app, { kind: "connectProject", org: "personal", path });
   const ids = [randomUUID(), randomUUID(), randomUUID()];
@@ -41,7 +50,7 @@ test("an agent's background_run starts the project's package.json script by name
   await ui.send("렌더링 세 번 돌려 줘");
   await ui.shows("Local runner response");
   const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });
-  const jobs = async () =>
+  jobs = async () =>
     (await app.backend.invoke("project_background", { thread: thread.id, action: { op: "list" } }))
       .jobs;
   const states = await until(async () => {

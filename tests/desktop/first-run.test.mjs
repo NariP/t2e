@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { openApp } from "./app.mjs";
+import { cleanup } from "./fixture-host.mjs";
 
 async function existingMac(t) {
   const home = await mkdtemp(join(tmpdir(), "t2e-home-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  cleanup(t, () => rm(home, { recursive: true, force: true }));
   const legacy = join(home, "Library/Application Support/legacy-agent.example");
   await mkdir(legacy, { recursive: true });
   const db = new DatabaseSync(join(legacy, "workspace.sqlite"));

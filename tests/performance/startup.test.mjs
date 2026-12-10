@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { openApp } from "../desktop/app.mjs";
-import { buildFixtureBinary, host } from "../desktop/fixture-host.mjs";
+import { buildFixtureBinary, cleanup, host } from "../desktop/fixture-host.mjs";
 
 async function populatedProfile(t) {
   const root = await mkdtemp(join(tmpdir(), "t2e-startup-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  cleanup(t, () => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, "fixture-marker"), "synthetic");
   const seed = host(buildFixtureBinary("workspace-fixture"), root);
   const act = (request) => seed.invoke("workspace_mutate", { request });
