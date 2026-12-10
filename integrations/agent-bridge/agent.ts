@@ -1,4 +1,3 @@
-import {orgName} from './orgs.ts';
 import {answerInquiry} from './session-inquiry.ts';
 import {uiCatalog} from './agent-ui.ts';
 import {adaptiveWorkInstructions,recoveryAdvice} from './adaptive-work.ts';
@@ -27,7 +26,7 @@ import {runCodex} from './run-codex.ts';
 import {answerLight} from './light.ts';
 import {botChatActions} from './app-tools.ts';
 import {externalSessions} from './external-sessions.ts';
-import {contextPrompt,todayNotionOrg} from "./context.ts";
+import {contextPrompt} from "./context.ts";
 import {computerInstructions, needsAppToolApproval, browserEnvironmentError, isAction, toolHelp, sharedTodoAction, offer, onlyOffered} from './app-tools.ts';
 import {attachmentText} from "./attachments.ts";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -120,14 +119,6 @@ input.on("line", async (line) => {
       config.catalog = message.type === "catalog";
       config.capabilities = message.type === "capabilities";
       config.limits = message.type === "limits";
-      const notionOrg=message.type==="start"&&!config.readOnly&&todayNotionOrg(config);
-      if(notionOrg){
-        const result=await appTool({action:"open_connector",input:JSON.stringify({id:"notion",org:notionOrg})});
-        if(result.error){finish("failed",result.error);return}
-        if(!result.value?.browser?.id&&!result.value?.external){finish("failed","노션 탭을 열지 못했어요.");return}
-        emit({type:"message",id:randomUUID(),text:orgName(notionOrg)+" 계정에 연결된 노션 페이지를 열었어요."});
-        finish("completed");return;
-      }
       await start[config.provider as Provider]();
     } else if (message.type === "steer") {
       if(!steer||finished||stopped)steerAck(message.id,"defer");

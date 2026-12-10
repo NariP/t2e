@@ -1,4 +1,3 @@
-import {ORGS,orgByName,type OrgId} from './orgs.ts';
 import {isProvider,runners} from './runners.ts';
 import type {RunConfig} from './types.ts';
 
@@ -13,11 +12,3 @@ export function contextPrompt(config: RunConfig): string {
   return liveTools + liveScope + (config.conversationHistory ? config.conversationHistory + '\n\n' : '') + (config.contextUpdate ? config.contextUpdate + '\n\n현재 사용자 요청:\n' : '') + prompt;
 }
 
-const orgNames = ORGS.flatMap(o => [o.name, o.id, ...o.aliases]).join('|');
-const notionRequest = new RegExp(String.raw`^(?:이번(?:에는|엔)\s*)?(${orgNames})(?:\s*계정)?(?:의)?\s*(?:노션|notion)(?:을|을 좀| 좀)?\s*(?:열어(?:\s*(?:줘|주세요))?|띄워(?:\s*(?:줘|주세요))?)[.! ]*$`, 'iu');
-export function todayNotionOrg(config: RunConfig): OrgId | null {
-  if (!config.context?.startsWith('T2E 개인 비서 · 전체 오늘') || config.attachments?.length) return null;
-  const match=(config.prompt ?? '').trim().match(notionRequest);
-  if (!match) return null;
-  return orgByName(match[1])?.id ?? null;
-}
