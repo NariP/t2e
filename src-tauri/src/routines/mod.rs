@@ -116,6 +116,13 @@ pub fn dispatch_due(
     model::reconcile(db, clock(), false)?;
     Ok(true)
 }
+fn opening(root: &Path) -> bool {
+    static OPENED: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
+    OPENED
+        .get_or_init(Default::default)
+        .lock()
+        .is_ok_and(|mut seen| seen.insert(root.to_owned()))
+}
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -139,7 +146,25 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
         |routine| {
             let _ = app.emit("t2e:routines", routine);
         },
-        |turn, options| workspace::run_locally(app, root, turn, options, false),
+        |turn, options| {
+            let turn = crate::workspace::model::Turn {
+                id: turn.id.clone(),
+                request: turn.request.clone(),
+                text: turn.text.clone(),
+            };
+            let app = app.clone();
+            let root = root.to_owned();
+            std::thread::spawn(move || {
+                if let Err(error) = workspace::run_locally(&app, &root, &turn, options, false) {
+                    if let Ok(mut db) = database(&root) {
+                        let _ = model::finish(&mut db, &turn.request, "failed", &error, now());
+                    }
+                }
+                let _ = app.emit("t2e:jobs", ());
+                start(&app, &root);
+            });
+            Ok(())
+        },
     )? {
         let _ = app.emit("t2e:jobs", ());
     }
@@ -181,7 +206,7 @@ pub fn start(app: &AppHandle, root: &Path) {
             .open(root.join("routines.lock"));
         if let Ok(lock) = ownership {
             if lock.try_lock().is_ok() {
-                let mut first = true;
+                let mut first = opening(&root);
                 loop {
                     let due = cycle(&app, &root, first);
                     first = false;

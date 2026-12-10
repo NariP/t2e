@@ -9,6 +9,7 @@
     "node": ">=24.12.0"
   },
   "scripts": {
+    "prepare": "husky || true",
     "dev": "vite",
     "desktop": "node scripts/attribution.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/toolchain.mjs tauri dev",
     "package:desktop": "node scripts/toolchain.mjs tauri build --bundles app",
@@ -51,6 +52,7 @@
     "babel-plugin-react-compiler": "1.0.0",
     "esbuild": "0.28.2",
     "fast-check": "3.23.2",
+    "husky": "9.1.7",
     "jsdom": "30.1.2",
     "playwright-core": "1.58.0",
     "typescript": "7.0.2",

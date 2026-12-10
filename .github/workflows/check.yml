@@ -1,9 +1,39 @@
 name: Verify desktop
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+    tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.15.0'
+      - run: pnpm install --frozen-lockfile
+      - name: Check source boundaries and verification reporting
+        run: node --test tests/factory/architecture.test.mjs tests/factory/verification.test.mjs
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm --filter @t2e/agent-bridge typecheck
+      - run: pnpm test:renderer
   check:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main')
+    environment: ${{ github.event_name == 'pull_request' && 'mac-verify' || '' }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -14,6 +44,13 @@ jobs:
         with:
           version: '12.15.0'
       - run: rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri
+            integrations/chrome-host
+            integrations/worker
+            quality/rust-properties
       - run: pnpm install --frozen-lockfile
       - name: Check source boundaries and verification reporting
         run: node --test tests/factory/architecture.test.mjs tests/factory/verification.test.mjs && pnpm lint:architecture

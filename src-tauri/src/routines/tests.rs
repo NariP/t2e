@@ -148,3 +148,11 @@ fn pausing_a_dependency_cancels_a_ready_occurrence_and_cancelled_parent_uses_fai
     toggle(&mut db, "org", &dep, false).unwrap();
     assert!(claim(&mut db, 12).unwrap().is_none());
 }
+#[test]
+fn only_the_first_scheduler_of_a_profile_treats_unfinished_runs_as_interrupted() {
+    let home = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    assert!(super::opening(home.path()));
+    assert!(!super::opening(home.path()));
+    assert!(super::opening(other.path()));
+}

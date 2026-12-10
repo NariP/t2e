@@ -181,13 +181,27 @@ pub fn advance(
     first: bool,
 ) -> Result<Option<i64>> {
     use tauri::Emitter;
-    let next = dispatch(root, db, first, |turn, options, delegated| {
-        workspace::run_locally(app, root, turn, options, delegated)
-    })?;
-    if next.is_some() {
+    let Some(start) = begin(root, db, first)? else {
+        return Ok(None);
+    };
+    let app = app.clone();
+    let root = root.to_owned();
+    let _ = app.emit("t2e:jobs", ());
+    std::thread::spawn(move || {
+        let Start { job, options } = start;
+        let outcome = options
+            .and_then(|o| workspace::run_locally(&app, &root, &job.turn, o, job.kind == "work"));
+        if let Ok(db) = workspace::model::database(&root) {
+            let _ = conclude(&db, &job, outcome);
+        }
         let _ = app.emit("t2e:jobs", ());
-    }
-    Ok(next)
+        crate::routines::start(&app, &root);
+    });
+    Ok(Some(chrono::Utc::now().timestamp()))
+}
+pub struct Start {
+    pub job: Job,
+    pub options: Result<Options>,
 }
 pub fn dispatch(
     root: &Path,
@@ -195,6 +209,14 @@ pub fn dispatch(
     first: bool,
     run: impl FnOnce(&Turn, Options, bool) -> Result<()>,
 ) -> Result<Option<i64>> {
+    let Some(Start { job, options }) = begin(root, db, first)? else {
+        return Ok(None);
+    };
+    let outcome = options.and_then(|o| run(&job.turn, o, job.kind == "work"));
+    conclude(db, &job, outcome)?;
+    Ok(Some(chrono::Utc::now().timestamp()))
+}
+pub fn begin(root: &Path, db: &mut Connection, first: bool) -> Result<Option<Start>> {
     if first {
         db.execute(
             "UPDATE bot_auto SET state='uncertain' WHERE state='running'",
@@ -205,7 +227,7 @@ pub fn dispatch(
     let Some(job) = claim(db)? else {
         return Ok(None);
     };
-    let outcome = (|| -> Result<()> {
+    let options = (|| -> Result<Options> {
         let d = definition(db, &job.org, &job.bot)?;
         let runner = d
             .runner
@@ -218,11 +240,11 @@ pub fn dispatch(
                     .and_then(|v| v.get("runner").cloned())
             })
             .ok_or("Connect an AI before starting the next bot task.")?;
-        let options: Options =
-            serde_json::from_value(json!({"runner":runner,"model":"","effort":null}))
-                .map_err(err)?;
-        run(&job.turn, options, job.kind == "work")
+        serde_json::from_value(json!({"runner":runner,"model":"","effort":null})).map_err(err)
     })();
+    Ok(Some(Start { job, options }))
+}
+pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
     let delivered: Option<String> = db
         .query_row(
             "SELECT state FROM deliveries WHERE request=?",
@@ -250,5 +272,5 @@ pub fn dispatch(
         )
         .map_err(err)?;
     }
-    Ok(Some(chrono::Utc::now().timestamp()))
+    Ok(())
 }

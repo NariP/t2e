@@ -1,0 +1,2 @@
+pnpm lint
+node scripts/toolchain.mjs cargo fmt --manifest-path src-tauri/Cargo.toml --check

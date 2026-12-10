@@ -69,3 +69,36 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
     finished(&db, "parent", &first, "another", "Review", "done").unwrap();
     assert!(claim(&mut db).unwrap().is_none());
 }
+#[test]
+fn a_claimed_bot_task_is_settled_apart_from_the_step_that_claimed_it() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',1);").unwrap();
+    let first =
+        model::delegation::create(&db, "parent", "p", "Design the release summary", "initial")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    model::delegation::report(&db, &first, "initial", "Design complete", "done").unwrap();
+    model::delegation::report(&db, &first, "initial", "Design complete", "done").unwrap();
+    let state = |db: &Connection, id: &str| -> String {
+        db.query_row("SELECT state FROM bot_auto WHERE id=?", [id], |r| r.get(0))
+            .unwrap()
+    };
+    let start = begin(home.path(), &mut db, false).unwrap().unwrap();
+    assert_eq!(state(&db, &start.job.turn.request), "running");
+    assert!(begin(home.path(), &mut db, false).unwrap().is_none());
+    assert_eq!(state(&db, &start.job.turn.request), "running");
+    let failure = start.options.err().unwrap();
+    conclude(&db, &start.job, Err(failure.clone())).unwrap();
+    assert_eq!(state(&db, &start.job.turn.request), "blocked");
+    let shown: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread=? AND role='error'",
+            [&start.job.turn.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(shown, failure);
+}
