@@ -470,6 +470,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             id?: string;
             ids?: string[];
             org?: string;
+            organization?: string;
             revision?: number;
             patch?: unknown;
             projectId?: string;
@@ -516,6 +517,9 @@ export async function hostCommand(command: string, args: Record<string, unknown>
               space: args.projectId,
               proposal: Number(match[1]),
               approve: args.operation === "get" ? null : args.operation === "activate",
+              ...(args.operation === "activate" && typeof input?.organization === "string"
+                ? { organization: input.organization }
+                : {}),
             },
           },
         });

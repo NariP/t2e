@@ -24,6 +24,9 @@
   font-size: 12px;
   color: var(--muted-foreground);
 }
+.bot-owner {
+  max-width: 240px;
+}
 .bot-actions {
   justify-content: flex-start;
   margin-top: 8px;

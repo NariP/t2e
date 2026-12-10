@@ -52,7 +52,7 @@ async function send(view, text) {
 
 const headings = (view, heading) =>
   [...view.doc.querySelectorAll("p")].filter((p) => p.textContent.includes(heading));
-function reported(view, heading, count, seen = 0) {
+function readReported(view, heading, count, seen) {
   return view.find(() => {
     const found = headings(view, heading);
     if (found.length <= seen) return null;
@@ -64,6 +64,14 @@ function reported(view, heading, count, seen = 0) {
     }
     return Object.keys(rows).length >= count ? rows : null;
   }, heading);
+}
+async function reported(view, heading, count, seen = 0) {
+  for (let i = 0; ; i++)
+    try {
+      return await readReported(view, heading, count, seen);
+    } catch (error) {
+      if (i === 10) throw error;
+    }
 }
 
 async function settingsScreen(view) {

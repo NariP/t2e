@@ -1816,5 +1816,14 @@
     "ids": [
       "N-03"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-card-org.test.mjs",
+    "name": "a bot proposed from all of Today defaults to Personal on its card and is created in the organization chosen there",
+    "ids": [
+      "AC-03",
+      "F03-01"
+    ]
   }
 ]

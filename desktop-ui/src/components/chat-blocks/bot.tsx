@@ -2,6 +2,7 @@ import { attempt } from "@/lib/attempt";
 import { refreshBots } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
+import { ALL, PERSONAL, currentOrg, useOrganizations } from "@/lib/orgs";
 import { type Provider, providerName } from "@/lib/providers";
 import { call } from "@/lib/workspace";
 import { Bot, Pause, Play, RefreshCw, Settings2 } from "lucide-react";
@@ -19,6 +20,7 @@ export type BotRecord = {
   responsibility: string;
   reason: string;
   scopeLabel?: string;
+  org?: string;
   provider: Provider;
   skills: string[];
   memory: string;
@@ -41,6 +43,9 @@ export function ChatBot({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [prompt, setPrompt] = useState("");
+  const organizations = useOrganizations();
+  const [owner, setOwner] = useState(PERSONAL);
+  const choosesOwner = currentOrg === ALL && organizations.length > 1;
   const lock = useRef(false);
   const generation = useRef(0);
   const request = useRef<{ id: string; prompt: string } | undefined>(undefined);
@@ -97,7 +102,14 @@ export function ChatBot({
           const next = await call<BotRecord>("bot_control", {
             projectId,
             operation,
-            input: { id, revision: bot.revision, patch: draft },
+            input: {
+              id,
+              revision: bot.revision,
+              patch: draft,
+              ...(operation === "activate" && bot.status === "proposed" && choosesOwner
+                ? { organization: owner }
+                : {}),
+            },
           });
           setBot(next);
           setDraft(undefined);
@@ -217,6 +229,17 @@ export function ChatBot({
                 <p className="bot-meta">
                   만들기를 눌러도 바로 작업하거나 예약하지 않아요. 맡길 일을 입력하면 시작해요.
                 </p>
+              )}
+              {bot.status === "proposed" && choosesOwner && (
+                <div className="bot-owner">
+                  <Select
+                    label="소속"
+                    value={owner}
+                    disabled={!canExecute || busy}
+                    onValueChange={setOwner}
+                    options={organizations.map((o) => ({ value: o.id, label: o.name }))}
+                  />
+                </div>
               )}
               <div className="bot-actions">
                 {bot.status === "proposed" && (
