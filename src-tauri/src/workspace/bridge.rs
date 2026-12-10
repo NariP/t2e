@@ -328,6 +328,9 @@ pub fn answer(
     Ok(Some(json!({"state":state})))
 }
 
+fn clip(text: &str) -> String {
+    text.chars().take(REPLY_CAP).collect()
+}
 #[derive(Default)]
 struct Transcript {
     parts: Vec<(String, String)>,
@@ -335,15 +338,17 @@ struct Transcript {
 }
 impl Transcript {
     fn set(&mut self, id: &str, text: &str) {
+        let text = clip(text);
         match self.parts.iter_mut().find(|(key, _)| key == id) {
-            Some(part) => part.1 = text.to_owned(),
-            None => self.parts.push((id.to_owned(), text.to_owned())),
+            Some(part) => part.1 = text,
+            None => self.parts.push((id.to_owned(), text)),
         }
     }
     fn result(&mut self, text: &str) {
-        if !text.trim().is_empty() && !self.parts.iter().any(|(_, body)| body == text) {
+        let text = clip(text);
+        if !text.trim().is_empty() && !self.parts.iter().any(|(_, body)| *body == text) {
             self.parts
-                .push((format!("result-{}", self.parts.len()), text.to_owned()));
+                .push((format!("result-{}", self.parts.len()), text));
         }
     }
     fn text(&self) -> String {
@@ -356,9 +361,6 @@ impl Transcript {
     }
     fn publish(&mut self, emit: &mut impl FnMut(bool, &str)) -> Result<(), String> {
         let next = self.text();
-        if next.len() > REPLY_CAP {
-            return Err("Reply exceeded the supported size.".into());
-        }
         if next == self.shown {
             return Ok(());
         }

@@ -379,3 +379,35 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert!(seen[1]["at"].is_i64());
     assert_eq!(seen.as_array().unwrap().len(), 2);
 }
+#[test]
+fn a_long_korean_reply_is_not_a_failure() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let long = "가".repeat(60_000);
+    let cmd = fake(
+        out.path(),
+        &format!(
+            r#"IFS= read -r start
+printf '%s\n' '{{"type":"message","id":"a","text":"{long}"}}'
+printf '%s\n' '{{"type":"message","id":"b","text":"{long}"}}'
+printf '%s\n' '{{"type":"done","status":"completed"}}'
+"#
+        ),
+    );
+    let agent = agent("allow");
+    let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    assert_eq!(finished.reply.chars().count(), 120_002);
+    let capped = "나".repeat(120_000);
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        &format!(
+            r#"IFS= read -r start
+printf '%s\n' '{{"type":"message","id":"a","text":"{capped}"}}'
+printf '%s\n' '{{"type":"done","status":"completed"}}'
+"#
+        ),
+    );
+    let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    assert_eq!(finished.reply.chars().count(), 100_000);
+}
