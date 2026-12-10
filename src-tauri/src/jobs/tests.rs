@@ -863,3 +863,52 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
         .unwrap();
     assert_eq!(last, "이어서 시작하지 못했어요: runner missing");
 }
+
+#[test]
+fn a_long_run_that_keeps_working_is_not_marked_stalled() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let thread = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Long".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let at = now();
+    for request in ["busy-long", "quiet-long"] {
+        let turn = Turn {
+            id: thread.clone(),
+            request: request.into(),
+            text: format!("Run {request}"),
+        };
+        enroll(&mut db, &turn, Gemini, false, at - 7200).unwrap();
+        admit(&mut db, request, at - 7200).unwrap().unwrap();
+        db.execute(
+            "UPDATE run_jobs SET record=json_set(record,'$.leaseUntil',?) WHERE id=?",
+            rusqlite::params![at + 600, request],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,'busy-long','Bash','build',?)",
+        rusqlite::params![thread, at - 60],
+    )
+    .unwrap();
+    let listed = list(&db).unwrap();
+    let stalled = |id: &str| {
+        listed["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|j| j["id"] == id)
+            .unwrap()["stalled"]
+            .clone()
+    };
+    assert_eq!(stalled("busy-long"), false);
+    assert_eq!(stalled("quiet-long"), true);
+}

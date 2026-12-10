@@ -806,7 +806,7 @@ pub(super) fn list(db: &Connection) -> Result<Value> {
             (id, lane)
         })
         .collect();
-    let mut st=db.prepare("SELECT j.id,t.title,j.record,j.started,j.thread,s.org,s.id,(SELECT at FROM run_origins o WHERE o.job=j.id) FROM run_jobs j JOIN threads t ON t.id=j.thread JOIN spaces s ON t.space=s.id ORDER BY j.rowid DESC LIMIT 200").map_err(err)?;
+    let mut st=db.prepare("SELECT j.id,t.title,j.record,j.started,j.thread,s.org,s.id,(SELECT at FROM run_origins o WHERE o.job=j.id),max(j.started,coalesce((SELECT max(a.at) FROM run_activities a WHERE a.request=j.id),0)) FROM run_jobs j JOIN threads t ON t.id=j.thread JOIN spaces s ON t.space=s.id ORDER BY j.rowid DESC LIMIT 200").map_err(err)?;
     let rows = st
         .query_map([], |r| {
             Ok((
@@ -818,15 +818,17 @@ pub(super) fn list(db: &Connection) -> Result<Value> {
                 r.get::<_, String>(5)?,
                 r.get::<_, String>(6)?,
                 r.get::<_, Option<i64>>(7)?,
+                r.get::<_, i64>(8)?,
             ))
         })
         .map_err(err)?;
     let stall = super::current_stall(db)?;
     let mut data = vec![];
     for row in rows {
-        let (id, title, record, started, thread, org, space, queued_at) = row.map_err(err)?;
+        let (id, title, record, started, thread, org, space, queued_at, active) =
+            row.map_err(err)?;
         let job: Job = serde_json::from_str(&record).map_err(err)?;
-        data.push(json!({"queuedAt":queued_at,"id":id,"thread":thread,"title":title,"org":org,"spaceId":space,"kind":job.kind,"lane":lanes.get(&id),"runner":job.payload["runner"],"state":job.state,"started":started,"stalled":job.state==State::Running&&at-started>=stall*60,"result":job.result}));
+        data.push(json!({"queuedAt":queued_at,"id":id,"thread":thread,"title":title,"org":org,"spaceId":space,"kind":job.kind,"lane":lanes.get(&id),"runner":job.payload["runner"],"state":job.state,"started":started,"stalled":job.state==State::Running&&at-active>=stall*60,"result":job.result}));
     }
     Ok(json!({"jobs":data,"stallMinutes":stall}))
 }
