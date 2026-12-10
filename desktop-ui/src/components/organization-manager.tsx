@@ -12,6 +12,17 @@ import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 
+export const organizationSaveError = (cause: unknown) =>
+  cause instanceof Error && cause.message === "That organization name is already in use."
+    ? "이미 사용 중인 조직 이름이에요."
+    : errorMessage(cause, "조직을 저장하지 못했어요.");
+
+export async function createOrganization(name: string) {
+  const id = crypto.randomUUID();
+  await updateDirectory((directory) => addOrganization(directory, id, name));
+  return id;
+}
+
 function Editor({ row, close }: { row: Organization | null; close: () => void }) {
   const [name, setName] = useState(row?.name ?? "");
   const [color, setColor] = useState(row?.color ?? organizationColors[0]);
@@ -25,21 +36,12 @@ function Editor({ row, close }: { row: Organization | null; close: () => void })
     setBusy(true);
     await attempt(
       async () => {
-        const id = row?.id ?? crypto.randomUUID();
-        await updateDirectory((directory) =>
-          row
-            ? changeOrganization(directory, id, name, color)
-            : addOrganization(directory, id, name),
-        );
+        if (row)
+          await updateDirectory((directory) => changeOrganization(directory, row.id, name, color));
+        else await createOrganization(name);
         close();
       },
-      (cause) => {
-        setError(
-          cause instanceof Error && cause.message === "That organization name is already in use."
-            ? "이미 사용 중인 조직 이름이에요."
-            : errorMessage(cause, "조직을 저장하지 못했어요."),
-        );
-      },
+      (cause) => setError(organizationSaveError(cause)),
       () => {
         saving.current = false;
         setBusy(false);

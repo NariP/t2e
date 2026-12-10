@@ -1272,6 +1272,38 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/organization-scope-accounts.test.mjs",
+    "name": "an account owned by Personal and scoped to Personal and Company A is chosen and used in Company A, while Company B can neither choose it nor run with it",
+    "ids": [
+      "AC-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/organization-scope.test.mjs",
+    "name": "in All, a new project starts tagged Personal and can be tagged with another organization",
+    "ids": [
+      "F01-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/organization-scope.test.mjs",
+    "name": "the project tag dialog creates an organization from a name, selects it, shows it everywhere, and Settings edits its name and color",
+    "ids": [
+      "AC-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/organization-scope.test.mjs",
+    "name": "a duplicate name in the tag dialog keeps the dialog open with a plain error and creates nothing",
+    "ids": [
+      "F01-01"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/worker-locations.test.mjs",
     "name": "on a fresh profile without a cloud server no location choice appears in the composer, routines or add-on enabling and everything is kept on this Mac",
     "ids": [

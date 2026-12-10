@@ -254,6 +254,7 @@ export function ProjectNavigator({
               <DialogTitle>프로젝트 추가</DialogTitle>
               <DialogDescription>프로젝트에 붙일 태그를 선택하세요.</DialogDescription>
               <OrganizationTagSelect
+                allowCreate
                 value={tag}
                 onChange={(value) => {
                   if (value !== "all") setTag(value);

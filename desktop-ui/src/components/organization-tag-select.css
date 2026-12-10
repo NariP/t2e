@@ -20,3 +20,19 @@
   font-size: 13px;
   line-height: 20px;
 }
+.local-tag-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.local-tag-new > input {
+  flex: 1 1 160px;
+}
+.local-tag-new > [role="alert"] {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--destructive);
+  font-size: 13px;
+}

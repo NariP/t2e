@@ -51,6 +51,7 @@ export function ConnectProjectDialog({
         >
           {org === "all" ? (
             <OrganizationTagSelect
+              allowCreate
               value={newProjectTag}
               onChange={(tag) => {
                 if (tag !== "all") setNewProjectTag(tag);
