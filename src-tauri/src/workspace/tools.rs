@@ -113,7 +113,7 @@ pub(super) fn page(offset: i64, shown: usize, total: i64) -> Value {
 pub fn script_context(db: &Connection, thread: &str) -> Result<String> {
     scripts::context(db, &scope(db, thread)?)
 }
-#[derive(serde::Deserialize, serde::Serialize, Clone)]
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Declaration {
     pub name: String,

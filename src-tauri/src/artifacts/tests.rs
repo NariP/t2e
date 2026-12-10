@@ -734,3 +734,36 @@ fn core_weather_requests_open_meteo_without_any_connector() {
             .is_err()
     );
 }
+
+#[test]
+fn a_package_may_declare_tools_and_a_prompt_in_the_same_form_as_the_app() {
+    let base = |extra: serde_json::Value| {
+        let mut m = json!({"schemaVersion":1,"packageId":"6b0f3a52-3f3c-4c58-9d55-1f3f0a3b6a10","name":"Reports","version":"1.0.0","kind":"addon","panels":[],"headers":[],"scripts":[]});
+        for (k, v) in extra.as_object().unwrap() {
+            m[k] = v.clone();
+        }
+        serde_json::from_value::<manifest::Manifest>(m)
+    };
+    let good = base(json!({
+        "tools":[{"name":"report_rows","description":"report_rows:{range:string} reads rows of the saved report.","mutating":false}],
+        "prompt":"Use report_rows for questions about the saved report.\nKeep answers short."
+    }))
+    .unwrap();
+    good.validate().unwrap();
+    assert_eq!(good.tools[0].name, "report_rows");
+    assert!(base(json!({})).unwrap().validate().is_ok());
+    for bad in [
+        json!({"tools":[{"name":"memory_save","description":"memory_save:{} clash"}]}),
+        json!({"tools":[{"name":"help","description":"help:{} clash"}]}),
+        json!({"tools":[{"name":"Report Rows","description":"Report Rows:{} bad name"}]}),
+        json!({"tools":[{"name":"report_rows","description":"reads rows without the name prefix"}]}),
+        json!({"tools":[{"name":"report_rows","description":"report_rows:{} one"},{"name":"report_rows","description":"report_rows:{} two"}]}),
+        json!({"prompt":"x".repeat(4001)}),
+    ] {
+        let parsed = base(bad.clone());
+        assert!(
+            parsed.map(|m| m.validate().is_err()).unwrap_or(true),
+            "{bad}"
+        );
+    }
+}

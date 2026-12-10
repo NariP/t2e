@@ -18,6 +18,10 @@ pub struct Manifest {
     pub package_id: String,
     pub name: String,
     pub version: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<crate::workspace::tools::Declaration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     #[serde(flatten)]
     pub content: Content,
 }
@@ -231,7 +235,53 @@ fn file_reference(value: &str) -> bool {
         && !value.split('/').any(|s| s.is_empty() || s == ".")
 }
 
+const BRIDGE_TOOLS: [&str; 4] = ["help", "wait", "task_result", "ui_catalog"];
+fn tool_name(name: &str) -> bool {
+    (2..=40).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
 impl Manifest {
+    fn validate_capabilities(&self) -> Result<(), String> {
+        if (!self.tools.is_empty() || self.prompt.is_some())
+            && !matches!(
+                self.content,
+                Content::Connector { .. } | Content::Addon { .. }
+            )
+        {
+            return Err("Only connectors and add-ons declare tools or a prompt".into());
+        }
+        if self.tools.len() > 32 {
+            return Err("Declare at most 32 tools".into());
+        }
+        let mut names = BTreeSet::new();
+        for tool in &self.tools {
+            let name = tool.name.as_str();
+            if !tool_name(name)
+                || crate::workspace::tools::AVAILABLE.contains(&name)
+                || BRIDGE_TOOLS.contains(&name)
+                || !names.insert(name)
+            {
+                return Err(format!(
+                    "Tool {name} needs a unique lowercase name that the app does not already use"
+                ));
+            }
+            if !tool.description.starts_with(&format!("{name}:")) || !text(&tool.description) {
+                return Err(format!("Describe tool {name} starting with \"{name}:\""));
+            }
+        }
+        if let Some(prompt) = &self.prompt {
+            if prompt.trim().is_empty()
+                || prompt.chars().count() > 4000
+                || prompt.chars().any(|c| c.is_control() && c != '\n')
+            {
+                return Err("Write the prompt as at most 4000 characters of text".into());
+            }
+        }
+        Ok(())
+    }
     pub fn folder(&self) -> &'static str {
         match self.content {
             Content::Connector { .. } => "connectors",
@@ -268,6 +318,7 @@ impl Manifest {
         {
             return Err("Specify a package version such as 1.0.0".into());
         }
+        self.validate_capabilities()?;
         match &self.content {
             Content::Connector {
                 base_url,
