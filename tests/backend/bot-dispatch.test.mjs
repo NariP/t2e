@@ -32,14 +32,14 @@ test("an opted-in bot requests one approval at the design-to-build boundary and 
     options: { runner: "codex", model: "", effort: null },
   });
   const selection = {
-    kind: "next",
     phase: "build",
     text: "Write a local summary",
     recommendation: "Use the agreed wording",
     risk: "read",
   };
   await host.invoke("fixture_bot_tick", {
-    reply: `\`\`\`t2e-bot\n${JSON.stringify(selection)}\n\`\`\``,
+    reply: "Choosing the next step.",
+    tools: [{ action: "bot_next", args: selection }],
   });
   assert.equal(await host.invoke("fixture_bot_tick", { reply: "Should not start" }), null);
   const tasks = () =>

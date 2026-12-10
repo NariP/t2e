@@ -711,16 +711,6 @@ pub fn turn_with_options(
     } else {
         None
     };
-    let flow_reply = if !compact && role == "assistant" && pending.is_none() {
-        crate::flows::capture(&tx, &request.id, &request.request, body, options)?
-    } else {
-        None
-    };
-    let bot_reply = if !compact && role == "assistant" && pending.is_none() {
-        crate::today::bots::from_reply(&tx, &request.id, &root, body)?
-    } else {
-        None
-    };
     tx.execute(
         "INSERT INTO messages(thread,role,body)VALUES(?,?,?)",
         params![
@@ -730,12 +720,7 @@ pub fn turn_with_options(
             } else {
                 role
             },
-            fallback
-                .as_deref()
-                .or(pending.as_deref())
-                .or(flow_reply.as_deref())
-                .or(bot_reply.as_deref())
-                .unwrap_or(body)
+            fallback.as_deref().or(pending.as_deref()).unwrap_or(body)
         ],
     )
     .map_err(error)?;
@@ -749,8 +734,6 @@ pub fn turn_with_options(
         && pending.is_none()
         && fallback.is_none()
         && memory_reply.is_none()
-        && flow_reply.is_none()
-        && bot_reply.is_none()
     {
         crate::organizations::run_records::record(&tx, &request.id, &root, text, body)?;
     }

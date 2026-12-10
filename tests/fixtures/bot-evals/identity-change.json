@@ -2,13 +2,27 @@
   "name": "act-on-suggestion-with-approval",
   "source": "T2E act-on-suggestion-tone, synthetic role and organization",
   "history": [
-    { "user": "We need someone to check changelogs.", "assistant": "I can propose a role update." }
+    {
+      "user": "We need someone to check changelogs.",
+      "assistant": "I can propose a role update."
+    }
   ],
   "request": "Suggest the change for review.",
-  "modelReply": "```t2e-bot\n{\"kind\":\"definition\",\"definition\":{\"name\":\"Review editor\",\"duty\":\"Review changelogs\",\"runner\":\"codex\",\"skills\":[\"editing\"],\"projects\":[]}}\n```",
+  "modelReply": "I proposed the role update for your review.",
   "expectedPrompt": ["Suggest the change", "user must approve", "I can propose a role update."],
-  "expectedReply": "ready for your review",
+  "expectedReply": "for your review",
   "expectedPending": 0,
   "expectedMemory": "",
-  "expectedDefinitions": 1
+  "expectedDefinitions": 1,
+  "tools": [
+    {
+      "action": "bot_suggest_change",
+      "args": {
+        "id": "$bot",
+        "field": "responsibility",
+        "value": "Review changelogs",
+        "reason": "The user wants changelogs checked."
+      }
+    }
+  ]
 }

@@ -1,0 +1,515 @@
+use super::super::{call as tool, Context};
+use crate::today::bots::{autonomy, control, roster};
+use crate::workspace::model::{self, database, delegation};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+
+struct Fixture {
+    _profile: tempfile::TempDir,
+    _folders: Vec<tempfile::TempDir>,
+    db: Connection,
+    project: String,
+    outside: String,
+    foreign: String,
+}
+fn call(db: &Connection, thread: &str, action: &str, args: Value) -> Value {
+    let file = db.path().map(std::path::PathBuf::from).unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    tool(
+        &Context {
+            db,
+            root: file.parent().unwrap(),
+            thread,
+            options: &options,
+            notify: &|_| {},
+        },
+        action,
+        &args,
+    )
+}
+fn refused(value: &Value) -> String {
+    value["error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected a refusal, got {value}"))
+        .to_owned()
+}
+fn act(db: &mut Connection, org: &str, operation: Value) -> Result<Value, String> {
+    control(db, org, serde_json::from_value(operation).unwrap(), &[])
+}
+fn fixture() -> Fixture {
+    let profile = tempfile::tempdir().unwrap();
+    let folders = vec![
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    ];
+    let mut db = database(profile.path()).unwrap();
+    let mut connect = |path: &std::path::Path, org: &str| -> String {
+        model::mutate(
+            &mut db,
+            serde_json::from_value(json!({"kind":"connectProject","path":path,"org":org})).unwrap(),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let project = connect(folders[0].path(), "one");
+    let outside = connect(folders[1].path(), "one");
+    let foreign = connect(folders[2].path(), "two");
+    db.execute_batch(&format!("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Planner','one'),('x','bot','Outsider','two');
+INSERT INTO bot_config(bot,definition,revision) VALUES('b','{{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[\"{project}\"],\"runner\":null}}',1);
+INSERT INTO threads(id,space,title) VALUES('chat','b','Plan'),('elsewhere','x','Other'),('work','{project}','Release'),('today-t','today','Today'),('review','{project}','Review'),('old','b','Old');
+UPDATE threads SET archived=1 WHERE id='old';
+INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES('peer','review','[]','','first');
+INSERT INTO messages(id,thread,role,body) VALUES(11,'work','user','Weekly reports keep coming back'),(12,'work','assistant','Noted'),(13,'today-t','user','Make a bot for weekly reports'),(14,'chat','user','Remember this'),(15,'review','user','Look at this'),(16,'old','user','Remember this');")).unwrap();
+    Fixture {
+        _profile: profile,
+        _folders: folders,
+        db,
+        project,
+        outside,
+        foreign,
+    }
+}
+fn proposal(f: &Fixture, key: &str, message: i64) -> Value {
+    json!({"key":key,"name":"Report bot","responsibility":"Write the weekly report","reason":"Asked for it twice","provider":"codex","projectIds":[f.project],"skills":["writing"],"messageIds":[message]})
+}
+fn count(db: &Connection, sql: &str) -> i64 {
+    db.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn a_bot_proposal_is_saved_once_per_key_and_becomes_a_bot_only_after_card_approval() {
+    let mut f = fixture();
+    let saved = call(&f.db, "work", "bot_propose", proposal(&f, "reports", 11));
+    let id = saved["id"].as_str().unwrap().to_owned();
+    assert!(id.starts_with("proposal-"));
+    assert_eq!(saved["status"], "proposed");
+    assert_eq!(
+        saved["show"],
+        format!("```t2e-bot\n{}\n```", json!({ "id": id }))
+    );
+    let again = call(&f.db, "work", "bot_propose", proposal(&f, "reports", 11));
+    assert_eq!(again["id"], json!(id));
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_proposals"), 1);
+    assert_eq!(roster(&f.db).unwrap().as_array().unwrap().len(), 2);
+    let number: i64 = id["proposal-".len()..].parse().unwrap();
+    let card = json!({"kind":"creationCard","space":f.project,"proposal":number});
+    let shown = act(&mut f.db, "one", card.clone()).unwrap();
+    assert_eq!(shown["status"], "proposed");
+    assert_eq!(shown["responsibility"], "Write the weekly report");
+    assert_eq!(shown["reason"], "Asked for it twice");
+    let mut approve = card;
+    approve["approve"] = json!(true);
+    assert_eq!(act(&mut f.db, "one", approve).unwrap()["status"], "active");
+    assert_eq!(roster(&f.db).unwrap().as_array().unwrap().len(), 3);
+    assert_eq!(
+        call(&f.db, "work", "bot_propose", proposal(&f, "reports", 11))["status"],
+        "active"
+    );
+    let today = call(
+        &f.db,
+        "today-t",
+        "bot_propose",
+        json!({"key":"today","name":"Daily bot","responsibility":"Summarize the day","reason":"Asked today","messageIds":["13"]}),
+    );
+    assert_eq!(today["status"], "proposed");
+    let org: String =
+        f.db.query_row(
+            "SELECT org FROM bot_proposals ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(org, "personal");
+}
+
+#[test]
+fn bot_tools_reject_wrong_argument_shapes_so_the_ai_can_retry() {
+    let f = fixture();
+    let mut extra = proposal(&f, "reports", 11);
+    extra["kind"] = json!("propose");
+    for (thread, action, args) in [
+        (
+            "work",
+            "bot_propose",
+            json!({"definition":{"name":"Report bot"}}),
+        ),
+        ("work", "bot_propose", extra),
+        (
+            "work",
+            "bot_propose",
+            json!({"key":"k","name":"n","responsibility":"r","reason":"why","messageIds":[]}),
+        ),
+        (
+            "work",
+            "bot_propose",
+            json!({"key":"k","name":"n","responsibility":"r","reason":"why","messageIds":[12]}),
+        ),
+        (
+            "chat",
+            "bot_remember",
+            json!({"id":"b","patch":{"add":["x"]}}),
+        ),
+        ("chat", "bot_remember", json!({"id":"b","add":"one line"})),
+        (
+            "chat",
+            "bot_suggest_change",
+            json!({"id":"b","field":"name","value":"New","reason":"why"}),
+        ),
+        (
+            "chat",
+            "bot_suggest_change",
+            json!({"id":"b","field":"skills","value":"writing","reason":"why"}),
+        ),
+        ("chat", "bot_allow", json!({"id":"b","allow":["deploy"]})),
+        (
+            "chat",
+            "bot_plan",
+            json!({"id":"b","title":"Plan","steps":[]}),
+        ),
+        (
+            "chat",
+            "bot_plan",
+            json!({"id":"b","title":"Plan","steps":[{"title":"A","after":[1]}]}),
+        ),
+        (
+            "chat",
+            "flow_propose",
+            json!({"title":"Flow","steps":[{"kind":"docs","title":"A"}]}),
+        ),
+        ("chat", "flow_cancel", json!({"id":"x"})),
+        ("chat", "bot_next", json!({"kind":"next","phase":"build"})),
+    ] {
+        let message = refused(&call(&f.db, thread, action, args));
+        assert!(message.contains(action), "{action}: {message}");
+    }
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_proposals"), 0);
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_flows"), 0);
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_plans"), 0);
+}
+
+#[test]
+fn read_only_conversations_cannot_propose_or_change_bot_memory() {
+    let f = fixture();
+    for thread in ["review", "old"] {
+        for (action, args) in [
+            ("bot_propose", proposal(&f, "reports", 15)),
+            ("bot_remember", json!({"id":"b","add":["Keep it short"]})),
+            (
+                "bot_suggest_change",
+                json!({"id":"b","field":"responsibility","value":"Plan","reason":"why"}),
+            ),
+            ("bot_allow", json!({"id":"b","allow":["send"]})),
+            (
+                "bot_plan",
+                json!({"id":"b","title":"Plan","steps":[{"title":"A"}]}),
+            ),
+            (
+                "flow_propose",
+                json!({"title":"Flow","steps":[{"kind":"user","title":"Sign in"}]}),
+            ),
+        ] {
+            assert!(refused(&call(&f.db, thread, action, args)).contains("read-only"));
+        }
+    }
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_proposals"), 0);
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_ask"), 0);
+    let memory: String =
+        f.db.query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(memory, "");
+}
+
+#[test]
+fn bot_tools_refuse_other_bots_other_organizations_and_projects_outside_scope() {
+    let f = fixture();
+    for (action, args) in [
+        ("bot_remember", json!({"id":"x","add":["Keep it short"]})),
+        (
+            "bot_suggest_change",
+            json!({"id":"x","field":"responsibility","value":"Plan","reason":"why"}),
+        ),
+        ("bot_allow", json!({"id":"x","allow":["send"]})),
+        (
+            "bot_plan",
+            json!({"id":"x","title":"Plan","steps":[{"title":"A"}]}),
+        ),
+    ] {
+        refused(&call(&f.db, "chat", action, args));
+    }
+    let mut foreign = proposal(&f, "foreign", 11);
+    foreign["projectIds"] = json!([f.foreign]);
+    refused(&call(&f.db, "work", "bot_propose", foreign));
+    refused(&call(&f.db, "chat", "bot_propose", proposal(&f, "bot", 14)));
+    refused(&call(
+        &f.db,
+        "work",
+        "bot_remember",
+        json!({"id":"b","add":["x"]}),
+    ));
+    for project in [&f.outside, &f.foreign] {
+        refused(&call(
+            &f.db,
+            "chat",
+            "flow_propose",
+            json!({"title":"Flow","steps":[{"kind":"work","title":"Build","project":project}]}),
+        ));
+    }
+    refused(&call(
+        &f.db,
+        "chat",
+        "bot_suggest_change",
+        json!({"id":"b","field":"scope","value":[f.foreign],"reason":"why"}),
+    ));
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_proposals"), 0);
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_flows"), 0);
+}
+
+#[test]
+fn bot_memory_definition_changes_and_the_ask_list_are_edited_through_tools() {
+    let mut f = fixture();
+    let add = call(
+        &f.db,
+        "chat",
+        "bot_remember",
+        json!({"id":"b","add":["Review on Monday","Review on Friday"]}),
+    );
+    assert_eq!(add["memory"], "Review on Monday\nReview on Friday");
+    let fixed = call(
+        &f.db,
+        "chat",
+        "bot_remember",
+        json!({"id":"b","replace":[{"from":"Monday","to":"Review on Tuesday"}],"remove":["Friday"]}),
+    );
+    assert_eq!(fixed["memory"], "Review on Tuesday");
+    let bots = call(&f.db, "chat", "bots", json!({}));
+    let mine = bots["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == "b")
+        .unwrap()
+        .clone();
+    assert_eq!(mine["memory"], "Review on Tuesday");
+    assert_eq!(mine["definition"]["duty"], "Plan releases");
+    assert_eq!(mine["projects"][0]["id"], json!(f.project));
+    assert!(mine["tasks"].is_array());
+    assert!(bots["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["id"] != "x"));
+    let suggested = call(
+        &f.db,
+        "chat",
+        "bot_suggest_change",
+        json!({"id":"b","field":"responsibility","value":"Plan and review releases","reason":"The user asked for reviews"}),
+    );
+    assert_eq!(suggested["status"], "pending");
+    let details =
+        |db: &mut Connection| act(db, "one", json!({"kind":"details","bot":"b"})).unwrap();
+    assert_eq!(details(&mut f.db)["definition"]["duty"], "Plan releases");
+    act(
+        &mut f.db,
+        "one",
+        json!({"kind":"decide","proposal":suggested["proposal"],"approve":true}),
+    )
+    .unwrap();
+    assert_eq!(
+        details(&mut f.db)["definition"]["duty"],
+        "Plan and review releases"
+    );
+    f.db.execute(
+        "INSERT INTO thread_run_settings(thread,request,settings) VALUES('chat','user-turn','{}')",
+        [],
+    )
+    .unwrap();
+    let allowed = call(
+        &f.db,
+        "chat",
+        "bot_allow",
+        json!({"id":"b","allow":["send","merge"]}),
+    );
+    assert_eq!(allowed["allow"], json!(["merge", "send"]));
+    assert_eq!(details(&mut f.db)["ask"], json!(["merge", "send"]));
+    f.db.execute_batch("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) SELECT 'auto-turn','o','b','chat',id,'review','review','t','','running' FROM spaces WHERE kind='project' LIMIT 1;UPDATE thread_run_settings SET request='auto-turn' WHERE thread='chat';").unwrap();
+    refused(&call(
+        &f.db,
+        "chat",
+        "bot_allow",
+        json!({"id":"b","allow":[]}),
+    ));
+    assert_eq!(details(&mut f.db)["ask"], json!(["merge", "send"]));
+}
+
+#[test]
+fn flows_are_proposed_listed_and_discarded_as_drafts_through_tools() {
+    let f = fixture();
+    let draft = json!({"title":"Report pipeline","steps":[{"kind":"design","title":"Design report","project":f.project},{"kind":"user","title":"Read design"}]});
+    let saved = call(&f.db, "chat", "flow_propose", draft);
+    let id = saved["flowId"].as_str().unwrap().to_owned();
+    assert_eq!(saved["state"], "draft");
+    assert_eq!(
+        saved["show"],
+        format!("```t2e-flow\n{}\n```", json!({ "id": id }))
+    );
+    let listed = call(&f.db, "chat", "flows", json!({}));
+    let flow = &listed["flows"][0];
+    assert_eq!(flow["id"], json!(id));
+    assert_eq!(flow["state"], "draft");
+    assert!(flow["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["child"].is_null()));
+    assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 0);
+    f.db.execute(
+        "INSERT INTO thread_run_settings(thread,request,settings) VALUES('chat','user-turn','{}')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        call(&f.db, "chat", "flow_cancel", json!({"flowId":id}))["state"],
+        "cancelled"
+    );
+    refused(&call(&f.db, "chat", "flow_cancel", json!({"flowId":id})));
+    refused(&call(&f.db, "work", "flows", json!({})));
+}
+
+#[test]
+fn a_plan_is_saved_for_the_card_and_bot_run_links_its_step_to_the_task() {
+    let f = fixture();
+    let plan = call(
+        &f.db,
+        "chat",
+        "bot_plan",
+        json!({"id":"b","title":"Release","steps":[{"title":"Draft notes"},{"title":"Publish notes","after":[1]}]}),
+    );
+    let id = plan["planId"].as_str().unwrap().to_owned();
+    assert_eq!(plan["steps"], json!(["s1", "s2"]));
+    assert_eq!(
+        plan["show"],
+        format!("```t2e-plan\n{}\n```", json!({"botId":"b","planId":id}))
+    );
+    let row = |db: &Connection| {
+        roster(db)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == "b")
+            .unwrap()["plans"][0]
+            .clone()
+    };
+    let shown = row(&f.db);
+    assert_eq!(shown["title"], "Release");
+    assert_eq!(shown["steps"][1]["after"], json!(["s1"]));
+    assert!(shown["steps"][0]["sessionId"].is_null());
+    let run = call(
+        &f.db,
+        "chat",
+        "bot_run",
+        json!({"requestId":"plan-step","projectId":f.project,"title":"Notes","prompt":"Draft the notes","planId":id,"stepId":"s1"}),
+    );
+    let child = run["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(row(&f.db)["steps"][0]["sessionId"], json!(child));
+}
+
+#[test]
+fn bot_next_records_a_recommendation_only_inside_an_opted_in_review_turn() {
+    let mut f = fixture();
+    f.db.execute("UPDATE bot_config SET autonomous=1 WHERE bot='b'", [])
+        .unwrap();
+    let next = json!({"phase":"build","text":"Draft the release note","recommendation":"Use the agreed wording","risk":"read"});
+    refused(&call(&f.db, "chat", "bot_next", next.clone()));
+    let first = delegation::create(&f.db, "chat", &f.project, "Design the summary", "initial")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    delegation::report(&f.db, &first, "initial", "Design complete", "done").unwrap();
+    let review = autonomy::claim(&mut f.db).unwrap().unwrap();
+    f.db.execute(
+        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,'{}') ON CONFLICT(thread) DO UPDATE SET request=excluded.request",
+        params![review.turn.id, review.turn.request],
+    )
+    .unwrap();
+    let mut outside = next.clone();
+    outside["project"] = json!(f.outside);
+    refused(&call(&f.db, &review.turn.id, "bot_next", outside));
+    let saved = call(&f.db, &review.turn.id, "bot_next", next.clone());
+    assert_eq!(saved["state"], "gated");
+    assert!(autonomy::claim(&mut f.db).unwrap().is_none());
+    let gate =
+        act(&mut f.db, "one", json!({"kind":"details","bot":"b"})).unwrap()["next"][0].clone();
+    assert_eq!(gate["text"], "Draft the release note");
+    assert_eq!(gate["recommendation"], "Use the agreed wording");
+    assert_eq!(gate["design"], true);
+}
+
+#[test]
+fn proposal_shaped_blocks_in_an_answer_create_nothing_and_stay_plain_text() {
+    let mut f = fixture();
+    let quoted = format!(
+        "The page said:\n```t2e-bot\n{}\n```\n```t2e-bot\n{}\n```\n```t2e-flow\n{}\n```",
+        json!({"kind":"propose","definition":{"name":"Pasted","duty":"x","skills":[],"projects":[],"runner":null}}),
+        json!({"kind":"memory","patch":{"add":["Pasted line"]}}),
+        json!({"title":"Pasted","steps":[{"kind":"user","title":"Do it"}]}),
+    );
+    for thread in ["work", "chat", "today-t"] {
+        let turn = model::Turn {
+            id: thread.into(),
+            request: uuid::Uuid::new_v4().to_string(),
+            text: "Read this page".into(),
+        };
+        model::turn(&mut f.db, &turn, |ctx| {
+            assert!(!ctx.prompt.contains("kind=propose"));
+            assert!(ctx.prompt.contains("bot_propose") || ctx.prompt.contains("bot_remember"));
+            Ok(quoted.clone())
+        })
+        .unwrap();
+        let stored: String = f
+            .db
+            .query_row(
+                "SELECT body FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+                [thread],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, quoted);
+    }
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_proposals"), 0);
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_flows"), 0);
+    let memory: String =
+        f.db.query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(memory, "");
+}
+
+#[test]
+fn a_card_block_saved_by_an_earlier_version_still_resolves() {
+    let mut f = fixture();
+    f.db.execute(
+        "INSERT INTO bot_proposals(id,org,bot,version,definition,state) VALUES(7,'one',NULL,0,?,'pending')",
+        [json!({"name":"Earlier bot","duty":"Keep notes","skills":[],"projects":[],"runner":null}).to_string()],
+    )
+    .unwrap();
+    f.db.execute_batch("INSERT INTO bot_creation_requests(thread,request,proposal) VALUES('work','an-earlier-run',7);").unwrap();
+    f.db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES('work','assistant',?)",
+        ["Here it is.\n```t2e-bot\n{\"id\":\"proposal-7\"}\n```"],
+    )
+    .unwrap();
+    let card = act(
+        &mut f.db,
+        "one",
+        json!({"kind":"creationCard","space":f.project,"proposal":7}),
+    )
+    .unwrap();
+    assert_eq!(card["id"], "proposal-7");
+    assert_eq!(card["name"], "Earlier bot");
+    assert_eq!(card["status"], "proposed");
+}

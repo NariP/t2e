@@ -17,7 +17,7 @@ pub mod model;
 #[path = "workspace/review.rs"]
 pub mod review;
 mod stream;
-pub(crate) mod tools;
+pub mod tools;
 use model::{database, Mutation, Query, RunContext, Turn};
 
 #[tauri::command]

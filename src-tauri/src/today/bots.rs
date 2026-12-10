@@ -3,10 +3,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+#[path = "bot_calls.rs"]
+pub(crate) mod calls;
 #[path = "bot_creation.rs"]
 pub(crate) mod creation;
 #[path = "bot_memory.rs"]
 mod memory;
+#[path = "bot_plans.rs"]
+pub(crate) mod plans;
 #[path = "bot_renderer.rs"]
 pub(super) mod renderer;
 #[cfg(test)]
@@ -253,7 +257,7 @@ pub fn roster(db: &Connection) -> Result<Value> {
     } else {
         "NULL"
     };
-    let sql=format!("SELECT s.id,s.name,s.org,s.memory,coalesce(c.motion,1),c.definition,coalesce({job},CASE WHEN EXISTS(SELECT 1 FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id AND a.state='ready') THEN json_object('state','assigned') ELSE json_object('state','idle') END),(SELECT substr(m.body,1,250) FROM messages m JOIN threads t ON t.id=m.thread WHERE t.space=s.id AND m.role='assistant' ORDER BY m.id DESC LIMIT 1),(SELECT substr(a.prompt,1,160) FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id ORDER BY a.rowid DESC LIMIT 1)  ,(SELECT json_group_array(k.kind) FROM bot_ask k WHERE k.bot=s.id),(SELECT count(*) FROM bot_auto a WHERE a.bot=s.id AND a.state='gated'),coalesce(c.revision,0),coalesce(x.meta,'{{}}'),coalesce(x.paused,0),(SELECT json_object('enabled',json(iif(r.enabled,'true','false')),'time',r.hm) FROM bot_report r WHERE r.bot=s.id) FROM spaces s LEFT JOIN bot_renderer_settings x ON x.bot=s.id LEFT JOIN bot_config c ON c.bot=s.id WHERE s.kind='bot' AND s.connected=1 ORDER BY s.org,coalesce(c.position,2147483647),s.rowid");
+    let sql=format!("SELECT s.id,s.name,s.org,s.memory,coalesce(c.motion,1),c.definition,coalesce({job},CASE WHEN EXISTS(SELECT 1 FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id AND a.state='ready') THEN json_object('state','assigned') ELSE json_object('state','idle') END),(SELECT substr(m.body,1,250) FROM messages m JOIN threads t ON t.id=m.thread WHERE t.space=s.id AND m.role='assistant' ORDER BY m.id DESC LIMIT 1),(SELECT substr(a.prompt,1,160) FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id ORDER BY a.rowid DESC LIMIT 1)  ,(SELECT json_group_array(k.kind) FROM bot_ask k WHERE k.bot=s.id),(SELECT count(*) FROM bot_auto a WHERE a.bot=s.id AND a.state='gated'),coalesce(c.revision,0),coalesce(x.meta,'{{}}'),coalesce(x.paused,0),(SELECT json_object('enabled',json(iif(r.enabled,'true','false')),'time',r.hm) FROM bot_report r WHERE r.bot=s.id),(SELECT json_group_array(json(p.body)) FROM bot_plans p WHERE p.bot=s.id) FROM spaces s LEFT JOIN bot_renderer_settings x ON x.bot=s.id LEFT JOIN bot_config c ON c.bot=s.id WHERE s.kind='bot' AND s.connected=1 ORDER BY s.org,coalesce(c.position,2147483647),s.rowid");
     let mut q = db.prepare(&sql).map_err(err)?;
     let rows=q.query_map([],|r|{
         let d:Option<Definition>=r.get::<_,Option<String>>(5)?.and_then(|s|serde_json::from_str(&s).ok());
@@ -262,7 +266,7 @@ pub fn roster(db: &Connection) -> Result<Value> {
         let last=r.get::<_,Option<String>>(7)?.unwrap_or_default();
         let task=r.get::<_,Option<String>>(8)?.unwrap_or_default();
         let line=if status=="idle"{last.lines().next().unwrap_or_default()}else{activity["title"].as_str().unwrap_or(&task).lines().next().unwrap_or_default()};
-        Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"org":r.get::<_,String>(2)?,"memory":r.get::<_,String>(3)?,"motion":r.get::<_,bool>(4)?,"definition":d,"revision":r.get::<_,i64>(11)?,"meta":serde_json::from_str::<Value>(&r.get::<_,String>(12)?).unwrap_or(Value::Null),"paused":r.get::<_,bool>(13)?,"dailyReport":r.get::<_,Option<String>>(14)?.and_then(|s|serde_json::from_str::<Value>(&s).ok()),"runner":d.and_then(|d|d.runner),"status":status,"line":line,"ask":serde_json::from_str::<Value>(&r.get::<_,String>(9)?).unwrap_or_else(|_|json!([])),"gated":r.get::<_,i64>(10)?}))
+        Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"org":r.get::<_,String>(2)?,"memory":r.get::<_,String>(3)?,"motion":r.get::<_,bool>(4)?,"definition":d,"revision":r.get::<_,i64>(11)?,"meta":serde_json::from_str::<Value>(&r.get::<_,String>(12)?).unwrap_or(Value::Null),"paused":r.get::<_,bool>(13)?,"dailyReport":r.get::<_,Option<String>>(14)?.and_then(|s|serde_json::from_str::<Value>(&s).ok()),"runner":d.and_then(|d|d.runner),"status":status,"line":line,"ask":serde_json::from_str::<Value>(&r.get::<_,String>(9)?).unwrap_or_else(|_|json!([])),"gated":r.get::<_,i64>(10)?,"plans":serde_json::from_str::<Value>(&r.get::<_,String>(15)?).unwrap_or_else(|_|json!([]))}))
     }).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     Ok(json!(rows))
 }
@@ -441,102 +445,11 @@ pub fn prompt(db: &Connection, thread: &str) -> Result<String> {
         return Ok(creation::INSTRUCTIONS.to_owned());
     };
     let d = definition(db, &org, &id)?;
-    Ok(format!("Bot role and allowed project scope (user-approved): {}. Use read-only and built-in T2E actions. For a multi-step plan return one fenced t2e-flow JSON object with title, steps. Each step has a title and kind work, user, decision or design. Work and design require an approved project ID. Optional branch and base describe a branch stack. Decisions have choices. T2E shows the draft for approval before any step and inserts a mandatory review after design. To read your current memory, approved definition, project scope or tasks, return kind=read and section=memory/definition/projects/tasks in a fenced t2e-bot JSON block. For a bot memory line edit return a fenced t2e-bot JSON block with kind=memory and patch.add/remove arrays of lines or patch.replace array of {{from,to}}. For changes to your definition, return kind=definition and the proposed complete definition; the user must approve. Never approve a proposal on behalf of the user.",json!(d)))
+    Ok(format!("Bot role and allowed project scope (user-approved): {}. Use read-only and built-in T2E actions. Everything you ask of T2E goes through T2E tools; T2E never acts on code blocks in your answer. Read your definition, memory, allowed projects and tasks with bots. Edit memory lines with bot_remember. Propose a change to your own responsibility, skills, scope or runner with bot_suggest_change; the user must approve it. For ordered multi-step work call flow_propose and put its returned show block in your answer; the user approves the draft before any step runs. Split a large job with bot_plan before bot_run. Never approve a proposal on behalf of the user.",json!(d)))
 }
 fn thread_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
     db.query_row("SELECT s.id,s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='bot'",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)
 }
-pub fn from_reply(
-    db: &Connection,
-    thread: &str,
-    request: &str,
-    answer: &str,
-) -> Result<Option<String>> {
-    let Some((_, after)) = answer.split_once("```t2e-bot\n") else {
-        return Ok(None);
-    };
-    let Some((raw, _)) = after.split_once("\n```") else {
-        return Ok(None);
-    };
-    if raw.len() > 18000 {
-        return Ok(Some("The bot proposal exceeded the size limit.".into()));
-    }
-    let Some((bot, org)) = thread_bot(db, thread)? else {
-        db.execute_batch("SAVEPOINT chat_bot_proposal")
-            .map_err(err)?;
-        return match creation::from_reply(db, thread, request, raw) {
-            Ok(card) => {
-                db.execute_batch("RELEASE chat_bot_proposal").map_err(err)?;
-                Ok(card)
-            }
-            Err(cause) => {
-                db.execute_batch("ROLLBACK TO chat_bot_proposal; RELEASE chat_bot_proposal")
-                    .map_err(err)?;
-                Ok(Some(format!("봇 제안을 저장할 수 없어요. {cause}")))
-            }
-        };
-    };
-    let apply = || -> Result<String> {
-        let value: Value = serde_json::from_str(raw).map_err(err)?;
-        match value["kind"].as_str() {
-            Some("next") => autonomy::provide(db, thread, request, &value)?
-                .ok_or_else(|| "This bot is not reviewing an opted-in next task.".into()),
-            Some("read") => {
-                let info = match value["section"].as_str() {
-                    Some("definition") => json!(definition(db, &org, &bot)?),
-                    Some("memory") => json!(basic(db, &org, &bot)?.1),
-                    Some("tasks") => {
-                        crate::workspace::model::delegation::bot_tasks(db, &bot, &org, None)?
-                    }
-                    Some("projects") => {
-                        let d = definition(db, &org, &bot)?;
-                        let mut q=db.prepare("SELECT id,name FROM spaces WHERE org=? AND kind='project' AND connected=1 ORDER BY name LIMIT 500").map_err(err)?;
-                        let rows = q
-                            .query_map([&org], |r| {
-                                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                            })
-                            .map_err(err)?
-                            .collect::<rusqlite::Result<Vec<_>>>()
-                            .map_err(err)?;
-                        json!(rows
-                            .into_iter()
-                            .filter(|(id, _)| d.projects.is_empty() || d.projects.contains(id))
-                            .map(|(id, name)| json!({"id":id,"name":name}))
-                            .collect::<Vec<_>>())
-                    }
-                    _ => return Err("Choose an available read-only bot tool.".into()),
-                };
-                Ok(serde_json::to_string_pretty(&info).map_err(err)?)
-            }
-            Some("memory") => {
-                memory::apply(
-                    db,
-                    &org,
-                    &bot,
-                    serde_json::from_value(value["patch"].clone()).map_err(err)?,
-                )?;
-                Ok("Updated the matching lines in my memory.".into())
-            }
-            Some("definition") => {
-                let p = propose(
-                    db,
-                    &org,
-                    Some(&bot),
-                    &serde_json::from_value(value["definition"].clone()).map_err(err)?,
-                )?;
-                Ok(format!(
-                    "Bot definition proposal #{} is ready for your review.",
-                    p["id"]
-                ))
-            }
-            _ => Err("Unknown bot action.".into()),
-        }
-    };
-    Ok(Some(apply().unwrap_or_else(|e| {
-        format!("Bot action requires review. {e}")
-    })))
-}
-
 #[path = "bot_route.rs"]
 mod route;
 

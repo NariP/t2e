@@ -1,0 +1,291 @@
+use super::{error, Context, Result};
+use crate::onboarding::RunnerId;
+use crate::today::bots::{
+    calls::{self, Change, Creation},
+    plans, Definition,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::{json, Value};
+#[cfg(test)]
+#[path = "bot_calls_tests.rs"]
+mod tests;
+
+const ASK: [&str; 4] = ["publish", "merge", "send", "delete-outside"];
+
+pub(super) fn parse<T: DeserializeOwned>(args: &Value) -> Result<T> {
+    serde_json::from_value(args.clone()).map_err(|e| format!("the arguments do not match: {e}"))
+}
+pub(super) fn writable(db: &Connection, thread: &str) -> Result<()> {
+    let locked: bool = db
+        .query_row(
+            "SELECT t.archived OR EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread=t.id) FROM threads t WHERE t.id=?",
+            [thread],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if locked {
+        return Err(
+            "this is a read-only conversation, so it cannot propose or change anything.".into(),
+        );
+    }
+    Ok(())
+}
+fn current_request(db: &Connection, thread: &str) -> Result<Option<String>> {
+    let request: Option<String> = db
+        .query_row(
+            "SELECT request FROM thread_run_settings WHERE thread=?",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    request
+        .map(|r| crate::workspace::model::decisions::root_request(db, thread, &r))
+        .transpose()
+}
+pub(super) fn user_turn(db: &Connection, thread: &str) -> Result<()> {
+    let request = current_request(db, thread)?;
+    let automatic = match &request {
+        Some(id) => db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM bot_auto WHERE id=?)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(error)?,
+        None => true,
+    };
+    if automatic {
+        return Err("change this only when the user says so in this conversation.".into());
+    }
+    Ok(())
+}
+fn own_bot(db: &Connection, thread: &str, args: &Value) -> Result<(String, String)> {
+    let (bot, org) =
+        calls::this_bot(db, thread)?.ok_or("only a bot conversation can use this tool.")?;
+    if args["id"].as_str() != Some(bot.as_str()) {
+        return Err(format!("id must be this conversation's bot ({bot})."));
+    }
+    Ok((bot, org))
+}
+fn text(value: &str, name: &str, max: usize) -> Result<String> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > max {
+        return Err(format!("{name} must be 1 to {max} characters."));
+    }
+    Ok(value.to_owned())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Propose {
+    key: String,
+    name: String,
+    responsibility: String,
+    reason: String,
+    provider: Option<RunnerId>,
+    #[serde(default)]
+    project_ids: Vec<String>,
+    #[serde(default)]
+    skills: Vec<String>,
+    message_ids: Vec<Value>,
+}
+fn propose(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
+    let input: Propose = parse(args)?;
+    let (kind, org): (String, String) = db
+        .query_row(
+            "SELECT s.kind,CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            [thread],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(error)?;
+    if !matches!(kind.as_str(), "today" | "project") {
+        return Err("a bot proposes changes to itself with bot_suggest_change.".into());
+    }
+    if input.message_ids.is_empty() || input.message_ids.len() > 20 {
+        return Err("messageIds must list 1 to 20 user message IDs from this conversation.".into());
+    }
+    let mut messages = vec![];
+    for raw in &input.message_ids {
+        let id = raw
+            .as_i64()
+            .or_else(|| raw.as_str().and_then(|s| s.trim().parse().ok()))
+            .ok_or("messageIds must be message IDs from conversation_history.")?;
+        let user: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND thread=? AND role='user')",
+                params![id, thread],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if !user {
+            return Err(format!(
+                "message {id} is not a user message in this conversation."
+            ));
+        }
+        messages.push(id);
+    }
+    calls::propose_bot(
+        db,
+        thread,
+        &org,
+        Creation {
+            key: text(&input.key, "key", 100)?,
+            definition: Definition {
+                name: input.name,
+                duty: input.responsibility,
+                skills: input.skills,
+                projects: input.project_ids,
+                runner: input.provider,
+            },
+            reason: text(&input.reason, "reason", 1000)?,
+            messages,
+        },
+    )
+}
+
+fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
+    let (bot, org) = own_bot(db, thread, args)?;
+    let mut patch = args.clone();
+    patch
+        .as_object_mut()
+        .ok_or("the arguments must be an object.")?
+        .remove("id");
+    calls::remember(db, &org, &bot, patch)
+        .map_err(|e| format!("{e} Use add, remove or replace:[{{from,to}}]."))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suggest {
+    #[serde(rename = "id")]
+    _id: String,
+    field: String,
+    value: Value,
+    reason: String,
+}
+fn suggest(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
+    let (bot, org) = own_bot(db, thread, args)?;
+    let input: Suggest = parse(args)?;
+    let change = match input.field.as_str() {
+        "responsibility" => {
+            Change::Responsibility(text(input.value.as_str().unwrap_or(""), "value", 1600)?)
+        }
+        "skills" => Change::Skills(parse(&input.value)?),
+        "scope" => Change::Scope(parse(&input.value)?),
+        "provider" => Change::Provider(parse(&input.value)?),
+        _ => return Err("field must be responsibility, skills, scope or provider.".into()),
+    };
+    calls::suggest(
+        db,
+        &org,
+        &bot,
+        change,
+        &text(&input.reason, "reason", 1000)?,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Allow {
+    #[serde(rename = "id")]
+    _id: String,
+    allow: Vec<String>,
+}
+fn allow(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
+    let (bot, org) = own_bot(db, thread, args)?;
+    let input: Allow = parse(args)?;
+    if let Some(kind) = input.allow.iter().find(|k| !ASK.contains(&k.as_str())) {
+        return Err(format!("{kind} is not one of {}.", ASK.join(", ")));
+    }
+    user_turn(db, thread)?;
+    calls::allow(db, &org, &bot, &input.allow)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanStep {
+    title: String,
+    #[serde(default)]
+    after: Vec<usize>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    #[serde(rename = "id")]
+    _id: String,
+    title: String,
+    steps: Vec<PlanStep>,
+}
+fn plan(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
+    let (bot, _) = own_bot(db, thread, args)?;
+    let input: Plan = parse(args)?;
+    let steps = input
+        .steps
+        .into_iter()
+        .map(|s| plans::Step {
+            title: s.title,
+            after: s.after,
+        })
+        .collect::<Vec<_>>();
+    plans::save(db, &bot, &input.title, &steps)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Next {
+    phase: String,
+    text: String,
+    recommendation: String,
+    risk: String,
+    project: Option<String>,
+}
+fn next(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
+    let input: Next = parse(args)?;
+    if !matches!(input.phase.as_str(), "design" | "review" | "build") {
+        return Err("phase must be design, review or build.".into());
+    }
+    if input.risk != "read" && !ASK.contains(&input.risk.as_str()) {
+        return Err(format!("risk must be read or one of {}.", ASK.join(", ")));
+    }
+    let request = current_request(db, thread)?
+        .ok_or("bot_next is only for a bot that is choosing its next task on its own.")?;
+    let mut choice = json!({"phase":input.phase,"text":input.text,"recommendation":input.recommendation,"risk":input.risk});
+    if let Some(project) = input.project {
+        choice["project"] = json!(project);
+    }
+    calls::next(db, thread, &request, &choice)
+}
+
+pub(super) fn run_step(ctx: &Context, args: &Value) -> Result<Value> {
+    let step = match (args["planId"].as_str(), args["stepId"].as_str()) {
+        (None, None) => None,
+        (Some(plan), Some(step)) => {
+            let (bot, _) = calls::this_bot(ctx.db, ctx.thread)?
+                .ok_or("planId and stepId are only for a bot conversation.")?;
+            plans::link(ctx.db, &bot, plan, step, None)?;
+            Some((bot, plan, step))
+        }
+        _ => return Err("planId and stepId go together.".into()),
+    };
+    let result = super::bots::run(ctx, args)?;
+    if let (Some((bot, plan, step)), Some(child)) = (step, result["sessionId"].as_str()) {
+        plans::link(ctx.db, &bot, plan, step, Some(child))?;
+    }
+    Ok(result)
+}
+
+pub(super) fn call(ctx: &Context, action: &str, args: &Value) -> Result<Value> {
+    let (db, thread) = (ctx.db, ctx.thread);
+    let outcome = writable(db, thread).and_then(|()| match action {
+        "bot_propose" => propose(db, thread, args),
+        "bot_remember" => remember(db, thread, args),
+        "bot_suggest_change" => suggest(db, thread, args),
+        "bot_allow" => allow(db, thread, args),
+        "bot_plan" => plan(db, thread, args),
+        "bot_next" => next(db, thread, args),
+        _ => Err("this tool is not available.".into()),
+    });
+    outcome.map_err(|e| format!("{action}: {e}"))
+}

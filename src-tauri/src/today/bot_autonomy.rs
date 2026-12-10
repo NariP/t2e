@@ -39,7 +39,7 @@ pub fn finished(
             "review".into()
         }
     });
-    db.execute("INSERT OR IGNORE INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)VALUES(?,?,?,?,?,'review',?,'Choose the next useful step for this completed task. Use the latest completion report. Return a fenced t2e-bot JSON object with kind=next, phase=design/review/build, text, recommendation and risk=read/publish/merge/send/delete-outside. Pick your recommendation when safe. If no further work is needed, report completion in plain text.','','ready',?)",params![uuid::Uuid::new_v4().to_string(),format!("completed:{key}"),bot,parent,project,phase,parent]).map_err(err)?;
+    db.execute("INSERT OR IGNORE INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)VALUES(?,?,?,?,?,'review',?,'Choose the next useful step for this completed task. Use the latest completion report. Call the bot_next tool with phase=design/review/build, text, recommendation and risk=read/publish/merge/send/delete-outside. Pick your recommendation when safe. If no further work is needed, report completion in plain text.','','ready',?)",params![uuid::Uuid::new_v4().to_string(),format!("completed:{key}"),bot,parent,project,phase,parent]).map_err(err)?;
     Ok(())
 }
 pub fn provide(

@@ -79,7 +79,7 @@ test("approved bot flow automatically reviews a design, waits for user and decis
   assert.equal((await list()).flows.filter((f) => f.state === "draft").length, 1);
 });
 
-test("natural-language bot proposal stays a draft, retry repeats only its failed child, foreign projects and replay are rejected", async (t) => {
+test("a flow proposed through the flow_propose tool stays a draft behind its card, retry repeats only its failed child, foreign projects and replay are rejected", async (t) => {
   const h = await makeWorkspaceHost(t);
   const act = (request) => h.invoke("workspace_mutate", { request });
   const paths = {};
@@ -120,12 +120,17 @@ test("natural-language bot proposal stays a draft, retry repeats only its failed
     request: {
       id: thread,
       request: crypto.randomUUID(),
-      text: `Fixture flow ${JSON.stringify(plan)}`,
+      text: "Plan the report work",
     },
     options,
+    tools: [{ action: "flow_propose", args: plan }],
   });
   const [draft] = (await command({ op: "list" })).flows;
   assert.equal(draft.state, "draft");
+  const messages = await h.invoke("workspace_query", { request: { kind: "messages", id: thread } });
+  assert.ok(
+    messages.at(-1).text.includes(`\`\`\`t2e-flow\n${JSON.stringify({ id: draft.id })}\n\`\`\``),
+  );
   assert.equal(draft.steps.filter((s) => s.child).length, 0);
   const approved = await command({ op: "approve", id: draft.id, rev: draft.rev });
   const [failed] = approved.flows;

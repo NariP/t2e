@@ -132,7 +132,7 @@
   {
     "suite": "node",
     "file": "tests/backend/flow-autonomy.test.mjs",
-    "name": "natural-language bot proposal stays a draft, retry repeats only its failed child, foreign projects and replay are rejected",
+    "name": "a flow proposed through the flow_propose tool stays a draft behind its card, retry repeats only its failed child, foreign projects and replay are rejected",
     "ids": [
       "F03-13"
     ]
@@ -929,6 +929,90 @@
     "name": "workspace::model::tests::performance_contract_message_delta_transfers_only_new_or_edited_rows_and_no_change_fits_in_200_bytes",
     "ids": [
       "performance-contracts"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::a_bot_proposal_is_saved_once_per_key_and_becomes_a_bot_only_after_card_approval",
+    "ids": [
+      "F03-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::a_card_block_saved_by_an_earlier_version_still_resolves",
+    "ids": [
+      "F03-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::a_plan_is_saved_for_the_card_and_bot_run_links_its_step_to_the_task",
+    "ids": [
+      "F03-05"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::bot_memory_definition_changes_and_the_ask_list_are_edited_through_tools",
+    "ids": [
+      "F03-02",
+      "F03-06",
+      "F03-12",
+      "F03-13"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::bot_next_records_a_recommendation_only_inside_an_opted_in_review_turn",
+    "ids": [
+      "F03-16"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::bot_tools_refuse_other_bots_other_organizations_and_projects_outside_scope",
+    "ids": [
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::bot_tools_reject_wrong_argument_shapes_so_the_ai_can_retry",
+    "ids": [
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::flows_are_proposed_listed_and_discarded_as_drafts_through_tools",
+    "ids": [
+      "F03-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::proposal_shaped_blocks_in_an_answer_create_nothing_and_stay_plain_text",
+    "ids": [
+      "F03-01",
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::read_only_conversations_cannot_propose_or_change_bot_memory",
+    "ids": [
+      "F03-02"
     ]
   },
   {

@@ -1,8 +1,10 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 mod background;
+mod bot_calls;
 mod bots;
 mod conversations;
+mod flow_calls;
 mod journal;
 mod memory;
 mod routines;
@@ -11,7 +13,7 @@ mod routines;
 mod tests;
 mod waits;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 18] = [
+pub const AVAILABLE: [&str; 27] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -30,6 +32,15 @@ pub const AVAILABLE: [&str; 18] = [
     "bot_stop",
     "background_tasks",
     "background_run",
+    "bot_propose",
+    "bot_remember",
+    "bot_suggest_change",
+    "bot_allow",
+    "bot_plan",
+    "bot_next",
+    "flows",
+    "flow_propose",
+    "flow_cancel",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -106,7 +117,10 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "background_tasks" => background::list(ctx),
         "background_run" => background::run(ctx, args),
         "bots" => bots::list(db, &scope),
-        "bot_run" => bots::run(ctx, args),
+        "bot_run" => bot_calls::run_step(ctx, args),
+        "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan"
+        | "bot_next" => bot_calls::call(ctx, action, args),
+        "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),
         "bot_stop" => bots::stop(ctx, args),
         "routines" => routines::list(ctx, &scope),
         "routine_save" => routines::save(ctx, &scope, args),

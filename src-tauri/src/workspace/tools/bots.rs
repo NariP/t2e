@@ -4,12 +4,18 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 pub(super) fn list(db: &Connection, scope: &Scope) -> Result<Value> {
     let mut stmt = db
-        .prepare("SELECT json_object('id',id,'name',name) FROM spaces WHERE kind='bot' AND org=? AND connected=1 ORDER BY name,id")
+        .prepare(
+            "SELECT id FROM spaces WHERE kind='bot' AND org=? AND connected=1 ORDER BY name,id",
+        )
         .map_err(error)?;
-    let rows = stmt
+    let ids = stmt
         .query_map([&scope.org], |r| r.get::<_, String>(0))
         .map_err(error)?
-        .map(|row| serde_json::from_str::<Value>(&row.map_err(error)?).map_err(error))
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(error)?;
+    let rows = ids
+        .iter()
+        .map(|id| crate::today::bots::calls::summary(db, &scope.org, id))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({"bots":rows}))
 }

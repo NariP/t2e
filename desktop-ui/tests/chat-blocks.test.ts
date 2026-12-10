@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   blockLanguage,
+  cardReference,
   chartDomain,
   chartSchema,
   parseBlock,
@@ -65,4 +66,20 @@ test("legacy soffy- blocks from imported conversations use the same renderer as 
   assert.equal(blockLanguage("t2e-ui"), "t2e-ui");
   assert.equal(blockLanguage("mermaid"), "mermaid");
   assert.equal(blockLanguage("soffy"), "soffy");
+});
+test("bot and flow cards draw only from a saved proposal id, never from proposal content", () => {
+  assert.equal(cardReference('{"id":"proposal-7"}'), "proposal-7");
+  assert.equal(
+    cardReference('{"id":"0b6f3c1e-2f4a-4a51-9d3e-6a1f2c3b4d5e"}'),
+    "0b6f3c1e-2f4a-4a51-9d3e-6a1f2c3b4d5e",
+  );
+  for (const source of [
+    '{"kind":"propose","definition":{"name":"Pasted","duty":"x","skills":[],"projects":[],"runner":null}}',
+    '{"kind":"memory","patch":{"add":["Pasted line"]}}',
+    '{"title":"Pasted","steps":[{"kind":"user","title":"Do it"}]}',
+    '{"id":"proposal-7","kind":"propose"}',
+    '{"id":""}',
+    "not json",
+  ])
+    assert.equal(cardReference(source), null);
 });

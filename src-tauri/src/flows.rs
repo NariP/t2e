@@ -246,41 +246,6 @@ fn listing(db: &Connection, thread: &str) -> Result<Value> {
 fn idx(f: &Flow) -> Option<usize> {
     f.steps.iter().position(|s| s.state != "done")
 }
-pub fn capture(
-    db: &Connection,
-    thread: &str,
-    request: &str,
-    body: &str,
-    opts: &Options,
-) -> Result<Option<String>> {
-    let Some(raw) = body
-        .trim()
-        .strip_prefix("```t2e-flow\n")
-        .and_then(|b| b.strip_suffix("```"))
-    else {
-        return Ok(None);
-    };
-    if body.len() > 32_000 || bot(db, thread).is_err() {
-        return Ok(None);
-    }
-    let draft = match serde_json::from_str::<Draft>(raw) {
-        Ok(v) => v,
-        Err(_) => {
-            return Ok(Some(
-                "The proposed flow has an invalid format. No steps ran.".into(),
-            ))
-        }
-    };
-    use sha2::Digest;
-    let bytes = sha2::Sha256::digest(format!("{thread}/{request}").as_bytes());
-    let id = Uuid::from_slice(&bytes[..16]).map_err(err)?;
-    match insert(db, thread, id, draft, opts.clone()) {
-        Ok(()) => Ok(Some(format!(
-            "Flow proposed. Open Plans and flows to review it. [{id}]"
-        ))),
-        Err(e) => Ok(Some(format!("Flow proposal could not be saved: {e}"))),
-    }
-}
 pub fn handle(
     root: &Path,
     thread: &str,

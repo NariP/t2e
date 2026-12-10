@@ -14,11 +14,19 @@ for (const name of (await readdir(folder)).filter((f) => f.endsWith(".json")).so
     if (scenario.memory) await act({ kind: "botMemory", id: bot, text: scenario.memory });
     for (const row of scenario.history)
       await act({ kind: "localExchange", id, text: row.user, answer: row.assistant });
-    await host.invoke("fixture_bot_turn", {
+    const tools = JSON.parse(
+      JSON.stringify(scenario.tools ?? []).replaceAll('"$bot"', JSON.stringify(bot)),
+    );
+    const turn = await host.invoke("fixture_bot_turn", {
       turn: { id, text: scenario.request, request: randomUUID() },
       reply: scenario.modelReply,
+      tools,
       expectedPrompt: scenario.expectedPrompt,
     });
+    assert.deepEqual(
+      turn.tools.filter((result) => result?.error),
+      [],
+    );
     const messages = await host.invoke("workspace_query", { request: { kind: "messages", id } });
     assert.ok(messages.at(-1).text.includes(scenario.expectedReply));
     const decisions = await host.invoke("workspace_query", {

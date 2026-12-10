@@ -34,6 +34,13 @@ export function parseBlock<T>(schema: z.ZodType<T>, source: string): T {
   if (source.length > 20000) throw new Error("내용이 너무 길어요. 블록을 나눠 주세요.");
   return schema.parse(JSON.parse(source));
 }
+export function cardReference(source: string): string | null {
+  try {
+    return parseBlock(routineReferenceSchema, source).id;
+  } catch {
+    return null;
+  }
+}
 export function validateDiagram(source: string): string {
   if (source.length > 20000 || source.split("\n").length > 250)
     throw new Error("도식이 너무 커요. 나누어서 표시해 주세요.");

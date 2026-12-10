@@ -1,6 +1,7 @@
 import { attemptSync } from "@/lib/attempt";
 import {
   blockLanguage,
+  cardReference,
   chartSchema,
   journalReferenceSchema,
   parseBlock,
@@ -103,11 +104,7 @@ function Block({
         return <ChatChart chart={parseBlock(chartSchema, source)} />;
       if (language === "t2e-flow")
         return (
-          <ChatFlow
-            thread={sessionId}
-            id={parseBlock(routineReferenceSchema, source).id}
-            canExecute={canExecute}
-          />
+          <ChatFlow thread={sessionId} id={cardReference(source) ?? ""} canExecute={canExecute} />
         );
       if (language === "t2e-suggestion")
         return (
@@ -172,11 +169,7 @@ function Block({
         );
       if (language === "t2e-bot")
         return (
-          <ChatBot
-            id={parseBlock(routineReferenceSchema, source).id}
-            projectId={projectId}
-            canExecute={canExecute}
-          />
+          <ChatBot id={cardReference(source) ?? ""} projectId={projectId} canExecute={canExecute} />
         );
       if (language === "t2e-journal") {
         const board = parseBlock(journalReferenceSchema, source);
@@ -293,7 +286,10 @@ export function ChatMarkdown({
         const code = Children.toArray(children)[0];
         if (assistant && isValidElement<{ className?: string; children?: ReactNode }>(code)) {
           const language = blockLanguage(code.props.className?.replace(/^language-/, "") || "");
+          const source = String(code.props.children || "").trimEnd();
+          const card = language === "t2e-bot" || language === "t2e-flow";
           if (
+            !(card && cardReference(source) === null) &&
             [
               "mermaid",
               "chart",
@@ -318,7 +314,7 @@ export function ChatMarkdown({
               <BlockBoundary>
                 <Block
                   language={language}
-                  source={String(code.props.children || "").trimEnd()}
+                  source={source}
                   projectId={projectId}
                   sessionId={sessionId}
                   messageId={messageId}

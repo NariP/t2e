@@ -12,6 +12,36 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use t2e::{profile::ProfileRoot, workspace::model};
 
+fn runner_tools(
+    root: &std::path::Path,
+    thread: &str,
+    options: &t2e::workspace::Options,
+    calls: &Value,
+) -> Result<(Vec<Value>, String), String> {
+    let db = model::database(root)?;
+    let mut results = vec![];
+    let mut shown = String::new();
+    for item in calls.as_array().into_iter().flatten() {
+        let result = t2e::workspace::tools::call(
+            &t2e::workspace::tools::Context {
+                db: &db,
+                root,
+                thread,
+                options,
+                notify: &|_| {},
+            },
+            item["action"]
+                .as_str()
+                .ok_or("Fixture tool action required")?,
+            &item["args"],
+        );
+        if let Some(show) = result["show"].as_str() {
+            shown.push_str(&format!("\n{show}"));
+        }
+        results.push(result);
+    }
+    Ok((results, shown))
+}
 #[derive(Deserialize)]
 struct Request {
     command: String,
@@ -555,27 +585,37 @@ fn main() -> Result<(), String> {
                     let profile=root.0.clone();
                     t2e::today::dispatch_bot_task(&profile,&mut db,false,|turn,options,_delegated|{
                         let mut store=model::database(&profile)?;
-                        model::turn_with_options(&mut store,turn,&options,|_|Ok(args["reply"].as_str().ok_or("Missing local model response")?.to_owned()))
+                        model::turn_with_options(&mut store,turn,&options,|_|{
+                            let (_,shown)=runner_tools(&profile,&turn.id,&options,&args["tools"])?;
+                            Ok(format!("{}{shown}",args["reply"].as_str().ok_or("Missing local model response")?))
+                        })
                     }).map(|next|json!(next))
                 }
                 "fixture_bot_turn" => {
                     let turn:model::Turn=serde_json::from_value(args["turn"].clone()).map_err(|e|e.to_string())?;
+                    let options:t2e::workspace::Options=serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).map_err(|e|e.to_string())?;
+                    let mut called=vec![];
                     model::turn(&mut db,&turn,|ctx|{
                         for part in args["expectedPrompt"].as_array().into_iter().flatten() {
                             if !ctx.prompt.contains(part.as_str().ok_or("Expected a fixture string")?){return Err("The current bot rules or history are absent from the replay.".into());}
                         }
-                        Ok(args["reply"].as_str().ok_or("Missing captured reply")?.to_owned())
+                        let (results,shown)=runner_tools(&root.0,&turn.id,&options,&args["tools"])?;
+                        called=results;
+                        Ok(format!("{}{shown}",args["reply"].as_str().ok_or("Missing captured reply")?))
                     })?;
-                    Ok(Value::Null)
+                    Ok(json!({"tools":called}))
                 }
                 "workspace_run" => {
                     let turn = serde_json::from_value(component).map_err(|e| e.to_string())?;
                     let opts = serde_json::from_value(args["options"].clone())
                         .map_err(|e| e.to_string())?;
                     let result=model::turn_with_options(&mut db, &turn, &opts, |ctx| {
+                        if !args["tools"].is_null() {
+                            let (_,shown)=runner_tools(&root.0,&turn.id,&opts,&args["tools"])?;
+                            return Ok(format!("Local runner response{shown}"));
+                        }
                         let card = match turn.text.as_str() {
                             "내 캘린더에 워크숍 일정 잡아줘" if ctx.prompt.contains("t2e-calendar")=>return Ok(format!("```t2e-calendar\n{}\n```",json!({"action":"create","details":{"calendarId":"primary","summary":"Workshop","start":"2026-12-09","end":"2026-12-10"}}))),
-                            text if text.starts_with("Fixture flow ")=>return Ok(format!("```t2e-flow\n{}\n```",&text["Fixture flow ".len()..])),
                             "Fixture exhausted subscription"=>return Err(t2e::workspace::USAGE_LIMIT.into()),
                             "Fixture search project deadline"=>return Ok(format!("```t2e-memory\n{}\n```",json!({"op":"search","query":"fixture deadline"}))),
                             "Fixture request project memory"=>return Ok(format!("```t2e-memory\n{}\n```",json!({"op":"remember","category":"decision","text":"Issue the second proof."}))),

@@ -1,4 +1,4 @@
-use super::{decide, err, propose, Connection, Definition, OptionalExtension, Result};
+use super::{decide, err, Connection, Definition, OptionalExtension, Result};
 use rusqlite::params;
 use serde_json::{json, Value};
 
@@ -7,55 +7,7 @@ pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_creation_request
     request TEXT NOT NULL, proposal INTEGER NOT NULL UNIQUE REFERENCES bot_proposals(id),
     PRIMARY KEY(thread,request));";
 
-pub(super) const INSTRUCTIONS: &str = "When asked to create a bot, propose its name, responsibility and project scope in this conversation. Ask a question if its purpose is unclear. Return one fenced t2e-bot JSON block with kind=propose and definition={name,duty,skills,projects,runner}. Use JSON arrays for skills and projects, runner=null or claude/codex/gemini. Projects are permitted project IDs. An empty array gives organization-wide scope. The user creates the bot by accepting its card.";
-
-pub(super) fn from_reply(
-    db: &Connection,
-    thread: &str,
-    request: &str,
-    raw: &str,
-) -> Result<Option<String>> {
-    let input: Value = match serde_json::from_str(raw) {
-        Ok(value) => value,
-        Err(_) => return Ok(None),
-    };
-    if input["kind"] != "propose" {
-        return Ok(None);
-    }
-    let org:Option<String>=db.query_row("SELECT CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind IN ('today','project') AND s.connected=1",[thread],|row|row.get(0)).optional().map_err(err)?;
-    let Some(org) = org else { return Ok(None) };
-    let old: Option<i64> = db
-        .query_row(
-            "SELECT proposal FROM bot_creation_requests WHERE thread=? AND request=?",
-            params![thread, request],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(err)?;
-    let id = match old {
-        Some(id) => id,
-        None => {
-            let definition: Definition =
-                serde_json::from_value(input["definition"].clone()).map_err(err)?;
-            if definition.duty.trim().is_empty() {
-                return Err("봇이 맡을 업무를 입력해 주세요.".into());
-            }
-            let id = propose(db, &org, None, &definition)?["id"]
-                .as_i64()
-                .ok_or("Invalid bot proposal.")?;
-            db.execute(
-                "INSERT INTO bot_creation_requests(thread,request,proposal) VALUES(?,?,?)",
-                params![thread, request, id],
-            )
-            .map_err(err)?;
-            id
-        }
-    };
-    Ok(Some(format!(
-        "```t2e-bot\n{}\n```",
-        json!({"id":format!("proposal-{id}")})
-    )))
-}
+pub(super) const INSTRUCTIONS: &str = "When the user asks for a bot, or a persistent responsibility keeps coming back, first call bots to reuse an existing one, then call bot_propose with the name, responsibility, reason and the user message IDs it rests on. Ask a question if its purpose is unclear. bot_propose only saves a proposal: put its returned show block in your answer and the user creates the bot by accepting the card. T2E never acts on code blocks in your answer.";
 
 pub fn list(db: &Connection, org: Option<&str>, state: &str) -> Result<Vec<Value>> {
     let mut query=db.prepare("SELECT p.id,p.org,t.space,p.definition FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal=p.id JOIN threads t ON t.id=r.thread JOIN spaces s ON s.id=t.space WHERE p.state=?1 AND (?2 IS NULL OR p.org=?2) AND s.connected=1 ORDER BY p.id DESC").map_err(err)?;
@@ -109,6 +61,6 @@ pub(super) fn card(
         scope.push(label.unwrap_or_else(|| id.clone()));
     }
     Ok(
-        json!({"id":format!("proposal-{proposal}"),"projectId":space,"name":d.name,"responsibility":d.duty,"scopeLabel":scope.join(" · "),"status":match state.as_str(){"pending"=>"proposed","approved"=>"active",_=>"dismissed"},"skills":d.skills,"reason":"","memory":"","provider":d.runner,"revision":0}),
+        json!({"id":format!("proposal-{proposal}"),"projectId":space,"name":d.name,"responsibility":d.duty,"scopeLabel":scope.join(" · "),"status":match state.as_str(){"pending"=>"proposed","approved"=>"active",_=>"dismissed"},"skills":d.skills,"reason":super::calls::reason(db,proposal)?,"memory":"","provider":d.runner,"revision":0}),
     )
 }
