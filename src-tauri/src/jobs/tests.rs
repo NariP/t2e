@@ -566,3 +566,38 @@ fn an_agent_parks_its_conversation_once_and_resumes_on_the_same_runner() {
         .contains("Scheduled time reached"));
     assert_eq!(resume::dispatchable(&mut db, 2000).unwrap(), vec![thread]);
 }
+
+#[test]
+fn a_run_that_outlives_its_lease_still_finishes_while_the_app_runs_it() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let thread = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Long run".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let turn = Turn {
+        id: thread,
+        request: "long-run".into(),
+        text: "Render everything".into(),
+    };
+    with_slot(root.path(), &turn, Claude, false, || {
+        let db = crate::workspace::model::database(root.path())?;
+        db.execute(
+            "UPDATE run_jobs SET record=json_set(record,'$.leaseUntil',0) WHERE id='long-run'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        let listed = list(&db)?;
+        assert_eq!(listed["jobs"][0]["state"], "running");
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(list(&db).unwrap()["jobs"][0]["state"], "succeeded");
+}

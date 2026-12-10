@@ -124,6 +124,28 @@ pub(super) fn enroll(
     tx.commit().map_err(err)?;
     Ok(job)
 }
+const LEASE: i64 = 1200;
+static LIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Mutex::default);
+fn live(id: &str) -> bool {
+    LIVE.lock().is_ok_and(|ids| ids.contains(id))
+}
+struct Running(String);
+impl Running {
+    fn hold(id: &str) -> Self {
+        if let Ok(mut ids) = LIVE.lock() {
+            ids.insert(id.to_owned());
+        }
+        Self(id.to_owned())
+    }
+}
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Ok(mut ids) = LIVE.lock() {
+            ids.remove(&self.0);
+        }
+    }
+}
 fn active(db: &Connection, time: i64) -> Result<Vec<(String, Active)>> {
     let mut st=db.prepare("SELECT record,started FROM run_jobs WHERE json_extract(record,'$.state')='running' ORDER BY started,id").map_err(err)?;
     let rows = st
@@ -136,8 +158,11 @@ fn active(db: &Connection, time: i64) -> Result<Vec<(String, Active)>> {
     for (record, started) in rows {
         let job: Job = serde_json::from_str(&record).map_err(err)?;
         if job.lease_until <= time {
-            kit::claim(&Selected { db, id: &job.id }, time, 1200)?;
-            continue;
+            if !live(&job.id) {
+                kit::claim(&Selected { db, id: &job.id }, time, LEASE)?;
+                continue;
+            }
+            kit::renew(&Selected { db, id: &job.id }, &job, time + LEASE)?;
         }
         running.push((
             job.id,
@@ -166,7 +191,7 @@ pub(super) fn admit(db: &mut Connection, id: &str, time: i64) -> Result<Option<J
         time,
     );
     let selected = if allowed {
-        kit::claim(&Selected { db: &tx, id }, time, 1200)?
+        kit::claim(&Selected { db: &tx, id }, time, LEASE)?
     } else {
         None
     };
@@ -232,6 +257,7 @@ fn execute_bound(
                 .map_err(err)?,
         );
     };
+    let _running = Running::hold(&claimed.id);
     let result = match wait_command(&turn.text, now()) {
         Ok(Some((target, minutes))) => {
             let tx = db
@@ -280,6 +306,7 @@ fn execute_bound(
     } else {
         State::Failed
     };
+    let claimed = load(&tx, &claimed.id)?;
     kit::finish(
         &Selected {
             db: &tx,
