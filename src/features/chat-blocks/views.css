@@ -1,0 +1,63 @@
+.chat-ui {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.chat-ui .card,
+.chat-ui aside,
+.chat-ui figure {
+  padding: .75rem;
+}
+.chat-ui-stack,
+.chat-ui-grid {
+  display: grid;
+  gap: .65rem;
+}
+.chat-ui-stack.horizontal {
+  display: flex;
+  flex-wrap: wrap;
+}
+.chat-ui-stack.small {
+  gap: .3rem;
+}
+.chat-ui-stack.large {
+  gap: 1rem;
+}
+.chat-ui-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+.chat-ui table {
+  border-collapse: collapse;
+  max-width: 100%;
+  display: block;
+  overflow: auto;
+}
+.chat-ui th,
+.chat-ui td {
+  padding: .3rem .65rem;
+  border-bottom: 1px solid currentColor;
+}
+.chat-ui img,
+.chat-ui svg {
+  max-width: 100%;
+  height: auto;
+}
+.chat-ui pre {
+  white-space: pre-wrap;
+}
+.chat-ui-badge {
+  display: inline-block;
+  padding: .1rem .45rem;
+  border: 1px solid currentColor;
+  border-radius: .3rem;
+}
+
+.response-card {
+  border-inline-start: .2rem solid currentColor;
+  padding: .5rem .75rem;
+  margin: .65rem 0;
+}
+.response-card iframe {
+  width: 100%;
+  min-height: 14rem;
+  border: none;
+}

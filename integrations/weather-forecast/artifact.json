@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "packageId": "eea2a960-887d-4cb2-91ad-15ca7d6b887f",
+  "name": "Open-Meteo forecast",
+  "version": "1.0.0",
+  "kind": "connector",
+  "provider": "openMeteo",
+  "baseUrl": "https://api.open-meteo.com",
+  "actions": [
+    { "id": "forecast", "title": "Current weather", "operation": "read", "path": "/v1/forecast" }
+  ]
+}

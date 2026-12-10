@@ -1,0 +1,284 @@
+use std::path::PathBuf;
+use t2e::youtube;
+use t2e::{
+    artifacts, chrome, dev, migration, onboarding, organizations,
+    profile::{self, ProfileRoot},
+    remote, storage, workspace,
+};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+fn main() {
+    if let Some(result) = organizations::background::headless() {
+        if let Err(e) = result {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        return;
+    }
+
+    if let Some(outcome) = t2e::inbox::collector::headless_requested() {
+        if let Err(message) = outcome {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if chrome::run_native_host_if_requested() {
+        return;
+    }
+    tauri::Builder::default()
+        .manage(organizations::git_actions::Cards::default())
+        .manage(t2e::renderer::replies::Replies::default())
+        .manage(t2e::renderer::terminals::Terminals::default())
+        .manage(organizations::process::Processes::default())
+        .manage(storage::Maintenance::default())
+        .manage(t2e::simulator::Simulator::default())
+        .manage(t2e::external_logs::Monitor::default())
+        .manage(t2e::desktop_pet::Pet::default())
+        .manage(remote::Remote::default())
+        .setup(|app| {
+            let path = dev::profile_path(
+                &app.path().app_data_dir()?,
+                std::env::var_os("T2E_PROFILE_ROOT").map(PathBuf::from),
+                dev::isolated(),
+            )?;
+            let root = ProfileRoot::open(path)?;
+            t2e::simulator::install(&root.0).map_err(std::io::Error::other)?;
+            let store = root.webview_id();
+            if !dev::isolated() {
+                chrome::resume_if_registered(&root.0).map_err(std::io::Error::other)?;
+            }
+            storage::creative::start(app.handle(), &root.0);
+            t2e::jobs::start_wakes(app.handle(), &root.0);
+            t2e::routines::start(app.handle(), &root.0);
+            {
+                use tauri::Listener;
+                let handle = app.handle().clone();
+                let path = root.0.clone();
+                app.listen("t2e:journal-scheduled", move |_| {
+                    t2e::routines::start(&handle, &path);
+                });
+            }
+            remote::restore(app.handle(), &root.0);
+            app.manage(root);
+            if !dev::isolated() {
+                t2e::external_logs::start(app.handle());
+            }
+            t2e::desktop_pet::restore(app.handle(), &app.state::<ProfileRoot>());
+            if !dev::isolated() {
+                storage::start_power_schedule(app.handle());
+            }
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .disable_drag_drop_handler()
+                .on_navigation(|url| t2e::browser::shell_navigation(url, cfg!(debug_assertions)))
+                .title("t2e")
+                .inner_size(1380.0, 920.0)
+                .min_inner_size(780.0, 640.0)
+                .data_store_identifier(store)
+                .build()?;
+            Ok(())
+        })
+        .invoke_handler({
+            let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                t2e::external_logs::skills::runner_skills,
+                t2e::external_logs::skills::runner_skill_change,
+                t2e::external_logs::external_choose,
+                t2e::external_logs::search_external_sessions,
+                t2e::external_logs::sync_external_session,
+                t2e::external_logs::external_sources,
+                t2e::external_logs::external_stop,
+                t2e::simulator::simulator_control,
+                t2e::jobs::jobs_control,
+                t2e::routines::routines_control,
+                t2e::today::overview::today_overview,
+                t2e::today::today_control,
+                t2e::today::balance::usage_balances,
+                t2e::usage::catalog::model_catalog,
+                t2e::usage::usage_tokens,
+                t2e::usage::renderer_report::get_usage,
+                t2e::usage::quota::usage_refresh_quota,
+                t2e::browser::billing::billing_selection,
+                t2e::today::dialogue::today_dialogue,
+                remote::remote_control,
+                remote::deploy::remote_deployment_ticket,
+                remote::previews::remote_share_preview,
+                remote::previews::preview_create,
+                remote::previews::preview_list,
+                remote::previews::preview_open,
+                migration::migration_preview,
+                migration::migration_last_report,
+                migration::migration_id_page,
+                migration::migration_apply,
+                migration::migration_cancel,
+                artifacts::run_artifact_action,
+                artifacts::artifact_library,
+                artifacts::google::google_import_client,
+                artifacts::google::google_authorize,
+                artifacts::google::google_cancel,
+                artifacts::google::google_receipts,
+                artifacts::telegram::telegram_account,
+                artifacts::mcp::mcp_connections,
+                artifacts::script::artifact_script,
+                t2e::flows::bot_flow,
+                t2e::skill_delivery::skill_delivery,
+                artifacts::market::artifact_market,
+                artifacts::preview_artifact_git,
+                artifacts::pick_artifact_folder,
+                chrome::chrome_pair_start,
+                chrome::chrome_pair_status,
+                chrome::chrome_open_url,
+                chrome::chrome_review_receipts,
+                t2e::browser::browser_control,
+                t2e::browser::chrome_import::browser_chrome_import,
+                t2e::browser::forms::browser_form,
+                t2e::browser::login::browser_login,
+                t2e::browser::page::browser_page,
+                chrome::chrome_pair_revoke,
+                t2e::renderer::comfy::provider_check,
+                t2e::renderer::comfy::provider_submit,
+                t2e::renderer::comfy::provider_status,
+                t2e::renderer::discovery::discover_connector,
+                t2e::renderer::deployment::commands::deployment_dashboard,
+                t2e::renderer::deployment::commands::cloud_build_regions,
+                t2e::renderer::deployment::commands::cloud_build_list,
+                t2e::renderer::deployment::commands::cloud_build_prepare,
+                t2e::renderer::deployment::commands::cloud_build_commit,
+                t2e::renderer::deployment::commands::cloud_release_list,
+                t2e::renderer::deployment::commands::cloud_release_prepare,
+                t2e::renderer::deployment::commands::cloud_release_commit,
+                t2e::renderer::deployment::commands::github_actions_list,
+                t2e::renderer::deployment::commands::github_actions_schema,
+                t2e::renderer::deployment::commands::github_actions_prepare,
+                t2e::renderer::deployment::commands::github_actions_commit,
+                t2e::renderer::catalog::connector_catalog,
+                t2e::renderer::catalog::validate_connectors,
+                t2e::renderer::catalog::import_connectors,
+                t2e::renderer::catalog::add_connector,
+                t2e::renderer::terminals::terminal_start,
+                t2e::renderer::terminals::terminal_read,
+                t2e::renderer::terminals::terminal_resize,
+                t2e::renderer::terminals::terminal_write,
+                t2e::renderer::terminals::terminal_close,
+                t2e::renderer::terminals::terminal_list,
+                t2e::renderer::terminals::mcp_login,
+                t2e::renderer::replies::reply_snapshot,
+                t2e::renderer::feedback::message_feedback,
+                t2e::renderer::read_app_data,
+                t2e::renderer::save_app_data,
+                t2e::renderer::mutate_app_record,
+                onboarding::engines::engines_status,
+                onboarding::onboarding_connect,
+                onboarding::onboarding_candidates,
+                organizations::clone::clone_git_repository,
+                t2e::native_controls::native_control,
+                organizations::store_key,
+                organizations::vault::vault_control,
+                organizations::vault_transfer::choose_vault_transfer,
+                organizations::vault_transfer::apply_vault_transfer,
+                organizations::renderer_git::project_diff,
+                organizations::renderer_git::session_git,
+                organizations::renderer_git::code_view,
+                organizations::project_git::project_git,
+                organizations::process::project_process,
+                organizations::background::project_background,
+                organizations::git_actions::project_git_action,
+                organizations::github_cli::project_github_account,
+                organizations::env_import::choose_env_credentials,
+                organizations::env_import::choose_password_csv,
+                organizations::env_import::import_env_credentials,
+                organizations::choose_git_repository,
+                organizations::apply_git_profile,
+                storage::renderer_files::project_artifacts,
+                storage::renderer_files::artifact_preview,
+                storage::renderer_files::attachment_image,
+                storage::renderer_files::attachment_media,
+                storage::media_host::media_begin,
+                storage::media_host::media_append,
+                storage::media_host::media_finish,
+                storage::media_host::media_abort,
+                storage::media_host::media_selection,
+                storage::media_host::media_list,
+                storage::media_host::media_chunk,
+                storage::media_host::archived_report,
+                storage::media_host::archived_preview,
+                storage::media_host::archived_clean,
+                t2e::weather_location::weather_location,
+                storage::creative::creative_index,
+                storage::creative::creative_action,
+                t2e::desktop_pet::pet_track,
+                t2e::desktop_pet::pet_set,
+                t2e::desktop_pet::pet_status,
+                t2e::desktop_pet::pet_drag,
+                t2e::desktop_pet::pet_motion,
+                t2e::desktop_pet::pet_close,
+                t2e::desktop_pet::pet_open,
+                t2e::inbox::inbox_action,
+                t2e::inbox::collector::collector_status,
+                t2e::inbox::collector::collector_set,
+                t2e::inbox::inbox_sync,
+                t2e::inbox::automation::inbox_automation,
+                t2e::inbox::inbox_reply,
+                storage::project_host::output_list,
+                storage::project_host::output_chunk,
+                storage::project_host::output_reveal,
+                storage::project_host::output_review,
+                storage::project_host::output_trash,
+                storage::storage_report,
+                storage::storage_preview,
+                storage::storage_clean,
+                storage::storage_notice,
+                storage::sleep_settings,
+                storage::sleep_save,
+                storage::sleep_manual,
+                storage::release_status,
+                storage::release_install,
+                storage::system_status,
+                workspace::workspace_query,
+                workspace::workspace_mutate,
+                workspace::workspace_pick_folder,
+                workspace::cancel::stop_work,
+                workspace::workspace_run,
+                workspace::workspace_drain,
+                workspace::review::workspace_review,
+                t2e::speech_input::speech_input_start,
+                t2e::speech_input::speech_input_stop,
+                profile::read_profile_section,
+                youtube::control::youtube_control,
+                youtube::youtube_library,
+                youtube::youtube_search,
+                profile::write_profile_section
+            ];
+            move |request: tauri::ipc::Invoke<tauri::Wry>| {
+                let view = request.message.webview_ref();
+                if !view.url().is_ok_and(|url| {
+                    t2e::desktop_pet::permits(
+                        view.label(),
+                        request.message.command(),
+                        &url,
+                        cfg!(debug_assertions),
+                    )
+                }) {
+                    request
+                        .resolver
+                        .reject("Only the desktop interface can use this command");
+                    return true;
+                }
+                if dev::isolated() && !dev::permits(request.message.command()) {
+                    request
+                        .resolver
+                        .reject("This action is disabled in the isolated development window.");
+                    return true;
+                }
+                dispatch(request)
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("Could not start t2e")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<t2e::renderer::terminals::Terminals>()
+                    .shutdown();
+                app.state::<organizations::process::Processes>().shutdown();
+            }
+        });
+}

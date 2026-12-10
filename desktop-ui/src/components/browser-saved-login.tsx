@@ -1,0 +1,123 @@
+import { attempt } from "@/lib/attempt";
+import { call } from "@/lib/workspace";
+import { useEffect, useState } from "react";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Select } from "./ui/select";
+type Preview = {
+  url: string;
+  ticket: string;
+  accounts: { id: string; label: string; identity: string; org: string }[];
+};
+export function BrowserSavedLogin({
+  org,
+  tab,
+  onClose,
+}: { org: string; tab: string; onClose: () => void }) {
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [account, setAccount] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void call<Preview>("browser_login_accounts", { org, tab })
+      .then((p) => {
+        if (live) {
+          setPreview(p);
+          const [only, ...others] = p.accounts;
+          if (only && !others.length) setAccount(only.id);
+        }
+      })
+      .catch((e) => {
+        if (live) setError(String(e));
+      })
+      .finally(() => {
+        if (live) setBusy(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [org, tab]);
+  async function fill() {
+    if (!preview || !account) return;
+    setBusy(true);
+    setError("");
+    await attempt(
+      async () => {
+        await call("browser_login_fill", { org, tab, accountId: account, ticket: preview.ticket });
+        setDone(true);
+      },
+      (e) => {
+        setError(String(e));
+        setPreview(null);
+      },
+      () => {
+        setBusy(false);
+      },
+    );
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogContent className="browser-autofill-dialog" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>금고에서 로그인 입력</DialogTitle>
+          <DialogDescription>현재 사이트와 일치하는 저장된 계정을 사용해요.</DialogDescription>
+        </DialogHeader>
+        <div className="browser-autofill-body">
+          {busy && <output>확인 중…</output>}
+          {preview && !done && (
+            <>
+              <p className="browser-autofill-destination">
+                입력할 사이트 <strong>{new URL(preview.url).origin}</strong>
+              </p>
+              {preview.accounts.length ? (
+                <Select
+                  label="저장된 로그인 계정"
+                  value={account}
+                  onValueChange={setAccount}
+                  disabled={busy}
+                  options={preview.accounts.map((a) => ({
+                    value: a.id,
+                    label: `${a.identity} · ${a.org}`,
+                  }))}
+                />
+              ) : (
+                <p>이 사이트와 계정 태그에 맞는 저장된 비밀번호가 없어요.</p>
+              )}
+              <p className="browser-autofill-help">
+                비밀번호는 대화에 표시하지 않고 로그인 칸에 넣어요. 사이트의 로그인 버튼을 눌러
+                완료해 주세요.
+              </p>
+            </>
+          )}
+          {done && (
+            <output>
+              로그인 정보를 입력했어요. 사이트에서 로그인과 추가 인증을 완료해 주세요.
+            </output>
+          )}
+          {error && (
+            <p role="alert" className="browser-autofill-error">
+              {error}
+            </p>
+          )}
+          <div className="browser-session-actions">
+            <Button variant="outline" disabled={busy} onClick={onClose}>
+              {done ? "사이트 확인" : "닫기"}
+            </Button>
+            {!done && preview && (
+              <Button disabled={busy || !account} onClick={() => void fill()}>
+                로그인 정보 입력
+              </Button>
+            )}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

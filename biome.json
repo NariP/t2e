@@ -1,0 +1,113 @@
+{
+  "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
+  "files": {
+    "include": [
+      "src/**",
+      "desktop-ui/**",
+      "scripts/**",
+      "quality/browser/**",
+      "public/diagrams/*.js",
+      "tests/**",
+      "integrations/**",
+      "vite.config.ts"
+    ],
+    "ignore": [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/vendor/**",
+      "**/target/**",
+      "**/.out/**",
+      "integrations/agent-bridge/*.ts",
+      "integrations/agent-bridge/*.json"
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "organizeImports": {
+    "enabled": true
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true,
+      "style": {
+        "noNonNullAssertion": "error"
+      },
+      "correctness": {
+        "useExhaustiveDependencies": {
+          "level": "error",
+          "options": {
+            "hooks": [
+              {
+                "name": "useEffectEvent",
+                "stableResult": true
+              }
+            ]
+          }
+        }
+      },
+      "a11y": {
+        "noLabelWithoutControl": {
+          "level": "error",
+          "options": {
+            "inputComponents": [
+              "Input",
+              "Textarea",
+              "Select",
+              "DatePicker",
+              "Switch",
+              "Checkbox",
+              "Slider",
+              "RadioGroup",
+              "FileButton",
+              "FileInput"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "overrides": [
+    {
+      "include": ["src/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noNestedTernary": "warn"
+          }
+        }
+      }
+    },
+    {
+      "include": ["src/**/policy.ts", "src/**/*-policy.ts"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noNestedTernary": "error"
+          }
+        }
+      }
+    },
+    {
+      "include": ["desktop-ui/tests/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noNonNullAssertion": "off"
+          },
+          "suspicious": {
+            "noExplicitAny": "off"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T2E Browser</title>
+<link rel="stylesheet" href="popup.css">
+<main>
+  <h1>T2E Browser</h1>
+  <p role="status" id="status"></p>
+  <form id="pair"><label>Code from T2E <input name="code" autocomplete="off" required maxlength="32"></label><button>Pair profile</button></form>
+  <div id="controls" hidden><button id="allowGroups">Allow conversation tab groups</button><button id="inspect">Review this tab</button><div id="page-actions"></div><button id="shareTab">Share current site with T2E</button><button id="pause">Pause</button><button id="resume">Resume</button><button id="revoke">Disconnect</button></div>
+  <p role="alert" id="error"></p>
+</main>
+<script type="module" src="popup.mjs"></script>
+</html>

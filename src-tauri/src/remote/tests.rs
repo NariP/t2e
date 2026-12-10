@@ -1,0 +1,755 @@
+use super::store::*;
+use crate::workspace::model::{self, Mutation};
+use serde_json::json;
+use tempfile::tempdir;
+
+#[test]
+fn phone_codes_scope_a_rolling_revocable_device_session() {
+    let profile = tempdir().unwrap();
+    let mut db = model::database(profile.path()).unwrap();
+    let mut make_thread = |org: &str| {
+        let id = model::mutate(
+            &mut db,
+            Mutation::NewBot {
+                name: "Bot".into(),
+                org: org.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        model::mutate(
+            &mut db,
+            Mutation::NewThread {
+                space: id,
+                title: org.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let a = make_thread("a");
+    let b = make_thread("b");
+    model::mutate(
+        &mut db,
+        Mutation::LocalExchange {
+            id: a.clone(),
+            text: "report".into(),
+            answer: "ready".into(),
+        },
+    )
+    .unwrap();
+    let (code, _) = issue(&mut db, "a", false, 100).unwrap();
+    assert!(pair(&mut db, &code, "Expired", 400).is_err());
+    let (code, _) = issue(&mut db, "a", false, 500).unwrap();
+    let token = pair(&mut db, &code, "Phone", 505).unwrap();
+    assert!(pair(&mut db, &code, "Other", 506).is_err());
+    let threads = access(&mut db, &token, Command::Threads, 510).unwrap();
+    assert_eq!(threads["threads"].as_array().unwrap().len(), 1);
+    assert_eq!(threads["threads"][0]["id"], a);
+    assert_eq!(
+        access(&mut db, &token, Command::Read { id: a.clone() }, 511).unwrap()["messages"][1]
+            ["text"],
+        "ready"
+    );
+    assert!(access(&mut db, &token, Command::Read { id: b.clone() }, 512).is_err());
+    assert!(access(
+        &mut db,
+        &token,
+        Command::Draft {
+            id: a.clone(),
+            text: "no".into()
+        },
+        513
+    )
+    .is_err());
+    access(&mut db, &token, Command::Threads, 505 + TTL - 1).unwrap();
+    access(&mut db, &token, Command::Threads, 505 + TTL + 1).unwrap();
+    let id = devices(&db).unwrap()[0]["id"].as_str().unwrap().to_owned();
+    revoke(&mut db, &id).unwrap();
+    assert!(access(&mut db, &token, Command::Threads, 505 + TTL + 2).is_err());
+    let (code, _) = issue(&mut db, "b", true, 600).unwrap();
+    let writer = pair(&mut db, &code, "Writer", 601).unwrap();
+    assert!(access(
+        &mut db,
+        &writer,
+        Command::Draft {
+            id: a,
+            text: "cross-scope".into()
+        },
+        602
+    )
+    .is_err());
+    assert_eq!(
+        access(
+            &mut db,
+            &writer,
+            Command::Draft {
+                id: b,
+                text: "draft".into()
+            },
+            603
+        )
+        .unwrap(),
+        json!({"saved":true})
+    );
+    assert!(access(&mut db, &writer, Command::Threads, 603 + TTL).is_err());
+}
+
+#[tokio::test]
+async fn same_origin_phone_api_rejects_cross_site_and_returns_http_only_cookie() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let dir = tempdir().unwrap();
+    let mut db = model::database(dir.path()).unwrap();
+    let (code, _) = issue(&mut db, "a", false, super::store::unix_now()).unwrap();
+    let origin = "https://device.example.test:8443";
+    let router = super::http::router(dir.path().to_owned(), origin.into());
+    let request = |url: &str, host: &str, source: &str, body: String, cookie: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(url)
+            .header("host", host)
+            .header("origin", source)
+            .header("content-type", "application/json")
+            .header("cookie", cookie)
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let payload = json!({"code":code,"name":"Phone"}).to_string();
+    let host = "device.example.test:8443";
+    let res = router
+        .clone()
+        .oneshot(request(
+            "/api/pair",
+            host,
+            "https://elsewhere.invalid",
+            payload.clone(),
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let res = router
+        .clone()
+        .oneshot(request("/api/pair", host, origin, payload.clone(), ""))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let cookie = res.headers()["set-cookie"].to_str().unwrap().to_string();
+    for flag in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/api"] {
+        assert!(cookie.contains(flag));
+    }
+    let auth = cookie.split(';').next().unwrap();
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(request("/api/pair", host, origin, payload, ""))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let res = router
+        .clone()
+        .oneshot(request(
+            "/api/command",
+            host,
+            origin,
+            json!({"kind":"threads"}).to_string(),
+            auth,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    assert!(res.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .contains("Max-Age=2592000"));
+    let body = to_bytes(res.into_body(), 4096).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["threads"],
+        json!([])
+    );
+    let wrong = router
+        .clone()
+        .oneshot(request(
+            "/api/command",
+            "elsewhere.invalid",
+            origin,
+            json!({"kind":"threads"}).to_string(),
+            auth,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
+    let id = devices(&db).unwrap()[0]["id"].as_str().unwrap().to_owned();
+    revoke(&mut db, &id).unwrap();
+    assert_eq!(
+        router
+            .oneshot(request(
+                "/api/command",
+                host,
+                origin,
+                json!({"kind":"threads"}).to_string(),
+                auth
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[test]
+fn tailscale_plan_rejects_public_exposure_and_occupied_routes() {
+    use super::serve::{choose_port, private_route};
+    let dns = "phone.sample.ts.net";
+    let cfg = json!({"TCP":{"8443":{"HTTPS":true}},"Web":{"phone.sample.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:111"}}}},"AllowFunnel":{"phone.sample.ts.net:8444":true}});
+    assert_eq!(choose_port(&cfg, dns).unwrap(), 8445);
+    let target = "http://127.0.0.1:32221";
+    let key = format!("{dns}:8445");
+    let good =
+        json!({"Foreground":{"id":{"Web":{key.clone():{"Handlers":{"/":{"Proxy":target}}}}}}});
+    assert!(private_route(&good, &key, target));
+    let mut public = good.clone();
+    public["AllowFunnel"][&key] = json!(true);
+    assert!(!private_route(&public, &key, target));
+    assert!(!private_route(&good, &key, "http://127.0.0.1:1"));
+    assert!(choose_port(&json!(["bad config"]), dns).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn private_serve_starts_only_the_requested_foreground_route_and_stops_with_the_app() {
+    use super::serve::Proxy;
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = tempdir().unwrap();
+    let fixture = dir.path().join("private-serve");
+    fs::write(&fixture,r#"#!/bin/sh
+set -eu
+folder=${0%/*}
+if [ "$1" = status ]; then
+  printf '%s' '{"BackendState":"Running","Self":{"DNSName":"local.example.ts.net."}}'
+elif [ "$2" = status ]; then
+  if [ -e "$folder/route" ]; then
+    cat "$folder/route"
+  else
+    printf '{}'
+  fi
+elif [ "$1" = serve ] && [ "$2" = '--https=8443' ] && [ "$3" = 'http://127.0.0.1:4567' ]; then
+  printf '%s' '{"Foreground":{"demo":{"Web":{"local.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4567"}}}}}}}' > "$folder/route"
+  exec sleep 120
+else
+  exit 2
+fi
+"#).unwrap();
+    fs::set_permissions(&fixture, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut proxy = Proxy::with_cli(fixture.as_os_str(), 4567).unwrap();
+    assert_eq!(proxy.origin, "https://local.example.ts.net:8443");
+    assert!(proxy.active());
+    drop(proxy);
+}
+
+#[tokio::test]
+async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    let origin = "https://demo.example.test:8445";
+    let host = "demo.example.test:8445";
+    let router = super::http::router(root.path().to_owned(), origin.into());
+    let create = |db: &mut rusqlite::Connection, org: &str| {
+        let bot = model::mutate(
+            db,
+            Mutation::NewBot {
+                name: "Daily report".into(),
+                org: org.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let id = model::mutate(
+            db,
+            Mutation::NewThread {
+                space: bot,
+                title: "Report".into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        model::mutate(
+            db,
+            Mutation::LocalExchange {
+                id: id.clone(),
+                text: "hello".into(),
+                answer: format!("response for {org}"),
+            },
+        )
+        .unwrap();
+        id
+    };
+    let allowed = create(&mut db, "mint");
+    let blocked = create(&mut db, "rose");
+    let now = unix_now();
+    let (expired, _) = issue(&mut db, "mint", false, now - 300).unwrap();
+    let post = |uri, body: serde_json::Value, cookie: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("host", host)
+            .header("origin", origin)
+            .header("content-type", "application/json")
+            .header("cookie", cookie)
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let pair_url = "/api/pair";
+    let res = router
+        .clone()
+        .oneshot(post(pair_url, json!({"code":expired,"name":"Fixture"}), ""))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let (code, _) = issue(&mut db, "mint", false, now).unwrap();
+    let res = router
+        .clone()
+        .oneshot(post(pair_url, json!({"code":code,"name":"Fixture"}), ""))
+        .await
+        .unwrap();
+    let cookie = res.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let grant = router
+        .clone()
+        .oneshot(post(
+            "/api/command",
+            json!({"kind":"read","id":allowed}),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(grant.status(), StatusCode::OK);
+    let transcript =
+        String::from_utf8(to_bytes(grant.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+    assert!(transcript.contains("response for mint"));
+    assert!(!transcript.contains("response for rose"));
+    let denied = router
+        .clone()
+        .oneshot(post(
+            "/api/command",
+            json!({"kind":"read","id":blocked}),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(post(
+                "/api/command",
+                json!({"kind":"draft","id":allowed,"text":"forbidden"}),
+                &cookie
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    for path in [
+        "/",
+        "/mobile.mjs",
+        "/install.mjs",
+        "/sw.js",
+        "/manifest.webmanifest",
+        "/icon-192.png",
+        "/icon-512.png",
+    ] {
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("host", host)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["cache-control"], "no-store");
+        let payload = to_bytes(res.into_body(), 65536).await.unwrap();
+        match path {
+            "/" => assert!(std::str::from_utf8(&payload)
+                .unwrap()
+                .contains("Add to Home Screen")),
+            "/manifest.webmanifest" => {
+                let v: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+                assert_eq!(v["display"], "standalone");
+            }
+            "/icon-192.png" | "/icon-512.png" => assert_eq!(&payload[..8], b"\x89PNG\r\n\x1a\n"),
+            "/install.mjs" => assert!(std::str::from_utf8(&payload)
+                .unwrap()
+                .contains("t2e.remote.theme")),
+            "/sw.js" => assert!(std::str::from_utf8(&payload)
+                .unwrap()
+                .contains("url.pathname")),
+            _ => assert!(std::str::from_utf8(&payload).unwrap().contains("installUi")),
+        }
+    }
+    revoke(
+        &mut db,
+        devices(&model::database(root.path()).unwrap()).unwrap()[0]["id"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let denied = router
+        .oneshot(post(
+            "/api/command",
+            json!({"kind":"read","id":allowed}),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn phone_board_today_and_notifications_enforce_scope_at_read_and_write() {
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    crate::inbox::model::setup(&db).unwrap();
+    for (org, id) in [("alpha", 1), ("beta", 2)] {
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1)",
+            [org],
+        )
+        .unwrap();
+        for term in ["parent", "child"] {
+            let thread = format!("{org}-{term}");
+            db.execute(
+                "INSERT INTO threads(id,space,title) VALUES(?1,?2,?1)",
+                rusqlite::params![thread, org],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO tasks(request,parent,child,prompt) VALUES(?1,?2,?3,?1)",
+            rusqlite::params![org, format!("{org}-parent"), format!("{org}-child")],
+        )
+        .unwrap();
+        db.execute("INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo',?1,'2026-12-09','',?1,'')",[org]).unwrap();
+        let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap()["id"].clone();
+        db.execute("INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'a','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
+    }
+    let phone = |db: &mut rusqlite::Connection, write| {
+        let (code, _) = issue(db, "alpha", write, 100).unwrap();
+        pair(db, &code, "fixture", 101).unwrap()
+    };
+    let reader = phone(&mut db, false);
+    let writer = phone(&mut db, true);
+    let cmd = |kind: &str| serde_json::from_value(json!({"kind":kind})).unwrap();
+    for (kind, title) in [("board", "prompt"), ("notices", "title")] {
+        let rows = access(&mut db, &reader, cmd(kind), 105).unwrap();
+        assert_eq!(rows["items"].as_array().unwrap().len(), 1);
+        assert_eq!(rows["items"][0][title], "alpha");
+    }
+    let today = access(
+        &mut db,
+        &reader,
+        serde_json::from_value(json!({"kind":"today","day":"2026-12-09"})).unwrap(),
+        105,
+    )
+    .unwrap();
+    assert_eq!(today["items"].as_array().unwrap().len(), 1);
+    assert_eq!(today["items"][0]["title"], "alpha");
+    let mark = |id| serde_json::from_value(json!({"kind":"markRead","id":id})).unwrap();
+    assert!(access(&mut db, &reader, mark(1), 105).is_err());
+    assert!(access(&mut db, &writer, mark(2), 105).is_err());
+    assert_eq!(
+        access(&mut db, &writer, mark(1), 105).unwrap()["read"],
+        true
+    );
+    let rows = access(&mut db, &reader, cmd("notices"), 106).unwrap();
+    assert_eq!(rows["items"][0]["unread"], false);
+}
+
+#[test]
+fn mobile_answers_need_writable_pairing_in_the_decisions_organization() {
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    for org in ["work", "other"] {
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org) VALUES(?1,'bot',?1,?1)",
+            [org],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1)",
+            [org],
+        )
+        .unwrap();
+        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
+    }
+    let phone = |db: &mut rusqlite::Connection, write| {
+        let (code, _) = issue(db, "work", write, 1).unwrap();
+        pair(db, &code, "phone", 2).unwrap()
+    };
+    let reader = phone(&mut db, false);
+    let writer = phone(&mut db, true);
+    let list = serde_json::from_value(json!({"kind":"decisions"})).unwrap();
+    let cards = access(&mut db, &reader, list, 3).unwrap();
+    assert_eq!(cards["items"].as_array().unwrap().len(), 1);
+    assert_eq!(cards["items"][0]["thread"], "work");
+    let answer = |id| {
+        serde_json::from_value(json!({"kind":"answer","thread":id,"id":id,"answer":"deny"}))
+            .unwrap()
+    };
+    assert!(access(&mut db, &reader, answer("work"), 4).is_err());
+    assert!(access(&mut db, &writer, answer("other"), 4).is_err());
+    assert_eq!(
+        access(&mut db, &writer, answer("work"), 4).unwrap()["state"],
+        "denied"
+    );
+    assert_eq!(
+        access(&mut db, &writer, answer("work"), 5).unwrap()["state"],
+        "denied"
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn preview_links_serve_a_frozen_file_only_to_the_matching_org_until_expiry() {
+    use super::previews::{local_site, Bank, Payload};
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("report.md");
+    std::fs::write(&file, "first version").unwrap();
+    let mut bank = Bank::default();
+    let id = bank
+        .publish("alpha", Payload::file(&file).unwrap(), 5, 100)
+        .unwrap();
+    std::fs::write(&file, "changed after share").unwrap();
+    assert_eq!(
+        &*bank.get(&id, "alpha", 399).unwrap().bytes,
+        b"first version"
+    );
+    assert!(bank.get(&id, "beta", 399).is_err());
+    assert!(bank.get(&id, "alpha", 400).is_err());
+    assert!(bank
+        .publish("alpha", Payload::file(&file).unwrap(), 0, 400)
+        .is_err());
+    for url in [
+        "http://127.0.0.1:5000/demo",
+        "http://localhost:3000/a",
+        "http://[::1]:5512",
+    ] {
+        assert!(local_site(url), "{url}");
+    }
+    for url in [
+        "https://other.test",
+        "http://localhost.attacker.test",
+        "file:///etc/hosts",
+        "http://user:pass@127.0.0.1:5000",
+        "http://127.0.0.1:1431/",
+    ] {
+        assert!(!local_site(url), "{url}");
+    }
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(Payload::file(&link).is_err());
+    }
+}
+
+#[tokio::test]
+async fn snapshot_http_route_uses_pairing_and_never_serves_active_html() {
+    use super::previews::{Payload, Shared};
+    use axum::{
+        body::{to_bytes, Body},
+        http::{header, Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    let now = unix_now();
+    let device = |db: &mut rusqlite::Connection, org| {
+        let (code, _) = issue(db, org, false, now).unwrap();
+        pair(db, &code, "fixture", now).unwrap()
+    };
+    let allowed = device(&mut db, "alpha");
+    let wrong = device(&mut db, "beta");
+    let file = root.path().join("site.html");
+    std::fs::write(&file, "<script>alert(1)</script>").unwrap();
+    let snapshots = Shared::default();
+    let id = snapshots
+        .lock()
+        .unwrap()
+        .publish("alpha", Payload::file(&file).unwrap(), 3, now)
+        .unwrap();
+    let app = super::http::with_previews(
+        root.path().into(),
+        "https://fixture.ts.net".into(),
+        snapshots.clone(),
+    );
+    let get = |token: &str| {
+        Request::builder()
+            .method("GET")
+            .uri(format!("/api/preview/{id}"))
+            .header(header::HOST, "fixture.ts.net")
+            .header(header::COOKIE, format!("t2e_phone={token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone().oneshot(get("")).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        app.clone().oneshot(get(&wrong)).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let response = app.clone().oneshot(get(&allowed)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/plain; charset=utf-8"
+    );
+    assert!(response.headers()[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .contains("sandbox"));
+    assert_eq!(
+        &*to_bytes(response.into_body(), 1024).await.unwrap(),
+        b"<script>alert(1)</script>"
+    );
+    snapshots.lock().unwrap().revoke(&id);
+    assert_eq!(
+        app.oneshot(get(&allowed)).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[test]
+fn remote_autostart_needs_an_existing_explicit_connection_and_is_never_restored_in_isolation() {
+    let root = tempdir().unwrap();
+    let db = model::database(root.path()).unwrap();
+    assert!(!super::preference::read(&db).unwrap().0);
+    assert!(super::preference::set(&db, true, false).is_err());
+    super::preference::set(&db, true, true).unwrap();
+    drop(db);
+    let reopened = model::database(root.path()).unwrap();
+    assert!(!super::preference::should_restore(&reopened, true).unwrap());
+    assert!(super::preference::should_restore(&reopened, false).unwrap());
+    super::preference::failed(&reopened, "Private route is unavailable").unwrap();
+    assert_eq!(
+        super::preference::read(&reopened).unwrap().1.as_deref(),
+        Some("Private route is unavailable")
+    );
+    super::preference::set(&reopened, false, false).unwrap();
+    assert_eq!(super::preference::read(&reopened).unwrap(), (false, None));
+}
+
+#[tokio::test]
+async fn phone_answers_schedule_the_scoped_followup_without_an_open_conversation() {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use std::sync::{Arc, Mutex};
+    use tower::ServiceExt;
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    let thread = model::mutate(
+        &mut db,
+        Mutation::NewThread {
+            space: "today:work".into(),
+            title: "Phone followup".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let opts =
+        serde_json::from_value(json!({"runner":"codex","model":"fixture","effort":"low"})).unwrap();
+    let reply = [
+        "```t2e-decision",
+        "{\"kind\":\"question\",\"prompt\":\"Which color?\"}",
+        "```",
+    ]
+    .join("\n");
+    model::decisions::from_reply(&db, &thread, "request", "request", &reply, &opts).unwrap();
+    let id = model::decisions::pending(&db, None, Some(&thread)).unwrap()[0]["id"].clone();
+    let now = unix_now();
+    let (code, _) = issue(&mut db, "work", true, now).unwrap();
+    let token = pair(&mut db, &code, "Phone", now).unwrap();
+    let posted = Arc::new(Mutex::new(Vec::new()));
+    let capture = posted.clone();
+    let router = super::http::with_resume(
+        root.path().into(),
+        "https://phone.example.test".into(),
+        Default::default(),
+        Arc::new(move |t| capture.lock().unwrap().push(t)),
+    );
+    let body = json!({"kind":"answer","thread":thread,"id":id,"answer":"green"}).to_string();
+    let call = |cookie: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/command")
+            .header("host", "phone.example.test")
+            .header("origin", "https://phone.example.test")
+            .header("content-type", "application/json")
+            .header("cookie", format!("t2e_phone={cookie}"))
+            .body(Body::from(body.clone()))
+            .unwrap()
+    };
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(call("unknown"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(posted.lock().unwrap().is_empty());
+    assert_eq!(
+        router.clone().oneshot(call(&token)).await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert_eq!(*posted.lock().unwrap(), vec![thread.clone()]);
+    let claim = model::followups::claim(&mut db, &thread).unwrap().unwrap();
+    assert!(claim.text.contains("green"));
+    model::followups::finish(&db, &claim, Ok(())).unwrap();
+    assert_eq!(
+        router.oneshot(call(&token)).await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert_eq!(posted.lock().unwrap().len(), 1);
+}

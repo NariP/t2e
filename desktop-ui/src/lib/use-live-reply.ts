@@ -1,0 +1,113 @@
+import { listen } from "@tauri-apps/api/event";
+import { type RefObject, useEffect, useMemo, useState } from "react";
+import { mark } from "./jank-probe";
+import { type ReplyUpdate, collectReply, visibleMessages } from "./live-reply";
+import { signals } from "./signals";
+import { useWindowVisible } from "./use-event";
+import { type Session, call, nativeWorkspace, remoteWorkspace } from "./workspace";
+
+function subscribe(id: string, receive: (update: ReplyUpdate) => void) {
+  if (remoteWorkspace) {
+    const source = new EventSource(`/api/sessions/${encodeURIComponent(id)}/replies`);
+    source.onmessage = (event) => receive(JSON.parse(event.data) as ReplyUpdate);
+    return () => source.close();
+  }
+  let closed = false;
+  const cleanups: (() => void)[] = [];
+  type Frame = ReplyUpdate & { sequence: number };
+  type Delta = {
+    sessionId: string;
+    runId: string;
+    updatedAt: string;
+    sequence: number;
+    text: string;
+    reset: boolean;
+    done: boolean;
+  };
+  let frame: Frame | null = null;
+  let revision = 0;
+  const deliver = (next: Frame) => {
+    frame = next;
+    receive(next);
+  };
+  async function snapshot() {
+    const at = ++revision;
+    const value = await call<Frame | null>("reply_snapshot", { sessionId: id });
+    if (!closed && at === revision && value) deliver(value);
+  }
+  async function start() {
+    const handlers = await Promise.allSettled([
+      listen<Delta>(
+        "t2e:renderer-reply",
+        ({ payload: d }) => {
+          if (closed || d.sessionId !== id) return;
+          revision++;
+          if (d.done) {
+            frame = null;
+            signals.workspaceChange.send();
+            receive({ sessionId: id, runId: undefined, updatedAt: d.updatedAt, messages: [] });
+            return;
+          }
+          if (
+            !d.reset &&
+            ((frame?.runId !== d.runId && d.sequence !== 1) ||
+              (frame?.runId === d.runId && d.sequence !== frame.sequence + 1))
+          ) {
+            void snapshot().catch(() => {});
+            return;
+          }
+          const before =
+            frame?.runId === d.runId && !d.reset ? (frame.messages[0]?.text ?? "") : "";
+          deliver({
+            sessionId: id,
+            runId: d.runId,
+            updatedAt: d.updatedAt,
+            sequence: d.sequence,
+            messages: [{ id: `live:${d.runId}`, role: "assistant", text: before + d.text }],
+          });
+        },
+        { target: "main" },
+      ),
+    ]);
+    for (const handler of handlers)
+      if (handler.status === "fulfilled") {
+        if (closed) handler.value();
+        else cleanups.push(handler.value);
+      }
+    if (!closed) await snapshot();
+  }
+  void start().catch(() => {});
+  return () => {
+    closed = true;
+    for (const stop of cleanups) stop();
+  };
+}
+
+export function useLiveReply(session: Session, scroll: RefObject<HTMLDivElement | null>) {
+  const [live, setLive] = useState<ReplyUpdate | null>(null);
+  const shown = useWindowVisible();
+  useEffect(() => {
+    const viewport = scroll.current;
+    if (!nativeWorkspace || !viewport || !shown) return;
+    let stop: (() => void) | undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry) return;
+      if (!entry.isIntersecting) {
+        stop?.();
+        stop = undefined;
+        return;
+      }
+      if (!stop)
+        stop = subscribe(session.id, (update) => {
+          mark("reply-stream");
+          setLive((old) => collectReply(old, update));
+        });
+    });
+    observer.observe(viewport);
+    return () => {
+      observer.disconnect();
+      stop?.();
+    };
+  }, [session.id, scroll, shown]);
+  return useMemo(() => visibleMessages(session, live), [session, live]);
+}

@@ -1,0 +1,254 @@
+.capture-shortcuts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 16px;
+  color: var(--foreground);
+}
+.capture-shortcuts button {
+  gap: 8px;
+}
+.capture-shortcuts :is(span, [data-inline="span"]) {
+  color: var(--muted-foreground);
+}
+.capture-receipts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 8px 0 16px;
+  min-width: 0;
+}
+.capture-receipt {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--foreground);
+  padding: 8px 12px;
+  text-align: left;
+  max-width: 100%;
+  font: inherit;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.capture-receipt:hover,
+.capture-list-card:hover {
+  border-color: var(--interactive-accent);
+}
+.capture-receipt:focus-visible,
+.capture-list-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.capture-receipt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 300px;
+}
+.capture-receipt :is(small, [data-inline="small"]),
+.capture-receipt-card > :is(span, [data-inline="span"]):not(:first-child) {
+  color: var(--muted-foreground);
+}
+.capture-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.capture-line svg {
+  flex-shrink: 0;
+}
+.capture-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 5px;
+  background: var(--secondary);
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--foreground);
+}
+.capture-drawer[data-slot="dialog-content"] {
+  left: auto;
+  right: 12px;
+  top: 12px;
+  bottom: 12px;
+  transform: none;
+  translate: none;
+  --tw-translate-x: 0;
+  --tw-translate-y: 0;
+  width: min(480px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border-radius: 16px;
+  background: var(--card);
+  padding: 24px;
+  overflow: hidden;
+}
+.capture-drawer [data-slot="dialog-header"] {
+  padding-right: 24px;
+  text-align: left;
+  flex-shrink: 0;
+}
+.capture-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding: 2px;
+}
+.capture-panel [data-slot="tabs-list"] {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  height: auto;
+  gap: 4px;
+}
+.capture-panel [data-slot="tabs-trigger"] {
+  flex: 1;
+  min-height: 36px;
+}
+.capture-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.capture-filters > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.capture-list-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.capture-list-card > :is(span, [data-inline="span"]):last-child,
+.capture-muted {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+.capture-editor,
+.capture-editor fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.capture-editor fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.capture-editor label:not(.capture-line):not(.ui-checkbox) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.capture-editor input:not([type="checkbox"]),
+.capture-editor textarea,
+.capture-filters input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  box-sizing: border-box;
+}
+.capture-editor textarea {
+  resize: vertical;
+  min-height: 100px;
+}
+.capture-editor input[type="checkbox"] {
+  accent-color: var(--interactive-accent);
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.capture-original {
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--secondary);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.capture-original > :is(span, [data-inline="span"]) {
+  color: var(--muted-foreground);
+}
+.capture-original :is(p, output:not([data-inline], [data-block])) {
+  margin: 8px 0;
+}
+.capture-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-top: 8px;
+}
+.capture-panel [role="alert"] {
+  color: var(--status-error);
+  overflow-wrap: anywhere;
+}
+.capture-panel :is([role="status"], output) {
+  color: var(--muted-foreground);
+}
+@media (max-width: 600px) {
+  .capture-drawer[data-slot="dialog-content"] {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    height: 85dvh;
+    max-height: 85dvh;
+    border-radius: 18px 18px 0 0;
+    padding: 20px 16px max(20px, env(safe-area-inset-bottom));
+  }
+  .capture-shortcuts {
+    gap: 4px;
+  }
+  .capture-shortcuts button {
+    font-size: 12px;
+  }
+  .capture-receipt-card {
+    width: min(300px, 100%);
+  }
+}
+
+.capture-panel > [data-slot="tabs"] {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--card);
+  padding-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.capture-save-error {
+  width: 100%;
+  font-size: 13px;
+  color: var(--status-error);
+  text-align: right;
+}

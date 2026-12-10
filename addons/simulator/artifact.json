@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "packageId": "e8d69ec3-0638-4608-a8bd-8ffd89a2d6a2",
+  "name": "Device simulator",
+  "version": "1.0.0",
+  "kind": "addon",
+  "panels": [{"id":"devices","title":"Simulator","entry":"panels/devices.json"}],
+  "headers": [],
+  "scripts": []
+}

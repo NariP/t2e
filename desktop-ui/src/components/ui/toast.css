@@ -1,0 +1,18 @@
+[data-sonner-toaster] {
+  --normal-bg: var(--card);
+  --normal-text: var(--foreground);
+  --normal-border: var(--border);
+  --border-radius: 10px;
+  font-family: inherit;
+}
+[data-sonner-toast].ui-toast {
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: 0 5px 30px #0002;
+  overflow-wrap: anywhere;
+}
+[data-sonner-toast].ui-toast [data-close-button] {
+  background: var(--card);
+  color: var(--muted-foreground);
+  border-color: var(--border);
+}

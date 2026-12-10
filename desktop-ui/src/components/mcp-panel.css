@@ -1,0 +1,58 @@
+.mcp-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.mcp-panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.mcp-panel h2,
+.mcp-panel :is(p, output:not([data-inline], [data-block])),
+.mcp-panel h3 {
+  margin: 0;
+}
+.mcp-panel :is(p, output:not([data-inline], [data-block])) {
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+.mcp-panel [role="alert"] {
+  color: var(--status-error);
+}
+.mcp-server-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mcp-server-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+}
+.mcp-server-list li + li {
+  border-top: 1px solid var(--border);
+}
+.mcp-server-list li > :is(div, [data-block="div"]) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mcp-server-list :is(span, [data-inline="span"]) {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.mcp-server-list button {
+  flex-shrink: 0;
+}
+.mcp-auth {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}

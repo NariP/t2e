@@ -1,0 +1,100 @@
+.telegram-connect-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.telegram-connect-form :is(p, output:not([data-inline], [data-block])) {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.telegram-connect-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.telegram-connect-form input {
+  width: 100%;
+  min-width: 0;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.telegram-connect-form input:focus-visible {
+  outline: none;
+  border-color: var(--ring);
+}
+.telegram-target-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.telegram-target-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.telegram-target-label :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.telegram-connect-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.telegram-connect-success {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--muted);
+}
+.telegram-connect-error {
+  color: var(--destructive);
+}
+.telegram-collect {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.telegram-collect legend {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.telegram-collect-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px;
+}
+.telegram-connect-form label.telegram-collect-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.telegram-collect-row input {
+  width: auto;
+}
+.telegram-collect-row :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+}
+.telegram-block header {
+  margin-bottom: 12px;
+}

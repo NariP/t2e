@@ -1,0 +1,14 @@
+{
+  "name": "act-on-suggestion-with-approval",
+  "source": "T2E act-on-suggestion-tone, synthetic role and organization",
+  "history": [
+    { "user": "We need someone to check changelogs.", "assistant": "I can propose a role update." }
+  ],
+  "request": "Suggest the change for review.",
+  "modelReply": "```t2e-bot\n{\"kind\":\"definition\",\"definition\":{\"name\":\"Review editor\",\"duty\":\"Review changelogs\",\"runner\":\"codex\",\"skills\":[\"editing\"],\"projects\":[]}}\n```",
+  "expectedPrompt": ["Suggest the change", "user must approve", "I can propose a role update."],
+  "expectedReply": "ready for your review",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "expectedDefinitions": 1
+}

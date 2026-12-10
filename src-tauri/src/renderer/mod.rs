@@ -1,0 +1,181 @@
+pub mod catalog;
+pub mod comfy;
+pub mod deployment;
+pub mod discovery;
+pub mod feedback;
+pub mod replies;
+pub mod terminals;
+use crate::{
+    profile::ProfileRoot,
+    workspace::model::{database, journal},
+};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde_json::{json, Value};
+use tauri::State;
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn storage(root: &ProfileRoot) -> Result<Connection> {
+    let db = database(&root.0)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_records(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS renderer_journal(entry INTEGER PRIMARY KEY REFERENCES journal(id) ON DELETE CASCADE,public_id TEXT UNIQUE NOT NULL,metadata TEXT NOT NULL);").map_err(err)?;
+    Ok(db)
+}
+fn valid(key: &str) -> Result<()> {
+    if key.is_empty()
+        || key.len() > 120
+        || !key
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return Err("저장 이름을 확인해 주세요.".into());
+    }
+    Ok(())
+}
+fn read(db: &Connection, key: &str) -> Result<Value> {
+    valid(key)?;
+    if key == "journal" {
+        let mut stmt=db.prepare("SELECT json_patch(coalesce(x.metadata,'{}'),json_object('id',coalesce(x.public_id,cast(j.id as text)),'org',j.org,'projectId',coalesce(j.project,''),'date',j.day,'kind',j.kind,'title',j.title,'content',j.body,'topic',j.tag,'done',json(iif(j.evidence='','false','true')),'completion',CASE WHEN j.evidence<>'' THEN json_set(coalesce(json_extract(x.metadata,'$.completion'),'{}'),'$.evidence',j.evidence) END,'source',CASE WHEN m.id IS NOT NULL THEN json_object('sessionId',m.thread,'messageId',cast(m.id as text)) END)) FROM journal j LEFT JOIN renderer_journal x ON x.entry=j.id LEFT JOIN messages m ON m.id=j.source ORDER BY j.day,j.id").map_err(err)?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
+        return rows
+            .map(|r| serde_json::from_str(&r.map_err(err)?).map_err(err))
+            .collect::<Result<Vec<Value>>>()
+            .map(Value::Array);
+    }
+    let value: Option<String> = db
+        .query_row(
+            "SELECT value FROM renderer_records WHERE key=?",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    value
+        .map(|v| serde_json::from_str(&v).map_err(err))
+        .transpose()
+        .map(|v| v.unwrap_or(Value::Null))
+}
+fn put(db: &Connection, key: &str, value: &Value) -> Result<()> {
+    valid(key)?;
+    if key == "journal" {
+        return Err("일지의 개별 기록을 선택해 주세요.".into());
+    }
+    let raw = serde_json::to_string(value).map_err(err)?;
+    if raw.len() > 2_000_000 {
+        return Err("저장 데이터는 최대 2MB입니다.".into());
+    }
+    db.execute("INSERT INTO renderer_records VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,raw]).map_err(err)?;
+    Ok(())
+}
+fn save_entry(db: &Connection, id: &str, row: Option<&Value>, existing: bool) -> Result<()> {
+    let number: Option<i64> = if existing {
+        Some(db.query_row("SELECT j.id FROM journal j LEFT JOIN renderer_journal r ON r.entry=j.id WHERE coalesce(r.public_id,cast(j.id as text))=?",[id],|r|r.get(0)).map_err(err)?)
+    } else {
+        None
+    };
+    let Some(row) = row else {
+        db.execute("DELETE FROM journal WHERE id=?", [number])
+            .map_err(err)?;
+        return Ok(());
+    };
+    let project = row["projectId"].as_str().filter(|s| !s.is_empty());
+    let source = row["source"]["messageId"]
+        .as_str()
+        .map(str::parse::<i64>)
+        .transpose()
+        .map_err(err)?;
+    let (capture, due): (Option<String>, Option<i64>) = db
+        .query_row(
+            "SELECT kind,due FROM journal_captures WHERE entry=?",
+            [number],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?
+        .unwrap_or_default();
+    let entry=serde_json::from_value(json!({"id":number,"org":row["org"],"kind":capture.as_deref().or(row["kind"].as_str()),"project":project,"source":source,"day":row["date"],"tag":row["topic"].as_str().unwrap_or_default(),"title":row["title"],"body":row["content"].as_str().unwrap_or_default(),"remindAt":due})).map_err(err)?;
+    let saved = journal::save(db, entry)?["id"]
+        .as_i64()
+        .ok_or("기록 ID 오류")?;
+    let evidence = if row["done"] == true {
+        row["completion"]["evidence"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                row["completedAt"]
+                    .as_str()
+                    .filter(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
+            })
+            .ok_or("완료 근거를 입력해 주세요.")?
+    } else {
+        ""
+    };
+    db.execute(
+        "UPDATE journal SET evidence=? WHERE id=?",
+        params![evidence, saved],
+    )
+    .map_err(err)?;
+    db.execute("INSERT INTO renderer_journal VALUES(?,?,?) ON CONFLICT(entry) DO UPDATE SET metadata=excluded.metadata",params![saved,id,row.to_string()]).map_err(err)?;
+    Ok(())
+}
+fn change(
+    db: &mut Connection,
+    key: &str,
+    id: &str,
+    value: Option<Value>,
+    expected: Option<Value>,
+) -> Result<Value> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let current = read(&tx, key)?;
+    let mut rows = if current.is_null() {
+        vec![]
+    } else {
+        current.as_array().ok_or("목록 형식 오류")?.clone()
+    };
+    let found = rows.iter().find(|row| row["id"] == id);
+    if found != expected.as_ref() {
+        return Err("다른 화면에서 변경된 기록입니다. 다시 확인해 주세요.".into());
+    }
+    if (found.is_none() && uuid::Uuid::parse_str(id).is_err())
+        || value
+            .as_ref()
+            .is_some_and(|row| row["id"] != id || row.to_string().len() > 2_000_000)
+    {
+        return Err("기록 ID 또는 크기 오류".into());
+    }
+    let result = if key == "journal" {
+        save_entry(&tx, id, value.as_ref(), found.is_some())?;
+        read(&tx, key)?
+    } else {
+        rows.retain(|row| row["id"] != id);
+        rows.extend(value);
+        let updated = Value::Array(rows);
+        put(&tx, key, &updated)?;
+        updated
+    };
+    tx.commit().map_err(err)?;
+    Ok(result)
+}
+#[tauri::command(async)]
+pub fn read_app_data(root: State<ProfileRoot>, key: String) -> Result<Value> {
+    read(&storage(&root)?, &key)
+}
+#[tauri::command(async)]
+pub fn save_app_data(root: State<ProfileRoot>, key: String, value: Value) -> Result<()> {
+    put(&storage(&root)?, &key, &value)
+}
+#[tauri::command(async)]
+pub fn mutate_app_record(
+    root: State<ProfileRoot>,
+    key: String,
+    id: String,
+    value: Option<Value>,
+    expected: Option<Value>,
+) -> Result<Value> {
+    change(&mut storage(&root)?, &key, &id, value, expected)
+}
+#[cfg(test)]
+mod tests;

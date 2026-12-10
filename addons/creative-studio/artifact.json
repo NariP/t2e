@@ -1,0 +1,1 @@
+{"schemaVersion":1,"packageId":"ec4df38f-6c60-47f2-b183-c1212e234854","name":"Creative studio","version":"1.0.0","kind":"addon","panels":[{"id":"materials","title":"Creative studio","entry":"panels/materials.json"}],"headers":[],"scripts":[]}

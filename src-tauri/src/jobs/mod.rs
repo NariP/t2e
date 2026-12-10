@@ -1,0 +1,195 @@
+mod core;
+mod policy;
+mod resume;
+pub mod worker;
+use crate::{profile::ProfileRoot, workspace::model::database};
+use core::*;
+pub(crate) fn prepare_overview(db: &rusqlite::Connection) -> Result<()> {
+    init(db)
+}
+pub(crate) use core::decision_denied;
+pub use core::{with_options, with_slot};
+#[cfg(test)]
+use policy::{Active, Policy};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        mpsc::{self, SyncSender},
+        Mutex, OnceLock,
+    },
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+use crate::workspace::model::Turn;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Action {
+    Worker {
+        request: worker::Action,
+    },
+    Status,
+    Stall {
+        minutes: i64,
+    },
+    Watch {
+        thread: String,
+        target: WaitFor,
+        minutes: Option<i64>,
+    },
+    ShortWait {
+        run: String,
+        seconds: i64,
+    },
+    Conversations {
+        organization: String,
+    },
+    Cancel {
+        id: String,
+    },
+}
+fn choices(db: &rusqlite::Connection, org: &str) -> Result<Value> {
+    let mut st=db.prepare("SELECT t.id,t.title,s.name,s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.archived=0 AND s.connected=1 AND s.org=? ORDER BY t.title,t.id LIMIT 250").map_err(|e|e.to_string())?;
+    let rows=st.query_map([org],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"space":r.get::<_,String>(2)?,"spaceId":r.get::<_,String>(3)?}))).map_err(|e|e.to_string())?;
+    Ok(Value::Array(
+        rows.collect::<rusqlite::Result<_>>()
+            .map_err(|e| e.to_string())?,
+    ))
+}
+pub fn stall_policy(db: &rusqlite::Connection, minutes: Option<i64>) -> Result<i64> {
+    init(db)?;
+    if let Some(minutes) = minutes {
+        if !(1..=1440).contains(&minutes) {
+            return Err("Choose 1 to 1440 minutes".into());
+        }
+        db.execute("UPDATE run_policy SET stall=? WHERE id=1", [minutes])
+            .map_err(|e| e.to_string())?;
+        return Ok(minutes);
+    }
+    current_stall(db)
+}
+fn current_stall(db: &rusqlite::Connection) -> Result<i64> {
+    db.query_row("SELECT stall FROM run_policy WHERE id=1", [], |r| r.get(0))
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub async fn jobs_control(
+    profile: State<'_, ProfileRoot>,
+    app: AppHandle,
+    action: Action,
+) -> Result<Value> {
+    let root = profile.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = database(&root)?;
+        init(&db)?;
+        match action {
+            Action::Status => return list(&db),
+            Action::Worker { request } => {
+                let value = worker::run(&root, request)?;
+                start_wakes(&app, &root);
+                return Ok(value);
+            }
+            Action::Stall { minutes } => {
+                stall_policy(&db, Some(minutes))?;
+            }
+            Action::Conversations { organization } => return choices(&db, &organization),
+            Action::Cancel { id } => cancel(&mut db, &id)?,
+            Action::Watch {
+                thread,
+                target,
+                minutes,
+            } => {
+                register_watch(&mut db, thread, &target, minutes, now())?;
+            }
+            Action::ShortWait { run, seconds } => {
+                short_wait(&mut db, &run, seconds)?;
+                std::thread::sleep(Duration::from_secs(seconds as u64));
+            }
+        }
+        start_wakes(&app, &root);
+        let value = list(&db)?;
+        let _ = app.emit("t2e:jobs", ());
+        Ok(value)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+static ROOTS: OnceLock<Mutex<HashMap<PathBuf, SyncSender<()>>>> = OnceLock::new();
+pub(crate) fn notify_wakes(root: &Path) {
+    if let Some(roots) = ROOTS.get().and_then(|r| r.lock().ok()) {
+        if let Some(sender) = roots.get(root) {
+            let _ = sender.try_send(());
+        }
+    }
+}
+pub fn start_wakes(app: &AppHandle, root: &Path) {
+    if crate::dev::isolated() {
+        return;
+    }
+    let registry = ROOTS.get_or_init(Default::default);
+    let Ok(mut roots) = registry.lock() else {
+        return;
+    };
+    if let Some(existing) = roots.get(root) {
+        let _ = existing.try_send(());
+        return;
+    }
+    if next_due(root).ok().flatten().is_none() {
+        return;
+    }
+    let (send, receive) = mpsc::sync_channel(1);
+    roots.insert(root.to_owned(), send);
+    drop(roots);
+    let root = root.to_owned();
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        let wait = match registry.lock() {
+            Ok(mut roots) => match next_due(&root) {
+                Ok(Some(at)) => Duration::from_secs(at.saturating_sub(now()).max(0) as u64),
+                Ok(None) => {
+                    roots.remove(&root);
+                    return;
+                }
+                Err(_) => Duration::from_secs(3),
+            },
+            Err(_) => return,
+        };
+        if !wait.is_zero() {
+            let _ = receive.recv_timeout(wait);
+            continue;
+        }
+        let result = database(&root).and_then(|mut db| {
+            init(&db)?;
+            let archived = crate::workspace::model::delegation::archive_due(&db, now())?;
+            let completed = archived + wake(&mut db, now())? + worker::tick_local(&root, now())?;
+            for thread in resume::dispatchable(&mut db, now())? {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = crate::workspace::workspace_drain(
+                        app.clone(),
+                        app.state::<ProfileRoot>(),
+                        thread,
+                    )
+                    .await;
+                });
+            }
+            Ok(completed)
+        });
+        match result {
+            Ok(count) if count > 0 => {
+                let _ = app.emit("t2e:jobs", ());
+            }
+            Ok(_) => (),
+            Err(_) => {
+                let _ = receive.recv_timeout(Duration::from_secs(3));
+            }
+        }
+    });
+}

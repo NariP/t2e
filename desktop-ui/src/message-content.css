@@ -1,0 +1,103 @@
+.work-message {
+  min-width: 0;
+  max-width: 100%;
+  padding: 14px 0 22px;
+  overflow-wrap: anywhere;
+}
+.work-message.user {
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--secondary);
+  margin-bottom: 18px;
+}
+.work-message > strong {
+  font-size: 12px;
+  display: block;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+  font-size: 15px;
+}
+.markdown :is(p, output:not([data-inline], [data-block])) {
+  margin: 0 0 12px;
+}
+.markdown pre,
+.work-diff pre,
+.work-activities pre,
+.work-context pre,
+.approval-card pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--secondary);
+  border-radius: 6px;
+  padding: 12px;
+  max-height: 380px;
+  overflow: auto;
+}
+.markdown pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.markdown pre code {
+  white-space: inherit;
+}
+.markdown table {
+  width: 100%;
+  table-layout: fixed;
+}
+.markdown th,
+.markdown td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.markdown img,
+.markdown video {
+  max-width: 100%;
+  height: auto;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 22px;
+  list-style: revert;
+  margin: 10px 0;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3 {
+  font-size: 18px;
+  letter-spacing: 0;
+  margin: 15px 0 8px;
+  font-weight: 650;
+}
+.markdown a {
+  text-decoration: underline;
+}
+.markdown code {
+  font-size: 13px;
+}
+
+.remote-message {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.remote-message pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.remote-message pre code {
+  white-space: inherit;
+}
+.remote-message img {
+  max-width: 100%;
+  height: auto;
+}

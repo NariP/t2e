@@ -1,0 +1,50 @@
+.cloud-releases h4 {
+  font-size: 13px;
+  margin: 24px 0 12px;
+}
+.release-row {
+  padding: 18px 0;
+  min-width: 0;
+}
+.release-row + .release-row {
+  border-top: 1px solid var(--border);
+}
+.release-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.release-title strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.release-reason {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  margin: 12px 0;
+}
+.release-reason input {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  min-width: 0;
+}
+.release-stage {
+  margin-top: 14px;
+  padding: 12px;
+  background: var(--muted);
+  border-radius: 8px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cloud-releases .build-approval-actions {
+  justify-content: flex-start;
+}

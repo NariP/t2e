@@ -1,0 +1,213 @@
+use super::{
+    execution::HttpAction,
+    manifest::{identifier, Action, Operation},
+};
+use serde_json::{json, Value};
+type Result<T> = std::result::Result<T, String>;
+const MINI: &str = "https://api.minimax.io";
+const MUSIC: &str = "https://api.mureka.ai";
+const SEED: &str = "https://ark.cn-beijing.volces.com";
+const BYTE: &str = "https://ark.ap-southeast.bytepluses.com";
+pub(super) fn allowed(base: &str, a: &Action) -> bool {
+    let path = match (base, a.id.as_str()) {
+        (MUSIC, "health") => "/v1/account/billing",
+        (MINI, "health") => "/v1/models",
+        (SEED | BYTE, "health") => "/api/v3/contents/generations/tasks",
+        (MUSIC, "music") => "/v1/song/easy-generate",
+        (MUSIC, "status") => "/v1/song/query",
+        (SEED | BYTE, "video" | "status") => "/api/v3/contents/generations/tasks",
+        (MINI, "image") => "/v1/image_generation",
+        (MINI, "video") => "/v2/video_generation",
+        (MINI, "status") => "/v2/query/video_generation",
+        _ => return false,
+    };
+    a.path == path
+        && a.operation
+            == if matches!(a.id.as_str(), "health" | "status") {
+                Operation::Read
+            } else {
+                Operation::Create
+            }
+}
+fn response(raw: &Value) -> Result<()> {
+    if raw
+        .pointer("/base_resp/status_code")
+        .and_then(Value::as_i64)
+        .is_some_and(|n| n != 0)
+        || raw["error"].is_object()
+    {
+        return Err("The generation service rejected this request".into());
+    }
+    Ok(())
+}
+fn urls(raw: &Value) -> Vec<String> {
+    let mut list = Vec::new();
+    if let Some(v) = raw.pointer("/data/image_urls").and_then(Value::as_array) {
+        list.extend(v.iter().filter_map(Value::as_str).map(str::to_owned));
+    }
+    if let Some(v) = raw["choices"].as_array() {
+        list.extend(
+            v.iter()
+                .filter_map(|v| v["url"].as_str())
+                .map(str::to_owned),
+        );
+    }
+    for p in ["/task/content/url", "/content/video_url", "/content/url"] {
+        if let Some(v) = raw.pointer(p).and_then(Value::as_str) {
+            list.push(v.to_owned());
+        }
+    }
+    list
+}
+fn normalized(raw: &Value) -> Result<Value> {
+    response(raw)?;
+    let state = raw
+        .pointer("/task/status")
+        .or_else(|| raw.get("status"))
+        .and_then(Value::as_str)
+        .ok_or("The provider omitted its status")?
+        .to_ascii_lowercase();
+    match state.as_str() {
+        "succeeded" | "success" | "completed" => {
+            let urls = urls(raw);
+            if urls.is_empty() || urls.len() > 8 {
+                return Err("The provider returned an invalid number of results".into());
+            }
+            Ok(json!({"state":"done","urls":urls}))
+        }
+        "failed" | "cancelled" | "canceled" | "expired" | "failure" => {
+            Ok(json!({"state":"failed"}))
+        }
+        "created" | "pending" | "preparing" | "queued" | "running" | "processing" | "submitted"
+        | "streaming" => Ok(json!({"state":"processing"})),
+        _ => Err("The provider returned an unknown job status".into()),
+    }
+}
+pub(super) fn run(
+    mut plan: HttpAction,
+    id: &str,
+    mut send: impl FnMut(&HttpAction) -> Result<Value>,
+) -> Result<Value> {
+    if id == "health" {
+        if plan.body.is_some() {
+            return Err("A connection check takes no request body".into());
+        }
+        let origin = plan.url.origin().ascii_serialization();
+        if matches!(origin.as_str(), SEED | BYTE) {
+            plan.url.query_pairs_mut().append_pair("page_size", "1");
+        }
+        let raw = send(&plan)?;
+        response(&raw)?;
+        let valid = match origin.as_str() {
+            MUSIC => raw["balance"].is_number(),
+            MINI => raw["data"].is_array(),
+            SEED | BYTE => raw["items"].is_array(),
+            _ => false,
+        };
+        return if valid {
+            Ok(json!({"verified":true}))
+        } else {
+            Err("The service returned an unexpected account response".into())
+        };
+    }
+    let body = plan.body.take().ok_or("Enter generation options")?;
+    if id == "status" {
+        let task = body["task"]
+            .as_str()
+            .filter(|v| identifier(v))
+            .ok_or("Invalid generation task ID")?;
+        plan.url
+            .path_segments_mut()
+            .map_err(|_| "Invalid endpoint")?
+            .push(task);
+        return normalized(&send(&plan)?);
+    }
+    let model = body["model"]
+        .as_str()
+        .filter(|v| identifier(v))
+        .ok_or("Select a model")?;
+    let prompt = body["prompt"]
+        .as_str()
+        .filter(|v| !v.trim().is_empty() && v.chars().count() <= 3000)
+        .ok_or("Enter a prompt of 1–3000 characters")?;
+    let refs = body["references"]
+        .as_array()
+        .ok_or("Invalid reference selection")?;
+    if refs.len() > 3 {
+        return Err("Select up to three references".into());
+    }
+    let ratio = body["ratio"]
+        .as_str()
+        .filter(|v| ["1:1", "16:9", "9:16", "4:3", "3:4"].contains(v))
+        .ok_or("Select an aspect ratio")?;
+    let mut content = vec![json!({"type":"text","text":prompt})];
+    let mut subject = vec![];
+    for reference in refs {
+        let mime = reference["mime"].as_str().ok_or("Invalid media kind")?;
+        let kind = match mime {
+            "image/png" | "image/jpeg" | "image/webp" => "image",
+            "video/mp4" => "video",
+            "audio/mpeg" | "audio/wav" => "audio",
+            _ => return Err("Unsupported reference media".into()),
+        };
+        let data = reference["data"]
+            .as_str()
+            .filter(|v| {
+                !v.is_empty()
+                    && v.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'+' | b'='))
+            })
+            .ok_or("Invalid reference content")?;
+        let url = format!("data:{mime};base64,{data}");
+        let field = format!("{kind}_url");
+        content.push(json!({"type":field,&field:{"url":url},"role":format!("reference_{kind}")}));
+        if kind == "image" {
+            subject.push(json!({"type":"character","image_file":url}));
+        } else if id == "image" {
+            return Err("Image generation accepts an image reference".into());
+        }
+    }
+    plan.body = Some(match id {
+        "image" if subject.len() <= 1 => {
+            json!({"model":model,"prompt":prompt,"aspect_ratio":ratio,"response_format":"url","n":1,"subject_reference":subject})
+        }
+        "music" if refs.is_empty() => json!({"model":model,"prompt":prompt,"n":1}),
+        "video" => {
+            let duration = body["duration"]
+                .as_i64()
+                .filter(|n| (4..=15).contains(n))
+                .ok_or("Select 4–15 seconds")?;
+            let allowed = if plan.url.origin().ascii_serialization() == MINI {
+                ["768P", "2K"]
+            } else {
+                ["480p", "720p"]
+            };
+            let resolution = body["resolution"]
+                .as_str()
+                .filter(|s| allowed.contains(s))
+                .ok_or("Select a supported resolution")?;
+            json!({"model":model,"content":content,"duration":duration,"resolution":resolution,"ratio":ratio})
+        }
+        _ => return Err("Unsupported generation or reference selection".into()),
+    });
+    let raw = send(&plan)?;
+    response(&raw)?;
+    if id == "image" {
+        let urls = urls(&raw);
+        if urls.is_empty() || urls.len() > 8 {
+            return Err("The provider omitted its image results".into());
+        }
+        return Ok(json!({"state":"done","urls":urls}));
+    }
+    let task = raw
+        .get("task_id")
+        .or_else(|| raw.get("id"))
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
+        .filter(|s| identifier(s))
+        .ok_or("The provider omitted its task ID")?;
+    Ok(json!({"task":task}))
+}

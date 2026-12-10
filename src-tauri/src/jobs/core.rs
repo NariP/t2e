@@ -1,0 +1,775 @@
+use super::policy::{Active, Policy};
+use crate::{
+    onboarding::RunnerId,
+    workspace::model::{database, Turn},
+};
+use agent_kit_task_queue::{self as kit, Job, State, Store};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    path::Path,
+    sync::{Condvar, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+pub type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+static CHANGED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+pub(super) fn init(db: &Connection) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS run_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,record TEXT NOT NULL,started INTEGER NOT NULL DEFAULT 0,short_count INTEGER NOT NULL DEFAULT 0,short_seconds INTEGER NOT NULL DEFAULT 0,subject TEXT,deadline INTEGER,result TEXT);
+        CREATE TABLE IF NOT EXISTS run_origins(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,state TEXT NOT NULL,at INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS run_first_state AFTER INSERT ON run_jobs BEGIN
+        INSERT INTO run_origins(job,state,at) VALUES(NEW.id,json_extract(NEW.record,'$.state'),json_extract(NEW.record,'$.nextAt'));END;
+        CREATE INDEX IF NOT EXISTS run_jobs_state ON run_jobs(json_extract(record,'$.state'),started);
+        CREATE INDEX IF NOT EXISTS run_jobs_wait ON run_jobs(subject) WHERE subject IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS run_policy(id INTEGER PRIMARY KEY CHECK(id=1),stall INTEGER NOT NULL);
+        INSERT OR IGNORE INTO run_policy VALUES(1,30);").map_err(err)?;
+    super::resume::init(db)
+}
+struct Selected<'a> {
+    db: &'a Connection,
+    id: &'a str,
+}
+impl Store for Selected<'_> {
+    fn list(&self) -> Result<Vec<Job>> {
+        let value: Option<String> = self
+            .db
+            .query_row("SELECT record FROM run_jobs WHERE id=?", [self.id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err)?;
+        value
+            .into_iter()
+            .map(|s| serde_json::from_str(&s).map_err(err))
+            .collect()
+    }
+    fn put(&self, j: &Job, expected: Option<u64>) -> Result<()> {
+        let raw = serde_json::to_string(j).map_err(err)?;
+        let rows = if let Some(rev) = expected {
+            self.db.execute(
+                "UPDATE run_jobs SET record=? WHERE id=? AND json_extract(record,'$.revision')=?",
+                params![raw, j.id, i64::try_from(rev).map_err(err)?],
+            )
+        } else {
+            self.db.execute(
+                "INSERT OR IGNORE INTO run_jobs(id,thread,record) VALUES(?,?,?)",
+                params![j.id, j.scope, raw],
+            )
+        }
+        .map_err(err)?;
+        if rows != 1 {
+            return Err("Job revision conflict".into());
+        }
+        Ok(())
+    }
+}
+fn load(db: &Connection, id: &str) -> Result<Job> {
+    Selected { db, id }
+        .list()?
+        .pop()
+        .ok_or("Job is unavailable".into())
+}
+pub(super) fn enroll(
+    db: &mut Connection,
+    turn: &Turn,
+    runner: RunnerId,
+    delegated: bool,
+    time: i64,
+) -> Result<Job> {
+    init(db)?;
+    if turn.request.is_empty() || turn.request.len() > 128 {
+        return Err("Invalid request ID".into());
+    }
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::digest(
+            serde_json::to_vec(&(&turn.id, &turn.text, runner, delegated)).map_err(err)?
+        )
+    );
+    let kind = if delegated { "delegated" } else { "chat" };
+    let job = kit::enqueue(
+        &Selected {
+            db: &tx,
+            id: &turn.request,
+        },
+        Job {
+            id: turn.request.clone(),
+            scope: turn.id.clone(),
+            kind: kind.into(),
+            payload: json!({"runner":runner}),
+            fingerprint,
+            state: State::Queued,
+            dependencies: vec![],
+            revision: 0,
+            next_at: time,
+            lease_until: 0,
+            result: None,
+            notification_id: format!("run:{}", turn.request),
+            notified: false,
+        },
+    )?;
+    tx.commit().map_err(err)?;
+    Ok(job)
+}
+fn active(db: &Connection, time: i64) -> Result<Vec<(String, Active)>> {
+    let mut st=db.prepare("SELECT record,started FROM run_jobs WHERE json_extract(record,'$.state')='running' ORDER BY started,id").map_err(err)?;
+    let rows = st
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(st);
+    let mut running = Vec::new();
+    for (record, started) in rows {
+        let job: Job = serde_json::from_str(&record).map_err(err)?;
+        if job.lease_until <= time {
+            kit::claim(&Selected { db, id: &job.id }, time, 1200)?;
+            continue;
+        }
+        running.push((
+            job.id,
+            Active {
+                runner: serde_json::from_value(job.payload["runner"].clone()).map_err(err)?,
+                delegated: job.kind == "delegated",
+                started,
+            },
+        ));
+    }
+    Ok(running)
+}
+pub(super) fn admit(db: &mut Connection, id: &str, time: i64) -> Result<Option<Job>> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let job = load(&tx, id)?;
+    if job.state != State::Queued {
+        return Err("Job is no longer queued".into());
+    }
+    let occupied: Vec<_> = active(&tx, time)?.into_iter().map(|(_, a)| a).collect();
+    let allowed = Policy::default().permits(
+        &occupied,
+        serde_json::from_value(job.payload["runner"].clone()).map_err(err)?,
+        job.kind == "delegated",
+        time,
+    );
+    let selected = if allowed {
+        kit::claim(&Selected { db: &tx, id }, time, 1200)?
+    } else {
+        None
+    };
+    if selected.is_some() {
+        tx.execute(
+            "UPDATE run_jobs SET started=? WHERE id=?",
+            params![time, id],
+        )
+        .map_err(err)?;
+    }
+    tx.commit().map_err(err)?;
+    Ok(selected)
+}
+pub fn with_slot(
+    root: &Path,
+    turn: &Turn,
+    runner: RunnerId,
+    delegated: bool,
+    execute: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    execute_bound(root, turn, runner, None, delegated, execute)
+}
+pub fn with_options(
+    root: &Path,
+    turn: &Turn,
+    options: &crate::workspace::Options,
+    delegated: bool,
+    execute: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    execute_bound(
+        root,
+        turn,
+        options.runner,
+        Some(options),
+        delegated,
+        execute,
+    )
+}
+fn execute_bound(
+    root: &Path,
+    turn: &Turn,
+    runner: RunnerId,
+    options: Option<&crate::workspace::Options>,
+    delegated: bool,
+    execute: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let mut db = database(root)?;
+    let job = enroll(&mut db, turn, runner, delegated, now())?;
+    match job.state {
+        State::Succeeded | State::Waiting => return Ok(()),
+        State::Queued => (),
+        _ => return Err("Request already has a recorded execution. Check its status.".into()),
+    }
+    let claimed = loop {
+        if let Some(job) = admit(&mut db, &turn.request, now())? {
+            break job;
+        }
+        let guard = CHANGED.0.lock().map_err(err)?;
+        drop(
+            CHANGED
+                .1
+                .wait_timeout(guard, Duration::from_secs(5))
+                .map_err(err)?,
+        );
+    };
+    let result = match wait_command(&turn.text, now()) {
+        Ok(Some((target, minutes))) => {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(err)?;
+            let registered=set_wait(&tx,&claimed,&target,minutes,now()).and_then(|_|{
+                if let Some(options)=options{super::resume::remember(&tx,&claimed.id,options)?;}
+                tx.execute("INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",params![turn.id,turn.text]).map_err(err)?;
+                tx.execute("INSERT INTO messages(thread,role,body) VALUES(?,'system','Waiting for the selected result')",[&turn.id]).map_err(err)?;
+                tx.commit().map_err(err)
+            });
+            if registered.is_ok() {
+                CHANGED.1.notify_all();
+                return Ok(());
+            }
+            registered
+        }
+        Ok(None) => match short_command(&turn.text) {
+            Ok(Some(seconds)) => (|| {
+                for value in seconds {
+                    short_wait(&mut db, &claimed.id, value)?;
+                    std::thread::sleep(Duration::from_secs(value as u64));
+                }
+                let tx = db.transaction().map_err(err)?;
+                tx.execute(
+                    "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
+                    params![turn.id, turn.text],
+                )
+                .map_err(err)?;
+                tx.execute("INSERT INTO messages(thread,role,body) VALUES(?,'system','Short wait completed')",[&turn.id]).map_err(err)?;
+                tx.commit().map_err(err)
+            })(),
+            Ok(None) => execute(),
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    };
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND source=? AND state='pending')",params![turn.id,turn.request],|row|row.get(0)).map_err(err)?;
+    let state = if pending {
+        State::Waiting
+    } else if result.is_ok() {
+        State::Succeeded
+    } else {
+        State::Failed
+    };
+    kit::finish(
+        &Selected {
+            db: &tx,
+            id: &claimed.id,
+        },
+        &claimed,
+        state.clone(),
+        json!({"completed":result.is_ok()&&!pending,"decision":pending}),
+        0,
+    )?;
+    if !pending {
+        let summary = if result.is_ok() {
+            tx.query_row("SELECT substr(body,1,4096) FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",[&turn.id],|r|r.get(0)).optional().map_err(err)?.unwrap_or_else(||"Conversation completed".to_owned())
+        } else {
+            "Conversation run failed".to_owned()
+        };
+        let original =
+            crate::workspace::model::decisions::root_request(&tx, &turn.id, &turn.request)?;
+        settle_watchers(&tx, &turn.id, &original, state, &summary)?;
+    }
+    tx.commit().map_err(err)?;
+    CHANGED.1.notify_all();
+    result
+}
+fn settle_watchers(
+    db: &Connection,
+    thread: &str,
+    original: &str,
+    state: State,
+    summary: &str,
+) -> Result<()> {
+    let store = Selected { db, id: original };
+    if let Some(job) = store.list()?.pop().filter(|job| job.scope == thread) {
+        if job.state == State::Waiting && job.result.as_ref().is_some_and(|r| r["decision"] == true)
+        {
+            let complete = state == State::Succeeded;
+            kit::finish(&store, &job, state, json!({"completed":complete}), 0)?;
+        }
+        if job.kind == "delegated" {
+            signal_tx(
+                db,
+                &WaitFor::Background {
+                    id: original.into(),
+                },
+                summary,
+                now(),
+            )?;
+        }
+    }
+    signal_tx(
+        db,
+        &WaitFor::Conversation { id: thread.into() },
+        summary,
+        now(),
+    )
+}
+pub(crate) fn decision_denied(db: &Connection, thread: &str, original: &str) -> Result<()> {
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_jobs')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(err)?
+    {
+        settle_watchers(
+            db,
+            thread,
+            original,
+            State::Cancelled,
+            "Permission denied by user.",
+        )?;
+    }
+    Ok(())
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum WaitFor {
+    Conversation { id: String },
+    Background { id: String },
+    Generation { id: String },
+    Timer { at: i64 },
+}
+fn short_command(text: &str) -> Result<Option<Vec<i64>>> {
+    let mut terms = text.split_whitespace();
+    if terms.next() != Some("/wait") {
+        return Ok(None);
+    }
+    let mut times = Vec::new();
+    let mut total = 0;
+    for term in terms {
+        let number = term
+            .parse::<i64>()
+            .map_err(|_| "Use /wait followed by seconds")?;
+        if !(1..=120).contains(&number) || times.len() == 3 || total + number > 120 {
+            return Err("One run can wait up to three times for a total of 120 seconds".into());
+        }
+        times.push(number);
+        total += number;
+    }
+    if times.is_empty() {
+        return Err("Enter the duration in seconds".into());
+    }
+    Ok(Some(times))
+}
+fn wait_command(text: &str, time: i64) -> Result<Option<(WaitFor, Option<i64>)>> {
+    let mut fields = text.split_whitespace();
+    if fields.next() != Some("/wait_for") {
+        return Ok(None);
+    }
+    let kind = fields
+        .next()
+        .ok_or("Specify time, conversation, background or generation")?;
+    let value = fields.next().ok_or("Specify the wait target")?;
+    let limit = fields
+        .next()
+        .map(str::parse::<i64>)
+        .transpose()
+        .map_err(|_| "Invalid wait limit")?;
+    if fields.next().is_some() {
+        return Err("Unexpected wait arguments".into());
+    }
+    let target = match kind {
+        "time" => WaitFor::Timer {
+            at: time
+                .checked_add(value.parse::<i64>().map_err(|_| "Invalid wait time")?)
+                .ok_or("Invalid wait time")?,
+        },
+        "conversation" => WaitFor::Conversation { id: value.into() },
+        "background" => WaitFor::Background { id: value.into() },
+        "generation" => WaitFor::Generation { id: value.into() },
+        _ => return Err("Unsupported wait target".into()),
+    };
+    Ok(Some((target, limit)))
+}
+
+pub(super) fn next_due(root: &Path) -> Result<Option<i64>> {
+    let path = root.join("workspace.sqlite3");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(err)?;
+    let exists = |table: &str| {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+            [table],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(err)
+    };
+    let waits = if exists("run_jobs")? {
+        db.query_row(
+            "SELECT MIN(json_extract(record,'$.nextAt')) FROM run_jobs WHERE subject IS NOT NULL",
+            [],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .map_err(err)?
+    } else {
+        None
+    };
+    let archive = if exists("tasks")? {
+        crate::workspace::model::delegation::next_archive_at(&db)?
+    } else {
+        None
+    };
+    Ok(waits
+        .into_iter()
+        .chain(super::resume::next(&db)?)
+        .chain(archive)
+        .chain(super::worker::next(root)?)
+        .min())
+}
+pub(super) fn short_wait(db: &mut Connection, id: &str, seconds: i64) -> Result<()> {
+    if !(1..=120).contains(&seconds) {
+        return Err("Short waits must be between 1 and 120 seconds".into());
+    }
+    let changed=db.execute("UPDATE run_jobs SET short_count=short_count+1,short_seconds=short_seconds+?1 WHERE id=?2 AND json_extract(record,'$.state')='running' AND short_count<3 AND short_seconds+?1<=120",params![seconds,id]).map_err(err)?;
+    if changed != 1 {
+        return Err("Short-wait budget exhausted or job is not running".into());
+    }
+    Ok(())
+}
+fn org(db: &Connection, thread: &str) -> Result<String> {
+    db.query_row("SELECT s.org FROM spaces s JOIN threads t ON s.id=t.space WHERE t.id=? AND s.connected=1 AND t.archived=0",[thread],|r|r.get(0)).optional().map_err(err)?.ok_or("Conversation unavailable".into())
+}
+pub(super) fn register_watch(
+    db: &mut Connection,
+    thread: String,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    time: i64,
+) -> Result<()> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    org(&tx, &thread)?;
+    let record = Selected { db: &tx, id: &id };
+    let watch = kit::enqueue(
+        &record,
+        Job {
+            id: id.clone(),
+            scope: thread,
+            kind: "watch".into(),
+            payload: Value::Null,
+            fingerprint: id.clone(),
+            state: State::Queued,
+            dependencies: vec![],
+            revision: 0,
+            next_at: time,
+            lease_until: 0,
+            result: None,
+            notification_id: format!("watch:{id}"),
+            notified: false,
+        },
+    )?;
+    set_wait(&tx, &watch, target, minutes, time)?;
+    tx.commit().map_err(err)
+}
+#[cfg(test)]
+pub(super) fn wait_for(
+    db: &mut Connection,
+    id: &str,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    time: i64,
+) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let job = load(&tx, id)?;
+    if job.state != State::Running {
+        return Err("Only an active job can yield its slot".into());
+    }
+    set_wait(&tx, &job, target, minutes, time)?;
+    tx.commit().map_err(err)?;
+    CHANGED.1.notify_all();
+    Ok(())
+}
+fn set_wait(
+    tx: &Connection,
+    job: &Job,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    time: i64,
+) -> Result<()> {
+    let limit = minutes.unwrap_or(60);
+    if !(1..=720).contains(&limit) {
+        return Err("Wait limit must be between 1 and 720 minutes".into());
+    }
+    let deadline = time + limit * 60;
+    let mut completed = None;
+    let due = match target {
+        WaitFor::Timer { at } if *at > time && *at <= deadline => *at,
+        WaitFor::Timer { .. } => return Err("Timer exceeds the wait limit".into()),
+        WaitFor::Conversation { id }
+            if *id != job.scope && org(tx, id)? == org(tx, &job.scope)? =>
+        {
+            deadline
+        }
+        WaitFor::Generation { id }
+            if crate::storage::creative::job_state(tx, &org(tx, &job.scope)?, None, id)?
+                .is_some() =>
+        {
+            deadline
+        }
+        WaitFor::Background { id }
+            if crate::organizations::background::job_state(tx, &org(tx, &job.scope)?, id)?
+                .is_some() =>
+        {
+            deadline
+        }
+        WaitFor::Background { id } => {
+            let original = load(tx, id)?;
+            if id == &job.id
+                || original.kind != "delegated"
+                || org(tx, &original.scope)? != org(tx, &job.scope)?
+            {
+                return Err("Wait target is outside this conversation's scope".into());
+            }
+            if original.terminal() {
+                completed = Some(format!(
+                    "Background {}",
+                    serde_json::to_value(original.state)
+                        .map_err(err)?
+                        .as_str()
+                        .unwrap_or("finished")
+                ));
+            }
+            deadline
+        }
+        _ => return Err("Wait target is outside this conversation's scope".into()),
+    };
+    kit::finish(
+        &Selected {
+            db: tx,
+            id: &job.id,
+        },
+        job,
+        State::Waiting,
+        json!({"for":target}),
+        due,
+    )?;
+    tx.execute(
+        "UPDATE run_jobs SET subject=?,deadline=? WHERE id=?",
+        params![
+            serde_json::to_string(target).map_err(err)?,
+            deadline,
+            job.id
+        ],
+    )
+    .map_err(err)?;
+    if let Some(summary) = completed {
+        signal_tx(tx, target, &summary, time)?;
+    }
+    Ok(())
+}
+fn signal_tx(db: &Connection, target: &WaitFor, result: &str, time: i64) -> Result<()> {
+    db.execute("UPDATE run_jobs SET result=?,record=json_set(record,'$.nextAt',?) WHERE subject=? AND result IS NULL AND deadline>?",params![result.chars().take(4096).collect::<String>(),time,serde_json::to_string(target).map_err(err)?,time]).map_err(err)?;
+    Ok(())
+}
+#[cfg(test)]
+pub(super) fn signal(db: &mut Connection, target: &WaitFor, result: &str, time: i64) -> Result<()> {
+    signal_tx(db, target, result, time)
+}
+pub(super) fn wake(db: &mut Connection, time: i64) -> Result<usize> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    super::resume::collect(&tx, time)?;
+    let mut st=tx.prepare("SELECT id,subject,result FROM run_jobs WHERE subject IS NOT NULL AND json_extract(record,'$.nextAt')<=? AND json_extract(record,'$.state')='waiting'").map_err(err)?;
+    let ready = st
+        .query_map([time], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(st);
+    let count = ready.len();
+    for (id, subject, output) in ready {
+        let target: WaitFor = serde_json::from_str(&subject).map_err(err)?;
+        let content = output.unwrap_or_else(|| {
+            if matches!(target, WaitFor::Timer { .. }) {
+                "Scheduled time reached".into()
+            } else {
+                "Wait timed out".into()
+            }
+        });
+        let record = Selected { db: &tx, id: &id };
+        let job = load(&tx, &id)?;
+        kit::finish(&record, &job, State::Succeeded, json!({"wake":content}), 0)?;
+        tx.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
+            params![job.scope, content],
+        )
+        .map_err(err)?;
+        super::resume::queue(&tx, &id, &job.scope, &content)?;
+        kit::acknowledge(&record, &load(&tx, &id)?)?;
+        tx.execute(
+            "UPDATE run_jobs SET subject=NULL,result=NULL WHERE id=?",
+            [id],
+        )
+        .map_err(err)?;
+    }
+    tx.commit().map_err(err)?;
+    Ok(count)
+}
+pub(super) fn list(db: &Connection) -> Result<Value> {
+    let at = now();
+    let activity = active(db, at)?;
+    let seats =
+        Policy::default().long_seats(&activity.iter().map(|(_, a)| *a).collect::<Vec<_>>(), at);
+    let lanes: std::collections::HashMap<_, _> = activity
+        .into_iter()
+        .zip(seats)
+        .map(|((id, a), long)| {
+            let lane = if !a.delegated {
+                "chat"
+            } else if long {
+                "long"
+            } else {
+                "quick"
+            };
+            (id, lane)
+        })
+        .collect();
+    let mut st=db.prepare("SELECT j.id,t.title,j.record,j.started,j.thread,s.org,s.id,(SELECT at FROM run_origins o WHERE o.job=j.id) FROM run_jobs j JOIN threads t ON t.id=j.thread JOIN spaces s ON t.space=s.id ORDER BY j.rowid DESC LIMIT 200").map_err(err)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, Option<i64>>(7)?,
+            ))
+        })
+        .map_err(err)?;
+    let stall = super::current_stall(db)?;
+    let mut data = vec![];
+    for row in rows {
+        let (id, title, record, started, thread, org, space, queued_at) = row.map_err(err)?;
+        let job: Job = serde_json::from_str(&record).map_err(err)?;
+        data.push(json!({"queuedAt":queued_at,"id":id,"thread":thread,"title":title,"org":org,"spaceId":space,"kind":job.kind,"lane":lanes.get(&id),"runner":job.payload["runner"],"state":job.state,"started":started,"stalled":job.state==State::Running&&at-started>=stall*60,"result":job.result}));
+    }
+    Ok(json!({"jobs":data,"stallMinutes":stall}))
+}
+pub(super) fn cancel(db: &mut Connection, id: &str) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let job = load(&tx, id)?;
+    if !matches!(job.state, State::Queued | State::Waiting) {
+        return Err("Only a pending job may be cancelled".into());
+    }
+    kit::finish(
+        &Selected { db: &tx, id },
+        &job,
+        State::Cancelled,
+        json!({"cancelled":true}),
+        0,
+    )?;
+    tx.execute(
+        "UPDATE run_jobs SET subject=NULL,result=NULL WHERE id=?",
+        [id],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)?;
+    CHANGED.1.notify_all();
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn performance_contract_forty_status_changes_keep_only_initial_and_latest_state() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = crate::workspace::model::mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"newThread","space":"today","title":"Job states"}))
+            .unwrap(),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let turn = Turn {
+        id,
+        request: "p-states".into(),
+        text: "measure".into(),
+    };
+    let mut job = enroll(&mut db, &turn, RunnerId::Codex, false, 123).unwrap();
+    let store = Selected {
+        db: &db,
+        id: &turn.request,
+    };
+    for i in 0..40 {
+        let before = job.revision;
+        job.revision += 1;
+        job.state = if i % 2 == 0 {
+            State::Waiting
+        } else {
+            State::Running
+        };
+        store.put(&job, Some(before)).unwrap();
+    }
+    let first: (String, i64) = db
+        .query_row(
+            "SELECT state,at FROM run_origins WHERE job=?",
+            [&turn.request],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(first, ("queued".into(), 123));
+    assert_eq!(load(&db, &turn.request).unwrap().state, State::Running);
+    let total: i64 = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM run_jobs)+(SELECT count(*) FROM run_origins)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(total, 2);
+}

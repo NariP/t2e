@@ -1,0 +1,6 @@
+Agent Kit
+Copyright 2026 Agent Kit contributors
+
+Original Agent Kit code is licensed under the Apache License, Version 2.0.
+
+Third-party code and dependencies retain their own licenses. Files under packages/mobile-ios/native are adapted from Tapflow (MIT), including logic derived from baguette (Apache-2.0). Their upstream notices, licenses and source manifest are retained under packages/mobile-ios/third-party. Changes to those files are described in their headers. The root license does not remove rights granted by upstream licenses.

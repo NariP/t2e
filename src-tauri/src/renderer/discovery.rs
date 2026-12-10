@@ -1,0 +1,91 @@
+use serde::Serialize;
+use serde_json::Value;
+fn run(binary: &str, args: &[&str]) -> Result<String, String> {
+    let mut cmd = std::process::Command::new(binary);
+    cmd.args(args)
+        .env("CI", "1")
+        .env("CLOUDSDK_CORE_DISABLE_PROMPTS", "1");
+    for name in [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ] {
+        cmd.env_remove(name);
+    }
+    crate::runner_rpc::status_text(&mut cmd, false, std::time::Duration::from_secs(15))
+}
+fn parsed(binary: &str, args: &[&str]) -> Result<Value, String> {
+    serde_json::from_str(&run(binary, args)?).map_err(|_| "로그인 목록을 읽을 수 없어요.".into())
+}
+fn string(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().into()
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    pub identity: String,
+    pub label: String,
+    pub scope: String,
+    pub status: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Discovery {
+    pub identities: Vec<Identity>,
+    pub message: String,
+}
+
+#[tauri::command(async)]
+pub fn discover_connector(service: String) -> Result<Discovery, String> {
+    let identities=match service.as_str() {
+        "github"=>{
+            let value=parsed("gh",&["auth","status","--json","hosts"])?;let mut ids=Vec::new();
+            if let Some(hosts)=value["hosts"].as_object(){for (host,accounts) in hosts {for a in accounts.as_array().into_iter().flatten(){let login=string(a,"login");if !login.is_empty(){ids.push(Identity{identity:format!("{login}@{host}"),label:login,scope:String::new(),status:if string(a,"state")=="success"{"로그인 확인"}else{"로그인 필요"}.into()});}}}}
+            ids
+        },
+        "gcp"=>parsed("gcloud",&["auth","list","--format=json(account)"])?.as_array().into_iter().flatten().map(|a|{let email=string(a,"account");Identity{identity:email.clone(),label:email,scope:String::new(),status:"저장된 로그인 · 조회 시 검증".into()}}).collect(),
+        "vercel"=>{let user=run("vercel",&["whoami"])?.trim().to_string();vec![Identity{identity:user.clone(),label:user,scope:String::new(),status:"로그인 확인".into()}]},
+        "oci"=>oci_profiles(),
+        _=>return Ok(Discovery{identities:vec![],message:"이 서비스는 계정을 직접 등록해 주세요. 브라우저 로그인은 앱에서 자동으로 확인하지 않습니다.".into()}),
+    };
+    Ok(Discovery {
+        message: if identities.is_empty() {
+            "이 Mac에 저장된 계정이 없습니다."
+        } else {
+            "등록할 계정을 선택하세요. 조직은 사이드바의 선택을 따릅니다."
+        }
+        .into(),
+        identities,
+    })
+}
+fn oci_profiles() -> Vec<Identity> {
+    let path =
+        std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".oci/config");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return vec![];
+    };
+    let mut result = Vec::new();
+    let mut name = String::new();
+    let mut tenancy = String::new();
+    for line in text.lines().chain(["[__end__]"]) {
+        let line = line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            if !name.is_empty() {
+                result.push(Identity {
+                    identity: name.clone(),
+                    label: name.clone(),
+                    scope: tenancy.clone(),
+                    status: "설정 발견 · 인증 확인 필요".into(),
+                });
+            }
+            name = line[1..line.len() - 1].into();
+            tenancy.clear();
+        } else if let Some((key, value)) = line.split_once('=') {
+            if key.trim() == "tenancy" {
+                tenancy = value.trim().into();
+            }
+        }
+    }
+    result
+}

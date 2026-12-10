@@ -1,0 +1,213 @@
+.subscription-section {
+  margin: 0 0 28px;
+  min-width: 0;
+}
+.subscription-section > h2,
+.provider-balances > h3 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 14px;
+}
+.subscription-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.subscription-card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+}
+.subscription-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.subscription-card-heading h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.subscription-card-heading .agent-mark {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+}
+.subscription-card-heading .agent-mark img {
+  width: 20px;
+  height: 20px;
+}
+.subscription-account-note {
+  margin: 6px 0 22px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.quota-buckets {
+  display: grid;
+  gap: 20px;
+}
+.quota-bucket + .quota-bucket {
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.quota-bucket h4 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.subscription-card .quota-window {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.subscription-card .quota-window + .quota-window {
+  margin-top: 20px;
+}
+.quota-window-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.quota-window-heading strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.subscription-card progress {
+  display: block;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--secondary);
+}
+.subscription-card progress::-webkit-progress-bar {
+  background: var(--secondary);
+  border-radius: 999px;
+}
+.subscription-card progress::-webkit-progress-value {
+  background: var(--green);
+  border-radius: 999px;
+}
+.subscription-card progress::-moz-progress-bar {
+  background: var(--green);
+  border-radius: 999px;
+}
+.subscription-card .quota-window-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.subscription-empty,
+.subscription-error {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.subscription-error {
+  color: #b34f70;
+}
+.provider-balances.tool-pane,
+.utility-page > .provider-balances.tool-pane {
+  padding: 0;
+  margin: 0 0 28px;
+  gap: 12px;
+}
+.provider-balances .connector-rows article:first-child {
+  padding-top: 0;
+}
+.provider-balances .connector-rows article:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.provider-balances .connector-rows article > .balance-actions {
+  flex-direction: row;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+.provider-balances > :is(p, output:not([data-inline], [data-block])) {
+  margin: 0;
+}
+.quota-refreshing {
+  animation: quota-spin 1s linear infinite;
+}
+@keyframes quota-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quota-refreshing {
+    animation: none;
+  }
+}
+@media (max-width: 520px) {
+  .subscription-card {
+    padding: 18px;
+  }
+  .provider-balances .connector-rows article {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+.usage-history > h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 14px;
+}
+.usage-card-head .agent-mark {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+}
+.usage-card-head .agent-mark img {
+  width: 20px;
+  height: 20px;
+}
+
+.usage-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 12px 0 0;
+}
+.usage-split > :is(div, [data-block="div"]) {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--secondary);
+  min-width: 0;
+}
+.usage-split dt {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  margin-bottom: 2px;
+}
+.usage-split dd {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 420px) {
+  .usage-split {
+    grid-template-columns: 1fr;
+  }
+}

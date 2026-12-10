@@ -1,0 +1,496 @@
+use crate::{onboarding::RunnerId, usage::context::Meter};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{mpsc, Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);";
+const LINE_CAP: u64 = 8 * 1024 * 1024;
+const REPLY_CAP: usize = 100_000;
+
+pub struct Agent {
+    pub message: String,
+    pub preface: String,
+    pub memory: String,
+    pub history: String,
+    pub permission: String,
+    pub org: String,
+    pub bot: bool,
+}
+
+pub struct Finished {
+    pub reply: String,
+    pub meter: Meter,
+}
+
+type Input = Arc<Mutex<ChildStdin>>;
+fn live() -> &'static Mutex<HashMap<String, Input>> {
+    static LIVE: OnceLock<Mutex<HashMap<String, Input>>> = OnceLock::new();
+    LIVE.get_or_init(Default::default)
+}
+fn send(input: &Input, value: &Value) -> Result<(), String> {
+    let mut pipe = input.lock().map_err(|_| "Runner connection closed.")?;
+    writeln!(pipe, "{value}")
+        .and_then(|_| pipe.flush())
+        .map_err(|_| "Runner connection closed.".to_owned())
+}
+
+pub fn bundle<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    let path = app
+        .path()
+        .resource_dir()
+        .map_err(|e| e.to_string())?
+        .join("agent-bridge/agent-bridge.mjs");
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err("The agent bridge is missing. Rebuild the app.".into())
+    }
+}
+
+pub fn command(bundle: &Path, root: &Path) -> Result<Command, String> {
+    let node = crate::onboarding::find_program("node", &[])?;
+    let mut cmd = Command::new(node);
+    cmd.arg(bundle);
+    cmd.env("T2E_BRIDGE_ORGS", organizations(root).to_string());
+    Ok(cmd)
+}
+
+fn organizations(root: &Path) -> Value {
+    let stored = std::fs::File::open(root.join("settings/organizations.json"))
+        .ok()
+        .and_then(|file| serde_json::from_reader::<_, Value>(file).ok());
+    let rows = stored
+        .as_ref()
+        .and_then(|v| v["organizations"].as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let id = row["id"].as_str()?;
+                    Some(json!({"id":id,"name":row["name"].as_str().unwrap_or(id),"personal":row["personal"]==true}))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Value::Array(rows)
+}
+
+fn mode(permission: &str) -> &'static str {
+    match permission {
+        "allow" => "bypass",
+        "ask" => "ask",
+        _ => "guarded",
+    }
+}
+
+pub fn resume(db: &Connection, thread: &str, runner: RunnerId) -> Result<Option<String>, String> {
+    db.query_row(
+        "SELECT remote FROM thread_sessions WHERE thread=? AND runner=?",
+        params![thread, name(runner)],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+fn name(runner: RunnerId) -> &'static str {
+    match runner {
+        RunnerId::Claude => "claude",
+        RunnerId::Codex => "codex",
+        RunnerId::Gemini => "gemini",
+    }
+}
+
+pub struct Request<'a> {
+    pub root: &'a Path,
+    pub thread: &'a str,
+    pub request: &'a str,
+    pub runner: RunnerId,
+    pub model: &'a str,
+    pub effort: Option<&'a str>,
+    pub cwd: &'a Path,
+    pub agent: &'a Agent,
+    pub attachments: Vec<Value>,
+}
+
+fn start(request: &Request, resume: Option<&str>) -> Value {
+    let agent = request.agent;
+    let path = |id: RunnerId| id.executable().ok();
+    json!({
+        "type":"start",
+        "provider":name(request.runner),
+        "sessionId":request.thread,
+        "org":agent.org,
+        "cwd":request.cwd,
+        "prompt":agent.message,
+        "context":agent.preface,
+        "contextUpdate":agent.memory,
+        "conversationHistory":if resume.is_some() || agent.history.is_empty() { Value::Null } else { json!(agent.history) },
+        "resume":resume,
+        "model":if request.model.is_empty() { Value::Null } else { json!(request.model) },
+        "effort":request.effort,
+        "permissionMode":mode(&agent.permission),
+        "readOnly":false,
+        "botChat":agent.bot,
+        "appTools":false,
+        "allowActions":[],
+        "attachments":request.attachments,
+        "devServerRoot":request.root.join("dev-servers"),
+        "codexStorageRoot":request.root.join("codex"),
+        "claudePath":path(RunnerId::Claude),
+        "codexPath":path(RunnerId::Codex),
+        "agyPath":path(RunnerId::Gemini),
+    })
+}
+
+struct Process(Child);
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Some(pid) = rustix::process::Pid::from_raw(self.0.id() as i32) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::TERM);
+        }
+        for _ in 0..20 {
+            if self.0.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if let Some(pid) = rustix::process::Pid::from_raw(self.0.id() as i32) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+struct Registered<'a>(&'a Path, &'a str);
+impl Drop for Registered<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut map) = live().lock() {
+            map.remove(self.1);
+        }
+        if let Ok(db) = super::database(self.0) {
+            let _ = expire(&db, self.1);
+        }
+    }
+}
+
+fn expire(db: &Connection, thread: &str) -> Result<(), String> {
+    db.execute("UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions WHERE thread=?)",[thread]).map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM live_decisions WHERE thread=?", [thread])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> {
+    let Some(id) = event["id"].as_str() else {
+        return Ok(());
+    };
+    let questions = event["questions"].as_array().cloned().unwrap_or_default();
+    let question = event["kind"] == "question";
+    let (prompt, choices) = if question {
+        let text = questions
+            .iter()
+            .filter_map(|q| q["question"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let choices = if questions.len() == 1 && questions[0]["multiSelect"] != true {
+            questions[0]["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|o| o["label"].as_str())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
+        (text, choices)
+    } else {
+        let title = event["title"].as_str().unwrap_or("Approval");
+        let details = event["details"].as_str().unwrap_or("");
+        (
+            format!("{title}\n{details}"),
+            vec!["approve".into(), "deny".into()],
+        )
+    };
+    let prompt: String = prompt.trim().chars().take(2000).collect();
+    let prompt = if prompt.is_empty() {
+        "The runner is waiting for your answer.".to_owned()
+    } else {
+        prompt
+    };
+    db.execute("INSERT OR IGNORE INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,'{}')",params![id,request.thread,format!("live:{id}"),request.request,if question {"question"} else {"approval"},prompt,json!(choices).to_string()]).map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT OR IGNORE INTO live_decisions(decision,thread,questions) VALUES(?,?,?)",
+        params![id, request.thread, Value::Array(questions).to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn resolved(db: &Connection, id: &str) -> Result<(), String> {
+    db.execute("UPDATE thread_decisions SET state='denied',answer='expired' WHERE id=? AND state='pending' AND id IN (SELECT decision FROM live_decisions)",[id]).map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM live_decisions WHERE decision=?", [id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn answer(
+    db: &Connection,
+    thread: &str,
+    id: &str,
+    input: &str,
+) -> Result<Option<Value>, String> {
+    let row: Option<(String, String, String)> = db
+        .query_row(
+            "SELECT d.kind,d.choices,l.questions FROM live_decisions l JOIN thread_decisions d ON d.id=l.decision WHERE l.decision=? AND l.thread=? AND d.state='pending'",
+            params![id, thread],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((kind, choices, questions)) = row else {
+        return Ok(None);
+    };
+    let text = input.trim();
+    if text.is_empty() || text.len() > 4000 {
+        return Err("Enter an answer of 1–4000 characters.".into());
+    }
+    let choices: Vec<String> = serde_json::from_str(&choices).map_err(|e| e.to_string())?;
+    let declined = text == "deny";
+    if !declined && !choices.is_empty() && !choices.iter().any(|c| c == text) {
+        return Err("Choose one of the displayed answers.".into());
+    }
+    let questions: Vec<Value> = serde_json::from_str(&questions).map_err(|e| e.to_string())?;
+    let mut answers = serde_json::Map::new();
+    if kind == "question" && !declined {
+        let lines: Vec<&str> = if questions.len() > 1 {
+            text.lines().collect()
+        } else {
+            vec![text]
+        };
+        for (index, question) in questions.iter().enumerate() {
+            if let Some(key) = question["question"].as_str() {
+                let value = lines.get(index).or(lines.last()).copied().unwrap_or(text);
+                answers.insert(key.to_owned(), json!(value));
+            }
+        }
+    }
+    let pipe = live()
+        .lock()
+        .map_err(|_| "Runner state unavailable")?
+        .get(thread)
+        .cloned();
+    let Some(pipe) = pipe else {
+        expire(db, thread)?;
+        return Err("This request expired because the run has ended.".into());
+    };
+    send(
+        &pipe,
+        &json!({"type":"answer","id":id,"allow":!declined,"answers":answers}),
+    )?;
+    let state = if declined { "denied" } else { "answered" };
+    db.execute(
+        "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending'",
+        params![state, text, id],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM live_decisions WHERE decision=?", [id])
+        .map_err(|e| e.to_string())?;
+    Ok(Some(json!({"state":state})))
+}
+
+#[derive(Default)]
+struct Transcript {
+    parts: Vec<(String, String)>,
+    shown: String,
+}
+impl Transcript {
+    fn set(&mut self, id: &str, text: &str) {
+        match self.parts.iter_mut().find(|(key, _)| key == id) {
+            Some(part) => part.1 = text.to_owned(),
+            None => self.parts.push((id.to_owned(), text.to_owned())),
+        }
+    }
+    fn result(&mut self, text: &str) {
+        if !text.trim().is_empty() && !self.parts.iter().any(|(_, body)| body == text) {
+            self.parts
+                .push((format!("result-{}", self.parts.len()), text.to_owned()));
+        }
+    }
+    fn text(&self) -> String {
+        self.parts
+            .iter()
+            .map(|(_, body)| body.trim())
+            .filter(|body| !body.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+    fn publish(&mut self, emit: &mut impl FnMut(bool, &str)) -> Result<(), String> {
+        let next = self.text();
+        if next.len() > REPLY_CAP {
+            return Err("Reply exceeded the supported size.".into());
+        }
+        if next == self.shown {
+            return Ok(());
+        }
+        if !self.shown.is_empty() && next.starts_with(&self.shown) {
+            emit(false, &next[self.shown.len()..]);
+        } else {
+            emit(!self.shown.is_empty(), &next);
+        }
+        self.shown = next;
+        Ok(())
+    }
+}
+
+fn meter(data: &Value, meter: &mut Meter) {
+    let context = &data["context"];
+    if let Some(used) = context["usedTokens"].as_i64() {
+        meter.used = Some(used);
+    }
+    if let Some(window) = context["windowTokens"].as_i64() {
+        meter.window = Some(window);
+    }
+    if let Some(cached) = data["cache_read_input_tokens"].as_i64() {
+        meter.cached = Some(cached);
+    }
+    if let Some(input) = data["input_tokens"].as_i64() {
+        meter.input = Some(input);
+    }
+}
+
+pub fn run(
+    mut cmd: Command,
+    request: &Request,
+    mut emit: impl FnMut(bool, &str),
+) -> Result<Finished, String> {
+    let db = super::database(request.root)?;
+    expire(&db, request.thread)?;
+    let resume = resume(&db, request.thread, request.runner)?;
+    crate::runner_rpc::subscription_only(&mut cmd);
+    let mut child = Process(
+        cmd.current_dir(request.cwd)
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?,
+    );
+    let input: Input = Arc::new(Mutex::new(
+        child.0.stdin.take().ok_or("Runner input unavailable.")?,
+    ));
+    let output = child.0.stdout.take().ok_or("Runner output unavailable.")?;
+    send(&input, &start(request, resume.as_deref()))?;
+    live()
+        .lock()
+        .map_err(|_| "Runner state unavailable")?
+        .insert(request.thread.to_owned(), input.clone());
+    let _registered = Registered(request.root, request.thread);
+    let (tx, rx) = mpsc::sync_channel::<Result<Value, String>>(64);
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(output);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match (&mut reader)
+                .take(LINE_CAP + 1)
+                .read_until(b'\n', &mut line)
+            {
+                Ok(0) | Err(_) => return,
+                Ok(len) if len as u64 > LINE_CAP => {
+                    let _ = tx.send(Err("The runner exceeded the protocol size limit.".into()));
+                    return;
+                }
+                Ok(_) => {}
+            }
+            let Ok(event) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            if tx.send(Ok(event)).is_err() {
+                return;
+            }
+        }
+    });
+    let mut transcript = Transcript::default();
+    let mut usage = Meter::default();
+    let mut stopping: Option<Instant> = None;
+    loop {
+        if stopping.is_none() && super::cancel::check().is_err() {
+            let _ = send(&input, &json!({"type":"stop"}));
+            stopping = Some(Instant::now() + Duration::from_secs(5));
+        }
+        if stopping.is_some_and(|limit| Instant::now() >= limit) {
+            return Err("사용자가 작업을 중단했어요.".into());
+        }
+        let event = match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(event) => event?,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(if stopping.is_some() {
+                    "사용자가 작업을 중단했어요.".into()
+                } else {
+                    "The runner ended without reporting a result.".into()
+                })
+            }
+        };
+        match event["type"].as_str().unwrap_or("") {
+            "session" => {
+                if let Some(remote) = event["id"].as_str().filter(|id| !id.is_empty()) {
+                    db.execute("INSERT INTO thread_sessions(thread,runner,remote) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET runner=excluded.runner,remote=excluded.remote",params![request.thread,name(request.runner),remote]).map_err(|e| e.to_string())?;
+                }
+            }
+            "message" => {
+                transcript.set(
+                    event["id"].as_str().unwrap_or("reply"),
+                    event["text"].as_str().unwrap_or(""),
+                );
+                transcript.publish(&mut emit)?;
+            }
+            "result" => {
+                transcript.result(event["text"].as_str().unwrap_or(""));
+                transcript.publish(&mut emit)?;
+            }
+            "approval" => ask(&db, request, &event)?,
+            "resolved" => resolved(&db, event["id"].as_str().unwrap_or(""))?,
+            "usage" => meter(&event["data"], &mut usage),
+            "app_tool" => send(
+                &input,
+                &json!({"type":"tool_result","id":event["id"],"error":"This action is not available yet."}),
+            )?,
+            "done" => {
+                return match event["status"].as_str() {
+                    Some("completed") => Ok(Finished {
+                        reply: transcript.text(),
+                        meter: usage,
+                    }),
+                    Some("stopped") => Err("사용자가 작업을 중단했어요.".into()),
+                    _ if event["code"] == "usage_limit" => {
+                        Err(crate::workspace::USAGE_LIMIT.into())
+                    }
+                    _ => Err(event["error"]
+                        .as_str()
+                        .filter(|e| !e.trim().is_empty())
+                        .unwrap_or("The runner failed.")
+                        .chars()
+                        .take(2000)
+                        .collect()),
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "bridge_tests.rs"]
+mod tests;

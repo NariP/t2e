@@ -1,0 +1,57 @@
+.message-feedback {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.message-feedback-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.message-feedback-actions button {
+  border-radius: 999px;
+}
+.message-feedback-popover {
+  z-index: 100;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 8px;
+  background: var(--popover, var(--background));
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--workspace-shadow);
+}
+.message-feedback-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.message-feedback-note {
+  display: block;
+  text-align: left;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+}
+.message-feedback-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.message-feedback-form input {
+  min-width: 120px;
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  padding: 6px 8px;
+  color: var(--foreground);
+}
+.message-feedback [role="alert"] {
+  color: var(--status-error);
+  margin-top: 4px;
+}

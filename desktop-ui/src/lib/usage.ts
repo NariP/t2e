@@ -1,0 +1,85 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
+import type { Provider } from "./providers";
+export type { Provider };
+export type TokenUsage = {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWriteHour: number;
+  output: number;
+};
+export type UsageRow = {
+  date: string;
+  provider: Provider;
+  model: string;
+  tokens: TokenUsage;
+  requests: number;
+  sessions: number;
+  estimatedUsd: number | null;
+  appTokens?: TokenUsage;
+  appRequests?: number;
+  appUsd?: number | null;
+};
+export type UsageReport = {
+  collectedAt: string;
+  startDate: string;
+  today: string;
+  rows: UsageRow[];
+  filesScanned: number;
+  warnings: string[];
+  claudeFound: boolean;
+  codexFound: boolean;
+  pricingDate: string;
+};
+export const tokenTotal = (t: TokenUsage) =>
+  t.input + t.cacheRead + t.cacheWrite + t.cacheWriteHour + t.output;
+export const shortNumber = (n: number) =>
+  new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(n);
+export const dollars = (n: number) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2,
+  }).format(n);
+export function summary(rows: UsageRow[]) {
+  return rows.reduce(
+    (s, r) => ({
+      total: s.total + tokenTotal(r.tokens),
+      input: s.input + r.tokens.input,
+      cached: s.cached + r.tokens.cacheRead,
+      writes: s.writes + r.tokens.cacheWrite + r.tokens.cacheWriteHour,
+      output: s.output + r.tokens.output,
+      cost: s.cost + (r.estimatedUsd ?? 0),
+      unpriced: s.unpriced + (r.estimatedUsd === null ? 1 : 0),
+      requests: s.requests + r.requests,
+      appTotal: s.appTotal + (r.appTokens ? tokenTotal(r.appTokens) : 0),
+      appCost: s.appCost + (r.appUsd ?? 0),
+      appRequests: s.appRequests + (r.appRequests ?? 0),
+    }),
+    {
+      total: 0,
+      input: 0,
+      cached: 0,
+      writes: 0,
+      output: 0,
+      cost: 0,
+      unpriced: 0,
+      requests: 0,
+      appTotal: 0,
+      appCost: 0,
+      appRequests: 0,
+    },
+  );
+}
+export async function readUsage(): Promise<UsageReport> {
+  if (isTauri()) return invoke<UsageReport>("get_usage");
+  const res = await fetch("/api/usage", {
+    headers: { "X-Local-Client": "t2e" },
+  });
+  if (!res.ok) throw new Error("로컬 사용량을 불러올 수 없습니다. 맥 앱에서 다시 시도해 주세요.");
+  return res.json();
+}

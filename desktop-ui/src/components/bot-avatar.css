@@ -1,0 +1,17 @@
+.bot-avatar {
+  display: block;
+  flex: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bot-avatar--button {
+  cursor: pointer;
+  border-radius: 999px;
+}
+
+.bot-avatar--button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

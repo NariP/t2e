@@ -1,0 +1,21 @@
+import type { Dispatch, SetStateAction } from "react";
+import type { UiRequest } from "./agent-ui-catalog";
+import { signals } from "./signals";
+export function useUiRequest(
+  projectId: string | undefined,
+  sessionId: string | undefined,
+  setPrompt: Dispatch<SetStateAction<string>>,
+) {
+  signals.uiRequest.useOn((detail) => {
+    const d = detail as UiRequest | undefined;
+    if (
+      !d ||
+      d.projectId !== projectId ||
+      d.sessionId !== sessionId ||
+      typeof d.text !== "string" ||
+      d.text.length > 20000
+    )
+      return;
+    setPrompt((old) => (old.trim() ? `${old}\n\n${d.text}` : d.text));
+  });
+}

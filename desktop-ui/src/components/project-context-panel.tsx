@@ -1,0 +1,164 @@
+import { attempt } from "@/lib/attempt";
+import { useWorkspacePart } from "@/lib/bots";
+import { useProjectMemories } from "@/lib/project-memories";
+import { useWorkspaceProjects } from "@/lib/use-workspace";
+import { type Memory, call } from "@/lib/workspace";
+import { useEffect, useState } from "react";
+import { ProjectArtifacts } from "./project-artifacts";
+import { Button } from "./ui/button";
+import { Input, Textarea } from "./ui/input";
+type Diff = { git: boolean; status: string; diff: string };
+export function ProjectContextPanel({
+  scope,
+  kind,
+}: { scope: string; kind: "changes" | "memory" | "artifacts" }) {
+  const [org = "", , projectId] = scope.split(":");
+  const { allProjects: projects } = useWorkspaceProjects(org);
+  const memoryRevision = useWorkspacePart((data) => data.memoryRevision);
+  const memories = useProjectMemories(projectId, memoryRevision, kind === "memory");
+  const project = projects.find((p) => p.id === projectId);
+  const [diff, setDiff] = useState<Diff | null>(null);
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+  const [draft, setDraft] = useState<Partial<Memory> | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const loadKey = `${kind}\n${projectId}\n${version}`;
+  const [shownKey, setShownKey] = useState(loadKey);
+  if (shownKey !== loadKey) {
+    setShownKey(loadKey);
+    if (kind === "changes" && projectId) setDiff(null);
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  useEffect(() => {
+    let live = true;
+    if (kind === "changes" && projectId) {
+      void call<Diff>("project_diff", { projectId })
+        .then((v) => {
+          if (live) setDiff(v);
+        })
+        .catch((e) => {
+          if (live) setError(String(e));
+        });
+    }
+    return () => {
+      live = false;
+    };
+  }, [projectId, kind, version]);
+  async function edit(remove = false) {
+    setBusy(true);
+    setError("");
+    await attempt(
+      async () => {
+        if (remove) await call("delete_project_memory", { projectId, memoryId: deleting });
+        else
+          await call("save_project_memory", {
+            projectId,
+            memoryId: draft?.id || null,
+            kind: draft?.kind,
+            title: draft?.title,
+            content: draft?.content,
+          });
+        setDraft(null);
+        setDeleting(null);
+      },
+      (e) => {
+        setError(String(e));
+      },
+      () => {
+        setBusy(false);
+      },
+    );
+  }
+  if (!project)
+    return (
+      <div className="tool-pane">
+        <p>프로젝트를 먼저 선택해 주세요.</p>
+      </div>
+    );
+  if (kind === "artifacts") return <ProjectArtifacts projectId={project.id} />;
+  return (
+    <div className="tool-pane">
+      <h2>{kind === "changes" ? "변경 파일" : "프로젝트 메모리"}</h2>
+      <p>{project.name}</p>
+      {error && <p role="alert">{error}</p>}
+      {kind === "changes" ? (
+        <>
+          <p>현재 폴더의 변경 사항입니다. 작업 전 변경도 포함돼요.</p>
+          <Button variant="outline" onClick={() => setVersion((v) => v + 1)}>
+            새로고침
+          </Button>
+          {diff ? (
+            <>
+              <pre className="context-code">{diff.status || "변경 파일 없음"}</pre>
+              <pre className="context-code">
+                {diff.diff ||
+                  (diff.git
+                    ? "새 파일 내용은 Git diff에 포함되지 않습니다."
+                    : "Git 저장소가 아닙니다.")}
+              </pre>
+            </>
+          ) : (
+            <p>불러오는 중…</p>
+          )}
+        </>
+      ) : (
+        <>
+          <p>Claude와 Codex에 같은 고정 메모리와 최근 작업 4건을 전달해요. 최대 16,000자.</p>
+          <Button variant="outline" onClick={() => setDraft({ title: "", content: "" })}>
+            메모리 추가
+          </Button>
+          {draft && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void edit();
+              }}
+            >
+              <Input
+                aria-label="메모리 제목"
+                required
+                value={draft.title || ""}
+                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+              />
+              <Textarea
+                aria-label="메모리 내용"
+                required
+                value={draft.content || ""}
+                onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+              />
+              <Button disabled={busy}>저장</Button>
+              <Button type="button" variant="ghost" onClick={() => setDraft(null)}>
+                취소
+              </Button>
+            </form>
+          )}
+          {memories.map((m) => (
+            <article className="tool-card" key={m.id}>
+              <small>{m.kind === "note" ? "고정 메모리" : "작업 기록"}</small>
+              <h3>{m.title}</h3>
+              <pre>{m.content}</pre>
+              <Button variant="ghost" onClick={() => setDraft(m)}>
+                {m.kind === "run" ? "수정 후 고정" : "수정"}
+              </Button>
+              <Button variant="ghost" onClick={() => setDeleting(m.id)}>
+                삭제
+              </Button>
+              {deleting === m.id && (
+                <div role="alert">
+                  이 메모리를 삭제할까요?
+                  <Button disabled={busy} onClick={() => void edit(true)}>
+                    삭제 확인
+                  </Button>
+                  <Button variant="ghost" onClick={() => setDeleting(null)}>
+                    취소
+                  </Button>
+                </div>
+              )}
+            </article>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}

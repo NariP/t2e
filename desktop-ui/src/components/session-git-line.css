@@ -1,0 +1,38 @@
+.session-git-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.session-git-line .sg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.session-git-line .sg-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  color: var(--foreground);
+}
+.session-git-line .sg-pr {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.session-git-line svg {
+  flex: none;
+}
+.session-git-line .sg-warn {
+  color: var(--status-warning);
+  font-weight: 500;
+}
+.session-git-line .sg-ok {
+  color: var(--status-success);
+}

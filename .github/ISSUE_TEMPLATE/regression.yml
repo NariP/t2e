@@ -1,0 +1,32 @@
+name: 동작 회귀
+description: 이전에 되던 동작이 어느 버전에서 어떻게 달라졌는지 기록합니다.
+labels: ["regression"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 앱 버전과 환경
+      placeholder: "예: v1.0.1-beta.2, macOS 15, 한국어"
+    validations:
+      required: true
+  - type: input
+    id: feature
+    attributes:
+      label: 화면 또는 기능 ID
+      placeholder: "예: 오늘 화면의 캘린더 / F05-05"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 순서
+      description: 빈 프로필과 가상의 데이터로 따라 할 수 있는 순서를 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 기대한 결과와 실제 결과
+      description: 재현 빈도와 마지막으로 동작한 버전을 알면 함께 적어 주세요.
+    validations:
+      required: true

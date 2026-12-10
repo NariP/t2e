@@ -1,0 +1,4 @@
+{
+  "schemaVersion":1,"packageId":"6c44bb1e-0276-43d6-b62a-a49b75b49135","name":"t2e Desktop Pet","version":"1.0.0","kind":"addon",
+  "panels":[{"id":"pet","title":"Desktop pet","entry":"panels/pet.json"}],"headers":[{"id":"pet","title":"Pet","panel":"pet"}],"scripts":[]
+}

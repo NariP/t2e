@@ -1,0 +1,84 @@
+import { invoke } from "@tauri-apps/api/core";
+import { ORGS } from "./orgs";
+import { isProvider } from "./providers";
+export async function startConversation(assistant: boolean, args: Record<string, unknown>) {
+  const runner = args.provider;
+  const text = args.prompt;
+  const request = args.clientMessageId;
+  if (
+    !isProvider(runner) ||
+    typeof text !== "string" ||
+    !text.trim() ||
+    typeof request !== "string"
+  )
+    throw Error("대화 요청을 확인해 주세요.");
+  if (assistant && args.org !== "all" && !ORGS.some((o) => o.id === args.org))
+    throw Error("사용할 수 있는 조직을 선택해 주세요.");
+  const space = assistant ? (args.org === "all" ? "today" : `today:${args.org}`) : args.projectId;
+  const id =
+    typeof args.sessionId === "string"
+      ? args.sessionId
+      : (
+          await invoke<{ id: string }>("workspace_mutate", {
+            request: { kind: "submissionThread", space, request, title: text.trim().slice(0, 80) },
+          })
+        ).id;
+  const mode =
+    args.permissionMode === "bypass" ? "allow" : args.permissionMode === "ask" ? "ask" : "risky";
+  await invoke("workspace_mutate", { request: { kind: "permission", id, mode } });
+  const attachments = await selectedFiles(id, args.attachments);
+  await invoke("workspace_run", {
+    request: { id, text, request },
+    options: { runner, model: args.model ?? "", effort: args.effort ?? null, attachments },
+  });
+  return id;
+}
+export async function queueConversation(args: Record<string, unknown>) {
+  const id = args.sessionId;
+  if (
+    typeof id !== "string" ||
+    typeof args.clientMessageId !== "string" ||
+    typeof args.prompt !== "string"
+  )
+    throw Error("대기 메시지를 확인해 주세요.");
+  const attachments = await selectedFiles(id, args.attachments);
+  await invoke("workspace_mutate", {
+    request: {
+      kind: "queueSubmission",
+      thread: id,
+      request: args.clientMessageId,
+      text: args.prompt,
+      first: args.immediate === true,
+      attachments,
+    },
+  });
+  await invoke("workspace_drain", { id });
+  return id;
+}
+
+async function selectedFiles(id: string, files: unknown) {
+  const attachments: { name: string; digest: string }[] = [];
+  if (Array.isArray(files) && files.length) {
+    const { transfer } = await import("../../../src/features/storage/transfer");
+    for (const attachment of files) {
+      if (
+        typeof attachment.name !== "string" ||
+        typeof attachment.dataUrl !== "string" ||
+        !/^data:[^,]*;base64,/.test(attachment.dataUrl)
+      )
+        throw Error("첨부 파일을 확인해 주세요.");
+      const bytes = Uint8Array.from(
+        atob(attachment.dataUrl.slice(attachment.dataUrl.indexOf(",") + 1)),
+        (character) => character.charCodeAt(0),
+      );
+      const selected = await transfer(id, new File([bytes], attachment.name));
+      const file = selected
+        .slice()
+        .reverse()
+        .find((f) => f.name === attachment.name);
+      if (!file) throw Error("첨부 파일을 저장하지 못했어요.");
+      attachments.push(file);
+    }
+  }
+  return attachments;
+}

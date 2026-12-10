@@ -1,0 +1,795 @@
+import { attempt } from "@/lib/attempt";
+import { hasDeploymentActivity } from "@/lib/deployment-activity";
+import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
+import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
+import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
+import { sessionStatusLabel } from "@/lib/session-status";
+import { signals } from "@/lib/signals";
+import { useUiRequest } from "@/lib/use-ui-request";
+import { CaptureShortcuts } from "./capture-receipts";
+import { setAttachmentDraft } from "./composer-attachments";
+import { CompactionNotice, ContextIndicator } from "./context-indicator";
+import { deferred } from "./deferred";
+import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
+import { FollowupControls } from "./followup-controls";
+import { LatestMessageButton } from "./latest-message-button";
+import { ReplyChip } from "./reply-quote";
+import { FailedDraft, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
+import { Textarea } from "./ui/input";
+import { inputGroup } from "./ui/rows";
+import { Item } from "./ui/rows";
+import { VoiceInput } from "./voice-input";
+const DeploymentChatCard = deferred<
+  React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
+>(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
+import {
+  mentionOf,
+  perWorkspace,
+  sameList,
+  sameRows,
+  useBots,
+  useSession,
+  useWorkspaceSelect,
+} from "@/lib/bots";
+import { withKeys } from "@/lib/keys";
+import { type Preference, settingRequest } from "@/lib/settings";
+import { useAppToolEvents } from "@/lib/use-app-tool-events";
+import { useAutoGrow } from "@/lib/use-auto-grow";
+import {
+  orgScope,
+  useOrgSessions,
+  useWorkspaceError,
+  useWorkspaceProjects,
+} from "@/lib/use-workspace";
+import {
+  type PermissionMode,
+  type Session,
+  call,
+  nativeWorkspace,
+  remoteWorkspace,
+} from "@/lib/workspace";
+import { workspaceStore } from "@/lib/workspace-store";
+import { parseYoutube, queueYoutube } from "@/lib/youtube";
+import { ArrowRight, ArrowUp, FolderOpen, Square } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AgentMark } from "./agent-mark";
+import { ApprovalCard } from "./approval-card";
+import { useComposerAttachments } from "./composer-attachments";
+import { ComposerTools } from "./composer-tools";
+import { JournalPanel } from "./journal-panel";
+import { ModelSettings, savedModelSelection } from "./model-settings";
+import { PermissionControl } from "./permission-control";
+import type { WorkSeed } from "./project-workspace";
+import { SettingsConfirmation } from "./settings-panel";
+import { useSlashLauncher } from "./slash-launcher";
+import { NoticeGroups, useTodayNotices } from "./today-notices";
+import { Button } from "./ui/button";
+import { Select } from "./ui/select";
+import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
+import { LazyDetails } from "./work-activities";
+import { useWorkbench } from "./workbench";
+type Launch = (text: string, projectId?: string, sessionId?: string, provider?: Provider) => void;
+const briefing = perWorkspace((data) => {
+  const scope = orgScope("all", data);
+  const waiting = scope.sessions.filter((s) => s.status === "waiting");
+  const running = scope.sessions.filter((s) => s.status === "running");
+  return {
+    projects: scope.projects.length,
+    waiting: waiting.length,
+    running: running.length,
+    cards: [
+      ...waiting,
+      ...running,
+      ...scope.sessions.filter((s) => !["running", "waiting"].includes(s.status)),
+    ]
+      .slice(0, 5)
+      .map((s) => ({
+        id: s.id,
+        projectId: s.projectId,
+        provider: s.provider,
+        status: s.status,
+        title: s.title,
+        project: scope.projects.find((p) => p.id === s.projectId)?.name,
+        label: sessionStatusLabel(s),
+        last: s.activities.at(-1)?.text,
+      })),
+  };
+});
+type Briefing = ReturnType<typeof briefing>;
+const useBriefing = () =>
+  useWorkspaceSelect(
+    briefing,
+    (a: Briefing, b: Briefing) =>
+      a.projects === b.projects &&
+      a.waiting === b.waiting &&
+      a.running === b.running &&
+      sameRows(a.cards, b.cards),
+  );
+function TodayWelcome({ onVault }: { onVault: () => void }) {
+  const { projects, waiting, running } = useBriefing();
+  return (
+    <>
+      <div className="today-welcome">
+        <div>
+          <p>안녕하세요!</p>
+          <h1>
+            {waiting
+              ? "확인이 필요한 일이 있어요."
+              : running
+                ? "맡겨 둔 작업을 진행하고 있어요."
+                : "오늘 할 일을 같이 정리해요."}
+          </h1>
+          <p>
+            {projects}개 프로젝트 · 확인 필요 {waiting} · 실행 중 {running}
+          </p>
+        </div>
+        <Button
+          variant="link"
+          size="xs"
+          className="today-inbox-link"
+          type="button"
+          onClick={onVault}
+        >
+          알림함 보기
+        </Button>
+      </div>
+      <div className="t2e-message">
+        <img src="/brand/momo-face-64.webp" alt="T2E" />
+        <p>
+          {nativeWorkspace
+            ? "오늘의 업무를 물어보거나 할 일을 맡겨 주세요. 개발 작업은 연결된 프로젝트에서 진행해요."
+            : "화면 미리보기예요. 프로젝트와 실제 실행 상태는 Mac 앱에서 연결됩니다."}
+        </p>
+      </div>
+    </>
+  );
+}
+function TodayBriefing({ onOpen, onAgents }: { onOpen: Launch; onAgents: () => void }) {
+  const { projects, waiting, running, cards } = useBriefing();
+  return (
+    <>
+      <div className="briefing-cards">
+        {cards.map((s) => (
+          <article key={s.id}>
+            <div className="briefing-meta">
+              <span>{s.project}</span>
+              <span>{s.label}</span>
+            </div>
+            <h3>{s.title}</h3>
+            <p>{s.last || "대화와 작업 기록을 확인할 수 있어요."}</p>
+            <ResumeButton session={s} onOpen={onOpen} />
+          </article>
+        ))}
+        {!cards.length && (
+          <article>
+            <FolderOpen size={22} />
+            <h3>{projects ? "새 작업을 시작해 보세요" : "프로젝트를 연결해 주세요"}</h3>
+            <p>Claude Code와 Codex가 같은 프로젝트 기억을 읽고 작업해요.</p>
+            <Button variant="outline" onClick={() => onOpen("")}>
+              프로젝트 열기
+            </Button>
+          </article>
+        )}
+      </div>
+      <JournalPanel org="all" compact />
+      <Button variant="ghost" size="xs" className="today-status" onClick={onAgents}>
+        실행 중 {running} · 확인 대기 {waiting}
+        <ArrowRight size={15} />
+      </Button>
+    </>
+  );
+}
+function ResumeButton({
+  session: s,
+  onOpen,
+}: {
+  session: Pick<Session, "id" | "projectId" | "provider" | "status">;
+  onOpen: (text: string, projectId?: string, sessionId?: string, provider?: Provider) => void;
+}) {
+  return (
+    <Button variant="outline" onClick={() => onOpen("", s.projectId, s.id, s.provider)}>
+      {s.status === "waiting" ? "요청 확인하기" : "대화 이어가기"}
+      <ArrowRight size={14} />
+    </Button>
+  );
+}
+export function TodayWorkspace({
+  org,
+  composeBot = false,
+  onDraftOpened,
+  onProject,
+  onVault,
+}: {
+  org: string;
+  composeBot?: boolean;
+  onDraftOpened?: () => void;
+  onProject: (seed: WorkSeed) => void;
+  onVault: () => void;
+}) {
+  const notices = useTodayNotices();
+  const [voiceActive, setVoiceActive] = useState(false);
+  const attachment = useComposerAttachments("today:all");
+  const { assistantProjects } = useWorkspaceProjects("all");
+  const assistantSessions = useOrgSessions("all", "assistant");
+  const syncError = useWorkspaceError();
+  const data = { assistantProjects, assistantSessions, error: syncError };
+  const { open, setScope, pinMedia } = useWorkbench();
+  const [prompt, setPrompt] = useState(() => {
+    const draft = readDraft("t2e.today.draft") || "";
+    const prefix = "봇 만들어 줘: ";
+    if (!composeBot || draft.split("\n\n").at(-1)?.startsWith(prefix)) return draft;
+    return draft.trim() ? `${draft}\n\n${prefix}` : prefix;
+  });
+  useEffect(() => {
+    saveDraft("t2e.today.draft", prompt);
+  }, [prompt]);
+  const [provider, setProvider] = useState<Provider>("claude");
+  const [settings, setSettings] = useState(() => ({
+    claude: savedModelSelection("claude"),
+    codex: savedModelSelection("codex"),
+    gemini: savedModelSelection("gemini"),
+  }));
+  const [pendingSettings, setPendingSettings] = useState<Preference[] | null>(null);
+  signals.settingsChange.useOn(() =>
+    setSettings({
+      claude: savedModelSelection("claude"),
+      codex: savedModelSelection("codex"),
+      gemini: savedModelSelection("gemini"),
+    }),
+  );
+  const [permission, setPermission] = useState<PermissionMode>("guarded");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const globalProject = data.assistantProjects.find((p) => p.org === org);
+  const [historyId, setHistoryId] = useState("");
+  signals.assistantResume.useOn((detail) =>
+    setHistoryId((detail as { sessionId: string }).sessionId),
+  );
+  const history = data.assistantSessions.find(
+    (s) => s.id === historyId && s.projectId !== globalProject?.id,
+  );
+  const assistant =
+    history ??
+    data.assistantSessions
+      .filter((s) => s.projectId === globalProject?.id && !s.archived && !s.kind)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  useUiRequest(assistant?.projectId, assistant?.id, setPrompt);
+  const assistantId = assistant?.id || "";
+  const assistantProject = history
+    ? data.assistantProjects.find((p) => p.id === history.projectId)
+    : globalProject;
+  const sessionPermission = assistant?.permissionMode;
+  const [seenPermission, setSeenPermission] = useState<{
+    id: string;
+    mode?: PermissionMode;
+  } | null>(null);
+  if (
+    !seenPermission ||
+    seenPermission.id !== assistantId ||
+    seenPermission.mode !== sessionPermission
+  ) {
+    setSeenPermission({ id: assistantId, mode: sessionPermission });
+    setPermission(sessionPermission ?? "guarded");
+  }
+  const quote = useQuote(assistant?.id);
+  const editForm = useRef<HTMLFormElement>(null);
+  const queueEdit = useFollowupComposer(assistant?.id, !busy, editForm);
+  const active = !!assistant && ["running", "waiting", "queued"].includes(assistant.status);
+  const sessionProvider = assistant?.provider;
+  const [seenProvider, setSeenProvider] = useState<{ id: string; provider?: Provider } | null>(
+    null,
+  );
+  if (
+    !seenProvider ||
+    seenProvider.id !== assistantId ||
+    seenProvider.provider !== sessionProvider
+  ) {
+    setSeenProvider({ id: assistantId, provider: sessionProvider });
+    if (sessionProvider) setProvider(sessionProvider);
+  }
+  const engine = provider;
+  const scroll = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (!composeBot || !input.current) return;
+    const field = input.current;
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(field.value.length, field.value.length);
+    onDraftOpened?.();
+  }, [composeBot, onDraftOpened]);
+  const bots = useBots();
+  const activeBots = useMemo(() => bots.filter((b) => b.status === "active"), [bots]);
+  const mention = /(?:^|\s)@([^\s@{}]*)$/.exec(prompt)?.[1];
+  const mentionMatches =
+    mention === undefined || queueEdit.editing
+      ? []
+      : activeBots
+          .filter((b) => b.name.toLowerCase().startsWith(mention.toLowerCase()))
+          .slice(0, 6);
+  useAutoGrow(input, queueEdit.value ?? prompt);
+  useAppToolEvents(assistant, true, open, pinMedia);
+  const submission = useSubmittedDraft(`today:${historyId || "all"}`, data.assistantSessions);
+  const conversation = !!assistant?.messages.length || !!submission.pending.length;
+  const follow = useTranscriptFollow(
+    scroll,
+    stick,
+    assistantId,
+    submission.pending.length ? submission.pending : assistant?.messages,
+  );
+  useEffect(() => {
+    setScope(`all:assistant:${assistantProject?.id || ""}:${assistantId}`);
+  }, [assistantId, assistantProject?.id, setScope]);
+  const newAssistant = () =>
+    history
+      ? setHistoryId("")
+      : setError("오늘은 한 대화로 이어져요. 새 세션은 프로젝트에서 열 수 있어요.");
+  async function chat(input: string, immediate = false) {
+    if (voiceActive) return;
+    if (slash.execute(input)) return;
+    const text = withQuote(slash.prepare(input), quote);
+    if (!submission.claim()) return;
+    if (assistant) setQuote(assistant.id, null);
+    stick.current = true;
+    setBusy(true);
+    setError("");
+    const draft = { text, files: attachment.files };
+    const clientMessageId = submission.begin(draft, assistant);
+    setPrompt("");
+    attachment.clear();
+    clearDraft("t2e.today.draft");
+    return await attempt(
+      async () => {
+        const attachments = draft.files.map(({ name, dataUrl }) => ({ name, dataUrl }));
+        if (!history && !draft.files.length && text.includes("@") && activeBots.length) {
+          const council = await call<{ council: boolean }>("today_council", {
+            prompt: text,
+            clientMessageId,
+            org: assistantProject?.org || org,
+            sessionId: assistantId,
+            provider: engine,
+            model: settings[engine].model,
+          });
+          if (council.council) {
+            submission.accepted(clientMessageId);
+            void workspaceStore.refresh();
+            return;
+          }
+        }
+        if (assistant && (active || assistant.followUps?.length)) {
+          await call("submit_followup", {
+            sessionId: assistant.id,
+            clientMessageId,
+            prompt: text,
+            immediate,
+            attachments,
+          });
+        } else
+          await call<string>("start_assistant", {
+            clientMessageId,
+            org: assistantProject?.org || org,
+            provider: engine,
+            prompt: text,
+            sessionId: assistantId || null,
+            ...settings[engine],
+            model: settings[engine].model || null,
+            effort: settings[engine].effort || null,
+            permissionMode: permission,
+            attachments,
+          });
+        submission.accepted(clientMessageId);
+        void workspaceStore.refresh();
+      },
+      (e) => {
+        submission.reject(draft, clientMessageId);
+        setError(String(e));
+      },
+      () => {
+        submission.release();
+        setBusy(false);
+      },
+    );
+  }
+
+  const [modelRequest, setModelRequest] = useState(0);
+  const slash = useSlashLauncher({
+    provider: engine,
+    projectId: assistantProject?.id,
+    session: assistant,
+    value: prompt,
+    onChange: setPrompt,
+    onAttach: attachment.pick,
+    onModel: () => setModelRequest((v) => v + 1),
+    onNew: newAssistant,
+  });
+  const launch = (text: string, projectId?: string, sessionId?: string, p = provider) => {
+    if (queueEdit.editing) {
+      void queueEdit.save();
+      return;
+    }
+    if (slash.execute(text)) return;
+    if (assistant && (active || assistant.followUps?.length) && !projectId && !sessionId) {
+      void chat(text);
+      return;
+    }
+    const change = attachment.files.length ? null : settingRequest(text);
+    if (change !== null) {
+      if (change.length) setPendingSettings(change);
+      else open("settings");
+      setPrompt("");
+      return;
+    }
+    if (!attachment.files.length && /^날씨|날씨.*보여/.test(text.trim())) {
+      open("weather");
+      return;
+    }
+    const youtube = attachment.files.length ? null : parseYoutube(text);
+    if (youtube) {
+      queueYoutube(org, youtube);
+      open("youtube");
+      setPrompt("");
+      return;
+    }
+    if ((text.trim() || attachment.files.length) && !projectId && !sessionId) {
+      if (nativeWorkspace && !remoteWorkspace) void chat(text);
+      else setError("이 화면은 미리보기예요. 대화를 보내려면 Mac의 T2E 앱을 열어 주세요.");
+      return;
+    }
+    onProject({
+      prompt: text,
+      provider: p,
+      ...settings[p],
+      projectId,
+      sessionId,
+      attachments: attachment.files,
+      nonce: Date.now(),
+    });
+    attachment.clear();
+  };
+  const transcriptMeta = (
+    <div className="transcript-meta">
+      {assistant && !submission.isPreviousFailure(assistant) && (
+        <output className="muted">
+          {sessionStatusLabel(assistant)}
+          {active && assistant.activities.at(-1)?.text
+            ? ` · ${assistant.activities.at(-1)?.text}`
+            : ""}
+        </output>
+      )}
+    </div>
+  );
+  useEffect(() => () => flushDraft("t2e.today.draft"), []);
+  return (
+    <FollowupComposerContext.Provider value={queueEdit.context}>
+      <section className={`today-workspace ${conversation ? "is-conversation" : ""}`}>
+        <div className="today-scroll" ref={scroll} onScroll={follow.onScroll}>
+          <div className="today-content">
+            <CaptureShortcuts />
+            {!conversation && <TodayWelcome onVault={onVault} />}
+            {data.error && <p role="alert">{data.error}</p>}
+            {pendingSettings && (
+              <SettingsConfirmation
+                items={pendingSettings}
+                onDone={() => setPendingSettings(null)}
+              />
+            )}
+            <div className="today-conversation" aria-live="polite">
+              {assistant && (
+                <VirtualMessages
+                  key={assistant.id}
+                  session={assistant}
+                  projectId={assistant.projectId}
+                  name="T2E"
+                  scrollRef={scroll}
+                  beforeReply={transcriptMeta}
+                  notices={notices}
+                />
+              )}
+              {!assistant && <NoticeGroups notices={notices} />}
+              <SubmittedMessage
+                drafts={submission.pending}
+                projectId={assistantProject?.id || ""}
+              />
+              {history && (
+                <Button type="button" variant="outline" onClick={() => setHistoryId("")}>
+                  전체 오늘로 돌아가기
+                </Button>
+              )}
+              {hasDeploymentActivity(assistant) && <DeploymentChatCard session={assistant} />}
+              {assistant?.approvals.map((a) => (
+                <ApprovalCard
+                  key={a.id}
+                  approval={a}
+                  onAnswer={async (allow, answers) => {
+                    await attempt(
+                      async () => {
+                        await call("answer_work", {
+                          sessionId: assistant.id,
+                          approvalId: a.id,
+                          allow,
+                          answers,
+                        });
+                      },
+                      (e) => {
+                        setError(String(e));
+                      },
+                    );
+                  }}
+                />
+              ))}
+              {assistant?.error && !submission.isPreviousFailure(assistant) && (
+                <p role="alert">{assistant.error}</p>
+              )}
+            </div>
+            {!conversation && <TodayBriefing onOpen={launch} onAgents={() => open("agents")} />}
+          </div>
+        </div>
+        <div className="today-composer-dock">
+          {conversation && follow.away && (
+            <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
+          )}
+          <form
+            ref={editForm}
+            className={`today-composer ${inputGroup} ${attachment.dragging ? "attachment-dragging" : ""}`}
+            {...(queueEdit.editing ? {} : attachment.events)}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (voiceActive) return;
+              if (queueEdit.editing) {
+                void queueEdit.save();
+                return;
+              }
+              if ((prompt.trim() || attachment.files.length) && !attachment.loading) launch(prompt);
+            }}
+          >
+            <CompactionNotice session={assistant} />
+            {error && (
+              <p className="attachment-error" role="alert">
+                {error}
+              </p>
+            )}
+            {quote && assistant && !queueEdit.editing && (
+              <ReplyChip sessionId={assistant.id} quote={quote} />
+            )}
+            <FailedDraft
+              onDismiss={() => {
+                submission.setFailed(null);
+                setError("");
+              }}
+              draft={submission.failed}
+              canRestore={!queueEdit.editing && !prompt && !attachment.files.length}
+              onRestore={() => {
+                if (submission.failed) {
+                  setPrompt(submission.failed.text);
+                  setAttachmentDraft("today:all", submission.failed.files);
+                  submission.setFailed(null);
+                  setError("");
+                }
+              }}
+            />
+            {queueEdit.editing ? (
+              queueEdit.header
+            ) : (
+              <>
+                {attachment.picker}
+                {attachment.preview}
+                {slash.menu}
+                {!!mentionMatches.length && (
+                  <div className="slash-menu mention-menu" aria-label="봇 부르기">
+                    {mentionMatches.map((b) => (
+                      <Item
+                        size="sm"
+                        type="button"
+                        key={b.id}
+                        onClick={() => {
+                          setPrompt((p) => p.replace(/@[^\s@{}]*$/, `${mentionOf(b.name)} `));
+                          input.current?.focus();
+                        }}
+                      >
+                        <span>
+                          <strong>{mentionOf(b.name)}</strong>
+                          <small>{(b.responsibility.split("\n")[0] ?? "").slice(0, 60)}</small>
+                        </span>
+                      </Item>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+            <Textarea
+              bare
+              ref={input}
+              {...slash.inputProps}
+              aria-label="T2E에게 요청"
+              placeholder="T2E에게 할 일을 알려주세요"
+              value={queueEdit.value ?? prompt}
+              disabled={queueEdit.busy || voiceActive}
+              maxLength={queueEdit.editing ? 50000 : undefined}
+              onChange={(e) =>
+                queueEdit.editing ? queueEdit.change(e.target.value) : setPrompt(e.target.value)
+              }
+              onKeyDown={(e) => {
+                if (queueEdit.editing) {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    queueEdit.cancel();
+                  } else if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== 229
+                  ) {
+                    e.preventDefault();
+                    void queueEdit.save();
+                  }
+                  return;
+                }
+                if (slash.onKeyDown(e)) return;
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.keyCode !== 229
+                ) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+            />
+            {queueEdit.editing ? (
+              queueEdit.actions
+            ) : (
+              <div className="today-composebar compact-composebar">
+                <ComposerTools onAttach={attachment.pick} />
+                <PermissionControl value={permission} onChange={setPermission} disabled={active} />
+                <Select
+                  label="실행기"
+                  disabled={active || busy || !!assistant?.followUps?.length}
+                  iconOnly
+                  value={engine}
+                  onValueChange={(v) => setProvider(v as typeof provider)}
+                  options={PROVIDERS.map((value) => ({
+                    value,
+                    label: providerName(value, true),
+                    icon: <AgentMark provider={value} />,
+                  }))}
+                />
+                <fieldset
+                  data-block="div"
+                  className="composer-model-group"
+                  aria-label="컨텍스트와 모델"
+                >
+                  <ContextIndicator
+                    session={assistant?.provider === engine ? assistant : undefined}
+                  />
+                  <ModelSettings
+                    compact
+                    openRequest={modelRequest}
+                    provider={engine}
+                    {...settings[engine]}
+                    onChange={(s) => setSettings((old) => ({ ...old, [engine]: s }))}
+                  />
+                </fieldset>
+                <VoiceInput
+                  scope={`today:${assistantId}`}
+                  value={prompt}
+                  onChange={setPrompt}
+                  onActiveChange={setVoiceActive}
+                  disabled={busy}
+                />
+                {active && (prompt.trim() || attachment.files.length) ? (
+                  <FollowupControls disabled={voiceActive || busy || attachment.loading} />
+                ) : active ? (
+                  <Button
+                    type="button"
+                    aria-label="작업 중단"
+                    onClick={() =>
+                      assistant &&
+                      void call("stop_work", { sessionId: assistant.id }).catch((e) =>
+                        setError(String(e)),
+                      )
+                    }
+                  >
+                    <Square size={16} />
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    disabled={
+                      voiceActive ||
+                      busy ||
+                      attachment.loading ||
+                      (!prompt.trim() && !attachment.files.length)
+                    }
+                    aria-label="요청 보내기"
+                  >
+                    <ArrowUp size={18} />
+                  </Button>
+                )}
+              </div>
+            )}
+          </form>
+        </div>
+      </section>
+    </FollowupComposerContext.Provider>
+  );
+}
+export function AgentActivity({
+  org,
+  onProject,
+}: { org: string; onProject: (seed: WorkSeed) => void }) {
+  const ids = useWorkspaceSelect((data) => orgScope(org, data).sessions.map((s) => s.id), sameList);
+  const error = useWorkspaceError();
+  const [message, setMessage] = useState("");
+  return (
+    <div className="tool-pane">
+      <h2>실행 현황</h2>
+      <p>이 앱에서 실행한 작업과 도구 호출입니다.</p>
+      {error && <p role="alert">{error}</p>}
+      {message && <output>{message}</output>}
+      {!ids.length && <p>아직 실행한 작업이 없어요.</p>}
+      {ids.map((id) => (
+        <AgentActivityCard
+          key={id}
+          id={id}
+          org={org}
+          onProject={onProject}
+          onMessage={setMessage}
+        />
+      ))}
+    </div>
+  );
+}
+function AgentActivityCard({
+  id,
+  org,
+  onProject,
+  onMessage,
+}: {
+  id: string;
+  org: string;
+  onProject: (seed: WorkSeed) => void;
+  onMessage: (text: string) => void;
+}) {
+  const s = useSession(id);
+  const { projects } = useWorkspaceProjects(org);
+  if (!s) return null;
+  return (
+    <article className="tool-card">
+      <div className="briefing-meta">
+        <AgentMark provider={s.provider} />
+        {sessionStatusLabel(s)} · {projects.find((p) => p.id === s.projectId)?.name}
+      </div>
+      <h3>{s.title}</h3>
+      {withKeys(s.activities.slice(-5), (a) => `${a.text}:${a.detail}`).map(({ key, item: a }) => (
+        <LazyDetails key={key} summary={a.text} text={a.detail} />
+      ))}
+      <Button
+        variant="outline"
+        onClick={() =>
+          onProject({
+            prompt: "",
+            provider: s.provider,
+            projectId: s.projectId,
+            sessionId: s.id,
+            nonce: Date.now(),
+          })
+        }
+      >
+        대화 열기
+      </Button>
+      {["running", "waiting"].includes(s.status) && (
+        <Button
+          variant="ghost"
+          onClick={() =>
+            void call("stop_work", { sessionId: s.id })
+              .then(() => onMessage("작업을 중단했습니다."))
+              .catch((e) => onMessage(String(e)))
+          }
+        >
+          중단
+        </Button>
+      )}
+    </article>
+  );
+}

@@ -1,0 +1,71 @@
+use super::*;
+use crate::workspace::model;
+#[test]
+fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_actions() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',1);").unwrap();
+    let first =
+        model::delegation::create(&db, "parent", "p", "Design the release summary", "initial")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    model::delegation::report(&db, &first, "initial", "Design complete", "done").unwrap();
+    model::delegation::report(&db, &first, "initial", "Design complete", "done").unwrap();
+    let review = claim(&mut db).unwrap().unwrap();
+    assert_eq!(review.kind, "review");
+    let next = json!({"phase":"build","text":"Draft the release note locally","recommendation":"Use the revised introduction","risk":"read"});
+    assert!(provide(&db, &review.turn.id, &review.turn.request, &next)
+        .unwrap()
+        .unwrap()
+        .contains("recommendation"));
+    assert!(claim(&mut db).unwrap().is_none());
+    let gate = gates(&db, "one", "b").unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(approve(&db, "two", "b", &gate, true).is_err());
+    approve(&db, "one", "b", &gate, true).unwrap();
+    let build = claim(&mut db).unwrap().unwrap();
+    assert_eq!(build.kind, "work");
+    model::delegation::report(
+        &db,
+        &build.turn.id,
+        &build.turn.request,
+        "Release draft",
+        "done",
+    )
+    .unwrap();
+    let review = claim(&mut db).unwrap().unwrap();
+    provide(&db,&review.turn.id,&review.turn.request,&json!({"phase":"review","text":"Compare the draft","recommendation":"Review clarity","risk":"read"})).unwrap();
+    let quality = claim(&mut db).unwrap().unwrap();
+    assert_eq!(quality.kind, "work");
+    model::delegation::report(
+        &db,
+        &quality.turn.id,
+        &quality.turn.request,
+        "Quality checked",
+        "done",
+    )
+    .unwrap();
+    let review = claim(&mut db).unwrap().unwrap();
+    provide(
+        &db,
+        &review.turn.id,
+        &review.turn.request,
+        &json!({"phase":"review","text":"Send the draft","recommendation":"Send","risk":"send"}),
+    )
+    .unwrap();
+    assert!(claim(&mut db).unwrap().is_none());
+    let gate = gates(&db, "one", "b").unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    approve(&db, "one", "b", &gate, false).unwrap();
+    assert!(claim(&mut db).unwrap().is_none());
+    db.execute("UPDATE bot_config SET autonomous=0 WHERE bot='b'", [])
+        .unwrap();
+    finished(&db, "parent", &first, "another", "Review", "done").unwrap();
+    assert!(claim(&mut db).unwrap().is_none());
+}

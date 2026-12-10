@@ -1,0 +1,166 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useId, useState } from "react";
+import { Button } from "../../components/ui/button";
+import { Label } from "../../components/ui/label";
+import { Select } from "../../components/ui/select";
+import { attempt } from "../../lib/attempt";
+import { PairedChrome } from "./PairedChrome";
+type Review = { origin: string; accounts: { id: string; label: string }[]; ticket?: string };
+export function SavedLogin({
+  org,
+  tab,
+  url,
+  ko,
+}: { org: string; tab: string; url: string; ko: boolean }) {
+  const [review, setReview] = useState<Review | null>(null);
+  const [selected, select] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, notice] = useState("");
+  const [error, fail] = useState("");
+  const labels = useId();
+  const t = (en: string, kr: string) => (ko ? kr : en);
+  const act = <T,>(action: Record<string, unknown>) =>
+    invoke<T>("browser_login", { org, tab, action });
+  async function run(work: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    fail("");
+    notice("");
+    await attempt(
+      async () => {
+        await work();
+      },
+      async (cause) => {
+        fail(String(cause));
+        setReview(null);
+      },
+      async () => {
+        setBusy(false);
+      },
+    );
+  }
+  async function open(mode: "list" | "review") {
+    select("");
+    setReview(await act<Review>({ kind: mode }));
+  }
+  return (
+    <section>
+      <PairedChrome
+        org={org}
+        url={`${new URL(url).origin}/`}
+        ko={ko}
+        label={t("Open site in paired Chrome", "연결한 Chrome에서 사이트 열기")}
+      />
+      {url.startsWith("https://") && (
+        <>
+          <Button variant="outline" disabled={busy} onClick={() => run(() => open("list"))}>
+            {t("Manage site logins", "사이트 로그인 관리")}
+          </Button>
+          <Button variant="outline" disabled={busy} onClick={() => run(() => open("review"))}>
+            {t("Review saved login", "저장한 로그인 검토")}
+          </Button>
+        </>
+      )}
+      {review && (
+        <fieldset>
+          <legend>{review.origin}</legend>
+          {review.accounts.length > 0 && (
+            <>
+              <Label htmlFor={labels}>{t("Saved account", "저장된 계정")}</Label>
+              <Select id={labels} value={selected} onChange={(e) => select(e.target.value)}>
+                <option value="">{t("Select an account", "계정 선택")}</option>
+                {review.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label}
+                  </option>
+                ))}
+              </Select>
+              {review.ticket ? (
+                <Button
+                  disabled={!selected || busy}
+                  onClick={() =>
+                    run(async () => {
+                      await act({ kind: "fill", ticket: review.ticket, id: selected });
+                      setReview(null);
+                      notice(
+                        t(
+                          "Login fields filled. Review the page before signing in.",
+                          "로그인 정보를 채웠어요. 내용을 확인한 뒤 로그인하세요.",
+                        ),
+                      );
+                    })
+                  }
+                >
+                  {t("Fill login without submitting", "제출 없이 로그인 채우기")}
+                </Button>
+              ) : (
+                <Button
+                  disabled={!selected || busy}
+                  onClick={() =>
+                    run(async () => {
+                      await act({ kind: "forget", id: selected, origin: review.origin });
+                      await open("list");
+                    })
+                  }
+                >
+                  {t("Forget selected login", "선택한 로그인 삭제")}
+                </Button>
+              )}
+            </>
+          )}
+          {review.ticket && review.accounts.length === 0 && (
+            <p>
+              {t("Save an account for this site first.", "먼저 이 사이트의 계정을 저장하세요.")}
+            </p>
+          )}
+          {!review.ticket && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                const data = new FormData(form);
+                const credential = {
+                  username: String(data.get("username") || ""),
+                  password: String(data.get("password") || ""),
+                };
+                const label = String(data.get("label") || "");
+                form.reset();
+                void run(async () => {
+                  await act({ kind: "save", origin: review.origin, label, credential });
+                  await open("list");
+                });
+              }}
+            >
+              <label>
+                {t("Account label", "계정 이름")}
+                <input name="label" required maxLength={100} />
+              </label>
+              <label>
+                {t("Site username", "사이트 사용자 이름")}
+                <input name="username" autoComplete="off" required maxLength={512} />
+              </label>
+              <label>
+                {t("Site password", "사이트 비밀번호")}
+                <input
+                  name="password"
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  maxLength={4096}
+                />
+              </label>
+              <Button type="submit" disabled={busy}>
+                {t("Save login for this site", "이 사이트의 로그인 저장")}
+              </Button>
+            </form>
+          )}
+          <Button variant="ghost" onClick={() => setReview(null)}>
+            {t("Close login review", "로그인 검토 닫기")}
+          </Button>
+        </fieldset>
+      )}
+      {note && <output>{note}</output>}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}

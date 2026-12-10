@@ -1,0 +1,120 @@
+.ui-slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 60px;
+  height: 20px;
+  touch-action: none;
+  user-select: none;
+}
+.ui-slider[data-disabled] {
+  opacity: 0.5;
+}
+.ui-slider-track {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--secondary);
+  overflow: hidden;
+}
+.ui-slider-range {
+  position: absolute;
+  height: 100%;
+  background: var(--primary);
+}
+.ui-slider-thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--background);
+  border: 1.5px solid var(--primary);
+  box-shadow: 0 1px 2px #0002;
+}
+:root .ui-slider-thumb:focus-visible,
+:root .ui-radio-box:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 35%, transparent);
+}
+.ui-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-label-gap, 8px);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+.ui-radio[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+.ui-radio-box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1.5px solid var(--muted-foreground);
+  border-radius: 50%;
+  background: var(--card);
+}
+.ui-radio-box[data-state="checked"] {
+  border-color: var(--interactive-accent);
+}
+.ui-radio-dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+}
+.ui-calendar {
+  width: 232px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 6px 20px #0002;
+  z-index: 60;
+}
+.ui-calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ui-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+.ui-calendar-grid > :is(small, [data-inline="small"]) {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  padding: 2px 0;
+}
+.ui-calendar-grid > button {
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 12.5px;
+  color: var(--foreground);
+}
+.ui-calendar-grid > button:hover {
+  background: var(--secondary);
+}
+.ui-calendar-grid > button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.ui-calendar-grid > button[data-today]:not([aria-pressed="true"]) {
+  box-shadow: inset 0 0 0 1px var(--border);
+}

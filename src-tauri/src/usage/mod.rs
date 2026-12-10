@@ -1,0 +1,280 @@
+pub mod catalog;
+pub mod context;
+mod logs;
+pub mod quota;
+pub mod renderer_report;
+#[cfg(test)]
+mod tests;
+use crate::profile::ProfileRoot;
+use chrono::{Days, Local, TimeZone};
+use logs::scan;
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use std::path::Path;
+use tauri::State;
+use uuid::Uuid;
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl ToString) -> String {
+    e.to_string()
+}
+fn open(root: &Path) -> Result<Connection> {
+    let db = crate::workspace::model::database(root)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event));CREATE INDEX IF NOT EXISTS usage_period ON usage_events(at);CREATE INDEX IF NOT EXISTS usage_session ON usage_events(provider,session,source);CREATE TABLE IF NOT EXISTS usage_limits(provider TEXT NOT NULL,bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,bucket));CREATE TABLE IF NOT EXISTS usage_files(digest TEXT PRIMARY KEY,stamp TEXT NOT NULL);").map_err(err)?;
+    Ok(db)
+}
+#[derive(Default, Clone, Copy)]
+struct Tokens {
+    input: u64,
+    cached: u64,
+    write: u64,
+    write_long: u64,
+    output: u64,
+}
+fn n(v: &Value, k: &str) -> u64 {
+    v[k].as_u64().unwrap_or(0).min(i64::MAX as u64 / 8)
+}
+impl Tokens {
+    fn total(self) -> u64 {
+        self.input + self.cached + self.write + self.write_long + self.output
+    }
+    fn price(self, model: &str) -> Option<f64> {
+        let (i, o, r, w, h) = match model {
+            "gpt-5.4" | "gpt-5.4-2026-03-05" if self.input + self.cached <= 272000 => {
+                (2.5, 15., 0.25, 0., 0.)
+            }
+            "claude-sonnet-4-6" | "claude-sonnet-4-5" | "claude-sonnet-4-5-20250929" => {
+                (3., 15., 0.30, 3.75, 6.)
+            }
+            "claude-haiku-4-5" | "claude-haiku-4-5-20251001" => (1., 5., 0.1, 1.25, 2.),
+            "gpt-6.2-astra" if self.input + self.cached < 272000 => (8., 40., 0.4, 10., 20.),
+            "gpt-6.2-sol" | "gpt-6.1-sol" if self.input + self.cached < 272000 => {
+                (2., 10., 0.1, 2.5, 5.)
+            }
+            "gpt-6-astra" if self.input + self.cached < 272000 => (10., 50., 1., 12.5, 25.),
+            "claude-opus-5-5" => (4., 20., 0.2, 5., 8.),
+            "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6"
+            | "claude-opus-4-5" => (5., 25., 0.5, 6.25, 10.),
+            "claude-sonnet-5-5" | "claude-sonnet-5" => (2., 10., 0.1, 2.5, 4.),
+            _ => return None,
+        };
+        if self.write > 0 && w == 0. {
+            return None;
+        }
+        Some(
+            (self.input as f64 * i
+                + self.output as f64 * o
+                + self.cached as f64 * r
+                + self.write as f64 * w
+                + self.write_long as f64 * h)
+                / 1_000_000.,
+        )
+    }
+    fn claude(v: &Value) -> Self {
+        let hour = n(&v["cache_creation"], "ephemeral_1h_input_tokens");
+        Self {
+            input: n(v, "input_tokens"),
+            output: n(v, "output_tokens"),
+            cached: n(v, "cache_read_input_tokens"),
+            write: n(v, "cache_creation_input_tokens").saturating_sub(hour),
+            write_long: hour,
+        }
+    }
+    fn codex(v: &Value, prev: &Value) -> Self {
+        let diff = |key| n(v, key).saturating_sub(n(prev, key));
+        let cached = diff("cached_input_tokens");
+        let write = diff("cache_write_input_tokens");
+        Self {
+            input: diff("input_tokens").saturating_sub(cached + write),
+            cached,
+            write,
+            write_long: 0,
+            output: diff("output_tokens"),
+        }
+    }
+}
+struct Entry<'a> {
+    provider: &'a str,
+    source: &'a str,
+    event: &'a str,
+    session: &'a str,
+    model: &'a str,
+    at: i64,
+    tokens: Tokens,
+    cost: Option<f64>,
+}
+fn record(db: &Connection, e: Entry) -> Result<()> {
+    if e.tokens.total() == 0 {
+        return Ok(());
+    }
+    let model = if !e.model.is_empty()
+        && e.model.len() <= 150
+        && e.model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:/".contains(&b))
+    {
+        e.model
+    } else {
+        "unknown"
+    };
+    if e.session.len() > 250 || e.event.len() > 900 {
+        return Ok(());
+    }
+    db.execute("INSERT INTO usage_events VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(provider,source,event) DO UPDATE SET tokens=excluded.tokens,usd=excluded.usd WHERE excluded.tokens>usage_events.tokens",params![e.provider,e.source,e.event,e.session,model,e.at,e.tokens.total() as i64,e.cost.filter(|x|x.is_finite()&&*x>=0.).or_else(||e.tokens.price(model))]).map_err(err)?;
+    Ok(())
+}
+fn limit(
+    db: &Connection,
+    provider: &str,
+    bucket: &str,
+    used: f64,
+    reset: i64,
+    seen: i64,
+) -> Result<()> {
+    if (0.0..=100.0).contains(&used) && reset > 0 && bucket.len() <= 64 {
+        db.execute("INSERT INTO usage_limits VALUES(?,?,?,?,?) ON CONFLICT(provider,bucket) DO UPDATE SET used=excluded.used,reset=excluded.reset,seen=excluded.seen WHERE excluded.seen>=usage_limits.seen",params![provider,bucket,used,reset,seen]).map_err(err)?;
+    }
+    Ok(())
+}
+pub(crate) fn record_app(
+    db: &Connection,
+    provider: &str,
+    model: &str,
+    raw: &str,
+    at: i64,
+) -> Result<()> {
+    if provider == "claude" {
+        let Ok(v) = serde_json::from_str::<Value>(raw) else {
+            return Ok(());
+        };
+        let fallback = Uuid::new_v4().to_string();
+        let session = v["session_id"].as_str().unwrap_or(&fallback);
+        if let Some(models) = v["modelUsage"].as_object().filter(|m| !m.is_empty()) {
+            for (name, u) in models {
+                let tokens = Tokens {
+                    input: n(u, "inputTokens"),
+                    cached: n(u, "cacheReadInputTokens"),
+                    write: n(u, "cacheCreationInputTokens"),
+                    write_long: 0,
+                    output: n(u, "outputTokens"),
+                };
+                let cost = u["costUSD"].as_f64().or_else(|| {
+                    (models.len() == 1)
+                        .then(|| v["total_cost_usd"].as_f64())
+                        .flatten()
+                });
+                record(
+                    db,
+                    Entry {
+                        provider,
+                        source: "app",
+                        event: &format!("{session}:{name}"),
+                        session,
+                        model: name,
+                        at,
+                        tokens,
+                        cost,
+                    },
+                )?;
+            }
+        } else {
+            record(
+                db,
+                Entry {
+                    provider,
+                    source: "app",
+                    event: session,
+                    session,
+                    model,
+                    at,
+                    tokens: Tokens::claude(&v["usage"]),
+                    cost: v["total_cost_usd"].as_f64(),
+                },
+            )?;
+        }
+    }
+    if provider == "codex" {
+        let mut session = Uuid::new_v4().to_string();
+        let mut seq = 0;
+        for line in raw.lines() {
+            let Ok(v) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            match v["type"].as_str() {
+                Some("thread.started") => {
+                    if let Some(id) = v["thread_id"].as_str() {
+                        session = id.into();
+                    }
+                }
+                Some("turn.completed") => {
+                    record(
+                        db,
+                        Entry {
+                            provider,
+                            source: "app",
+                            event: &format!("{session}:{seq}"),
+                            session: &session,
+                            model,
+                            at,
+                            tokens: Tokens::codex(&v["usage"], &Value::Null),
+                            cost: None,
+                        },
+                    )?;
+                    seq += 1;
+                }
+                _ => (),
+            }
+        }
+    }
+    Ok(())
+}
+pub(crate) fn capture(root: &Path, provider: &str, model: &str, raw: &str) -> Result<()> {
+    let db = open(root)?;
+    record_app(&db, provider, model, raw, chrono::Utc::now().timestamp())
+}
+fn period(now: i64) -> Result<i64> {
+    let d = Local
+        .timestamp_opt(now, 0)
+        .single()
+        .ok_or("Invalid clock")?
+        .date_naive()
+        .checked_sub_days(Days::new(6))
+        .ok_or("Invalid date")?;
+    Local
+        .from_local_datetime(&d.and_time(chrono::NaiveTime::MIN))
+        .earliest()
+        .map(|d| d.timestamp())
+        .ok_or("Invalid local date".into())
+}
+fn report(db: &Connection, now: i64) -> Result<Value> {
+    let since = period(now)?;
+    let mut q=db.prepare("SELECT provider,model,source,SUM(tokens),CASE WHEN COUNT(usd)=COUNT(*) THEN SUM(usd) END FROM usage_events e WHERE at BETWEEN ?1 AND ?2 AND (source='app' OR NOT EXISTS(SELECT 1 FROM usage_events a WHERE a.source='app' AND a.provider=e.provider AND a.session=e.session)) GROUP BY provider,model,source ORDER BY provider,model,source").map_err(err)?;
+    let rows=q.query_map(params![since,now],|r|Ok(json!({"provider":r.get::<_,String>(0)?,"model":r.get::<_,String>(1)?,"source":r.get::<_,String>(2)?,"tokens":r.get::<_,i64>(3)?,"usd":r.get::<_,Option<f64>>(4)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    let mut q = db
+        .prepare(
+            "SELECT provider,bucket,used,reset,seen FROM usage_limits ORDER BY provider,bucket",
+        )
+        .map_err(err)?;
+    let limits=q.query_map([],|r|Ok(json!({"provider":r.get::<_,String>(0)?,"bucket":r.get::<_,String>(1)?,"used":r.get::<_,f64>(2)?,"resetsAt":r.get::<_,i64>(3)?,"seen":r.get::<_,i64>(4)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    Ok(json!({"since":since,"through":now,"rows":rows,"limits":limits}))
+}
+pub fn read(root: &Path, logs: Option<&Path>, now: i64) -> Result<Value> {
+    let mut db = open(root)?;
+    if let Some(home) = logs {
+        scan(&mut db, home, now)?
+    }
+    report(&db, now)
+}
+#[tauri::command(async)]
+pub fn usage_tokens(root: State<ProfileRoot>, include_direct: bool) -> Result<Value> {
+    let home = if include_direct {
+        if std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
+            return Err("Personal CLI usage is disabled in isolated profiles.".into());
+        }
+        Some(std::path::PathBuf::from(
+            std::env::var_os("HOME").ok_or("Home folder unavailable")?,
+        ))
+    } else {
+        None
+    };
+    read(&root.0, home.as_deref(), chrono::Utc::now().timestamp())
+}

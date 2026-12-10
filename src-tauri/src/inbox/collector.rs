@@ -1,0 +1,202 @@
+use super::{database, model::Result};
+use crate::profile::ProfileRoot;
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use std::{
+    fs::{self, File, OpenOptions},
+    path::{Path, PathBuf},
+};
+use tauri::State;
+use uuid::Uuid;
+mod agent;
+const INTERVAL: i64 = 180;
+
+fn error(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+pub(super) struct CollectionLock(File);
+impl Drop for CollectionLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+fn lock(root: &Path, name: &str) -> Result<CollectionLock> {
+    let dir = root.join("inbox-locks");
+    fs::create_dir_all(&dir).map_err(error)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join(name))
+        .map_err(error)?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(CollectionLock(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err("Another collection or configuration change is running".into())
+            }
+            Err(std::fs::TryLockError::Error(e)) if e.kind() == std::io::ErrorKind::Interrupted => {
+                continue
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(error(e)),
+        }
+    }
+}
+pub(super) fn source_lock(root: &Path, id: &str) -> Result<CollectionLock> {
+    let id = Uuid::parse_str(id).map_err(|_| "Invalid notification source ID")?;
+    lock(root, &format!("{id}.lock"))
+}
+pub fn status(db: &Connection, org: &str) -> Result<Value> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM inbox_background WHERE org=?1),max(p.attempted),coalesce(sum(p.failures>0),0) FROM inbox_sources s LEFT JOIN inbox_poll p ON p.source=s.id WHERE s.org=?1",[org],|r|Ok(json!({"enabled":r.get::<_,bool>(0)?,"lastAttempt":r.get::<_,Option<i64>>(1)?,"failed":r.get::<_,i64>(2)?}))).map_err(error)
+}
+pub fn set_enabled(
+    root: &ProfileRoot,
+    org: &str,
+    enabled: bool,
+    configure: impl FnOnce(bool) -> Result<()>,
+) -> Result<Value> {
+    let _lock = lock(&root.0, "configuration.lock")?;
+    let db = database(&root.0)?;
+    if enabled {
+        let exists = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM inbox_sources WHERE org=?)",
+                [org],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(error)?;
+        if !exists {
+            return Err("Register a source in this organization first".into());
+        }
+        configure(true)?;
+        db.execute(
+            "INSERT OR IGNORE INTO inbox_background(org) VALUES(?)",
+            [org],
+        )
+        .map_err(error)?;
+    } else {
+        db.execute("DELETE FROM inbox_background WHERE org=?", [org])
+            .map_err(error)?;
+        let another = db
+            .query_row("SELECT EXISTS(SELECT 1 FROM inbox_background)", [], |r| {
+                r.get::<_, bool>(0)
+            })
+            .map_err(error)?;
+        if !another {
+            configure(false)?;
+        }
+    }
+    status(&db, org)
+}
+pub fn tick(
+    root: &ProfileRoot,
+    now: i64,
+    mut sync: impl FnMut(&ProfileRoot, &str, &str) -> Result<usize>,
+) -> Result<Value> {
+    let _lock = lock(&root.0, "collector.lock")?;
+    let db = database(&root.0)?;
+    let candidates = {
+        let mut s=db.prepare("SELECT s.org,s.id FROM inbox_sources s JOIN inbox_background b ON b.org=s.org LEFT JOIN inbox_poll p ON p.source=s.id WHERE s.id NOT IN (SELECT source FROM inbox_paused) AND (p.next_attempt IS NULL OR p.next_attempt<=?) ORDER BY coalesce(p.attempted,0),s.id").map_err(error)?;
+        let rows = s
+            .query_map([now], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)?
+    };
+    let mut attempted = 0;
+    let mut failed = 0;
+    for (org, id) in candidates {
+        let acquired=db.execute("INSERT INTO inbox_poll(source,attempted,next_attempt,failures)
+         SELECT s.id,?2,?3,0 FROM inbox_sources s JOIN inbox_background b ON b.org=s.org WHERE s.id=?1
+         ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted,next_attempt=excluded.next_attempt
+         WHERE inbox_poll.next_attempt<=?2",params![id,now,now+INTERVAL]).map_err(error)?;
+        if acquired == 0 {
+            continue;
+        }
+        attempted += 1;
+        if sync(root, &org, &id).is_err() {
+            failed += 1;
+            db.execute("UPDATE inbox_poll SET next_attempt=?2+?3*min(10,1<<min(failures,4)),failures=min(10,failures+1) WHERE source=?1",params![id,now,INTERVAL]).map_err(error)?;
+        } else {
+            db.execute("UPDATE inbox_poll SET failures=0 WHERE source=?", [&id])
+                .map_err(error)?;
+        }
+    }
+    Ok(json!({"attempted":attempted,"failed":failed}))
+}
+fn isolated() -> bool {
+    crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some()
+}
+#[tauri::command(async)]
+pub fn collector_status(root: State<ProfileRoot>, organization: String) -> Result<Value> {
+    status(&database(&root.0)?, &organization)
+}
+#[tauri::command(async)]
+pub fn collector_set(
+    root: State<ProfileRoot>,
+    organization: String,
+    enabled: bool,
+) -> Result<Value> {
+    if !cfg!(target_os = "macos") || isolated() {
+        return Err("System scheduling is unavailable in this environment".into());
+    }
+    set_enabled(&root, &organization, enabled, |on| {
+        agent::configure(on, &home()?, &std::env::current_exe().map_err(error)?)
+    })
+}
+fn home() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| "Home directory is unavailable".into())
+}
+pub fn collect_once(
+    root: &ProfileRoot,
+    now: i64,
+    mut send: impl FnMut(&ProfileRoot, Value) -> Result<Value>,
+) -> Result<Value> {
+    tick(root, now, |profile, org, id| {
+        super::sync_with(profile, org, id, |call| send(profile, call))
+    })
+}
+pub fn headless_requested() -> Option<Result<()>> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("--collect-notifications")) {
+        return None;
+    }
+    Some((|| {
+        if args.next().is_some() || isolated() || !cfg!(target_os = "macos") {
+            return Err("Background collection is unavailable in this environment".into());
+        }
+        let path = home()?.join("Library/Application Support/app.t2e.desktop");
+        if !path.join("workspace.sqlite3").is_file() {
+            return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        let _no_dialogs =
+            security_framework::os::macos::keychain::SecKeychain::disable_user_interaction()
+                .map_err(error)?;
+        let root = ProfileRoot::open(path).map_err(error)?;
+        collect_once(
+            &root,
+            chrono::Utc::now().timestamp(),
+            crate::artifacts::run_local_action,
+        )?;
+        Ok(())
+    })())
+}
+
+#[cfg(test)]
+#[test]
+fn a_finished_collection_releases_its_lock_even_if_a_child_inherited_the_handle() {
+    let profile = tempfile::tempdir().unwrap();
+    let held = lock(profile.path(), "collector.lock").unwrap();
+    let inherited = held.0.try_clone().unwrap();
+    assert!(lock(profile.path(), "collector.lock").is_err());
+    drop(held);
+    let next = lock(profile.path(), "collector.lock").unwrap();
+    drop(next);
+    drop(inherited);
+}

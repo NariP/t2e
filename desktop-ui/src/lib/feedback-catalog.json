@@ -1,0 +1,50 @@
+[
+  {
+    "key": "good",
+    "emoji": "👍",
+    "label": "좋아",
+    "good": true
+  },
+  {
+    "key": "sharp",
+    "emoji": "🎯",
+    "label": "딱 맞아",
+    "good": true
+  },
+  {
+    "key": "useful",
+    "emoji": "💡",
+    "label": "도움 됐어",
+    "good": true
+  },
+  {
+    "key": "wrong",
+    "emoji": "❌",
+    "label": "틀렸어",
+    "good": false
+  },
+  {
+    "key": "long",
+    "emoji": "📏",
+    "label": "너무 길어",
+    "good": false
+  },
+  {
+    "key": "confusing",
+    "emoji": "🤔",
+    "label": "이해 안 돼",
+    "good": false
+  },
+  {
+    "key": "numbers",
+    "emoji": "🔢",
+    "label": "숫자가 이상해",
+    "good": false
+  },
+  {
+    "key": "offtopic",
+    "emoji": "🙄",
+    "label": "묻는 거랑 달라",
+    "good": false
+  }
+]

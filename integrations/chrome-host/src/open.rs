@@ -1,0 +1,262 @@
+use super::{
+    exchange, hash, now, random_string, read_frame, wire_error, with_state, write_frame, Result,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    sync::{mpsc, Arc, Mutex, OnceLock},
+    time::Duration,
+};
+type Channel = Arc<Mutex<UnixStream>>;
+type ChannelKey = (PathBuf, String);
+type Answer = (String, mpsc::SyncSender<bool>);
+#[derive(Default)]
+struct Channels {
+    profiles: HashMap<ChannelKey, Channel>,
+    pending: HashMap<(PathBuf, String), Answer>,
+}
+fn channels() -> &'static Mutex<Channels> {
+    static CHANNELS: OnceLock<Mutex<Channels>> = OnceLock::new();
+    CHANNELS.get_or_init(Default::default)
+}
+fn locked() -> Result<std::sync::MutexGuard<'static, Channels>> {
+    channels()
+        .lock()
+        .map_err(|_| "Browser channel unavailable".into())
+}
+fn token(body: &Value) -> Result<&str> {
+    body["token"]
+        .as_str()
+        .ok_or("Missing browser profile token".into())
+}
+fn active(root: &Path, secret: &str) -> Result<()> {
+    let reply = exchange(
+        root,
+        json!({"action":"status","protocol":1,"token":secret}),
+        now(),
+    )?;
+    if reply["status"] != "paired" {
+        return Err("Chrome profile is paused".into());
+    }
+    Ok(())
+}
+pub(super) fn forget(root: &Path, digest: &str, code: &str) -> Result<()> {
+    let channel = {
+        let mut shared = locked()?;
+        shared
+            .pending
+            .retain(|(path, _), (token, _)| path != root || token != digest);
+        shared
+            .profiles
+            .remove(&(root.to_owned(), digest.to_owned()))
+    };
+    if let Some(channel) = channel {
+        if let Ok(mut stream) = channel.lock() {
+            let _ = write_frame(&mut *stream, &json!({"ok":false,"code":code}));
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    }
+    Ok(())
+}
+pub fn serve_one(root: &Path, mut stream: UnixStream) -> Result<()> {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .map_err(|e| e.to_string())?;
+    let input = match read_frame(&mut stream) {
+        Ok(v) => v,
+        Err(e) => return write_frame(&mut stream, &wire_error(&e)),
+    };
+    let action = input["action"].as_str().unwrap_or_default();
+    if input["protocol"] == 1 && action == "listenOpen" {
+        let response: Result<()> = (|| {
+            let secret = token(&input)?;
+            let mut registry = locked()?;
+            active(root, secret)?;
+            let key = (root.to_owned(), hash(secret));
+            let channel = Arc::new(Mutex::new(stream.try_clone().map_err(|e| e.to_string())?));
+            write_frame(&mut stream, &json!({"ok":true,"listening":true}))?;
+            registry.profiles.insert(key, channel);
+            Ok(())
+        })();
+        return match response {
+            Ok(()) => Ok(()),
+            Err(e) => write_frame(&mut stream, &wire_error(&e)),
+        };
+    }
+    let response = if input["protocol"] == 1 && action == "ackOpen" {
+        (|| {
+            let secret = token(&input)?;
+            active(root, secret)?;
+            let request = input["request"].as_str().ok_or("Missing tab request")?;
+            let opened = input["opened"].as_bool().ok_or("Missing tab result")?;
+            let mut registry = locked()?;
+            let key = (root.to_owned(), request.to_owned());
+            if registry
+                .pending
+                .get(&key)
+                .is_none_or(|(expected, _)| expected != &hash(secret))
+            {
+                return Err("Unknown tab request".into());
+            }
+            let (_, sender) = registry.pending.remove(&key).ok_or("Unknown tab request")?;
+            sender.try_send(opened).map_err(|_| "Tab request expired")?;
+            Ok(json!({"ok":true}))
+        })()
+    } else {
+        exchange(root, input.clone(), now())
+    };
+    write_frame(&mut stream, &response.unwrap_or_else(|e| wire_error(&e)))
+}
+pub fn open_url(
+    root: &Path,
+    organization: &str,
+    profile: Option<&str>,
+    raw: &str,
+    timeout: Duration,
+) -> Result<()> {
+    open_in_group(root, organization, profile, raw, None, timeout)
+}
+pub fn open_in_group(
+    root: &Path,
+    organization: &str,
+    profile: Option<&str>,
+    raw: &str,
+    group: Option<(&str, &str)>,
+    timeout: Duration,
+) -> Result<()> {
+    if group.is_some_and(|(key, title)| {
+        key.len() != 64
+            || !key.bytes().all(|b| b.is_ascii_hexdigit())
+            || title.trim().is_empty()
+            || title.chars().count() > 64
+    }) {
+        return Err("Invalid conversation group".into());
+    }
+    if raw.len() > 8192 {
+        return Err("Web address exceeds limit".into());
+    }
+    let url = url::Url::parse(raw).map_err(|_| "Invalid web address")?;
+    if !matches!(url.scheme(), "https" | "http")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.host().is_none()
+    {
+        return Err("Choose an HTTP(S) URL without credentials".into());
+    }
+    let digest = with_state(root, |state| {
+        let mut matches = state
+            .profiles
+            .iter()
+            .filter(|p| p.organization == organization && profile.is_none_or(|id| p.profile == id));
+        let selected = matches
+            .next()
+            .ok_or("Pair a Chrome profile in this organization first")?;
+        if matches.next().is_some() {
+            return Err("Choose the Chrome profile to open this URL".into());
+        }
+        if selected.paused {
+            return Err("Selected Chrome profile is paused".into());
+        }
+        Ok((selected.digest.clone(), false))
+    })?;
+    let key = (root.to_owned(), digest.clone());
+    let id = random_string(16)?;
+    let ref_id = (root.to_owned(), id.clone());
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let channel = {
+        let mut registry = locked()?;
+        let channel = registry
+            .profiles
+            .get(&key)
+            .cloned()
+            .ok_or("Open or resume the paired Chrome profile, then try again")?;
+        if registry.pending.len() >= 32 {
+            return Err("Too many pending tab requests".into());
+        }
+        registry.pending.insert(ref_id.clone(), (digest, sender));
+        channel
+    };
+    let send = channel
+        .lock()
+        .map_err(|_| "Browser channel unavailable")
+        .and_then(|mut stream| {
+            write_frame(&mut *stream, &{
+                let mut event = json!({"type":"openUrl","request":id,"url":url.as_str()});
+                if let Some((key, title)) = group {
+                    event["group"] = json!({"key":key,"title":title});
+                }
+                event
+            })
+            .map_err(|_| "Browser connection closed")
+        });
+    if let Err(err) = send {
+        let mut registry = locked()?;
+        if registry
+            .profiles
+            .get(&key)
+            .is_some_and(|current| Arc::ptr_eq(current, &channel))
+        {
+            registry.profiles.remove(&key);
+        }
+        registry.pending.remove(&ref_id);
+        return Err(err.into());
+    }
+    let answer = receiver.recv_timeout(timeout);
+    locked()?.pending.remove(&ref_id);
+    match answer {
+        Ok(true) => {
+            if let Some((group, _)) = group {
+                super::review::offer(
+                    root,
+                    &key.1,
+                    &id,
+                    group,
+                    &url.origin().ascii_serialization(),
+                    now(),
+                )
+            } else {
+                Ok(())
+            }
+        }
+        Ok(false) => Err("The paired browser declined this tab".into()),
+        Err(_) => Err(
+            "Chrome did not confirm the new tab. Check the selected profile before retrying."
+                .into(),
+        ),
+    }
+}
+pub fn forward_native(
+    root: &Path,
+    origin: &str,
+    input: &mut impl Read,
+    output: &mut impl Write,
+) -> Result<()> {
+    if origin != format!("chrome-extension://{}/", super::identity().extension_id) {
+        return Err("Browser origin is not registered".into());
+    }
+    let request = read_frame(input)?;
+    let mut stream = UnixStream::connect(super::socket(root)?)
+        .map_err(|_| "Open T2E to connect this profile")?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(4)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .map_err(|e| e.to_string())?;
+    write_frame(&mut stream, &request)?;
+    let first = read_frame(&mut stream)?;
+    write_frame(output, &first)?;
+    if request["action"] == "listenOpen" && first["listening"] == true {
+        stream.set_read_timeout(None).map_err(|e| e.to_string())?;
+        while let Ok(event) = read_frame(&mut stream) {
+            write_frame(output, &event)?;
+        }
+    }
+    Ok(())
+}

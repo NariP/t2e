@@ -1,0 +1,26 @@
+:root {
+  color-scheme: light dark;
+  font: 14px / 1.45 system-ui, sans-serif;
+}
+body {
+  margin: 0;
+  width: 282px;
+}
+main {
+  padding: 18px;
+}
+h1 {
+  font-size: 20px;
+  margin: 0 0 8px;
+}
+input,
+button {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px;
+  margin: 3px 0;
+  font: inherit;
+}
+[role="alert"] {
+  overflow-wrap: anywhere;
+}

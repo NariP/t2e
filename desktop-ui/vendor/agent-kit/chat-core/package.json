@@ -1,0 +1,29 @@
+{
+  "name": "@agent-kit/chat-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    },
+    "./context": {
+      "types": "./src/context.d.mts",
+      "default": "./src/context.mjs"
+    },
+    "./structured": {
+      "types": "./src/structured.d.mts",
+      "default": "./src/structured.mjs"
+    },
+    "./feedback": {
+      "types": "./src/feedback.d.mts",
+      "default": "./src/feedback.mjs"
+    },
+    "./evidence": {
+      "types": "./src/evidence.d.mts",
+      "default": "./src/evidence.mjs"
+    }
+  }
+}

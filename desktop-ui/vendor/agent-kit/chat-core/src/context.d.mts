@@ -1,0 +1,4 @@
+export interface SavedContext {sessionId: string | null; revision: string; contextTokens: number; dataHash: string}
+export function planContinuation(input: {saved?: SavedContext | null; currentRevision: string; currentHash: string; maxContextTokens: number}): {reason: 'new'|'revision_changed'|'context_limit'|'session_missing'|'resume'; resume: string | null; dataChanged: boolean; dataHash: string};
+export function selectRecent<T>(messages: T[], options: {maxMessages?: number; maxChars?: number; format: (message:T)=>string}): string;
+export function selectCheckpoint<T extends {text:string}>(messages:T[], options:{isUser:(m:T)=>boolean;extractCompleted:(m:T)=>string[];format:(m:T)=>string;maxMessages?:number;maxChars?:number;maxCompleted?:number;firstChars?:number}):{first:string;completed:string[];recent:string;older:boolean};

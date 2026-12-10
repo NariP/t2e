@@ -1,0 +1,105 @@
+import { attempt } from "@/lib/attempt";
+import { withKeys } from "@/lib/keys";
+import { questionParts } from "@/lib/question-format";
+import type { Approval } from "@/lib/workspace";
+import { Check } from "lucide-react";
+import { useState } from "react";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+function QuestionText({ text }: { text: string }) {
+  const { ask, notes } = questionParts(text);
+  return (
+    <span className="approval-question">
+      {ask.map((line) => (
+        <span className="approval-ask" key={line}>
+          {line}
+        </span>
+      ))}
+      {notes.length > 0 && (
+        <ul data-inline="span" className="approval-notes">
+          {withKeys(notes, (n) => `${n.label ?? ""}:${n.text}`).map(({ key, item: note }) => (
+            <li data-inline="span" key={key}>
+              {note.label && <b>{note.label}</b>}
+              {note.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </span>
+  );
+}
+export function ApprovalCard({
+  approval: a,
+  onAnswer,
+}: {
+  approval: Approval;
+  onAnswer: (allow: boolean, answers: Record<string, string>) => Promise<void>;
+}) {
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState(false);
+  const respond = async (allow: boolean) => {
+    setPending(true);
+    await attempt(
+      async () => {
+        await onAnswer(allow, answers);
+      },
+      undefined,
+      () => {
+        setPending(false);
+      },
+    );
+  };
+  return (
+    <div className="approval-card">
+      <strong>{a.title}</strong>
+      {a.details && <pre>{a.details}</pre>}
+      {a.questions?.map((q) => {
+        const key = q.id || q.question;
+        return (
+          <label key={key}>
+            <QuestionText text={q.question} />
+            {q.options && (
+              <div className="answer-options">
+                {q.options.map((o) => (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    key={o.label}
+                    title={o.description}
+                    className={answers[key] === o.label ? "selected" : ""}
+                    onClick={() => setAnswers((old) => ({ ...old, [key]: o.label }))}
+                  >
+                    {o.label}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <Input
+              size="sm"
+              aria-label={q.question}
+              value={answers[key] || ""}
+              onChange={(e) => setAnswers((old) => ({ ...old, [key]: e.target.value }))}
+            />
+          </label>
+        );
+      })}
+      <div>
+        <Button variant="outline" disabled={pending} onClick={() => void respond(false)}>
+          거절
+        </Button>
+        <Button
+          disabled={
+            pending ||
+            (a.kind === "question" &&
+              a.questions?.some((q) => !answers[q.id || q.question]?.trim()))
+          }
+          onClick={() => void respond(true)}
+        >
+          <Check size={14} />
+          {a.kind === "question" ? "답변 보내기" : "이번만 허용"}
+        </Button>
+      </div>
+    </div>
+  );
+}

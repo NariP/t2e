@@ -1,0 +1,83 @@
+
+export interface RunConfig {
+  cwd?: string;
+  prompt?: string;
+  context?: string;
+  attachments?: Attachment[];
+  provider?: string;
+  model?: string | null;
+  effort?: string | null;
+  resume?: string | null;
+  permissionMode?: 'bypass' | 'guarded' | 'ask' | string;
+  readOnly?: boolean;
+  botChat?: boolean;
+  appTools?: boolean;
+  agyPath?: string;
+  scriptsPath?: string;
+  sessionId?: string;
+  devServerRoot?: string;
+  org?: string;
+  claudePath?: string;
+  codexPath?: string;
+  packet?: unknown;
+  codexStorageRoot?: string;
+  allowActions?: string[];
+  catalog?: boolean;
+  limits?: boolean;
+  capabilities?: boolean;
+  contextRevision?: unknown;
+  contextUpdate?: string;
+  conversationHistory?: unknown;
+}
+
+export interface BridgeEvent {
+  type: string;
+  [key: string]: unknown;
+}
+export type Emit = (event: BridgeEvent) => void;
+export type Finish = (status: 'completed' | 'failed' | 'stopped', error?: string) => void;
+export type OnStop = (stop: () => void, cleanup: () => void) => void;
+
+export interface TaskOutcome {
+  status: 'completed' | 'incomplete' | 'needs_input';
+  summary: string;
+  evidence: string[];
+  remaining: string[];
+  source?: 'agent_report';
+}
+export interface Attachment {
+  name: string;
+  path: string;
+  mime: string;
+}
+export interface LimitWindow {
+  usedPercent: number;
+  windowDurationMins: number;
+  resetsAt: number | null;
+}
+export interface LimitBucket {
+  limitName: string;
+  primary: LimitWindow | null;
+  secondary?: LimitWindow | null;
+}
+
+export interface AskReply {
+  allow: boolean;
+  answers?: Record<string, string>;
+}
+export type Ask = (kind: 'permission' | 'question' | 'captcha', title: string, details?: string, questions?: unknown[], id?: string, signal?: AbortSignal) => Promise<AskReply>;
+
+export type AppRequest = (action: string, input: unknown, timeoutMs?: number) => Promise<unknown>;
+
+export interface HistoryMessage {
+  id: string;
+  role: string;
+  text: string;
+  attachments: unknown[];
+}
+
+export interface ToolEvent {
+  tool_name: string;
+  tool_input?: {command?: unknown; deviceId?: unknown; actions?: Array<{name: string}>} | null;
+  tool_response?: {isError?: unknown; error?: unknown} | null;
+}

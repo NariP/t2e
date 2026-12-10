@@ -1,0 +1,82 @@
+[
+  {
+    "kind": "wave",
+    "width": 128,
+    "fps": 12,
+    "frames": 156,
+    "firstPassMs": 6583,
+    "loopMs": 13000,
+    "bytes": 555522,
+    "alpha": true,
+    "normalization": {
+      "scale": 1.0965508033290312,
+      "dx": -14.801566602875084,
+      "dy": -13.509012417108025,
+      "eyeDistance": 36,
+      "eyeCenter": [
+        120,
+        90
+      ]
+    }
+  },
+  {
+    "kind": "talk",
+    "width": 128,
+    "fps": 12,
+    "frames": 156,
+    "firstPassMs": 6583,
+    "loopMs": 13000,
+    "bytes": 574946,
+    "alpha": true,
+    "normalization": {
+      "scale": 0.9678112106313697,
+      "dx": 3.9368433071955025,
+      "dy": -1.0244111311420596,
+      "eyeDistance": 36,
+      "eyeCenter": [
+        120,
+        90
+      ]
+    }
+  },
+  {
+    "kind": "work",
+    "width": 128,
+    "fps": 12,
+    "frames": 156,
+    "firstPassMs": 6583,
+    "loopMs": 13000,
+    "bytes": 508906,
+    "alpha": true,
+    "normalization": {
+      "scale": 0.8354518686581422,
+      "dx": 20.197327031672756,
+      "dy": -6.8043887462565635,
+      "eyeDistance": 36,
+      "eyeCenter": [
+        120,
+        90
+      ]
+    }
+  },
+  {
+    "kind": "idle",
+    "width": 128,
+    "fps": 12,
+    "frames": 156,
+    "firstPassMs": 6583,
+    "loopMs": 13000,
+    "bytes": 530816,
+    "alpha": true,
+    "normalization": {
+      "scale": 0.9935904039936414,
+      "dx": -0.4648789349246698,
+      "dy": -10.573353033766779,
+      "eyeDistance": 36,
+      "eyeCenter": [
+        120,
+        90
+      ]
+    }
+  }
+]

@@ -1,0 +1,1 @@
+{"schemaVersion":1,"packageId":"1dd441ee-f38b-484a-89a7-25d239a1e600","name":"Weather panel","version":"1.0.0","kind":"addon","panels":[{"id":"weather","title":"Weather","entry":"panels/weather.json"}],"headers":[],"scripts":[]}

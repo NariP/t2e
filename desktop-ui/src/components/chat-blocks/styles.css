@@ -1,0 +1,196 @@
+.markdown .chat-block {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--foreground);
+  min-width: 0;
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.chat-block figcaption {
+  font-weight: 600;
+  margin-bottom: 16px;
+}
+.chat-block :is(p, output:not([data-inline], [data-block])) {
+  margin: 8px 0;
+}
+.chat-block details {
+  margin-top: 14px;
+  color: var(--muted-foreground);
+}
+.chat-block summary {
+  cursor: pointer;
+  min-height: 32px;
+  align-content: center;
+}
+.chat-block summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.markdown .chat-block pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.chat-block-error {
+  color: var(--status-error);
+}
+.chat-diagram img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: none;
+}
+.chat-diagram-measure {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 800px;
+  visibility: hidden;
+  pointer-events: none;
+}
+.markdown .chat-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.chat-bars li {
+  margin: 0;
+  padding: 0;
+}
+.chat-bars li > :is(div, [data-block="div"]):first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.chat-bars li :is(span, [data-inline="span"]):first-child {
+  min-width: 0;
+}
+.chat-bars li :is(span, [data-inline="span"]):last-child {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.chat-bar-track {
+  position: relative;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--secondary);
+}
+.chat-bar-fill {
+  position: absolute;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--status-info);
+}
+.chat-chart-zero {
+  position: absolute;
+  height: 100%;
+  width: 1px;
+  background: var(--muted-foreground);
+}
+.chat-line {
+  display: block;
+  width: 100%;
+  height: 150px;
+  overflow: visible;
+}
+.chat-line polyline {
+  stroke: var(--status-info);
+  stroke-width: 2;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.chat-line circle {
+  fill: var(--status-info);
+}
+.chat-line-axis {
+  stroke: var(--border);
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1;
+}
+.chat-line-labels,
+.chat-line-limits {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.chat-line-labels :is(span, [data-inline="span"]) {
+  max-width: 48%;
+  min-width: 0;
+}
+.chat-routine header,
+.chat-routine header > :is(div, [data-block="div"]),
+.chat-routine footer,
+.chat-routine-confirm > :is(div, [data-block="div"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chat-routine header {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.chat-routine header > :is(div, [data-block="div"]) {
+  flex: 1;
+  min-width: 0;
+}
+.chat-routine header svg {
+  flex-shrink: 0;
+}
+.chat-routine dl {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+.chat-routine dl > :is(div, [data-block="div"]) {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+}
+.chat-routine dt,
+.chat-routine :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+}
+.chat-routine dd {
+  margin: 0;
+}
+.chat-routine :is(small, [data-inline="small"]) {
+  display: block;
+  font-size: 12px;
+}
+.chat-routine footer {
+  margin-top: 18px;
+  padding: 0;
+  justify-content: flex-end;
+  color: var(--foreground);
+  font-size: 14px;
+}
+.chat-routine-confirm {
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--secondary);
+  border-radius: 8px;
+}
+.chat-routine-confirm > :is(div, [data-block="div"]) {
+  justify-content: flex-end;
+}
+
+.markdown .file-ref {
+  display: inline;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.markdown .file-ref:hover {
+  text-decoration-style: solid;
+}

@@ -1,0 +1,165 @@
+#[cfg(test)]
+mod tests;
+use crate::profile::ProfileRoot;
+use serde::Serialize;
+use serde_json::json;
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+};
+use t2e_chrome_host as host;
+use tauri::{AppHandle, Manager, State};
+
+fn home() -> Result<PathBuf, String> {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("Home directory is unavailable".into())
+}
+fn root_for_native() -> Result<PathBuf, String> {
+    if let Some(root) = env::var_os("T2E_PROFILE_ROOT") {
+        return Ok(root.into());
+    }
+    Ok(home()?.join("Library/Application Support/app.t2e.desktop"))
+}
+pub fn run_native_host_if_requested() -> bool {
+    let Some(origin) = env::args().nth(1) else {
+        return false;
+    };
+    if !origin.starts_with("chrome-extension://") {
+        return false;
+    }
+    let mut output = io::stdout().lock();
+    let result = root_for_native().and_then(|root| {
+        host::forward_native(&root, &origin, &mut io::stdin().lock(), &mut output)
+    });
+    if let Err(error) = result {
+        let _ = host::write_frame(&mut output, &json!({"ok":false,"error":error}));
+    }
+    true
+}
+pub fn resume_if_registered(root: &Path) -> Result<(), String> {
+    if root.join("chrome/pairings.json").is_file() {
+        host::start_listener(root)?;
+    }
+    Ok(())
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairCode {
+    code: String,
+    expires_in_seconds: u32,
+    package_path: PathBuf,
+}
+#[tauri::command]
+pub fn chrome_pair_start(
+    app: AppHandle,
+    root: State<'_, ProfileRoot>,
+    organization_id: String,
+    profile_id: String,
+) -> Result<PairCode, String> {
+    let registry = if env::var_os("T2E_PROFILE_ROOT").is_some() {
+        root.0.join("chrome/NativeMessagingHosts")
+    } else {
+        home()?.join("Library/Application Support/Google/Chrome/NativeMessagingHosts")
+    };
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    host::start_listener(&root.0)?;
+    let code = host::issue(&root.0, &organization_id, &profile_id, host::now())?;
+    host::register(&registry, &exe)?;
+    let packaged = app
+        .path()
+        .resource_dir()
+        .map_err(|e| e.to_string())?
+        .join("chrome/t2e-chrome-extension.zip");
+    let package_path = if cfg!(debug_assertions) && !packaged.is_file() {
+        {
+            let cwd = env::current_dir().map_err(|e| e.to_string())?;
+            let base = if cwd.ends_with("src-tauri") {
+                cwd.parent().unwrap_or(&cwd)
+            } else {
+                &cwd
+            };
+            base.join(".out/chrome-extension")
+        }
+    } else {
+        packaged
+    };
+    Ok(PairCode {
+        code,
+        expires_in_seconds: 300,
+        package_path,
+    })
+}
+#[tauri::command]
+pub fn chrome_pair_status(
+    root: State<'_, ProfileRoot>,
+    organization_id: String,
+    profile_id: String,
+) -> Result<String, String> {
+    host::status(&root.0, &organization_id, &profile_id, host::now())
+}
+#[tauri::command]
+pub fn chrome_pair_revoke(
+    root: State<'_, ProfileRoot>,
+    organization_id: String,
+    profile_id: String,
+) -> Result<(), String> {
+    host::revoke(&root.0, &organization_id, &profile_id)
+}
+
+fn conversation_group(root: &Path, org: &str, thread: &str) -> Result<(String, String), String> {
+    use sha2::{Digest, Sha256};
+    let hidden = crate::today::dialogue::privacy(root, org)?;
+    let db = crate::workspace::model::database(root)?;
+    let (space,title):(String,String)=db.query_row(
+        "SELECT s.id,substr(t.title,1,60) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.org=? AND t.archived=0 AND s.connected=1",
+        rusqlite::params![thread,org],
+        |r|Ok((r.get(0)?,r.get(1)?)),
+    ).map_err(|_|"Choose a conversation in this organization")?;
+    if hidden.contains(&space) {
+        return Err("Choose a visible conversation.".into());
+    }
+    let key = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(org, thread)).map_err(|e| e.to_string())?)
+    );
+    Ok((key, title))
+}
+
+#[tauri::command(async)]
+pub fn chrome_review_receipts(
+    root: State<ProfileRoot>,
+    organization_id: String,
+    thread_id: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    let (key, _) = conversation_group(&root.0, &organization_id, &thread_id)?;
+    host::review_receipts(&root.0, &organization_id, &key, host::now())
+}
+
+#[tauri::command]
+pub async fn chrome_open_url(
+    root: State<'_, ProfileRoot>,
+    organization_id: String,
+    profile_id: Option<String>,
+    thread_id: Option<String>,
+    url: String,
+) -> Result<(), String> {
+    let root = root.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let group = thread_id
+            .as_deref()
+            .map(|thread| conversation_group(&root, &organization_id, thread))
+            .transpose()?;
+        host::open_in_group(
+            &root,
+            &organization_id,
+            profile_id.as_deref(),
+            &url,
+            group.as_ref().map(|(k, t)| (k.as_str(), t.as_str())),
+            std::time::Duration::from_secs(6),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

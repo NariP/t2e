@@ -1,0 +1,33 @@
+.status-badge[data-slot="badge"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: fit-content;
+  gap: var(--icon-label-gap-tight);
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  background: var(--status-neutral-fill);
+  color: var(--status-on-fill);
+}
+.status-badge[data-tone="success"] {
+  background: var(--status-success-fill);
+}
+.status-badge[data-tone="info"] {
+  background: var(--status-info-fill);
+}
+.status-badge[data-tone="warning"] {
+  background: var(--status-warning-fill);
+}
+.status-badge[data-tone="error"] {
+  background: var(--status-error-fill);
+}
+.status-badge[data-tone="review"] {
+  background: color-mix(in srgb, #6b4fbb 88%, var(--status-info-fill));
+  color: #fff;
+}

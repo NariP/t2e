@@ -1,0 +1,4 @@
+body{margin:.75rem;font:15px system-ui,sans-serif;color:#264039}
+label{display:inline-flex;gap:.65rem;align-items:center}
+svg{display:block;max-width:100%;width:320px;margin-top:.5rem}
+output{font-variant-numeric:tabular-nums}

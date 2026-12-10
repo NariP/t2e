@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "packageId": "8ac87fd6-86d5-4965-89d9-987be9001266",
+  "name": "Open-Meteo place search",
+  "version": "1.0.0",
+  "kind": "connector",
+  "provider": "openMeteo",
+  "baseUrl": "https://geocoding-api.open-meteo.com",
+  "actions": [
+    { "id": "places", "title": "Search places", "operation": "read", "path": "/v1/search" }
+  ]
+}

@@ -1,0 +1,58 @@
+[package]
+name = "t2e"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+reqwest = { version = "0.12", features = ["json", "blocking"] }
+serde_yaml_ng = "0.10"
+percent-encoding = "2"
+t2e-worker = { path = "../integrations/worker" }
+agent-kit-task-queue = { path = "../vendor/agent-kit-task-queue" }
+trash = "5"
+walkdir = "2"
+base64 = "0.22"
+axum = "0.8"
+tokio = { version = "1", features = ["rt", "macros", "net", "sync", "time"] }
+aes-gcm = { version = "0.10", features = ["zeroize"] }
+aes = "0.8.4"
+cbc = { version = "0.1.2", features = ["alloc"] }
+pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
+sha1 = "0.10.6"
+getrandom = "0.2"
+zeroize = "1"
+t2e-chrome-host = { path = "../integrations/chrome-host" }
+csv = "1.4"
+chrono = { version = "0.4", features = ["serde"] }
+plist = "1"
+rfd = { version = "0.16", default-features = false }
+rusqlite = { version = "0.38", features = ["bundled"] }
+rustix = { version = "1", features = ["fs", "process"] }
+portable-pty = "0.9"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+tauri = { version = "2.12.5", features = ["unstable"] }
+tempfile = "3"
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+block2 = "0.6"
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSData", "NSDate", "NSError", "NSString", "NSDictionary", "NSHTTPCookie", "NSProcessInfo"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebView", "WKNavigation", "WKPDFConfiguration", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2"] }
+
+[dev-dependencies]
+tauri = { version = "2.12.5", features = ["test"] }
+tower = { version = "0.5", features = ["util"] }
+
+[build-dependencies]
+tauri-build = { version = "2.7.4", features = [] }
+
+[profile.dev]
+debug = 0

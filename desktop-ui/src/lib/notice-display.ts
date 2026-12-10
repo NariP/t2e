@@ -1,0 +1,94 @@
+import type { Notice } from "./inbox-store";
+import { talkRank } from "./notice-policy.ts";
+
+const internalId = /\b[UWDCGB][A-Z0-9]{8,}\b/g;
+const readable = (value: string) =>
+  value
+    .replace(internalId, "")
+    .replace(/\s*·\s*$/, "")
+    .trim();
+
+export function noticeDisplay(notice: Notice) {
+  if (notice.service !== "slack")
+    return { title: notice.title, body: notice.body, context: notice.context };
+  const context = notice.context
+    ? {
+        ...notice.context,
+        sender: readable(notice.context.sender),
+        location: notice.context.kind === "dm" ? "" : readable(notice.context.location),
+      }
+    : undefined;
+  const title = /\b[UWDCGB][A-Z0-9]{8,}\b/.test(notice.title)
+    ? context?.sender
+      ? `${context.sender} 메시지`
+      : "Slack 새 메시지"
+    : notice.title;
+  const body = notice.body
+    .replace(/<@[UW][A-Z0-9]{8,}(?:\|([^>]+))?>/g, (_match, name: string | undefined) =>
+      name ? ` @${name} ` : "",
+    )
+    .replace(/<#[CGB][A-Z0-9]{8,}(?:\|([^>]+))?>/g, (_match, name: string | undefined) =>
+      name ? `#${name}` : "대화방",
+    );
+  return {
+    title,
+    body: body.trim() || "메시지 내용을 가져오지 못했어요. 원문 보기에서 확인해 주세요.",
+    context,
+  };
+}
+
+export function noticeCardDisplay(notice: Notice) {
+  const display = noticeDisplay(notice);
+  if (notice.service === "google-calendar")
+    return { ...display, action: null, summaryState: "calendar" as const };
+  if (notice.classification && ["promotion", "spam"].includes(notice.classification.label))
+    return {
+      ...display,
+      title: "",
+      body: "광고·스팸은 자동 요약하지 않아요.",
+      action: null,
+      summaryState: "skipped" as const,
+    };
+  if (notice.archived && !notice.summary)
+    return {
+      ...display,
+      title: "",
+      body: "보관한 알림은 원문에서 확인해 주세요.",
+      action: null,
+      summaryState: "skipped" as const,
+    };
+  if (notice.summary?.status === "ready")
+    return {
+      ...display,
+      title: notice.summary.request,
+      body: "",
+      action: notice.summary.action,
+      summaryState: "ready" as const,
+    };
+  return {
+    ...display,
+    title: "",
+    body:
+      notice.summary?.status === "failed"
+        ? "AI 요약을 불러오지 못했어요. 원문에서 확인해 주세요."
+        : "AI 요약을 준비하고 있어요.",
+    action: null,
+    summaryState: notice.summary?.status === "failed" ? ("failed" as const) : ("pending" as const),
+  };
+}
+
+export type NoticeGroup = { service: string; notices: Notice[] };
+export function groupNotices(notices: Notice[]): NoticeGroup[] {
+  const groups = new Map<string, Notice[]>();
+  const seen = new Set<string>();
+  for (const notice of [...notices].sort(
+    (a, b) => talkRank(a) - talkRank(b) || b.timestamp.localeCompare(a.timestamp),
+  )) {
+    if (seen.has(notice.id)) continue;
+    seen.add(notice.id);
+    const group = groups.get(notice.service) || [];
+    group.push(notice);
+    groups.set(notice.service, group);
+  }
+  return [...groups].map(([service, notices]) => ({ service, notices }));
+}

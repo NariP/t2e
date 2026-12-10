@@ -1,0 +1,63 @@
+.chat-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.chat-progress-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.chat-progress-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: t2e-dot 1.25s ease-in-out infinite;
+}
+.chat-progress-dots i:nth-child(2) {
+  animation-delay: 140ms;
+}
+.chat-progress-dots i:nth-child(3) {
+  animation-delay: 280ms;
+}
+@keyframes t2e-dot {
+  0%,
+  65%,
+  100% {
+    opacity: 0.45;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+.virtual-message.is-streaming .markdown::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--muted-foreground);
+  animation: t2e-cursor 1s ease-in-out infinite;
+}
+.virtual-message.is-streaming
+  .markdown
+  > :is(p, output:not([data-inline], [data-block])):last-child {
+  display: inline;
+}
+@keyframes t2e-cursor {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-progress-dots i,
+  .virtual-message.is-streaming .markdown::after {
+    animation: none;
+  }
+}

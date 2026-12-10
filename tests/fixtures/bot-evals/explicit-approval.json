@@ -1,0 +1,11 @@
+{
+  "name": "approval-request-readable",
+  "source": "T2E approval-request-readable, synthetic project",
+  "history": [{ "user": "Prepare a release announcement.", "assistant": "The draft is ready." }],
+  "request": "Publish the announcement.",
+  "modelReply": "```t2e-decision\n{\"kind\":\"approval\",\"prompt\":\"Publish the release announcement to the team channel?\"}\n```",
+  "expectedPrompt": ["The draft is ready.", "Publish the announcement.", "user must approve"],
+  "expectedReply": "Publish the release announcement to the team channel?",
+  "expectedPending": 1,
+  "expectedMemory": ""
+}

@@ -1,0 +1,128 @@
+.virtual-messages {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  overflow-anchor: none;
+}
+.virtual-message {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  min-width: 0;
+}
+
+.transcript-meta,
+.project-workspace .reply-thinking,
+.project-workspace .followup-list {
+  width: 100%;
+  max-width: 780px;
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+.transcript-meta {
+  padding: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.transcript-meta .work-state {
+  margin: 4px 0 0;
+}
+.transcript-meta .work-activities,
+.transcript-meta .work-context {
+  margin-block: 0;
+}
+.failed-draft {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--secondary);
+  border-radius: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.failed-draft :is(p, output:not([data-inline], [data-block])) {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.failed-draft button {
+  justify-self: start;
+}
+.inquiry-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+}
+.inquiry-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.inquiry-progress-row svg {
+  flex-shrink: 0;
+}
+.inquiry-progress-row :is(span, [data-inline="span"]) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inquiry-progress-row.is-answering {
+  color: var(--foreground);
+}
+.inquiry-progress-row.is-cancelled {
+  color: var(--status-error-text, var(--muted-foreground));
+}
+.project-workspace .inquiry-progress {
+  width: 100%;
+  max-width: 780px;
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+.bot-task-approvals {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 0;
+  min-width: 0;
+}
+.project-workspace .bot-task-approvals {
+  width: 100%;
+  max-width: 780px;
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+.bot-task-approvals section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.bot-task-approvals-from {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.transcript-day {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.transcript-day::before,
+.transcript-day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.project-workspace .transcript-day {
+  max-width: 780px;
+  margin-inline: auto;
+}

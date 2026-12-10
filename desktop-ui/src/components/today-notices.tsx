@@ -1,0 +1,270 @@
+import { attempt } from "@/lib/attempt";
+import { type Notice, isTodayUnread, useInbox } from "@/lib/inbox-store";
+import { type NoticeGroup, groupNotices, noticeCardDisplay } from "@/lib/notice-display";
+import { talkBucket } from "@/lib/notice-policy";
+import { useNow } from "@/lib/use-now";
+import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
+import { useMemo, useState } from "react";
+import { BotNoticeChip } from "./bot-notice-chip";
+import { NoticeActions } from "./notice-actions";
+import { NoticeReply } from "./notice-reply";
+import { NoticeAccount, NoticeService } from "./notice-service";
+import { NoticeTodo } from "./notice-todo";
+import { Button } from "./ui/button";
+import { StatusBadge } from "./ui/status-badge";
+import "./today-notices.css";
+import { calendarAgenda } from "@/lib/calendar-agenda";
+
+const services: Record<string, string> = {
+  slack: "Slack",
+  gmail: "Gmail",
+  notion: "Notion",
+  figma: "Figma",
+  "google-calendar": "캘린더",
+};
+export function ImportantNoticeBadge() {
+  const { error } = useInbox("all");
+  const count = useTodayNotices().filter((n) => !n.read).length;
+  return count > 0 ? (
+    <b
+      className="important-notice-badge"
+      aria-label={`읽지 않은 오늘 알림 ${count}개${error ? " · 갱신 확인 필요" : ""}`}
+      title={`읽지 않은 오늘 알림 ${count}개`}
+    >
+      {count > 99 ? "99+" : count}
+    </b>
+  ) : null;
+}
+export function useTodayNotices() {
+  const { state } = useInbox("all");
+  return useMemo(
+    () =>
+      [
+        ...state.items.filter(
+          (n) => n.service !== "google-calendar" && isTodayUnread(n, state.sources),
+        ),
+        ...calendarAgenda(state).events,
+      ].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
+    [state],
+  );
+}
+export function noticeAge(timestamp: string, now = Date.now()) {
+  const elapsed = Math.floor((now - Date.parse(timestamp)) / 1000);
+  if (!Number.isFinite(elapsed)) return "시간 확인 안 됨";
+  if (elapsed < 0) return "예정";
+  if (elapsed < 60) return "방금";
+  if (elapsed < 3600) return `${Math.floor(elapsed / 60)}분 전`;
+  if (elapsed < 86400) return `${Math.floor(elapsed / 3600)}시간 전`;
+  return `${Math.floor(elapsed / 86400)}일 전`;
+}
+export function NoticeChatCard({
+  notice: n,
+  readOnly = false,
+  grouped = false,
+  showOriginalLabel = false,
+}: { notice: Notice; readOnly?: boolean; grouped?: boolean; showOriginalLabel?: boolean }) {
+  const { refresh } = useInbox("all");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const now = useNow(60000);
+  const { context, title, body, action, summaryState } = noticeCardDisplay(n);
+  const bucket = talkBucket(n);
+  const relation = context?.mentionedYou
+    ? "나를 멘션"
+    : context?.kind === "dm"
+      ? "다이렉트 메시지"
+      : context?.kind === "thread"
+        ? "내 스레드 답글"
+        : context?.kind === "channel"
+          ? "내 채널 논의"
+          : context?.kind === "name"
+            ? "이름 부름"
+            : context?.kind === "comment"
+              ? "새 댓글"
+              : context?.kind === "mail"
+                ? n.classification?.label === "service_impact"
+                  ? "운영 영향"
+                  : n.classification?.label === "important" || (!n.classification && n.important)
+                    ? "중요 메일"
+                    : "새 메일"
+                : n.service === "google-calendar"
+                  ? "일정"
+                  : "새 알림";
+  async function mark(change: { read?: boolean; archived?: boolean }) {
+    setBusy(true);
+    await attempt(
+      async () => {
+        await call("inbox_mark", { org: n.org, id: n.id, ...change });
+        await refresh();
+      },
+      (e) => {
+        setError(String(e));
+      },
+      () => {
+        setBusy(false);
+      },
+    );
+  }
+  async function open() {
+    await attempt(
+      async () => {
+        await call("inbox_open", { org: n.org, id: n.id });
+      },
+      (e) => {
+        setError(String(e));
+      },
+    );
+  }
+  return (
+    <article
+      className={`notice-chat-card${grouped ? " is-grouped" : ""}${n.read ? " is-read" : ""}`}
+      aria-label={`${services[n.service] || n.service} 알림`}
+    >
+      <header>
+        <div className="notice-source-meta">
+          {!grouped && (
+            <NoticeService service={n.service} label={services[n.service] || n.service} />
+          )}
+          <NoticeAccount org={n.org} />
+          {n.service !== "google-calendar" && <BotNoticeChip notice={n} />}
+        </div>
+        <time
+          className="notice-chat-time"
+          dateTime={n.timestamp}
+          title={new Date(n.timestamp).toLocaleString("ko-KR")}
+        >
+          {noticeAge(n.timestamp, now)}
+        </time>
+        <NoticeActions
+          notice={n}
+          showOriginalLabel={showOriginalLabel}
+          busy={busy}
+          readOnly={readOnly}
+          onMark={(change) => void mark(change)}
+          onOpen={(e) => {
+            if (nativeWorkspace && !remoteWorkspace) {
+              e.preventDefault();
+              void open();
+            }
+          }}
+        />
+      </header>
+      {n.service !== "google-calendar" && (
+        <div className="notice-chat-context">
+          <strong>{context?.sender || "보낸 사람 확인 안 됨"}</strong>
+          <span className="notice-relation">{relation}</span>
+          {bucket && bucket !== "low" && (
+            <StatusBadge
+              tone={
+                bucket === "reply_important" ? "warning" : bucket === "reply" ? "info" : "neutral"
+              }
+            >
+              {bucket === "reply_important"
+                ? "답 필요 · 중요"
+                : bucket === "reply"
+                  ? "답 필요"
+                  : "알아 둘 것"}{" "}
+              {n.classification?.score}
+            </StatusBadge>
+          )}
+          {n.classification?.learned && (
+            <span className="notice-learned">{n.classification.learned}</span>
+          )}
+        </div>
+      )}
+      {context?.location && (
+        <p className="notice-location">
+          {n.service === "slack" && context.kind !== "dm" ? "#" : ""}
+          {context.location.replace(/^#/, "")}
+        </p>
+      )}
+      {title && <h3>{title}</h3>}
+      {body && <p className="notice-chat-body muted">{body}</p>}
+      {summaryState === "ready" && (
+        <>
+          <p className="notice-summary-action">
+            <strong>내가 할 일</strong>
+            <span>{action || "명시된 요청 없음"}</span>
+          </p>
+          <small className="notice-summary-label">AI 요약 · 원문 확인 가능</small>
+        </>
+      )}
+      {!readOnly && (
+        <footer>
+          <NoticeTodo notice={n} />
+          <NoticeReply notice={n} />
+        </footer>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </article>
+  );
+}
+
+export function NoticePlatformGroup({
+  group,
+  readOnly = false,
+  chronological = false,
+  showOriginalLabel = false,
+}: {
+  group: NoticeGroup;
+  readOnly?: boolean;
+  chronological?: boolean;
+  showOriginalLabel?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const rows = expanded
+    ? group.notices
+    : chronological
+      ? group.notices.slice(-5)
+      : group.notices.slice(0, 5);
+  return (
+    <section
+      className="notice-platform-group"
+      aria-label={`${services[group.service] || group.service} 알림 묶음`}
+    >
+      <div className="notice-platform-heading">
+        <NoticeService service={group.service} label={services[group.service] || group.service} />
+        {["slack", "notion", "figma"].includes(group.service) && (
+          <strong>{services[group.service]}</strong>
+        )}
+        <span>{group.notices.length}개</span>
+      </div>
+      {rows.map((n) => (
+        <NoticeChatCard
+          key={n.id}
+          notice={n}
+          readOnly={readOnly}
+          grouped
+          showOriginalLabel={showOriginalLabel}
+        />
+      ))}
+      {group.notices.length > 5 && (
+        <Button
+          variant="outline"
+          className="notice-group-more"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "접기" : `${group.notices.length - 5}개 더 보기`}
+        </Button>
+      )}
+    </section>
+  );
+}
+export function NoticeGroups({
+  notices,
+  readOnly = false,
+  showOriginalLabel = false,
+}: { notices: Notice[]; readOnly?: boolean; showOriginalLabel?: boolean }) {
+  return (
+    <>
+      {groupNotices(notices).map((group) => (
+        <NoticePlatformGroup
+          key={group.service}
+          group={group}
+          readOnly={readOnly}
+          showOriginalLabel={showOriginalLabel}
+        />
+      ))}
+    </>
+  );
+}

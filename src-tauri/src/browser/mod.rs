@@ -1,0 +1,284 @@
+pub mod billing;
+pub mod chrome_import;
+pub mod forms;
+mod isolated;
+pub mod login;
+pub mod page;
+use crate::profile::ProfileRoot;
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use tauri::{
+    webview::{NewWindowResponse, WebviewBuilder},
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl,
+};
+use uuid::Uuid;
+
+const PREFIX: &str = "t2e-site-";
+
+fn scope_id(root: &Path, org: &str) -> Result<[u8; 16], String> {
+    if org.trim().is_empty() || org.len() > 180 || org.chars().any(char::is_control) {
+        return Err("Choose a browser organization".into());
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"t2e-website-store\0");
+    hash.update(root.as_os_str().as_encoded_bytes());
+    hash.update([0]);
+    hash.update(org.as_bytes());
+    Ok(hash.finalize()[..16].try_into().expect("SHA-256 digest"))
+}
+pub(crate) fn tab_label(scope: [u8; 16], tab: Uuid) -> String {
+    format!(
+        "{PREFIX}{}-{}",
+        Uuid::from_bytes(scope).simple(),
+        tab.simple()
+    )
+}
+pub fn shell_navigation(url: &url::Url, development: bool) -> bool {
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    (url.host_str() == Some("localhost") && url.scheme() == "tauri" && url.port().is_none())
+        || (url.host_str() == Some("tauri.localhost")
+            && url.scheme() == "http"
+            && url.port().is_none())
+        || (development && url.origin().ascii_serialization() == "http://127.0.0.1:1431")
+}
+pub(crate) fn web_url(raw: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(raw).map_err(|_| "Enter a complete HTTP(S) address")?;
+    if raw.len() > 8192
+        || !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || matches!(url.host_str(), Some("ipc.localhost" | "tauri.localhost"))
+        || url.origin().ascii_serialization() == "http://127.0.0.1:1431"
+    {
+        return Err("Choose a website address without embedded credentials".into());
+    }
+    Ok(url)
+}
+#[derive(Clone, Copy, Deserialize)]
+pub struct Bounds {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+impl Bounds {
+    fn rect(self) -> Result<tauri::Rect, String> {
+        let Self {
+            x,
+            y,
+            width,
+            height,
+        } = self;
+        if ![x, y, width, height]
+            .iter()
+            .all(|n| n.is_finite() && *n >= 0.0 && *n <= 32768.0)
+            || width < 16.0
+            || height < 16.0
+        {
+            return Err("Browser area is outside the window".into());
+        }
+        Ok(tauri::Rect {
+            position: LogicalPosition::new(x, y).into(),
+            size: LogicalSize::new(width, height).into(),
+        })
+    }
+}
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Request {
+    Hide,
+    Show {
+        org: String,
+        tab: Uuid,
+        url: String,
+        bounds: Bounds,
+        #[serde(default)]
+        hidden: bool,
+    },
+    Navigate {
+        org: String,
+        tab: Uuid,
+        url: String,
+    },
+    Back {
+        org: String,
+        tab: Uuid,
+    },
+    Forward {
+        org: String,
+        tab: Uuid,
+    },
+    Reload {
+        org: String,
+        tab: Uuid,
+    },
+    Close {
+        org: String,
+        tab: Uuid,
+    },
+}
+fn hide(app: &AppHandle) -> Result<(), String> {
+    for (name, view) in app.webviews() {
+        if name.starts_with(PREFIX) {
+            view.hide().map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+pub(crate) fn scope(app: &AppHandle, org: &str) -> Result<[u8; 16], String> {
+    let root = app.state::<ProfileRoot>();
+    if let Some(space) = org.strip_prefix("yt:") {
+        let (owner, profile) = space.split_once(':').ok_or("Choose a YouTube profile")?;
+        let owner = percent_encoding::percent_decode_str(owner)
+            .decode_utf8()
+            .map_err(|_| "Invalid organization")?;
+        if owner.starts_with("yt:") || profile.is_empty() || profile.len() > 256 {
+            return Err("Choose a YouTube profile".into());
+        }
+        scope(app, &owner)?;
+        return scope_id(&root.0, org);
+    }
+    let directory = root.read("organizations").map_err(|e| e.to_string())?;
+    let found = directory
+        .as_ref()
+        .and_then(|v| v["organizations"].as_array())
+        .map_or(org == "personal", |rows| {
+            rows.iter().any(|row| row["id"] == org)
+        });
+    if !found {
+        return Err("This organization is unavailable".into());
+    }
+    scope_id(&root.0, org)
+}
+fn display(
+    app: &AppHandle,
+    org: &str,
+    tab: Uuid,
+    raw: &str,
+    bounds: Bounds,
+    hidden: bool,
+) -> Result<(), String> {
+    let rect = bounds.rect()?;
+    let store = scope(app, org)?;
+    let label = tab_label(store, tab);
+    let url = web_url(raw)?;
+    hide(app)?;
+    let view = if let Some(v) = app.get_webview(&label) {
+        v
+    } else {
+        if app
+            .webviews()
+            .keys()
+            .filter(|s| s.starts_with(PREFIX))
+            .count()
+            >= 32
+        {
+            return Err("Close a browser tab before opening another".into());
+        }
+        let event_org = org.to_owned();
+        let title_org = org.to_owned();
+        let popup_org = org.to_owned();
+        let main = app.clone();
+        let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+            .data_store_identifier(store)
+            .on_navigation(|url| web_url(url.as_str()).is_ok())
+            .on_document_title_changed(move |view, title| {
+                let _ = view.emit_to(
+                    "main",
+                    "t2e:browser-title",
+                    json!({"org":title_org,"id":tab,"title":title}),
+                );
+            })
+            .on_new_window(move |url, _| {
+                if web_url(url.as_str()).is_ok() {
+                    let _ = main.emit_to(
+                        "main",
+                        "t2e:browser-popup",
+                        json!({"org":popup_org,"url":url.as_str()}),
+                    );
+                }
+                NewWindowResponse::Deny
+            })
+            .on_page_load(move |view, payload| {
+                if web_url(payload.url().as_str()).is_ok() {
+                    let _ = view.emit_to(
+                        "main",
+                        "t2e:browser-address",
+                        json!({"org":event_org,"tab":tab,"url":payload.url().as_str()}),
+                    );
+                }
+            });
+        app.get_window("main")
+            .ok_or("Desktop window is unavailable")?
+            .add_child(builder, rect.position, rect.size)
+            .map_err(|e| e.to_string())?
+    };
+    view.set_bounds(rect)
+        .and_then(|_| if hidden { view.hide() } else { view.show() })
+        .map_err(|e| e.to_string())
+}
+fn history(view: Webview, back: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return view
+        .with_webview(move |native| unsafe {
+            let wk: &objc2_web_kit::WKWebView = &*native.inner().cast();
+            if back {
+                wk.goBack();
+            } else {
+                wk.goForward();
+            }
+        })
+        .map_err(|e| e.to_string());
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (view, back);
+        Err("Browser history requires macOS".into())
+    }
+}
+fn apply(app: &AppHandle, request: Request) -> Result<(), String> {
+    let (org, tab) = match &request {
+        Request::Hide => return hide(app),
+        Request::Show {
+            org,
+            tab,
+            url,
+            bounds,
+            hidden,
+        } => return display(app, org, *tab, url, *bounds, *hidden),
+        Request::Navigate { org, tab, .. }
+        | Request::Back { org, tab }
+        | Request::Forward { org, tab }
+        | Request::Reload { org, tab }
+        | Request::Close { org, tab } => (org, *tab),
+    };
+    let label = tab_label(scope(app, org)?, tab);
+    let Some(view) = app.get_webview(&label) else {
+        return if matches!(request, Request::Close { .. }) {
+            Ok(())
+        } else {
+            Err("This tab is closed".into())
+        };
+    };
+    match request {
+        Request::Navigate { url, .. } => view.navigate(web_url(&url)?),
+        Request::Back { .. } => return history(view, true),
+        Request::Forward { .. } => return history(view, false),
+        Request::Reload { .. } => view.reload(),
+        Request::Close { .. } => view.close(),
+        _ => unreachable!(),
+    }
+    .map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub async fn browser_control(app: AppHandle, request: Request) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || apply(&app, request))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[cfg(test)]
+mod tests;

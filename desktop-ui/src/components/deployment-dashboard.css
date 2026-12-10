@@ -1,0 +1,492 @@
+.deployment-dashboard {
+  container-type: inline-size;
+  padding: 28px;
+  max-width: 1240px;
+  margin: 0 auto;
+  width: 100%;
+  min-width: 0;
+  color: var(--foreground);
+}
+.deployment-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+}
+.deployment-heading h2 {
+  font-size: 23px;
+  line-height: 1.3;
+  margin: 5px 0 8px;
+  font-weight: 650;
+}
+.deployment-heading :is(p, output:not([data-inline], [data-block])),
+.deployment-note {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0;
+}
+.deployment-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.deployment-counts b {
+  font-size: 20px;
+  font-weight: 600;
+  margin-right: 6px;
+  color: var(--foreground);
+}
+.deployment-counts .attention,
+.deployment-counts .attention b {
+  color: var(--status-warning);
+}
+.deployment-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 20px 0;
+}
+.deployment-toolbar .app-tabbar {
+  flex: 1 0 auto;
+  border: 0;
+}
+.deployment-toolbar .app-tablist {
+  flex-wrap: wrap;
+}
+.deployment-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 180px;
+  max-width: 280px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted-foreground);
+}
+.deployment-search:focus-within {
+  border-color: var(--ring);
+}
+.deployment-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  font-size: 12px;
+  padding: 0;
+}
+.deployment-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.deployment-check input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--interactive-accent);
+}
+.deployment-accounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 32px;
+}
+.deployment-account {
+  padding: 24px 0;
+  min-width: 0;
+}
+.deployment-account + .deployment-account {
+  border-top: 1px solid var(--border);
+}
+.deployment-account header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.deployment-account h3 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 3px 0;
+}
+.deployment-account header :is(small, [data-inline="small"]) {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.deployment-row {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 13px 0;
+  min-width: 0;
+}
+.deployment-row + .deployment-row {
+  border-top: 1px solid var(--border);
+}
+.deployment-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.deployment-row-main strong,
+.deployment-project {
+  font-size: 13px;
+  font-weight: 500;
+}
+.deployment-row-main :is(span, [data-inline="span"]),
+.deployment-row-main :is(small, [data-inline="small"]) {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.deployment-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  white-space: normal;
+  color: inherit;
+}
+.deployment-project:hover {
+  text-decoration: underline;
+}
+.deployment-project svg {
+  flex: none;
+}
+.deployment-row-end {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow-wrap: anywhere;
+}
+.deployment-row-end time {
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
+.deployment-row-end a {
+  color: var(--muted-foreground);
+  display: inline-flex;
+  padding: 3px;
+}
+.deployment-freshness {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  margin: 8px 0;
+}
+.deployment-error {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--status-error);
+  padding: 10px 12px;
+  margin: 10px 0;
+  background: var(--status-error-surface);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.deployment-error svg {
+  flex: none;
+  margin-top: 2px;
+}
+.deployment-error :is(small, [data-inline="small"]) {
+  display: block;
+}
+.deployment-empty {
+  padding: 22px 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.8;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.deployment-note {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.deployment-detail {
+  padding: 20px 0;
+}
+.deployment-detail-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.deployment-detail-heading strong {
+  font-size: 14px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.deployment-chat {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  margin: 18px 0;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.deployment-chat > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.deployment-chat > header > :is(span, [data-inline="span"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.deployment-chat .deployment-counts {
+  gap: 14px;
+  padding: 10px 0;
+}
+.deployment-chat .deployment-counts b {
+  font-size: 16px;
+}
+.deployment-chat-account {
+  padding-top: 16px;
+}
+.deployment-chat-account > strong {
+  font-size: 13px;
+}
+.deployment-chat .deployment-note {
+  font-size: 11px;
+}
+.deployment-spin {
+  animation: deployment-rotate 1.2s linear infinite;
+}
+@keyframes deployment-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deployment-spin {
+    animation: none;
+  }
+}
+@container (max-width: 760px) {
+  .deployment-accounts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 1000px) {
+  .deployment-account:nth-child(2) {
+    border-top: 0;
+  }
+}
+.workbench-tab-body .deployment-dashboard {
+  padding: 20px 16px;
+}
+.workbench-tab-body .deployment-accounts {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workbench-tab-body .deployment-account:nth-child(2) {
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 600px) {
+  .deployment-dashboard {
+    padding: 20px 16px;
+  }
+  .deployment-counts {
+    gap: 14px;
+  }
+  .deployment-row {
+    gap: 8px;
+  }
+  .deployment-heading h2 {
+    font-size: 20px;
+  }
+}
+
+.utility-page > .deployment-dashboard,
+.remote-deployments > .deployment-dashboard {
+  padding: 0;
+  max-width: none;
+  margin: 0;
+}
+.server-deployments {
+  margin-top: 20px;
+  min-width: 0;
+}
+.server-deployments > h4 {
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+.server-deployment {
+  padding: 14px 0;
+  min-width: 0;
+}
+.server-deployment + .server-deployment {
+  border-top: 1px solid var(--border);
+}
+.server-deployment > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.server-deployment > header > :is(div, [data-block="div"]) {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.server-deployment strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.server-deployment :is(small, [data-inline="small"]) {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.server-deployment .github-actions {
+  margin-top: 16px;
+}
+.server-deployment > header > button {
+  flex-shrink: 0;
+}
+
+.deployment-dashboard {
+  --deployment-body: 14px;
+  font-size: var(--deployment-body);
+  line-height: 1.6;
+}
+.deployment-heading {
+  margin-bottom: 20px;
+}
+.deployment-heading h2 {
+  font-size: 24px;
+  margin: 0;
+  font-weight: 650;
+}
+.deployment-account h3 {
+  font-size: 18px;
+  margin: 2px 0;
+}
+.deployment-account header :is(small, [data-inline="small"]),
+.deployment-freshness,
+.deployment-row-main :is(span, [data-inline="span"]),
+.deployment-row-main :is(small, [data-inline="small"]),
+.deployment-row-end time,
+.deployment-check,
+.deployment-note,
+.deployment-search input {
+  font-size: 13px;
+}
+.deployment-row-main strong,
+.deployment-project,
+.server-deployment strong {
+  font-size: 15px;
+}
+.deployment-counts {
+  font-size: 14px;
+  border-top: 0;
+}
+.deployment-row {
+  padding: 16px 0;
+}
+.deployment-account {
+  padding: 20px 0;
+}
+.deployment-toolbar {
+  margin: 20px 0 8px;
+}
+.deployment-account header {
+  margin-bottom: 14px;
+}
+.deployment-row-end {
+  gap: 6px;
+}
+.deployment-explanation {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  margin-top: 10px;
+}
+.deployment-explanation summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.deployment-explanation summary::-webkit-details-marker {
+  display: none;
+}
+.deployment-explanation summary:before {
+  content: "›";
+  font-size: 18px;
+  line-height: 1;
+  transition: transform .15s;
+}
+.deployment-explanation[open] summary:before {
+  transform: rotate(90deg);
+}
+.deployment-explanation :is(p, output:not([data-inline], [data-block])) {
+  margin: 10px 0 0;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.server-deployments > h4 {
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+.server-deployment :is(small, [data-inline="small"]) {
+  font-size: 13px;
+}
+.server-deployment > header {
+  flex-wrap: wrap;
+}
+.server-release-controls {
+  min-width: 0;
+}
+.server-release-result {
+  font-size: 13px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.deployment-dashboard .build-approval-note,
+.deployment-dashboard .github-run :is(small, [data-inline="small"]) {
+  font-size: 13px;
+}
+
+.deployment-tabs {
+  flex: 1 0 auto;
+  min-width: 0;
+}

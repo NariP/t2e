@@ -1,0 +1,54 @@
+.git-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.markdown .git-card[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--status-error) 35%, var(--border));
+}
+.git-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 !important;
+}
+.git-card-title strong {
+  font: 600 13.5px ui-monospace, "SF Mono", Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.git-card-line {
+  margin: 0 !important;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.git-card-files {
+  list-style: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+.git-card-files li {
+  margin: 0;
+  padding: 4px 0;
+}
+.git-card-files li + li {
+  border-top: 1px dashed var(--border);
+}
+.git-card-files button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.git-card-files button:hover code {
+  text-decoration: underline;
+}
+.git-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.git-card :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}

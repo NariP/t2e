@@ -1,0 +1,118 @@
+import { invoke } from "@tauri-apps/api/core";
+import { visibleOrganizations } from "./host-workspace";
+import type { InboxState, Notice, NotificationSource } from "./inbox-store";
+
+type Source = {
+  enabled?: boolean;
+  lastChecked?: string;
+  id: string;
+  name: string;
+  service: string;
+  account?: string;
+  target?: string;
+};
+type Item = {
+  id: number;
+  source: string;
+  sourceName: string;
+  sender: string;
+  title: string;
+  body: string;
+  place: string;
+  bucket: string;
+  score: number;
+  unread: boolean;
+  archived: boolean;
+};
+type Agenda = {
+  events: {
+    id: number;
+    title: string;
+    when: string;
+    source: string;
+    org: string;
+    starts: number;
+    read: boolean;
+  }[];
+  unavailable: string[];
+};
+const action = <T>(request: Record<string, unknown>) => invoke<T>("inbox_action", { request });
+
+export async function nativeInbox(): Promise<InboxState> {
+  const orgs = visibleOrganizations().map((row) => row.id);
+  const [agenda, groups] = await Promise.all([
+    action<Agenda>({ kind: "calendarAgenda", organizations: orgs }),
+    Promise.all(
+      orgs.map(async (org) => {
+        const sources = await action<Source[]>({ kind: "sources", organization: org });
+        const items: Item[] = [];
+        for (let offset = 0; ; offset += 100) {
+          const rows = await action<Item[]>({
+            kind: "list",
+            organization: org,
+            offset,
+            search: "",
+            unread: false,
+            includeHidden: false,
+          });
+          items.push(...rows);
+          if (rows.length < 100) break;
+        }
+        return { org, sources, items };
+      }),
+    ),
+  ]);
+  const sources: NotificationSource[] = [];
+  const items: Notice[] = [];
+  for (const group of groups) {
+    for (const row of group.sources)
+      sources.push({
+        id: row.id,
+        org: group.org,
+        label: row.name,
+        service: row.service === "calendar" ? "google-calendar" : row.service,
+        accountId: row.account ?? "",
+        targets: row.target ? [row.target] : [],
+        enabled: row.enabled ?? true,
+        lastChecked: row.lastChecked ? `${row.lastChecked.replace(" ", "T")}Z` : null,
+        error: agenda.unavailable.includes(row.name) ? "캘린더 동기화를 확인해 주세요." : null,
+      });
+    const byId = new Map(group.sources.map((row) => [row.id, row]));
+    for (const row of group.items) {
+      const src = byId.get(row.source);
+      if (!src || src.service === "calendar") continue;
+      items.push({
+        id: String(row.id),
+        sourceId: src.id,
+        service: src.service,
+        org: group.org,
+        title: row.title,
+        body: row.body,
+        url: "",
+        timestamp: "",
+        read: !row.unread,
+        archived: row.archived ?? false,
+        important: row.bucket !== "hide",
+        reason: row.bucket,
+        classification: { label: "important", rule: true, score: row.score, confidence: 1 },
+        context: { sender: row.sender, location: row.place, kind: src.service, mentionedYou: null },
+      });
+    }
+  }
+  for (const e of agenda.events)
+    items.push({
+      id: String(e.id),
+      sourceId: e.source,
+      service: "google-calendar",
+      org: e.org,
+      title: e.title,
+      body: e.when,
+      url: "",
+      timestamp: new Date(e.starts * 1000).toISOString(),
+      read: e.read,
+      archived: false,
+      important: true,
+      reason: "calendar",
+    });
+  return { sources, items };
+}

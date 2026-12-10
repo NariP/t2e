@@ -1,0 +1,309 @@
+use super::*;
+use crate::workspace::model::{self, database};
+use std::{fs, os::unix::fs::PermissionsExt};
+use tempfile::tempdir;
+
+struct Fixture {
+    profile: tempfile::TempDir,
+    folder: tempfile::TempDir,
+    thread: String,
+}
+fn fixture() -> Fixture {
+    let profile = tempdir().unwrap();
+    let folder = tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let act = |db: &mut Connection, data: Value| {
+        model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
+    };
+    let project = act(
+        &mut db,
+        json!({"kind":"connectProject","path":folder.path(),"org":"personal"}),
+    );
+    let thread = act(
+        &mut db,
+        json!({"kind":"newThread","space":project["id"],"title":"Bridge"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    Fixture {
+        profile,
+        folder,
+        thread,
+    }
+}
+fn agent(permission: &str) -> Agent {
+    Agent {
+        message: "Fix the failing check".into(),
+        preface: "Follow the workspace rules.".into(),
+        memory: "Workspace memory:\nnone".into(),
+        history: "Earlier conversation summary:\nolder".into(),
+        permission: permission.into(),
+        org: "personal".into(),
+        bot: false,
+    }
+}
+fn fake(dir: &Path, body: &str) -> Command {
+    let path = dir.join("bridge");
+    fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut cmd = Command::new(path);
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("OUT", dir)
+        .env("ANTHROPIC_API_KEY", "synthetic-key");
+    cmd
+}
+fn request<'a>(fixture: &'a Fixture, agent: &'a Agent, runner: RunnerId) -> Request<'a> {
+    Request {
+        root: fixture.profile.path(),
+        thread: &fixture.thread,
+        request: "request-1",
+        runner,
+        model: "example-model",
+        effort: Some("high"),
+        cwd: fixture.folder.path(),
+        agent,
+        attachments: vec![],
+    }
+}
+
+#[test]
+fn a_turn_starts_a_tool_using_agent_and_streams_each_message_once() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"if [ -n "${ANTHROPIC_API_KEY:-}" ]; then exit 7; fi
+IFS= read -r start
+printf '%s' "$start" > "$OUT/start"
+printf '%s\n' '{"type":"session","id":"remote-1"}'
+printf '%s\n' '{"type":"message","id":"a","text":"Reading"}'
+printf '%s\n' '{"type":"message","id":"a","text":"Reading the file"}'
+printf '%s\n' '{"type":"usage","data":{"input_tokens":12,"context":{"usedTokens":900,"windowTokens":200000}}}'
+printf '%s\n' '{"type":"message","id":"b","text":"Fixed it"}'
+printf '%s\n' '{"type":"result","text":"Fixed it"}'
+printf '%s\n' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let agent = agent("allow");
+    let mut seen = vec![];
+    let finished = run(
+        cmd,
+        &request(&fixture, &agent, RunnerId::Claude),
+        |reset, text| seen.push((reset, text.to_owned())),
+    )
+    .unwrap();
+    assert_eq!(finished.reply, "Reading the file\n\nFixed it");
+    assert_eq!(
+        seen,
+        vec![
+            (false, "Reading".to_owned()),
+            (false, " the file".to_owned()),
+            (false, "\n\nFixed it".to_owned())
+        ]
+    );
+    assert_eq!(finished.meter.used, Some(900));
+    assert_eq!(finished.meter.window, Some(200000));
+    let start: Value =
+        serde_json::from_str(&fs::read_to_string(out.path().join("start")).unwrap()).unwrap();
+    assert_eq!(start["type"], "start");
+    assert_eq!(start["provider"], "claude");
+    assert_eq!(start["permissionMode"], "bypass");
+    assert_eq!(start["readOnly"], false);
+    assert_eq!(start["prompt"], "Fix the failing check");
+    assert_eq!(start["context"], "Follow the workspace rules.");
+    assert_eq!(start["conversationHistory"], agent.history);
+    assert_eq!(start["resume"], Value::Null);
+    assert_eq!(start["model"], "example-model");
+    assert_eq!(start["effort"], "high");
+    assert_eq!(start["sessionId"], fixture.thread);
+    let db = database(fixture.profile.path()).unwrap();
+    assert_eq!(
+        resume(&db, &fixture.thread, RunnerId::Claude)
+            .unwrap()
+            .as_deref(),
+        Some("remote-1")
+    );
+    assert_eq!(resume(&db, &fixture.thread, RunnerId::Codex).unwrap(), None);
+}
+
+#[test]
+fn the_next_turn_resumes_the_runner_session_without_resending_history() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let script = r#"IFS= read -r start
+printf '%s' "$start" > "$OUT/start"
+printf '%s\n' '{"type":"session","id":"remote-7"}' '{"type":"message","id":"a","text":"ok"}' '{"type":"done","status":"completed"}'
+"#;
+    let agent = agent("risky");
+    for _ in 0..2 {
+        run(
+            fake(out.path(), script),
+            &request(&fixture, &agent, RunnerId::Codex),
+            |_, _| {},
+        )
+        .unwrap();
+    }
+    let start: Value =
+        serde_json::from_str(&fs::read_to_string(out.path().join("start")).unwrap()).unwrap();
+    assert_eq!(start["resume"], "remote-7");
+    assert_eq!(start["conversationHistory"], Value::Null);
+    assert_eq!(start["permissionMode"], "guarded");
+}
+
+#[test]
+fn an_approval_raised_during_the_run_is_answered_from_the_conversation() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"approval","id":"11111111-1111-4111-8111-111111111111","kind":"permission","title":"Bash","details":"rm -rf build"}'
+IFS= read -r answer
+printf '%s' "$answer" > "$OUT/answer"
+printf '%s\n' '{"type":"resolved","id":"11111111-1111-4111-8111-111111111111"}' '{"type":"message","id":"a","text":"Removed"}' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let root = fixture.profile.path().to_path_buf();
+    let thread = fixture.thread.clone();
+    let answering = std::thread::spawn(move || {
+        let mut db = database(&root).unwrap();
+        for _ in 0..200 {
+            let pending = model::query(
+                &db,
+                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+            )
+            .unwrap();
+            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
+                assert_eq!(card["kind"], "approval");
+                assert_eq!(card["prompt"], "Bash\nrm -rf build");
+                assert_eq!(card["choices"], json!(["approve", "deny"]));
+                return model::mutate(
+                    &mut db,
+                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve"}))
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("The approval card did not appear");
+    });
+    let agent = agent("ask");
+    let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    assert_eq!(answering.join().unwrap()["state"], "answered");
+    assert_eq!(finished.reply, "Removed");
+    let answer: Value =
+        serde_json::from_str(&fs::read_to_string(out.path().join("answer")).unwrap()).unwrap();
+    assert_eq!(answer["type"], "answer");
+    assert_eq!(answer["allow"], true);
+    let db = database(fixture.profile.path()).unwrap();
+    let left: i64 = db
+        .query_row(
+            "SELECT count(*) FROM thread_decisions WHERE state='pending'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+    let queued: i64 = db
+        .query_row("SELECT count(*) FROM followups", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(queued, 0);
+}
+
+#[test]
+fn a_question_card_returns_the_chosen_answer_and_unanswered_cards_expire_with_the_run() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"approval","id":"22222222-2222-4222-8222-222222222222","kind":"question","title":"x","questions":[{"question":"Which branch?","options":[{"label":"main"},{"label":"dev"}]}]}'
+IFS= read -r answer
+printf '%s' "$answer" > "$OUT/answer"
+printf '%s\n' '{"type":"approval","id":"33333333-3333-4333-8333-333333333333","kind":"permission","title":"Bash","details":"ls"}'
+printf '%s\n' '{"type":"done","status":"failed","error":"The runner stopped early."}'
+"#,
+    );
+    let root = fixture.profile.path().to_path_buf();
+    let thread = fixture.thread.clone();
+    let answering = std::thread::spawn(move || {
+        let mut db = database(&root).unwrap();
+        for _ in 0..200 {
+            let pending = model::query(
+                &db,
+                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+            )
+            .unwrap();
+            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
+                assert_eq!(card["prompt"], "Which branch?");
+                assert_eq!(card["choices"], json!(["main", "dev"]));
+                let reply = |db: &mut Connection, text: &str| {
+                    model::mutate(
+                        db,
+                        serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":text}))
+                            .unwrap(),
+                    )
+                };
+                assert!(reply(&mut db, "other").is_err());
+                reply(&mut db, "dev").unwrap();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("The question card did not appear");
+    });
+    let agent = agent("risky");
+    let error = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {})
+        .err()
+        .unwrap();
+    answering.join().unwrap();
+    assert_eq!(error, "The runner stopped early.");
+    let answer: Value =
+        serde_json::from_str(&fs::read_to_string(out.path().join("answer")).unwrap()).unwrap();
+    assert_eq!(answer["answers"]["Which branch?"], "dev");
+    let db = database(fixture.profile.path()).unwrap();
+    let states: Vec<String> = db
+        .prepare("SELECT state FROM thread_decisions ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(states, ["answered", "denied"]);
+    assert!(model::mutate(
+        &mut database(fixture.profile.path()).unwrap(),
+        serde_json::from_value(json!({"kind":"answerDecision","thread":fixture.thread,"id":"33333333-3333-4333-8333-333333333333","answer":"approve"}))
+            .unwrap(),
+    )
+    .is_err());
+}
+
+#[test]
+fn usage_limit_and_missing_results_are_reported_as_failures() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let agent = agent("risky");
+    let limited = run(
+        fake(
+            out.path(),
+            r#"IFS= read -r start
+printf '%s\n' '{"type":"done","status":"failed","error":"limit","code":"usage_limit"}'
+"#,
+        ),
+        &request(&fixture, &agent, RunnerId::Claude),
+        |_, _| {},
+    );
+    assert_eq!(limited.err().unwrap(), crate::workspace::USAGE_LIMIT);
+    let silent = run(
+        fake(out.path(), "IFS= read -r start\nexit 0\n"),
+        &request(&fixture, &agent, RunnerId::Claude),
+        |_, _| {},
+    );
+    assert_eq!(
+        silent.err().unwrap(),
+        "The runner ended without reporting a result."
+    );
+}

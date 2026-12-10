@@ -1,0 +1,673 @@
+use super::*;
+use serde_json::json;
+
+fn request(root: &Path, value: Value) -> Result<Value, String> {
+    dispatch(
+        root,
+        serde_json::from_value(value).map_err(|e| e.to_string())?,
+    )
+}
+fn bundle(kind: &str, name: &str) -> Value {
+    let mut manifest = json!({"schemaVersion":1, "kind":kind, "name":name, "packageId":"report","version":"1.0.0"});
+    let mut files = json!({});
+    match kind {
+        "connector" => {
+            manifest["baseUrl"] = json!("https://catalog.example.invalid");
+            manifest["actions"] =
+                json!([{"id":"products","title":"Products","operation":"read","path":"/products"}]);
+        }
+        "addon" => {
+            manifest["panels"] = json!([{"id":"list","title":"Reports","entry":"views/list.json"}]);
+            manifest["headers"] = json!([{"id":"open","title":"Open reports","panel":"list"}]);
+            manifest["scripts"] = json!(["scripts/items.json"]);
+            files["views/list.json"] = json!({"type":"list","items":["Weekly report"]});
+            files["scripts/items.json"] = json!({"type":"steps","steps":["Review report"]});
+        }
+        _ => manifest["steps"] = json!(["Collect totals", "Show results"]),
+    }
+    json!({"manifest":manifest,"files":files})
+}
+fn ctx(org: &str, project: &str) -> Value {
+    json!({"organization":org,"project":project})
+}
+fn create(root: &Path, kind: &str, org: &str) -> Value {
+    request(root, json!({"op":"create","requestId":Uuid::new_v4(),"bundle":bundle(kind,"Report"),"context":ctx(org,"p")})).unwrap()
+}
+
+#[test]
+fn preview_rejects_secrets_invalid_paths_and_missing_entry_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut invalid = bundle("connector", "Catalog");
+    invalid["manifest"]["apiKey"] = json!("synthetic-only");
+    assert!(request(dir.path(), json!({"op":"preview","bundle":invalid})).is_err());
+    for path in [
+        "//other.invalid/items",
+        "/item?token=fixture",
+        "/../outside",
+    ] {
+        let mut value = bundle("connector", "Catalog");
+        value["manifest"]["actions"][0]["path"] = json!(path);
+        assert!(request(dir.path(), json!({"op":"preview","bundle":value})).is_err());
+    }
+    let mut addon = bundle("addon", "Widget");
+    addon["manifest"]["panels"][0]["entry"] = json!("views/missing.json");
+    assert!(request(dir.path(), json!({"op":"preview","bundle":addon}))
+        .unwrap_err()
+        .contains("views/missing.json"));
+    request(
+        dir.path(),
+        json!({"op":"preview","bundle":bundle("connector","Test")}),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn all_four_kinds_export_independent_snapshots_with_companion_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for (kind, folder) in [
+        ("connector", "connectors"),
+        ("addon", "addons"),
+        ("workflow", "workflows"),
+        ("script", "scripts"),
+    ] {
+        let item = create(dir.path(), kind, "personal");
+        let source = dir.path().join("studio").join(folder).join("report");
+        let output = dir.path().join("studio/.out").join(folder).join("report");
+        assert!(source.join("artifact.json").is_file());
+        assert!(!output.exists());
+        request(
+            dir.path(),
+            json!({"op":"export","id":item["id"],"context":ctx("personal","p")}),
+        )
+        .unwrap();
+        if kind == "addon" {
+            assert!(output.join("scripts/items.json").is_file());
+        }
+        let mut revised = bundle(kind, "Renamed");
+        revised["manifest"]["version"] = json!("1.1.0");
+        request(dir.path(),json!({"op":"edit","id":item["id"],"revision":1,"bundle":revised,"context":ctx("personal","p")})).unwrap();
+        assert_eq!(
+            read_json::<Value>(&source.join("artifact.json")).unwrap()["name"],
+            "Renamed"
+        );
+        assert_eq!(
+            read_json::<Value>(&output.join("artifact.json")).unwrap()["name"],
+            "Report"
+        );
+        request(
+            dir.path(),
+            json!({"op":"export","id":item["id"],"context":ctx("personal","p")}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_json::<Value>(&output.join("artifact.json")).unwrap()["name"],
+            "Renamed"
+        );
+        assert!(!output.join(".t2e-local.json").exists());
+    }
+}
+
+#[test]
+fn explicit_sharing_preserves_identity_and_copy_is_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let item = create(root, "workflow", "personal");
+    let work = create(root, "workflow", "work");
+    let shared = ctx("work", "design");
+    let outsider = ctx("work", "private");
+    request(root,json!({"op":"share","id":item["id"],"revision":1,"context":ctx("personal","p"),"grants":[shared]})).unwrap();
+    let list = |context: &Value| request(root, json!({"op":"list","context":context})).unwrap();
+    assert_eq!(list(&shared).as_array().unwrap().len(), 2);
+    assert_eq!(list(&outsider).as_array().unwrap().len(), 1);
+    let revised = bundle("workflow", "Report weekly");
+    assert!(request(
+        root,
+        json!({"op":"edit","id":item["id"],"revision":2,"bundle":revised,"context":outsider})
+    )
+    .is_err());
+    assert!(request(
+        root,
+        json!({"op":"share","id":item["id"],"revision":2,"context":shared,"grants":[]})
+    )
+    .is_err());
+    let updated = request(
+        root,
+        json!({"op":"edit","id":item["id"],"revision":2,"bundle":revised,"context":shared}),
+    )
+    .unwrap();
+    assert_eq!(updated["id"], item["id"]);
+    assert!(request(
+        root,
+        json!({"op":"edit","id":item["id"],"revision":2,"bundle":revised,"context":shared})
+    )
+    .is_err());
+    let copied = request(
+        root,
+        json!({"op":"copy","id":item["id"],"requestId":Uuid::new_v4(),"context":shared}),
+    )
+    .unwrap();
+    assert_ne!(copied["id"], item["id"]);
+    assert_ne!(copied["folder"], work["folder"]);
+    assert_ne!(
+        copied["bundle"]["manifest"]["packageId"],
+        item["bundle"]["manifest"]["packageId"]
+    );
+}
+
+#[test]
+fn installed_packages_are_matched_by_origin_and_package_id_across_reopens() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let b = bundle("connector", "Report");
+    let install = |origin: &str, value: &Value| {
+        request(
+            root,
+            json!({"op":"install","origin":origin,"bundle":value,"context":ctx("work","p")}),
+        )
+    };
+    let left = install("local:market-A", &b).unwrap();
+    let right = install("local:market-B", &b).unwrap();
+    assert_ne!(left["id"], right["id"]);
+    assert_ne!(left["folder"], right["folder"]);
+    let mut newer = b;
+    newer["manifest"]["version"] = json!("1.2.0");
+    let updated = install("local:market-A", &newer).unwrap();
+    assert_eq!(updated["id"], left["id"]);
+    assert_eq!(updated["folder"], left["folder"]);
+    let unchanged = request(
+        root,
+        json!({"op":"get","id":right["id"],"context":ctx("work","p")}),
+    )
+    .unwrap();
+    assert_eq!(unchanged["bundle"]["manifest"]["version"], "1.0.0");
+    newer["manifest"]["baseUrl"] = json!("https://fixture:secret@example.invalid");
+    assert!(install("local:market-A", &newer).is_err());
+    assert_eq!(
+        request(
+            root,
+            json!({"op":"get","id":left["id"],"context":ctx("work","p")})
+        )
+        .unwrap()["bundle"]["manifest"]["version"],
+        "1.2.0"
+    );
+}
+
+#[test]
+fn rejects_unmanaged_symlinks_and_does_not_overwrite_unknown_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let victim = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("studio")).unwrap();
+    std::os::unix::fs::symlink(victim.path(), dir.path().join("studio/scripts")).unwrap();
+    let cmd = json!({"op":"create","requestId":Uuid::new_v4(),"bundle":bundle("script","Test"),"context":ctx("work","p")});
+    assert!(request(dir.path(), cmd).is_err());
+    assert_eq!(fs::read_dir(victim.path()).unwrap().count(), 0);
+    fs::remove_file(dir.path().join("studio/scripts")).unwrap();
+    fs::create_dir_all(dir.path().join("studio/workflows/report")).unwrap();
+    let created = create(dir.path(), "workflow", "work");
+    assert_ne!(created["folder"], "report");
+}
+
+#[test]
+fn registration_retries_once_and_conflicting_payload_never_overwrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let req = json!({"op":"create","requestId":Uuid::new_v4(),"bundle":bundle("connector","Catalog"),"context":ctx("work","p")});
+    let first = request(dir.path(), req.clone()).unwrap();
+    assert_eq!(request(dir.path(), req.clone()).unwrap()["id"], first["id"]);
+    let mut other = req;
+    other["bundle"]["manifest"]["name"] = json!("Different");
+    assert!(request(dir.path(), other).is_err());
+    assert_eq!(
+        request(dir.path(), json!({"op":"list","context":ctx("work","p")}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn package_from_git_reads_only_declared_data_at_fetched_commit() {
+    use std::process::Command;
+    let d = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let result = Command::new("git")
+            .arg("-C")
+            .arg(d.path())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    run(&["init", "--quiet"]);
+    let initial = bundle("addon", "Report");
+    for (path, value) in initial["files"].as_object().unwrap() {
+        let file = d.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        write_json(&file, value).unwrap();
+    }
+    write_json(&d.path().join("artifact.json"), &initial["manifest"]).unwrap();
+    run(&["add", "--all"]);
+    run(&["commit", "--quiet", "-m", "fixture"]);
+    let commit = run(&["rev-parse", "HEAD"]);
+    let from_git = super::git::at_commit(&d.path().join(".git"), &commit).unwrap();
+    assert_eq!(serde_json::to_value(from_git).unwrap(), initial);
+    assert!(super::git::remote("https://user:password@example.invalid/repo.git").is_err());
+    assert!(super::git::remote("file:///tmp/repo").is_err());
+    assert!(super::git::remote("https://example.invalid/repo.git").is_ok());
+}
+
+#[test]
+fn only_authorized_current_definition_executes_once_with_fake_transport() {
+    use std::cell::Cell;
+    let root = tempfile::tempdir().unwrap();
+    let item = create(root.path(), "connector", "work");
+    let sends = Cell::new(0);
+    let send = |_plan: &super::execution::HttpAction| {
+        sends.set(sends.get() + 1);
+        Ok(json!([{"name":"Sample"}]))
+    };
+    let mut call = json!({"id":item["id"],"revision":1,"action":"products","context":ctx("work","p"),"requestId":Uuid::new_v4(),"mode":"ask","confirmed":false});
+    let invoke = |v: &Value| {
+        super::execution::execute(
+            root.path(),
+            serde_json::from_value(v.clone()).unwrap(),
+            send,
+        )
+    };
+    assert!(invoke(&call).is_err());
+    assert_eq!(sends.get(), 0);
+    call["confirmed"] = json!(true);
+    call["context"] = ctx("personal", "p");
+    assert!(invoke(&call).is_err());
+    assert_eq!(sends.get(), 0);
+    call["context"] = ctx("work", "p");
+    assert_eq!(invoke(&call).unwrap(), json!([{"name":"Sample"}]));
+    assert_eq!(sends.get(), 1);
+    assert!(invoke(&call).is_err());
+    assert_eq!(sends.get(), 1);
+    call["requestId"] = json!(Uuid::new_v4());
+    call["revision"] = json!(0);
+    assert!(invoke(&call).is_err());
+    assert_eq!(sends.get(), 1);
+}
+
+#[test]
+fn only_public_network_addresses_are_eligible_for_native_calls() {
+    for ip in [
+        "127.0.0.1",
+        "10.0.0.4",
+        "169.254.169.254",
+        "192.168.4.1",
+        "224.0.0.2",
+        "100.64.0.2",
+        "::",
+        "::1",
+        "::ffff:127.0.0.1",
+        "fc00::1",
+        "fe80::1",
+        "2001:db8::1",
+        "2002:7f00:1::",
+    ] {
+        assert!(!super::execution::public_host(ip.parse().unwrap()), "{ip}");
+    }
+    assert!(super::execution::public_host("1.1.1.1".parse().unwrap()));
+}
+
+#[test]
+fn updating_a_managed_folder_preserves_files_the_library_did_not_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let item = create(root, "workflow", "work");
+    let path = root.join("studio/workflows/report/user-notes.txt");
+    fs::write(&path, "retain").unwrap();
+    let outcome = request(
+        root,
+        json!({"op":"edit","id":item["id"],"context":ctx("work","p"),"revision":1,"bundle":bundle("workflow","Revised")}),
+    );
+    assert!(outcome.is_ok());
+    assert_eq!(fs::read_to_string(path).unwrap(), "retain");
+}
+
+#[test]
+fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request_ids() {
+    let base = super::execution::HttpAction {
+        mixpanel: false,
+        oracle_cli: false,
+        public_no_credentials: false,
+        url: url::Url::parse("https://www.googleapis.com").unwrap(),
+        organization: "work".into(),
+        connector_id: Uuid::new_v4().to_string(),
+        account: None,
+        requires_auth: true,
+        method: "GET",
+        body: None,
+        etag: None,
+    };
+    let mut urls = Vec::new();
+    let request_id = Uuid::new_v4();
+    let inputs =
+        json!({"timeMin":"2026-03-08T00:00:00-05:00","timeMax":"2026-03-09T00:00:00-04:00"});
+    let value=super::calendar::run(&base,"today",&inputs,request_id,&mut |plan|{
+        urls.push(plan.url.clone());
+        if plan.url.path().ends_with("calendarList"){
+            return Ok(json!({"items":[{"id":"team@example.invalid","summary":"Team","selected":true},{"id":"ignore","selected":false}]}));
+        }
+        if plan.url.query_pairs().any(|(key,_)|key=="pageToken"){
+            return Ok(json!({"items":[{"id":"two","etag":"v2","summary":"Workshop","start":{"date":"2026-03-08"},"end":{"date":"2026-03-09"}}]}));
+        }
+        Ok(json!({"nextPageToken":"next","items":[{"id":"cancel","status":"cancelled"},{"id":"one","etag":"v1","summary":"Sync","start":{"dateTime":"2026-03-08T09:00:00-04:00"},"end":{"dateTime":"2026-03-08T10:00:00-04:00"}}]}))
+    }).unwrap();
+    assert_eq!(urls.len(), 3);
+    assert_eq!(value["events"].as_array().unwrap().len(), 2);
+    assert!(urls[1]
+        .query_pairs()
+        .any(|(key, value)| key == "timeMax" && value == "2026-03-09T00:00:00-04:00"));
+    assert!(!urls.iter().any(|url| url.path().contains("ignore")));
+    let create =
+        json!({"calendarId":"a/b","summary":"Workshop","start":"2026-03-08","end":"2026-03-09"});
+    super::calendar::run(&base, "create", &create, request_id, &mut |plan| {
+        assert!(plan.url.path().ends_with("a%2Fb/events"));
+        assert_eq!(plan.method, "POST");
+        assert_eq!(
+            plan.body.as_ref().unwrap()["id"],
+            request_id.simple().to_string()
+        );
+        assert_eq!(plan.body.as_ref().unwrap()["start"]["date"], "2026-03-08");
+        Ok(json!({"id":"new","etag":"one"}))
+    })
+    .unwrap();
+    for (verb, method) in [("update", "PATCH"), ("delete", "DELETE")] {
+        let bad = json!({"calendarId":"owner","eventId":"evt","summary":"Moved"});
+        assert!(
+            super::calendar::run(&base, verb, &bad, request_id, &mut |_| panic!("unexpected"))
+                .is_err()
+        );
+        let good = json!({"calendarId":"owner","eventId":"evt","etag":"\"one\"","summary":"Moved"});
+        super::calendar::run(&base, verb, &good, request_id, &mut |plan| {
+            assert_eq!(plan.method, method);
+            assert_eq!(plan.etag.as_deref(), Some("\"one\""));
+            Ok(json!({"id":"evt"}))
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
+    let base = super::execution::HttpAction {
+        mixpanel: false,
+        oracle_cli: false,
+        public_no_credentials: false,
+        url: url::Url::parse("https://www.googleapis.com").unwrap(),
+        organization: "work".into(),
+        connector_id: Uuid::new_v4().to_string(),
+        account: Some("account-b".into()),
+        requires_auth: true,
+        method: "GET",
+        body: None,
+        etag: None,
+    };
+    let mut calls = 0;
+    let response=super::gmail::run(&base,"important", &json!({}), &mut |call|{
+        calls+=1;assert_eq!(call.account.as_deref(),Some("account-b"));
+        assert_eq!(call.method,"GET");
+        if call.url.path().ends_with("/messages"){
+            assert!(call.url.query_pairs().any(|(k,v)|k=="q" && v=="is:unread is:important"));
+            return Ok(json!({"messages":[{"id":"m1","threadId":"t1"}],"nextPageToken":"n"}));
+        }
+        assert!(call.url.path().ends_with("/messages/m1"));
+        Ok(json!({"id":"m1","threadId":"t1","snippet":"Review required","labelIds":["UNREAD","IMPORTANT"],"payload":{"headers":[{"name":"Subject","value":"Review"},{"name":"From","value":"test@example.invalid"}]}}))
+    }).unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(response["messages"][0]["subject"], "Review");
+    assert_eq!(response["messages"][0]["important"], true);
+    assert_eq!(response["nextPageToken"], "n");
+}
+
+#[test]
+fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
+    use super::manifest::Provider;
+    let plan = super::execution::HttpAction {
+        mixpanel: false,
+        oracle_cli: false,
+        public_no_credentials: false,
+        url: url::Url::parse("https://example.invalid").unwrap(),
+        organization: "org".into(),
+        connector_id: Uuid::new_v4().to_string(),
+        account: Some("fixture".into()),
+        requires_auth: true,
+        method: "GET",
+        body: None,
+        etag: None,
+    };
+    let page = "8288c24c-fb91-44bb-a637-c055110f74b5";
+    for (provider, target, host) in [
+        (Provider::Slack, "C123", "slack.com"),
+        (Provider::Notion, page, "api.notion.com"),
+        (Provider::Figma, "Design123", "api.figma.com"),
+    ] {
+        let result = super::comments::run(
+            &provider,
+            &plan,
+            "collect",
+            &json!({"target":target}),
+            &mut |call| {
+                assert_eq!(call.method, "GET");
+                assert_eq!(call.url.host_str(), Some(host));
+                Ok(match provider {
+                    Provider::Slack => json!({"ok":true,"messages":[{"ts":"1.2","text":"Test"}]}),
+                    Provider::Notion => json!({"results":[{"id":"message"}],"has_more":false}),
+                    _ => json!({"comments":[{"id":"comment"}]}),
+                })
+            },
+        )
+        .unwrap();
+        assert!(result
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|v| v.as_array().is_some_and(|a| a.len() == 1)));
+    }
+    for (provider, params) in [
+        (
+            Provider::Slack,
+            json!({"channel":"C123","thread_ts":"1.2","text":"Reply"}),
+        ),
+        (
+            Provider::Notion,
+            json!({"discussion_id":page,"rich_text":[{"type":"text","text":{"content":"Reply"}}]}),
+        ),
+        (
+            Provider::Figma,
+            json!({"fileKey":"Design123","comment_id":"123","message":"Reply"}),
+        ),
+    ] {
+        let mut calls = 0;
+        super::comments::run(&provider, &plan, "reply", &params, &mut |call| {
+            calls += 1;
+            assert_eq!(call.method, "POST");
+            assert!(call.body.as_ref().unwrap().get("fileKey").is_none());
+            Ok(if matches!(provider, Provider::Slack) {
+                json!({"ok":true,"ts":"reply"})
+            } else {
+                json!({"id":"reply"})
+            })
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+    }
+    assert!(super::comments::run(
+        &Provider::Notion,
+        &plan,
+        "collect",
+        &json!({"target":".."}),
+        &mut |_| panic!("unexpected")
+    )
+    .is_err());
+}
+
+#[test]
+fn weather_connector_enforces_public_read_endpoints_and_rejects_invalid_coordinates_before_io() {
+    use serde_json::json;
+    use uuid::Uuid;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = crate::profile::ProfileRoot(dir.path().to_path_buf());
+    let manifest: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../integrations/weather-forecast/artifact.json"
+    ))
+    .unwrap();
+    let make = |m| {
+        crate::artifacts::handle(
+            &profile.0,
+            json!({"op":"create","requestId":Uuid::new_v4(),"context":{"organization":"work"},"bundle":{"manifest":m,"files":{}}}),
+        )
+    };
+    let x = make(manifest.clone()).unwrap();
+    let call = |lat: f64| json!({"id":x["id"],"revision":x["revision"],"context":{"organization":"work"},"requestId":Uuid::new_v4(),"action":"forecast","mode":"ask","confirmed":true,"account":null,"body":{"latitude":lat,"longitude":120.11111}});
+    assert!(
+        crate::artifacts::run_with_transport(&profile, call(91.0), |_| panic!(
+            "invalid coordinates sent"
+        ))
+        .is_err()
+    );
+    let mut unapproved = call(1.);
+    unapproved["confirmed"] = json!(false);
+    assert!(
+        crate::artifacts::run_with_transport(&profile, unapproved, |_| panic!(
+            "unapproved address sent"
+        ))
+        .is_err()
+    );
+    crate::artifacts::run_with_transport(&profile, call(31.22111), |r| {
+        assert_eq!(r.method, "GET");
+        assert!(r.account.is_none() && !r.requires_auth && r.public_no_credentials);
+        assert_eq!(r.url.host_str(), Some("api.open-meteo.com"));
+        assert!(r.url.as_str().contains("latitude=31.22"));
+        assert!(!r.url.as_str().contains("1111"));
+        assert!(r.body.is_none());
+        Ok(json!({"current":{"temperature_2m":15}}))
+    })
+    .unwrap();
+    let mut invalid = manifest;
+    invalid["baseUrl"] = json!("https://untrusted.example");
+    assert!(make(invalid).is_err());
+}
+
+#[test]
+fn mixpanel_validates_dates_credentials_and_bounded_event_streams_before_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = bundle("connector", "Mixpanel");
+    b["manifest"]["provider"] = json!("mixpanel");
+    b["manifest"]["baseUrl"] = json!("https://data-eu.mixpanel.com");
+    b["manifest"]["requiresAuth"] = json!(true);
+    b["manifest"]["actions"] =
+        json!([{"id":"export","title":"Export","operation":"read","path":"/api/2.0/export"}]);
+    let context = ctx("org", "p");
+    let a = request(
+        dir.path(),
+        json!({"op":"create","requestId":Uuid::new_v4(),"context":context,"bundle":b}),
+    )
+    .unwrap();
+    for body in [
+        json!({"projectId":3,"fromDate":"2026-01-01","toDate":"2026-03-01"}),
+        json!({"projectId":0}),
+        json!({"projectId":2,"url":"https://unregistered.invalid"}),
+    ] {
+        let call = json!({"id":a["id"],"revision":1,"action":"export","context":context,"requestId":Uuid::new_v4(),"mode":"ask","confirmed":true,"body":body});
+        assert!(execution::execute(
+            dir.path(),
+            serde_json::from_value(call).unwrap(),
+            |_| panic!("Invalid query reached transport")
+        )
+        .is_err());
+    }
+    let (encoded, _, _) = mixpanel::auth(b"robot:example").unwrap();
+    assert_eq!(encoded.as_str(), "cm9ib3Q6ZXhhbXBsZQ==");
+    assert!(mixpanel::auth(b"robot:\n").is_err());
+    assert_eq!(
+        mixpanel::response("{\"i\":1}\n{\"i\":2}", true).unwrap()["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(mixpanel::response("{\"i\":1}\nwrong", true).is_err());
+    b["manifest"]["baseUrl"] = json!("https://data-eu.mixpanel.com.example.invalid");
+    assert!(request(dir.path(), json!({"op":"preview","bundle":b})).is_err());
+}
+
+#[test]
+fn script_stops_on_failure_and_rejects_stale_review_and_out_of_scope_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::profile::ProfileRoot(dir.path().into());
+    let context = ctx("org", "p");
+    let c = create(dir.path(), "connector", "org");
+    let mut b = bundle("script", "Sequence");
+    let step = json!({"connector":c["id"],"revision":c["revision"],"action":"products"});
+    b["manifest"]["steps"] = json!(["First", "Second", "Third"]);
+    b["manifest"]["calls"] = json!([step, step, step]);
+    let s = request(
+        dir.path(),
+        json!({"op":"create","requestId":Uuid::new_v4(),"context":context,"bundle":b}),
+    )
+    .unwrap();
+    let review = json!({"op":"review","id":s["id"],"revision":1,"context":context});
+    let ticket = script::handle(
+        &root,
+        serde_json::from_value(review.clone()).unwrap(),
+        |_| panic!("Review must not execute"),
+    )
+    .unwrap();
+    let mut run = review.clone();
+    run["op"] = json!("run");
+    run["runId"] = ticket["runId"].clone();
+    run["ticket"] = ticket["ticket"].clone();
+    let mut calls = 0;
+    let stopped = script::handle(&root, serde_json::from_value(run.clone()).unwrap(), |_| {
+        calls += 1;
+        if calls == 2 {
+            Err("Synthetic unavailable".into())
+        } else {
+            Ok(json!({"value":1}))
+        }
+    })
+    .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(stopped["failedStep"], 2);
+    assert_eq!(stopped["completed"], 1);
+    assert!(script::handle(
+        &root,
+        serde_json::from_value(run.clone()).unwrap(),
+        |_| panic!("Replay")
+    )
+    .is_err());
+    run["context"] = ctx("other", "p");
+    assert!(
+        script::handle(&root, serde_json::from_value(run).unwrap(), |_| panic!(
+            "Foreign scope"
+        ))
+        .is_err()
+    );
+    request(
+        dir.path(),
+        json!({"op":"edit","id":c["id"],"revision":1,"context":context,"bundle":c["bundle"]}),
+    )
+    .unwrap();
+    assert!(
+        script::handle(&root, serde_json::from_value(review).unwrap(), |_| panic!(
+            "Stale revision"
+        ))
+        .is_err()
+    );
+}

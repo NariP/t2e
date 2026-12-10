@@ -1,0 +1,22 @@
+.local-tag-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  max-width: 100%;
+  width: fit-content;
+  margin: 4px 0 10px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.local-tag-select > :is(span, [data-inline="span"]) {
+  flex-shrink: 0;
+}
+.local-tag-select > .select-trigger {
+  width: auto;
+  min-width: 112px;
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+  line-height: 20px;
+}

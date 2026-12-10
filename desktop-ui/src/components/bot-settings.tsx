@@ -1,0 +1,423 @@
+import { attempt } from "@/lib/attempt";
+import {
+  AUTONOMY,
+  type BotRow,
+  type BotScope,
+  type BotWatch,
+  refreshBots,
+  useBots,
+} from "@/lib/bots";
+import { useInbox } from "@/lib/inbox-store";
+import { TAGS } from "@/lib/orgs";
+import { type Project, call } from "@/lib/workspace";
+import { Pause, Play } from "lucide-react";
+import { Shuffle } from "lucide-react";
+import { useState } from "react";
+import {
+  BOT_COLORS,
+  BOT_TAILS,
+  BotAvatar,
+  type BotAvatarSpec,
+  normalizeAvatar,
+  pickAvatar,
+} from "./bot-avatar";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Input, Textarea } from "./ui/input";
+import { Radio, RadioGroup } from "./ui/radio-group";
+import { Pressable } from "./ui/rows";
+import { Select } from "./ui/select";
+import "./bots.css";
+type Draft = {
+  name: string;
+  responsibility: string;
+  memory: string;
+  provider: BotRow["provider"];
+  scope: BotScope;
+  avatar: BotAvatarSpec;
+  watch: BotWatch;
+  dailyReport: { enabled: boolean; time: string };
+  autonomy: BotRow["autonomy"];
+};
+const draftOf = (bot: BotRow): Draft => ({
+  name: bot.name,
+  responsibility: bot.responsibility,
+  memory: bot.memory,
+  provider: bot.provider,
+  scope: bot.scope ?? { kind: "projects", ids: [bot.projectId] },
+  avatar: normalizeAvatar(bot.avatar, bot.id),
+  watch: {
+    sources: bot.watch?.sources ?? [],
+    from: bot.watch?.from ?? "",
+    subject: bot.watch?.subject ?? "",
+    importantOnly: bot.watch?.importantOnly,
+  },
+  dailyReport: {
+    enabled: bot.dailyReport?.enabled ?? true,
+    time: bot.dailyReport?.time || "18:00",
+  },
+  autonomy: bot.autonomy || "suggest",
+});
+export function BotSettings({
+  bot,
+  projects,
+  canExecute,
+  minimal = false,
+  onDone,
+}: {
+  bot: BotRow;
+  projects: Project[];
+  canExecute: boolean;
+  minimal?: boolean;
+  onDone: () => void;
+}) {
+  const [draft, setDraft] = useState(() => draftOf(bot));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
+    setDraft((d) => ({ ...d, [key]: value }));
+  const avatar = (patch: Partial<BotAvatarSpec>) =>
+    setDraft((d) => ({ ...d, avatar: { ...d.avatar, ...patch } }));
+  const others = useBots()
+    .filter((b) => b.id !== bot.id && b.status !== "dismissed")
+    .map((b) => normalizeAvatar(b.avatar, b.id));
+  const shuffle = () => avatar(pickAvatar([...others, draft.avatar], String(Math.random())));
+  const own = projects.filter((p) => !p.assistant);
+  const sources = useInbox("all").state.sources.filter((x) => x.service !== "google-calendar");
+  const watch = (patch: Partial<BotWatch>) =>
+    setDraft((d) => ({ ...d, watch: { ...d.watch, ...patch } }));
+  async function run(operation: string, patch?: object) {
+    if (!canExecute || busy) return;
+    setBusy(true);
+    setError("");
+    await attempt(
+      async () => {
+        await call("bot_control", {
+          projectId: "",
+          operation,
+          input: { id: bot.id, revision: bot.revision, patch },
+        });
+        refreshBots();
+        if (operation === "save") onDone();
+      },
+      (e) => {
+        setError(String(e));
+      },
+      () => {
+        setBusy(false);
+      },
+    );
+  }
+  function save() {
+    const patch = minimal
+      ? { dailyReport: draft.dailyReport, autonomy: draft.autonomy }
+      : {
+          name: draft.name.trim(),
+          responsibility: draft.responsibility.trim(),
+          provider: draft.provider,
+          memory: draft.memory,
+          scope: draft.scope,
+          avatar: draft.avatar,
+          watch: draft.watch,
+          dailyReport: draft.dailyReport,
+          autonomy: draft.autonomy,
+        };
+    void run("save", patch);
+  }
+  const scope = draft.scope;
+  return (
+    <form
+      className="bot-settings"
+      aria-busy={busy}
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      {!minimal && (
+        <>
+          <label>
+            이름
+            <Input
+              required
+              maxLength={80}
+              value={draft.name}
+              disabled={!canExecute}
+              onChange={(e) => set("name", e.target.value)}
+            />
+          </label>
+          <label>
+            담당 업무
+            <Textarea
+              required
+              maxLength={6000}
+              value={draft.responsibility}
+              disabled={!canExecute}
+              onChange={(e) => set("responsibility", e.target.value)}
+            />
+          </label>
+          <label>
+            기억
+            <Textarea
+              maxLength={8000}
+              value={draft.memory}
+              disabled={!canExecute}
+              onChange={(e) => set("memory", e.target.value)}
+            />
+          </label>
+          <fieldset>
+            <legend>범위</legend>
+            <RadioGroup
+              className="bot-choice"
+              label="범위"
+              value={scope.kind}
+              disabled={!canExecute}
+              onValueChange={(kind) =>
+                set(
+                  "scope",
+                  kind === "all"
+                    ? { kind }
+                    : kind === "orgs"
+                      ? { kind, orgs: scope.kind === "orgs" ? scope.orgs : [] }
+                      : {
+                          kind: "projects",
+                          ids:
+                            scope.kind === "projects" ? scope.ids : [bot.projectId].filter(Boolean),
+                        },
+                )
+              }
+            >
+              {(
+                [
+                  ["all", "전체"],
+                  ["orgs", "조직"],
+                  ["projects", "프로젝트"],
+                ] as const
+              ).map(([kind, label]) => (
+                <Radio key={kind} value={kind}>
+                  {label}
+                </Radio>
+              ))}
+            </RadioGroup>
+            {scope.kind === "orgs" && (
+              <div className="bot-choice">
+                {TAGS.map((org) => (
+                  <Checkbox
+                    key={org}
+                    checked={scope.orgs.includes(org)}
+                    disabled={!canExecute}
+                    onChange={(on) =>
+                      set("scope", {
+                        kind: "orgs",
+                        orgs: on ? [...scope.orgs, org] : scope.orgs.filter((o) => o !== org),
+                      })
+                    }
+                  >
+                    {org}
+                  </Checkbox>
+                ))}
+              </div>
+            )}
+            {scope.kind === "projects" && (
+              <div className="bot-project-picks">
+                {own.map((p) => (
+                  <Checkbox
+                    key={p.id}
+                    checked={scope.ids.includes(p.id)}
+                    disabled={!canExecute}
+                    onChange={(on) =>
+                      set("scope", {
+                        kind: "projects",
+                        ids: on ? [...scope.ids, p.id] : scope.ids.filter((id) => id !== p.id),
+                      })
+                    }
+                  >
+                    <span>{p.name}</span>
+                    <small>{p.org}</small>
+                  </Checkbox>
+                ))}
+                {!own.length && <small>연결한 프로젝트가 없어요.</small>}
+              </div>
+            )}
+          </fieldset>
+          <fieldset className="bot-watch">
+            <legend>알림 맡기기</legend>
+            <small>
+              고른 연결로 알림이 오면 이 봇에 표시돼요. 예: CS 메일 계정만 골라 두면, 새 문의 메일이
+              오면 봇이 편지를 들고 알려 줘요.
+            </small>
+            {sources.length ? (
+              <div className="bot-project-picks">
+                {sources.map((x) => (
+                  <Checkbox
+                    key={x.id}
+                    checked={draft.watch.sources.includes(x.id)}
+                    disabled={!canExecute}
+                    onChange={(on) =>
+                      watch({
+                        sources: on
+                          ? [...draft.watch.sources, x.id]
+                          : draft.watch.sources.filter((id) => id !== x.id),
+                      })
+                    }
+                  >
+                    <span>{x.label || x.accountId}</span>
+                    <small>
+                      {x.service} · {x.org}
+                    </small>
+                  </Checkbox>
+                ))}
+              </div>
+            ) : (
+              <small>알림함에 연결된 계정이 없어요. 알림함에서 먼저 연결해 주세요.</small>
+            )}
+            {draft.watch.sources.length > 0 && (
+              <div className="bot-settings-row bot-watch-filters">
+                <label>
+                  보낸 사람
+                  <Input
+                    value={draft.watch.from ?? ""}
+                    disabled={!canExecute}
+                    placeholder="비우면 전부 · 쉼표로 여러 개"
+                    onChange={(e) => watch({ from: e.target.value })}
+                  />
+                </label>
+                <label>
+                  제목에 포함
+                  <Input
+                    value={draft.watch.subject ?? ""}
+                    disabled={!canExecute}
+                    placeholder="비우면 전부 · 예: 문의, 환불"
+                    onChange={(e) => watch({ subject: e.target.value })}
+                  />
+                </label>
+              </div>
+            )}
+          </fieldset>
+          <fieldset className="bot-character">
+            <legend>캐릭터</legend>
+            <BotAvatar spec={draft.avatar} mood="idle" size={88} label="캐릭터 미리보기" />
+            <div className="bot-character-fields">
+              <fieldset className="bot-tails" data-block="div" aria-label="꼬리">
+                {BOT_TAILS.map((t) => (
+                  <Pressable
+                    type="button"
+                    key={t.id}
+                    aria-pressed={draft.avatar.tail === t.id}
+                    aria-label={t.label}
+                    title={t.label}
+                    disabled={!canExecute}
+                    onClick={() => avatar({ tail: t.id })}
+                  >
+                    <BotAvatar spec={{ ...draft.avatar, tail: t.id }} mood="idle" size={36} />
+                  </Pressable>
+                ))}
+              </fieldset>
+              <fieldset className="bot-colors" data-block="div" aria-label="색">
+                {BOT_COLORS.map((c) => (
+                  <Pressable
+                    type="button"
+                    key={c.id}
+                    aria-pressed={draft.avatar.color === c.id}
+                    aria-label={c.label}
+                    title={c.label}
+                    disabled={!canExecute}
+                    style={{ background: c.value }}
+                    onClick={() => avatar({ color: c.id })}
+                  />
+                ))}
+              </fieldset>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="bot-shuffle"
+                disabled={!canExecute}
+                onClick={shuffle}
+              >
+                <Shuffle aria-hidden />
+                다른 봇과 겹치지 않게 고르기
+              </Button>
+            </div>
+          </fieldset>
+          <div className="bot-settings-row">
+            <span>실행기</span>
+            <Select
+              label="실행기"
+              value={draft.provider}
+              disabled={!canExecute}
+              onValueChange={(v) => set("provider", v as Draft["provider"])}
+              options={[
+                { value: "claude", label: "Claude Code" },
+                { value: "codex", label: "Codex" },
+                { value: "gemini", label: "Gemini" },
+              ]}
+            />
+          </div>
+        </>
+      )}
+      <fieldset>
+        <legend>일일 보고</legend>
+        <div className="bot-settings-row">
+          <Checkbox
+            className="bot-inline"
+            checked={draft.dailyReport.enabled}
+            disabled={!canExecute}
+            onChange={(on) => set("dailyReport", { ...draft.dailyReport, enabled: on })}
+          >
+            오늘에 하루 정리 올리기
+          </Checkbox>
+          <Input
+            type="time"
+            size="sm"
+            aria-label="보고 시각"
+            value={draft.dailyReport.time}
+            disabled={!canExecute || !draft.dailyReport.enabled}
+            onChange={(e) => set("dailyReport", { ...draft.dailyReport, time: e.target.value })}
+          />
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>능동성</legend>
+        <RadioGroup
+          className="bot-autonomy"
+          label="능동성"
+          value={draft.autonomy}
+          disabled={!canExecute}
+          onValueChange={(id) => set("autonomy", id as typeof draft.autonomy)}
+        >
+          {AUTONOMY.map((a) => (
+            <Radio key={a.id} value={a.id}>
+              <span>
+                <strong>{a.label}</strong>
+                <small>{a.hint}</small>
+              </span>
+            </Radio>
+          ))}
+        </RadioGroup>
+      </fieldset>
+      {error && (
+        <p role="alert" className="workspace-error">
+          {error}
+        </p>
+      )}
+      <div className="bot-actions">
+        <Button disabled={!canExecute || busy}>저장</Button>
+        <Button type="button" variant="outline" onClick={onDone}>
+          닫기
+        </Button>
+        {["active", "paused"].includes(bot.status) && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!canExecute || busy}
+            onClick={() => void run(bot.status === "active" ? "pause" : "activate")}
+          >
+            {bot.status === "active" ? <Pause size={15} /> : <Play size={15} />}
+            {bot.status === "active" ? "일시정지" : "다시 시작"}
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}

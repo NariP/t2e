@@ -1,0 +1,93 @@
+export const runnerChoices = [
+  { id: "claude", name: "Claude Code" },
+  { id: "codex", name: "Codex" },
+  { id: "gemini", name: "Gemini (Antigravity)" },
+] as const;
+export type RunnerId = (typeof runnerChoices)[number]["id"];
+export type Language = "en" | "ko";
+export type ChromeProfile = { id: string; name: string };
+export type PairStatus = "paired" | "waiting" | "paused" | "disconnected";
+export type PairTicket = { code: string; expiresInSeconds: number; packagePath: string };
+export type GuideState = {
+  runner: RunnerId | null;
+  language: Language | null;
+  guideFinished: boolean;
+  chrome: Record<string, ChromeProfile[]>;
+};
+export type GuideHost = {
+  read(): Promise<GuideState | null>;
+  write(next: GuideState): Promise<void>;
+  login(id: RunnerId): Promise<void>;
+  candidates(): Promise<ChromeProfile[]>;
+  pairStart(org: string, id: string): Promise<PairTicket>;
+  pairStatus(org: string, id: string): Promise<PairStatus>;
+  pairRevoke(org: string, id: string): Promise<void>;
+};
+
+export function createGuide(host: GuideHost) {
+  const load = async (): Promise<GuideState> =>
+    (await host.read()) ?? { runner: null, language: null, guideFinished: false, chrome: {} };
+  let writes: Promise<unknown> = Promise.resolve();
+  const update = (edit: (state: GuideState) => GuideState) => {
+    const next = writes.then(async () => {
+      const before = await load();
+      const after = edit(before);
+      if (after !== before) await host.write(after);
+      return after;
+    });
+    writes = next.catch(() => {});
+    return next;
+  };
+  const remove = (state: GuideState, org: string, id: string) => {
+    const entries = state.chrome[org] ?? [];
+    const profiles = entries.filter((profile) => profile.id !== id);
+    if (profiles.length === entries.length) return state;
+    const chrome = { ...state.chrome };
+    if (profiles.length) chrome[org] = profiles;
+    else delete chrome[org];
+    return { ...state, chrome };
+  };
+  return {
+    load,
+    async connect(id: RunnerId) {
+      await host.login(id);
+      return update((state) => ({ ...state, runner: id }));
+    },
+    language(language: Language) {
+      return update((state) => {
+        if (!state.runner) throw new Error("Connect an AI subscription first.");
+        return { ...state, language };
+      });
+    },
+    finish() {
+      return update((state) => {
+        if (!state.language) throw new Error("Choose a language first.");
+        return { ...state, guideFinished: true };
+      });
+    },
+    profiles: () => host.candidates(),
+    beginPair: (org: string, profile: ChromeProfile) => host.pairStart(org, profile.id),
+    async verifyPair(org: string, profile: ChromeProfile) {
+      const status = await host.pairStatus(org, profile.id);
+      await update((state) => {
+        if (status === "disconnected") return remove(state, org, profile.id);
+        if (status !== "paired" && status !== "paused") return state;
+        const entries = state.chrome[org] ?? [];
+        if (entries.some((entry) => entry.id === profile.id && entry.name === profile.name))
+          return state;
+        return {
+          ...state,
+          chrome: {
+            ...state.chrome,
+            [org]: [...entries.filter((x) => x.id !== profile.id), profile],
+          },
+        };
+      });
+      return status;
+    },
+    async revoke(org: string, profile: ChromeProfile) {
+      await host.pairRevoke(org, profile.id);
+      return update((state) => remove(state, org, profile.id));
+    },
+  };
+}

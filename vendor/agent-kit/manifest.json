@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/NariP/agent-kit",
+  "commit": "e7ef131b1cf8c7785fc85ec84a76e3e54f161d88",
+  "localChanges": [],
+  "files": {
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "NOTICE": "c3f38ef5fcc0569b0a1ab6d76202cb954573e50e7473e76d6dae18cd279fe6ac",
+    "packages/browser-core/src/protocol.mjs": "27fc56b6b12f4e98e7136ecd9f609ed0365b5fade7d8d244ccd0ec24d76caa8a"
+  }
+}

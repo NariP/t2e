@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "t2e",
+  "version": "0.1.0",
+  "identifier": "app.t2e.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://127.0.0.1:1431",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; frame-src 'self' https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app"
+    ],
+    "resources": {
+      "../.out/t2e-chrome-extension.zip": "chrome/t2e-chrome-extension.zip",
+      "../.out/telegram/": "telegram/",
+      "../.out/attribution/": "attribution/",
+      "../vendor/agent-kit/LICENSE": "kit/LICENSE",
+      "../vendor/agent-kit/NOTICE": "kit/NOTICE",
+      "../vendor/agent-kit/manifest.json": "kit/agent-kit.json",
+      "../vendor/agent-kit-ui/manifest.json": "kit/agent-kit-ui.json",
+      "../vendor/agent-kit-task-queue/manifest.json": "kit/agent-kit-task-queue.json",
+      "../LICENSE": "LICENSE",
+      "../NOTICE": "NOTICE",
+      "../TRADEMARK.md": "TRADEMARK.md",
+      "../.out/simulator/": "simulator/",
+      "../.out/agent-bridge/": "agent-bridge/"
+    },
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.icns"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    }
+  }
+}

@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import test from "node:test";
+
+test("the Node test transport admits its own loopback fixture and records swallowed unmocked requests", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "fixture-transport-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = async (name, source) => {
+    const file = join(dir, `${name}.mjs`);
+    await writeFile(file, source);
+    return spawnSync(
+      process.execPath,
+      ["--import", resolve("tests/fixtures/network-guard.mjs"), "--test", file],
+      { encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: undefined } },
+    );
+  };
+  const good = await run(
+    "fixture",
+    `
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import test from 'node:test';
+
+test('a local substitute', async (t) => {
+  const server = createServer((_request, response) => response.end('fixture'));
+  await new Promise((ready, fail) => server.once('error', fail).listen(0, '127.0.0.1', ready));
+  t.after(() => new Promise((done) => server.close(done)));
+  const response = await fetch('http://127.0.0.1:' + server.address().port);
+  assert.equal(await response.text(), 'fixture');
+});
+`,
+  );
+  assert.equal(good.status, 0, good.stderr + good.stdout);
+  const blocked = await run(
+    "unmocked",
+    `
+import assert from 'node:assert/strict';
+import { connect } from 'node:net';
+import test from 'node:test';
+
+test('catches its own rejection', () => {
+  let lookups = 0;
+  function lookup() {
+    lookups++;
+    throw Error('unexpected DNS');
+  }
+  assert.throws(() => connect({ host: 'model.fixture.invalid', port: 443, lookup }), /Unmocked/);
+  assert.throws(() => connect(7, '127.0.0.1'), /Unmocked/);
+  assert.equal(lookups, 0);
+});
+`,
+  );
+  assert.equal(blocked.status, 1);
+  assert.match(
+    blocked.stdout + blocked.stderr,
+    /Unmocked test transport.*model\.fixture\.invalid:443/s,
+  );
+  assert.match(blocked.stdout + blocked.stderr, /127\.0\.0\.1:7/);
+});

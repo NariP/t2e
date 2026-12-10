@@ -1,0 +1,81 @@
+.composer-model-group > .context-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.composer-model-group > .context-indicator + .composer-model-trigger {
+  margin-left: 0;
+}
+.context-ring-track,
+.context-ring-value {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.context-ring-track {
+  opacity: 0.25;
+}
+.context-ring-value {
+  transition: stroke-dasharray .2s ease;
+}
+.context-tooltip {
+  z-index: 1000;
+  max-width: 280px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 12px;
+}
+.context-usage-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block: 16px;
+}
+.context-usage-details h3,
+.context-usage-details :is(p, output:not([data-inline], [data-block])) {
+  margin: 0;
+}
+.context-usage-details :is(p, output:not([data-inline], [data-block])) {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.compaction-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.compaction-notice svg {
+  flex-shrink: 0;
+  animation: context-breathe 1.6s ease-in-out infinite;
+}
+@keyframes context-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .compaction-notice svg {
+    animation: none;
+  }
+  .context-ring-value {
+    transition: none;
+  }
+}

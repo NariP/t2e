@@ -1,0 +1,101 @@
+export const slashCommands = [
+  {
+    name: "simulator",
+    label: "시뮬레이터",
+    description: "iOS·Android 기기 조작과 에이전트 인계",
+    panel: "simulator",
+  },
+  { name: "mcp", label: "MCP 연결", description: "Claude Code 연결 확인·로그인", panel: "mcp" },
+  {
+    name: "deployments",
+    label: "배포 상황판",
+    description: "GCP·Vercel·Oracle 배포와 서버 상태",
+    panel: "deployments",
+  },
+  { name: "terminal", label: "터미널", description: "프로젝트 터미널 열기", panel: "terminal" },
+  {
+    name: "chrome",
+    label: "기존 Chrome 연결",
+    description: "프로젝트 태그의 기존 Chrome 프로필 설정",
+    panel: "chrome",
+  },
+  {
+    name: "gmail",
+    label: "Gmail 연결",
+    description: "Google 로그인으로 메일 읽기 연결",
+    panel: "gmail",
+  },
+  {
+    name: "key",
+    label: "키 등록",
+    description: "대화에 노출 없이 금고에 키 저장",
+    panel: "vault-add",
+  },
+  { name: "rename", label: "이름 변경", description: "대화 이름 변경", panel: "rename" },
+  { name: "resume", label: "대화 이어하기", description: "저장된 대화 선택", panel: "resume" },
+  {
+    name: "status",
+    label: "사용량",
+    description: "구독 사용 한도와 토큰 사용량 확인",
+    panel: "usage",
+  },
+  {
+    name: "compact",
+    label: "대화 압축",
+    description: "실행기의 원래 컨텍스트 압축 실행",
+    panel: "compact",
+  },
+  {
+    name: "remote-control",
+    label: "원격 제어",
+    description: "휴대폰에서 현재 티투이 대화 이어가기",
+    panel: "remote-control",
+  },
+  { name: "browser", label: "브라우저", description: "브라우저 패널 열기", panel: "browser" },
+  { name: "usage", label: "사용량", description: "AI 사용량 확인", panel: "usage" },
+  { name: "memory", label: "메모리", description: "프로젝트 메모리 보기", panel: "memory" },
+  { name: "changes", label: "변경 파일", description: "프로젝트 변경 사항 보기", panel: "changes" },
+  { name: "artifacts", label: "결과물", description: "생성한 파일 모아 보기", panel: "artifacts" },
+  { name: "review", label: "상호 리뷰", description: "Claude·Codex 리뷰 도구", panel: "review" },
+  { name: "skills", label: "스킬", description: "전역·프로젝트 스킬 관리", panel: "skills" },
+  { name: "agents", label: "실행 현황", description: "에이전트 작업 상태", panel: "agents" },
+  { name: "media", label: "소재", description: "이미지·영상·카드뉴스 보기", panel: "media" },
+  { name: "polish", label: "윤문", description: "글 다듬기", panel: "polish" },
+  { name: "weather", label: "날씨", description: "날씨 확인", panel: "weather" },
+  { name: "youtube", label: "유튜브", description: "검색·재생목록·재생 제어", panel: "youtube" },
+  { name: "settings", label: "설정", description: "앱 설정 열기", panel: "settings" },
+  { name: "projects", label: "프로젝트", description: "프로젝트 목록으로 이동", page: "projects" },
+  { name: "todo", label: "할 일", description: "할 일 기록·관리", panel: "todo" },
+  { name: "journal", label: "일지", description: "프로젝트 작업 일지 기록", panel: "journal" },
+  {
+    name: "create",
+    label: "생성 요청",
+    description: "저장한 AI 연결로 생성 요청",
+    panel: "create",
+  },
+  {
+    name: "connectors",
+    label: "커넥터",
+    description: "연결한 서비스와 도구",
+    page: "connectors",
+  },
+  { name: "routines", label: "루틴", description: "예약·반복 작업 관리", page: "routines" },
+  { name: "inbox", label: "알림함", description: "통합 알림 확인", page: "inbox" },
+  { name: "new", label: "새 대화", description: "새 세션 패널 열기", action: "new" },
+  { name: "model", label: "모델", description: "모델 선택 창 열기", action: "model" },
+  { name: "effort", label: "에포트", description: "추론 강도 선택 창 열기", action: "model" },
+  { name: "attach", label: "파일 첨부", description: "파일 선택 창 열기", action: "attach" },
+  { name: "help", label: "명령어 안내", description: "지원하는 명령어 목록", action: "help" },
+] as const;
+export type SlashCommand = (typeof slashCommands)[number];
+export function matchSlash(text: string) {
+  const value = text.trim();
+  if (!value.startsWith("/")) return null;
+  return slashCommands.find((c) => `/${c.name}` === value.toLowerCase()) || undefined;
+}
+export function filterSlash(text: string) {
+  const q = text.trim().slice(1).toLowerCase();
+  return slashCommands.filter(
+    (c) => c.name.includes(q) || c.label.includes(q) || c.description.includes(q),
+  );
+}

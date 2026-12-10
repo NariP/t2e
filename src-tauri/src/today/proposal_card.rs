@@ -1,0 +1,143 @@
+use super::*;
+use serde::Serialize;
+#[derive(Serialize)]
+pub struct Proposal {
+    pub id: i64,
+    pub title: String,
+    pub kind: String,
+    pub state: String,
+    pub steps: Vec<String>,
+    #[serde(skip)]
+    spaces: Vec<String>,
+}
+fn list(
+    db: &Connection,
+    org: &str,
+    hidden: &[String],
+    where_clause: &str,
+) -> Result<Vec<Proposal>> {
+    let sql=format!("SELECT p.id,p.title,coalesce(d.kind,''),p.state,coalesce(d.spaces,'[]'),coalesce(d.action_names,'[]') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.id WHERE p.org=? {where_clause} ORDER BY p.id DESC");
+    let mut q = db.prepare(&sql).map_err(err)?;
+    let rows = q
+        .query_map([org], |r| {
+            Ok(Proposal {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                kind: r.get(2)?,
+                state: r.get(3)?,
+                spaces: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+                steps: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
+            })
+        })
+        .map_err(err)?;
+    rows.filter_map(|r| match r {
+        Ok(p) if p.spaces.iter().any(|id| hidden.contains(id)) => None,
+        res => Some(res.map_err(err)),
+    })
+    .collect()
+}
+pub fn pending(db: &Connection, org: &str, hidden: &[String]) -> Result<Vec<Proposal>> {
+    list(db, org, hidden, "AND p.state='pending'")
+}
+fn scope(db: &Connection, org: &str, thread: &str) -> Result<()> {
+    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.kind='today' AND s.org=? AND t.archived=0)",params![thread,org],|r|r.get(0)).map_err(err)?;
+    if ok {
+        Ok(())
+    } else {
+        Err("Choose this organization's Today conversation.".into())
+    }
+}
+pub fn choose(
+    db: &mut Connection,
+    org: &str,
+    thread: &str,
+    selector: &str,
+    hidden: &[String],
+) -> Result<Value> {
+    let tx = db.transaction().map_err(err)?;
+    scope(&tx, org, thread)?;
+    let selector = selector.trim().trim_start_matches('#');
+    let candidates = pending(&tx, org, hidden)?;
+    let mut matches = candidates
+        .iter()
+        .filter(|p| p.id.to_string() == selector || p.title.eq_ignore_ascii_case(selector));
+    let chosen = matches
+        .next()
+        .ok_or("Choose a pending suggestion by its number or full title.")?;
+    if matches.next().is_some() {
+        return Err("Choose the suggestion number printed in the briefing.".into());
+    }
+    tx.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
+        params![thread, format!("#{selector}")],
+    )
+    .map_err(err)?;
+    tx.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+        params![thread, &chosen.title],
+    )
+    .map_err(err)?;
+    tx.execute("INSERT INTO proposal_card VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET proposal=excluded.proposal,message=excluded.message",params![thread,chosen.id,tx.last_insert_rowid()]).map_err(err)?;
+    tx.commit().map_err(err)?;
+    card(db, org, thread, hidden)
+}
+pub fn card(db: &Connection, org: &str, thread: &str, hidden: &[String]) -> Result<Value> {
+    scope(db, org, thread)?;
+    let selected: Option<(i64, i64)> = db
+        .query_row(
+            "SELECT proposal,message FROM proposal_card WHERE thread=?",
+            [thread],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let Some((id, message)) = selected else {
+        return Ok(Value::Null);
+    };
+    let sql = format!("AND p.id={id}");
+    Ok(list(db,org,hidden,&sql)?.into_iter().next().map(|p|json!({"id":id,"message":message,"kind":p.kind,"title":p.title,"state":p.state,"steps":p.steps})).unwrap_or(Value::Null))
+}
+pub fn decide(
+    db: &mut Connection,
+    org: &str,
+    thread: &str,
+    id: i64,
+    decision: &str,
+    runner: &str,
+    hidden: &[String],
+) -> Result<Value> {
+    if !matches!(decision, "save" | "dismiss") || !matches!(runner, "claude" | "codex" | "gemini") {
+        return Err("Choose a suggestion action.".into());
+    }
+    let tx = db.transaction().map_err(err)?;
+    let current = card(&tx, org, thread, hidden)?;
+    if current["id"] != id {
+        return Err("Open this suggestion before changing it.".into());
+    }
+    let state = if decision == "save" {
+        "saved"
+    } else {
+        "dismissed"
+    };
+    if current["state"] == "pending" {
+        if decision == "save" {
+            let content = format!(
+                "{} · {}",
+                current["kind"].as_str().unwrap_or_default(),
+                current["title"].as_str().unwrap_or_default()
+            );
+            tx.execute(
+                "INSERT INTO saved_requests(org,text,runner,done) VALUES(?,?,?,0)",
+                params![org, content, runner],
+            )
+            .map_err(err)?;
+        }
+        tx.execute(
+            "UPDATE today_proposals SET state=? WHERE org=? AND id=?",
+            params![state, org, id],
+        )
+        .map_err(err)?;
+    }
+    tx.commit().map_err(err)?;
+    card(db, org, thread, hidden)
+}

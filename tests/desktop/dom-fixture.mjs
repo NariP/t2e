@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Script } from "node:vm";
+import { JSDOM } from "jsdom";
+import { build } from "vite";
+import { reactCompiler } from "../../scripts/react-compiler.mjs";
+export async function buildDesktop() {
+  if (process.env.T2E_TEST_UI_BUNDLE) return readFile(process.env.T2E_TEST_UI_BUNDLE, "utf8");
+  const bundle = await build({
+    plugins: [reactCompiler()],
+    configFile: false,
+    logLevel: "error",
+    define: { "process.env.NODE_ENV": '"production"' },
+    build: {
+      write: false,
+      lib: { entry: resolve("src/main.tsx"), name: "Desktop", formats: ["iife"] },
+    },
+  });
+  const code = (Array.isArray(bundle) ? bundle[0] : bundle).output.find(
+    (x) => x.type === "chunk",
+  ).code;
+  return code;
+}
+async function until(read, description, doc) {
+  for (let i = 0; i < 160; i++) {
+    const match = read();
+    if (match) return match;
+    await new Promise((resolve) => setTimeout(resolve, 12));
+  }
+  throw new Error(`Missing ${description}. ${doc.body.textContent.slice(-1000)}`);
+}
+export function mountDesktop(code, profile, { events = false, path = "/" } = {}) {
+  const dom = new JSDOM(
+    '<!doctype html><html lang="en"><body><div id="root"></div></body></html>',
+    {
+      url: new URL(path, "https://fixture.invalid").href,
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    },
+  );
+  const w = dom.window;
+  const external = [];
+  const blocked = () => {
+    external.push(true);
+    throw new Error("Unexpected external transport");
+  };
+  Object.assign(w, {
+    fetch: blocked,
+    XMLHttpRequest: blocked,
+    WebSocket: blocked,
+    EventSource: blocked,
+    isTauri: true,
+    __TAURI_INTERNALS__: { invoke: profile.invoke },
+  });
+  const callbacks = new Map();
+  const listeners = new Map();
+  if (events) {
+    let id = 0;
+    w.__TAURI_INTERNALS__ = {
+      transformCallback(fn) {
+        callbacks.set(++id, fn);
+        return id;
+      },
+      invoke(command, args) {
+        if (command === "plugin:event|listen") {
+          listeners.set(args.handler, args.event);
+          return Promise.resolve(args.handler);
+        }
+        if (command === "plugin:event|unlisten") return Promise.resolve();
+        return profile.invoke(command, args);
+      },
+    };
+    w.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener(_, id) {
+        listeners.delete(id);
+        callbacks.delete(id);
+      },
+    };
+  }
+  function emit(event, payload) {
+    for (const [id, name] of [...listeners])
+      if (name === event) callbacks.get(id)?.({ event, id, payload });
+  }
+  w.navigator.sendBeacon = blocked;
+  const ports = [];
+  class LocalChannel extends MessageChannel {
+    constructor() {
+      super();
+      ports.push(this.port1, this.port2);
+    }
+  }
+  Object.assign(w, { MessageChannel: LocalChannel, TextEncoder, TextDecoder, structuredClone });
+  new Script(code).runInContext(dom.getInternalVMContext());
+  const doc = w.document;
+  const find = (fn, name) => until(fn, name, doc);
+  const button = (name) =>
+    find(
+      () =>
+        [...doc.querySelectorAll("button")].find(
+          (el) =>
+            (el.getAttribute("aria-label") === name || el.textContent.trim() === name) &&
+            !el.disabled,
+        ),
+      name,
+    );
+  const click = async (name) => {
+    (await button(name)).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  async function field(label, value) {
+    const input = await find(() => {
+      const control = [...doc.querySelectorAll("label")].find(
+        (el) => el.firstChild?.textContent.trim() === label,
+      )?.control;
+      if (!control || control.disabled) return null;
+      if (
+        control.tagName === "SELECT" &&
+        ![...control.options].some((option) => option.value === String(value) && !option.disabled)
+      )
+        return null;
+      return control;
+    }, label);
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
+    setter.call(input, value);
+    input.dispatchEvent(
+      new w.Event(input.tagName === "SELECT" ? "change" : "input", { bubbles: true }),
+    );
+    return input;
+  }
+  return {
+    doc,
+    emit,
+    find,
+    button,
+    click,
+    field,
+    close: () => {
+      try {
+        dom.window.close();
+      } finally {
+        for (const port of ports) port.close();
+      }
+      assert.deepEqual(external, []);
+    },
+  };
+}

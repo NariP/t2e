@@ -1,0 +1,139 @@
+.voice-input {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 32px;
+  align-items: center;
+  min-width: 0;
+}
+.voice-input[data-active="true"] {
+  flex: 1 1 100%;
+  width: 100%;
+}
+.voice-input-recording {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.voice-input .voice-input-round {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 50%;
+  padding: 0;
+}
+.voice-input-finish {
+  color: var(--interactive-accent);
+}
+.voice-input-wave-area {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.voice-input-wave {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  width: 100%;
+  height: 23px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+}
+.voice-input-wave i {
+  display: block;
+  flex: 0 0 3px;
+  width: 3px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.voice-input-wave[data-listening="true"] i {
+  animation: voice-input-pulse .9s ease-in-out infinite;
+}
+.voice-input-caption {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+}
+.voice-input-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.voice-input[data-feedback="true"] {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.voice-input-feedback {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+}
+.voice-input-feedback-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.voice-input-preview {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.voice-input-preview[role="alert"] {
+  color: var(--status-error);
+}
+form:has(.voice-input[data-active="true"]) {
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  padding: 8px 10px;
+  background: var(--card);
+}
+form:has(.voice-input[data-active="true"]) > :not(.compact-composebar) {
+  display: none;
+}
+form:has(.voice-input[data-active="true"]) > .compact-composebar {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+.compact-composebar:has(> .voice-input[data-active="true"]) > :not(.voice-input),
+.compact-composebar:has(> .voice-input[data-feedback="true"]) > :not(.voice-input) {
+  display: none;
+}
+@keyframes voice-input-pulse {
+  0%,
+  100% {
+    transform: scaleY(1);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scaleY(5);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-input-wave[data-listening="true"] i {
+    animation: none;
+  }
+  .voice-input-wave i:nth-child(3n) {
+    height: 9px;
+  }
+  .voice-input-wave i:nth-child(4n) {
+    height: 15px;
+  }
+}

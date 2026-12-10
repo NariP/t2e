@@ -1,0 +1,1 @@
+{"schemaVersion":1,"packageId":"5ac0b4e0-3941-49b8-9438-3cab53d1027c","name":"Deployment dashboard","version":"1.0.0","kind":"addon","panels":[{"id":"deployments","title":"Deployments","entry":"panels/deployments.json"}],"headers":[],"scripts":[]}

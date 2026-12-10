@@ -1,0 +1,24 @@
+{
+  "repository": "https://github.com/NariP/agent-kit",
+  "commit": "e7ef131b1cf8c7785fc85ec84a76e3e54f161d88",
+  "files": {
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "NOTICE": "c3f38ef5fcc0569b0a1ab6d76202cb954573e50e7473e76d6dae18cd279fe6ac",
+    "packages/mobile-core/src/index.mjs": "426a434dacf8cdb053d0920cb101a6e17deefc31873c43cf2701fce0a5afafb0",
+    "packages/mobile-core/src/interaction.mjs": "2129a8fda415cf664b3f8d72157c82657a7f6cc3a9d18f74f382491ff09b855a",
+    "packages/interaction-core/src/index.mjs": "4cdb479b90f85488d22747f3e670aa6f27eddf250de1ef08e65ec0f499134e4f",
+    "packages/mobile-ios/src/index.mjs": "5f60d93423bae196812c8eec22a697a110e1aa3f13714196c07c0f1575721934",
+    "packages/mobile-ios/native/touch-helper.swift": "100b5be6eacd9d2b61f41dd959327ef9912a7d77611f2ae393eee1821b8f692a",
+    "packages/mobile-ios/native/screencapture-helper.swift": "a56ea8dbb0e85d472fa1bcdc40c58fce91bdd1b686115a6c9e4ed17d7e68516f",
+    "packages/mobile-ios/native/device-chrome.swift": "3ffc667a84c047eaf2b87b84dd1d3d304909fb35718dcb65f922a953910a1805",
+    "packages/mobile-ios/third-party/LICENSE": "3e2d411adcc5342dcd3833833005667b7459488734d1907401e82dc351a51060",
+    "packages/mobile-ios/third-party/NOTICE": "afc6e95908b46a748795d0ce1fa6e1e421c72c5fbd5f7f8bca3fb125b0b7d457",
+    "packages/mobile-ios/third-party/LICENSE-APACHE-2.0": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "localChanges": {
+    "packages/mobile-core/src/interaction.mjs": {
+      "upstream": "b30e6864b5960b3632e43e535d58d4a56b60141d0760c20f11a5e5f675af60a8",
+      "reason": "Resolve the pinned local interaction package in Node."
+    }
+  }
+}

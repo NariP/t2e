@@ -1,0 +1,214 @@
+mod artifact;
+pub(crate) mod model;
+#[cfg(test)]
+mod tests;
+use crate::{
+    profile::ProfileRoot,
+    workspace::{self, model::database},
+};
+use model::{Definition, Result};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    fs::OpenOptions,
+    path::{Path, PathBuf},
+    sync::{
+        mpsc::{self, SyncSender},
+        Mutex, OnceLock,
+    },
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Action {
+    List,
+    CompareToggle {
+        id: String,
+        expected: bool,
+        enabled: bool,
+    },
+    Remove {
+        id: String,
+    },
+    Save {
+        id: Option<String>,
+        spec: Box<Definition>,
+        enabled: bool,
+    },
+    Toggle {
+        id: String,
+        enabled: bool,
+    },
+}
+#[tauri::command]
+pub async fn routines_control(
+    root: State<'_, ProfileRoot>,
+    app: AppHandle,
+    organization: String,
+    action: Action,
+) -> Result<Value> {
+    let root = root.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let changed = !matches!(action, Action::List);
+        let response = control(&root, &organization, action)?;
+        if changed {
+            start(&app, &root);
+            let _ = app.emit("t2e:jobs", ());
+        }
+        Ok(response)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+pub fn control(root: &Path, organization: &str, action: Action) -> Result<Value> {
+    let mut db = database(root)?;
+    model::install(&db)?;
+    match action {
+        Action::List => (),
+        Action::CompareToggle {
+            id,
+            expected,
+            enabled,
+        } => model::set_enabled(&mut db, organization, &id, Some(expected), enabled)?,
+        Action::Remove { id } => model::remove(&mut db, organization, &id)?,
+        Action::Save { id, spec, enabled } => {
+            model::save(&mut db, organization, id.as_deref(), *spec, enabled)?;
+        }
+        Action::Toggle { id, enabled } => model::toggle(&mut db, organization, &id, enabled)?,
+    }
+    model::list(&db, organization)
+}
+fn execute(
+    run: impl FnOnce(&crate::workspace::model::Turn, workspace::Options) -> Result<()>,
+    root: &Path,
+    db: &rusqlite::Connection,
+    mut task: model::Dispatch,
+) -> Result<()> {
+    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces s JOIN threads t ON t.space=s.id WHERE s.id=? AND s.org=? AND s.connected=1 AND t.id=? AND t.archived=0)",rusqlite::params![task.spec.project,task.org,task.turn.id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    if !active {
+        return Err("Routine project or conversation is no longer active.".into());
+    }
+    if let Some(reference) = task.spec.artifact_ref.as_ref() {
+        let steps = artifact::resolve(root, &task.org, Some(&task.spec.project), reference)?;
+        task.turn.text.push_str("\n\n");
+        task.turn.text.push_str(&steps);
+    }
+    run(&task.turn, task.spec.options)
+}
+pub fn dispatch_due(
+    db: &mut rusqlite::Connection,
+    root: &Path,
+    clock: impl Fn() -> i64,
+    on_claim: impl FnOnce(&str),
+    run: impl FnOnce(&crate::workspace::model::Turn, workspace::Options) -> Result<()>,
+) -> Result<bool> {
+    let Some(task) = model::claim(db, clock())? else {
+        return Ok(false);
+    };
+    let id = task.turn.request.clone();
+    on_claim(&task.routine);
+    if let Err(error) = execute(run, root, db, task) {
+        model::finish(db, &id, "failed", &error, clock())?;
+    }
+    model::reconcile(db, clock(), false)?;
+    Ok(true)
+}
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
+    let mut db = database(root)?;
+    model::install(&db)?;
+    model::reconcile(&mut db, now(), first)?;
+    crate::today::install(&db)?;
+    let autonomy = crate::today::bots::autonomy::advance(app, root, &mut db, first)?;
+    let suggestions = crate::today::scan_proposals(&mut db, now())?;
+    let before = db.total_changes();
+    let reports = crate::today::report_tick(&mut db, now())?;
+    let reminders = crate::workspace::model::reminders::tick(&mut db, now())?;
+    if db.total_changes() > before {
+        let _ = app.emit("t2e:jobs", ());
+    }
+    if dispatch_due(
+        &mut db,
+        root,
+        now,
+        |routine| {
+            let _ = app.emit("t2e:routines", routine);
+        },
+        |turn, options| workspace::run_locally(app, root, turn, options, false),
+    )? {
+        let _ = app.emit("t2e:jobs", ());
+    }
+    Ok(model::next(&db, now())?
+        .into_iter()
+        .chain(reminders)
+        .chain(reports)
+        .chain(suggestions)
+        .chain(autonomy)
+        .min())
+}
+pub fn start(app: &AppHandle, root: &Path) {
+    if std::env::var_os("T2E_PROFILE_ROOT").is_some()
+        || crate::dev::isolated()
+        || !root.join("workspace.sqlite3").is_file()
+    {
+        return;
+    }
+    static ROOTS: OnceLock<Mutex<HashMap<PathBuf, SyncSender<()>>>> = OnceLock::new();
+    let registry = ROOTS.get_or_init(Default::default);
+    let Ok(mut roots) = registry.lock() else {
+        return;
+    };
+    if let Some(existing) = roots.get(root) {
+        let _ = existing.try_send(());
+        return;
+    }
+    let (send, receive) = mpsc::sync_channel(1);
+    roots.insert(root.to_owned(), send);
+    drop(roots);
+    let app = app.clone();
+    let root = root.to_owned();
+    std::thread::spawn(move || {
+        let ownership = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(root.join("routines.lock"));
+        if let Ok(lock) = ownership {
+            if lock.try_lock().is_ok() {
+                let mut first = true;
+                loop {
+                    let due = cycle(&app, &root, first);
+                    first = false;
+                    let delay = match due {
+                        Ok(Some(at)) => at.saturating_sub(now()).clamp(0, 60) as u64,
+                        Ok(None) => {
+                            if let Ok(mut roots) = registry.lock() {
+                                if receive.try_recv().is_ok() {
+                                    continue;
+                                }
+                                roots.remove(&root);
+                            }
+                            return;
+                        }
+                        Err(e) => {
+                            let _ = app.emit("t2e:routine-error", e);
+                            5
+                        }
+                    };
+                    if delay > 0 {
+                        let _ = receive.recv_timeout(Duration::from_secs(delay));
+                    }
+                }
+            }
+        }
+        if let Ok(mut roots) = registry.lock() {
+            roots.remove(&root);
+        }
+    });
+}

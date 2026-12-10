@@ -1,0 +1,114 @@
+.plan-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.plan-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.plan-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-count {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.plan-bar {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  overflow: hidden;
+}
+.plan-bar::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+.plan-bar::-webkit-progress-value {
+  background: var(--status-success, #287054);
+  transition: width .3s;
+}
+.plan-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.plan-step button {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+.plan-step button:disabled {
+  cursor: default;
+}
+.plan-step button:not(:disabled):hover {
+  background: var(--secondary);
+}
+.plan-step-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.plan-step-head strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.plan-step-head :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.plan-step.is-blocked strong,
+.plan-step.is-ready strong {
+  color: var(--muted-foreground);
+}
+.plan-tree {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.plan-tree-title {
+  margin: 0 0 2px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.plan-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.plan-branch-name {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  overflow-wrap: anywhere;
+}
+.plan-branch-name :is(small, [data-inline="small"]) {
+  font-family: inherit;
+  color: var(--muted-foreground);
+  margin-left: 4px;
+}
+.plan-branch-warn {
+  color: var(--status-warning-text, #b7791f);
+  padding-left: 14px;
+}

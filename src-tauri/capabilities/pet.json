@@ -1,0 +1,1 @@
+{"identifier":"desktop-pet-events","description":"Listen for local job changes in the installed pet window.","webviews":["desktop-pet"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}

@@ -1,0 +1,130 @@
+use super::*;
+use chrono::{Local, TimeZone};
+use serde_json::json;
+#[test]
+fn drafts_are_scoped_persisted_and_do_not_run() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    install(&db).unwrap();
+    let act =
+        |db: &mut Connection, org: &str, v| dispatch(db, org, serde_json::from_value(v).unwrap());
+    let draft = act(
+        &mut db,
+        "personal",
+        json!({"kind":"saveDraft","id":null,"text":"Review budget","runner":"codex","done":false}),
+    )
+    .unwrap();
+    let id = draft[0]["id"].as_i64().unwrap();
+    assert!(act(
+        &mut db,
+        "work",
+        json!({"kind":"saveDraft","id":id,"text":"clobber","runner":"codex","done":true})
+    )
+    .is_err());
+    drop(db);
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let rows = act(&mut db, "personal", json!({"kind":"drafts"})).unwrap();
+    assert_eq!(rows[0]["text"], "Review budget");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM deliveries", [], |r| r
+            .get::<_, u32>(0))
+            .unwrap(),
+        0
+    );
+}
+#[test]
+fn reports_deliver_three_lines_once_at_bots_time_to_its_organization_today() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    install(&db).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','org'),('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('bot-thread','a','Bot'),('job-thread','p','Report');").unwrap();
+    let at = Local
+        .with_ymd_and_hms(2026, 12, 9, 18, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp();
+    db.execute("INSERT INTO tasks(request,parent,child,prompt,state,finished) VALUES('r','bot-thread','job-thread','Finish report','done',?)",[at-40]).unwrap();
+    set_report(&db, "org", "a", "18:00", true, "en").unwrap();
+    assert!(set_report(&db, "wrong", "a", "18:00", true, "en").is_err());
+    assert!(report_tick(&mut db, at - 1).unwrap().unwrap() > at - 1);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        0
+    );
+    report_tick(&mut db, at).unwrap();
+    report_tick(&mut db, at + 2).unwrap();
+    let msg:String=db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread WHERE t.space='today:org'",[],|r|r.get(0)).unwrap();
+    assert_eq!(msg.lines().count(), 3);
+    assert!(msg.contains("Finish report"));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn meeting_responds_in_mention_order_with_second_round_and_replay_is_free() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    install(&db).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Review Lead','org','their-notes'),('x','bot','Else','other','private'),('today:org','today','Today','org','');INSERT INTO threads(id,space,title) VALUES('t','today:org','Meeting');").unwrap();
+    let input = || dialogue::Request {
+        thread: "t".into(),
+        request: "meeting-1".into(),
+        text: "@{Review Lead} @Writer @Writer review plan".into(),
+        organization: "org".into(),
+        language: "en".into(),
+        kind: dialogue::Kind::Meeting,
+    };
+    let mut prompts = Vec::new();
+    dialogue::respond(&mut db, &input(), &[], |prompt| {
+        prompts.push(prompt.to_owned());
+        Ok(format!("Answer {}", prompts.len()))
+    })
+    .unwrap();
+    assert_eq!(prompts.len(), 5);
+    assert!(prompts[0].contains("their-notes"));
+    assert!(prompts[2].contains("Answer 2"));
+    assert!(prompts.iter().all(|p| !p.contains("private")));
+    dialogue::respond(&mut db, &input(), &[], |_| {
+        panic!("unexpected second execution")
+    })
+    .unwrap();
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM messages WHERE thread='t'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 6);
+}
+
+#[test]
+fn briefing_summarizes_scoped_balances_and_appends_pending_suggestions_as_plain_text() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    install(&db).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Alpha','org'),('today:org','today','Today','org');INSERT INTO threads(id,space,title) VALUES('t','today:org','Daily');INSERT INTO today_balances VALUES('org','Provider','1.25','USD'),('other','Confidential','99999','USD');INSERT INTO today_proposals(org,title,state) VALUES('org','Weekly exports','pending');").unwrap();
+    let request = dialogue::Request {
+        thread: "t".into(),
+        request: "brief-1".into(),
+        text: "/briefing".into(),
+        organization: "org".into(),
+        language: "en".into(),
+        kind: dialogue::Kind::Briefing,
+    };
+    dialogue::respond(&mut db, &request, &[], |prompt| {
+        assert!(prompt.contains("Alpha") && prompt.contains("1.25") && !prompt.contains("99999"));
+        Ok("Summary".into())
+    })
+    .unwrap();
+    let reply: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE role='assistant'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(reply, "Briefing\nSummary\nSuggestion · Weekly exports");
+}

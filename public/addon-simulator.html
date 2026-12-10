@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Interactive chart</title>
+  <link rel="stylesheet" href="./addon-simulator.css">
+  <script src="./addon-simulator.js" defer></script>
+</head>
+<body>
+  <label><span id="label"></span> <input type="range"></label>
+  <output></output>
+  <svg viewBox="0 0 300 105" role="img" aria-label="Simulated values">
+    <line x1="0" x2="300" y1="100" y2="100" stroke="currentColor"/>
+    <polyline fill="none" stroke="currentColor" stroke-width="2.5"/>
+  </svg>
+</body>
+</html>

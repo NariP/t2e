@@ -1,0 +1,72 @@
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+};
+
+type Flag = Arc<AtomicBool>;
+type Running = HashMap<String, Vec<Flag>>;
+fn running() -> &'static Mutex<Running> {
+    static ACTIVE: OnceLock<Mutex<Running>> = OnceLock::new();
+    ACTIVE.get_or_init(Default::default)
+}
+thread_local! { static CURRENT: RefCell<Option<Flag>> = const { RefCell::new(None) }; }
+pub(super) struct Run(String, Flag, Option<Flag>);
+impl Run {
+    pub(super) fn begin(id: &str) -> Result<Self, String> {
+        let flag = Flag::default();
+        running()
+            .lock()
+            .map_err(|_| "Runner state unavailable")?
+            .entry(id.into())
+            .or_default()
+            .push(flag.clone());
+        let previous = CURRENT.replace(Some(flag.clone()));
+        Ok(Self(id.into(), flag, previous))
+    }
+}
+impl Drop for Run {
+    fn drop(&mut self) {
+        CURRENT.replace(self.2.take());
+        if let Ok(mut map) = running().lock() {
+            if let Some(flags) = map.get_mut(&self.0) {
+                flags.retain(|f| !Arc::ptr_eq(f, &self.1));
+                if flags.is_empty() {
+                    map.remove(&self.0);
+                }
+            }
+        }
+    }
+}
+pub(crate) fn check() -> Result<(), String> {
+    if CURRENT.with_borrow(|f| f.as_ref().is_some_and(|f| f.load(Ordering::Acquire))) {
+        return Err("사용자가 작업을 중단했어요.".into());
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn stop_work(session_id: String) -> Result<(), String> {
+    let map = running().lock().map_err(|_| "Runner state unavailable")?;
+    for flag in map.get(&session_id).ok_or("실행 중인 작업이 없어요.")? {
+        flag.store(true, Ordering::Release);
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stopping_a_thread_does_not_affect_the_next_run() {
+        let run = Run::begin("cancel-test").unwrap();
+        assert!(stop_work("unrelated".into()).is_err());
+        assert!(check().is_ok());
+        stop_work("cancel-test".into()).unwrap();
+        assert!(check().is_err());
+        drop(run);
+        let _next = Run::begin("cancel-test").unwrap();
+        assert!(check().is_ok());
+    }
+}

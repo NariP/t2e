@@ -1,0 +1,623 @@
+#[path = "support/deploy_fixture.rs"]
+mod deploy_fixture;
+#[path = "support/github_fixture.rs"]
+mod github_fixture;
+#[path = "support/mcp_fixture.rs"]
+mod mcp_fixture;
+#[path = "support/organization_fixture.rs"]
+mod organization_fixture;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use t2e::{profile::ProfileRoot, workspace::model};
+
+#[derive(Deserialize)]
+struct Request {
+    command: String,
+    args: Value,
+}
+fn connector_double(
+    root: &ProfileRoot,
+    action: &t2e::artifacts::HttpAction,
+) -> Result<Value, String> {
+    let settings = root
+        .read("organizations")
+        .map_err(|e| e.to_string())?
+        .unwrap_or(json!({}));
+    let account = t2e::organizations::connector::authorize_reference(
+        &settings,
+        &action.organization,
+        &action.connector_id,
+        &action.url,
+        action.account.as_deref(),
+        action.requires_auth,
+    )?;
+    let mut recorded = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.0.join("fixture-connector-calls.jsonl"))
+        .map_err(|e| e.to_string())?;
+    writeln!(recorded,"{}",json!({"method":action.method,"url":action.url.as_str(),"account":account,"etag":action.etag})).map_err(|e|e.to_string())?;
+    match action.method {
+        "CLI-GITHUB" => return Ok(json!([{"full_name":"octo/work","private":true}])),
+        "CLI-GCP" => {
+            return Ok(
+                json!([{"projectId":"work","name":"Work project","lifecycleState":"ACTIVE"}]),
+            )
+        }
+        "CLI-VERCEL" => {
+            return Ok(json!({"projects":[{"id":"v","name":"Work site","framework":"nextjs"}]}))
+        }
+        "CLI-ORACLE" => {
+            return Ok(
+                json!({"data":[{"id":"oc1","name":"Work compartment","lifecycle-state":"ACTIVE"}]}),
+            )
+        }
+        _ => (),
+    }
+    if action.url.host_str() == Some("sentry.io")
+        && action.url.path() == "/api/0/organizations/work-team/projects/"
+    {
+        return Ok(json!([{"id":"s","name":"Work errors","platform":"javascript"}]));
+    }
+    if action.url.host_str() == Some("www.clarity.ms")
+        && action.url.path() == "/export-data/api/v1/project-live-insights"
+    {
+        return Ok(
+            json!([{"metricName":"Traffic","information":[{"sessions":8,"url":"omitted"}]}]),
+        );
+    }
+    if root.0.join("fixture-support.json").is_file() {
+        let settings: Value = serde_json::from_slice(
+            &std::fs::read(root.0.join("fixture-support.json")).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let id = account
+            .as_deref()
+            .ok_or("A fixture credential is required.")?;
+        let _ =
+            t2e::organizations::vault::read_secret(&root.0, &organization_fixture::TestKey, id)?;
+        match action.url.host_str() {
+            Some("case-db.example") => {
+                return Ok(
+                    json!({"reply":"The requested record is ready.","private":"Hidden internal note"}),
+                )
+            }
+            Some("slack.com") if action.method == "GET" => {
+                return Ok(
+                    json!({"ok":true,"messages":[{"text":settings["text"],"ts":settings["ts"],"user":"U999"}]}),
+                )
+            }
+            Some("slack.com")
+                if action.body.as_ref().and_then(|v| v["text"].as_str())
+                    != Some("The requested record is ready.") =>
+            {
+                return Err("Unexpected reply payload".into())
+            }
+            _ => (),
+        }
+    }
+    if action.url.host_str() == Some("telegram.org") {
+        let id = account.ok_or("Telegram account required")?;
+        let bytes =
+            t2e::organizations::vault::read_secret(&root.0, &organization_fixture::TestKey, &id)?;
+        return t2e::artifacts::telegram::collect_with(&bytes, action, |_| {
+            Ok(
+                json!({"items":[{"peer":"channel:7","title":"Build channel","text":"Unread build notice","id":42,"date":"2026-12-09T02:00:00Z","kind":"watched"}]}),
+            )
+        });
+    }
+    if root.0.join("fixture-deploy.json").is_file() {
+        return deploy_fixture::handle(&root.0, action);
+    }
+    if action.mixpanel {
+        let id = account.as_deref().ok_or("Missing Mixpanel account")?;
+        let raw =
+            t2e::organizations::vault::read_secret(&root.0, &organization_fixture::TestKey, id)?;
+        if &*raw != b"reports:synthetic-password" {
+            return Err("Unexpected synthetic account".into());
+        }
+        return Ok(match action.url.path() {
+            "/api/query/events/names" => json!(["Signup completed"]),
+            "/api/query/segmentation" => json!({"segment points":[1,2]}),
+            "/api/2.0/export" => json!({"events":[{"event":"Exported event"}]}),
+            _ => return Err("Unexpected analytics URL".into()),
+        });
+    }
+    match action.url.host_str() {
+        Some("api.github.com") => return github_fixture::pulls(&root.0, action),
+        Some("geocoding-api.open-meteo.com") => {
+            return Ok(
+                json!({"results":[{"id":1,"name":"Seoul","latitude":37.566,"longitude":126.978,"country":"South Korea"}]}),
+            );
+        }
+        Some("api.open-meteo.com") => {
+            return Ok(
+                json!({"current":{"time":"2026-12-09T12:00","temperature_2m":15,"apparent_temperature":14,"wind_speed_10m":7},"current_units":{"temperature_2m":"°C","wind_speed_10m":"km/h"}}),
+            );
+        }
+        Some("slack.com") if root.0.join("slack-search.json").is_file() => {
+            let file =
+                std::fs::read(root.0.join("slack-search.json")).map_err(|e| e.to_string())?;
+            let fixture: Value = serde_json::from_slice(&file).map_err(|e| e.to_string())?;
+            return match action.url.path() {
+                "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U1"})),
+                "/api/users.info" => {
+                    Ok(json!({"ok":true,"user":{"profile":{"display_name":"박민지"}}}))
+                }
+                "/api/search.messages" => {
+                    let phrase = action
+                        .url
+                        .query_pairs()
+                        .find(|(k, _)| k == "query")
+                        .ok_or("missing Slack query")?
+                        .1;
+                    let key = phrase.split(" after:").next().unwrap_or("");
+                    let matches = &fixture[key];
+                    if !matches.is_array() {
+                        return Ok(json!({"ok":false,"error":"missing_scope"}));
+                    }
+                    Ok(json!({"ok":true,"messages":{"matches":matches}}))
+                }
+                "/api/conversations.replies" => Ok(json!({"ok":false,"error":"missing_scope"})),
+                "/api/chat.postMessage" => {
+                    if action.body.as_ref() != fixture.get("reply") {
+                        return Err("Unexpected synthetic Slack reply destination".into());
+                    }
+                    Ok(json!({"ok":true,"ts":"123.4"}))
+                }
+                _ => Err("Unexpected Slack fixture endpoint".into()),
+            };
+        }
+        Some("slack.com") => {
+            return Ok(if action.method == "POST" {
+                json!({"ok":true,"ts":"reply"})
+            } else {
+                json!({"ok":true,"messages":[{"text":"Channel review","ts":"123.4","user":"U42"}]})
+            })
+        }
+        Some("api.notion.com") => {
+            return Ok(if action.method == "POST" {
+                json!({"id":"new-comment"})
+            } else {
+                json!({"results":[{"id":"notion-comment","discussion_id":"5a515894-92ed-47d8-9328-0366cebee5a3","rich_text":[{"plain_text":"Page review"}]}],"has_more":false})
+            })
+        }
+        Some("api.figma.com") => {
+            return Ok(if action.method == "POST" {
+                json!({"id":"new-reply"})
+            } else {
+                json!({"comments":[{"id":"c","message":"Design review","user":{"handle":"reviewer"}}]})
+            })
+        }
+        _ => (),
+    }
+    if action.url.host_str() == Some("www.googleapis.com") {
+        if action.url.path().starts_with("/gmail/v1/users/me/messages") {
+            return Ok(if action.url.path().ends_with("messages") {
+                json!({"messages":[{"id":"m1","threadId":"t1"}]})
+            } else {
+                json!({"id":"m1","threadId":"t1","snippet":"Review before Friday","labelIds":["UNREAD","IMPORTANT"],"payload":{"headers":[{"name":"Subject","value":"Fixture mail"},{"name":"From","value":"demo@example.invalid"}]}})
+            });
+        }
+        if action.url.path().ends_with("calendarList") {
+            return Ok(
+                json!({"items":[{"id":"fixture","summary":"Fixture calendar","primary":true}]}),
+            );
+        }
+        let event = json!({"id":"event","etag":"\"fixture-version\"","summary":"Team review","start":{"date":"2026-12-09"},"end":{"date":"2026-12-10"}});
+        return Ok(
+            if action.method == "GET" && action.url.path().ends_with("/events") {
+                json!({"items":[event]})
+            } else {
+                event
+            },
+        );
+    }
+    if action
+        .url
+        .host_str()
+        .is_some_and(|h| h.ends_with(".invalid"))
+    {
+        return Ok(json!({"result":"Fixture response"}));
+    }
+    Err("Unexpected mock connector target".into())
+}
+fn main() -> Result<(), String> {
+    if let Some(r) = t2e::organizations::background::headless() {
+        return r;
+    }
+    let path = PathBuf::from(
+        std::env::args_os()
+            .nth(1)
+            .ok_or("An empty fixture directory is required.")?,
+    );
+    let root = ProfileRoot::open(path).map_err(|e| e.to_string())?;
+    if !root.0.join("fixture-marker").is_file() {
+        return Err("Missing fixture marker".into());
+    }
+    if std::env::args().nth(2).as_deref() == Some("--collect-fixture") {
+        let now = std::env::args()
+            .nth(3)
+            .ok_or("Timestamp required")?
+            .parse::<i64>()
+            .map_err(|e| e.to_string())?;
+        let outcome = t2e::inbox::collector::collect_once(&root, now, |profile, call| {
+            t2e::artifacts::run_with_transport(profile, call, |a| connector_double(profile, a))
+        })?;
+        println!("{outcome}");
+        return Ok(());
+    }
+    let mut db = model::database(&root.0)?;
+    let telegram = t2e::artifacts::telegram::Logins::default();
+    let mut mcp = mcp_fixture::Mcp::default();
+    let mut env_preview = None;
+    let mut transfer = None;
+    let pet = t2e::desktop_pet::Pet::default();
+    let mut pet_open = root
+        .read("desktop-pet")
+        .map_err(|e| e.to_string())?
+        .is_some_and(|v| v["enabled"] == true);
+    let git_cards = t2e::organizations::git_actions::Cards::default();
+    let processes = t2e::organizations::process::Processes::default();
+    for line in std::io::stdin().lock().lines() {
+        let reply = (|| {
+            let request: Request = serde_json::from_str(&line.map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            let args = &request.args;
+            let component = args["request"].clone();
+            match request.command.as_str() {
+                "usage_balances" => t2e::today::balance::run(
+                    &root,
+                    args["organization"]
+                        .as_str()
+                        .ok_or("Organization required")?,
+                    serde_json::from_value(args["action"].clone()).map_err(|e| e.to_string())?,
+                    |call| {
+                        t2e::artifacts::run_with_transport(&root, call, |action| {
+                            connector_double(&root, action)
+                        })
+                    },
+                ),
+                "fixture_proposal_scan" => t2e::today::scan_proposals(&mut db,args["at"].as_i64().ok_or("Synthetic date required")?).map(|next|json!(next)),
+                "today_dialogue" => {
+                    let data = serde_json::from_value(args["request"].clone())
+                        .map_err(|e| e.to_string())?;
+                    t2e::today::dialogue::respond(&mut db, &data, &[], |_| {
+                        Ok("Local meeting response".into())
+                    })?;
+                    Ok(Value::Null)
+                }
+                "today_overview"=>t2e::today::overview::summary(&root,args["organization"].as_str()),
+                "today_control" => t2e::today::dispatch(
+                    &mut db,
+                    args["organization"]
+                        .as_str()
+                        .ok_or("Organization required")?,
+                    serde_json::from_value(args["action"].clone()).map_err(|e| e.to_string())?,
+                ),
+                "fixture_routine_tick"=> {
+                  let at=args["at"].as_i64().ok_or("Specify fixture time")?;
+                  let claimed=t2e::routines::dispatch_due(&mut db,&root.0,||at,|_|{},|turn,options|{
+                    t2e::jobs::with_options(&root.0,turn,&options,false,|| {
+                        let mut isolated=model::database(&root.0)?;
+                        model::turn_with_options(&mut isolated,turn,&options,|_|Ok(format!("Scheduled workflow result: {}",turn.text)))
+                    })
+                  })?;
+                  Ok(json!(claimed))
+                }
+                "routines_control" => t2e::routines::control(
+                    &root.0,
+                    args["organization"]
+                        .as_str()
+                        .ok_or("Organization required")?,
+                    serde_json::from_value(args["action"].clone()).map_err(|e| e.to_string())?,
+                ),
+                "preview_artifact_git" => {
+                    let url=args["url"].as_str().ok_or("Missing fixture URL")?;
+                    if url!="https://private.example.invalid/sketchbook.git" || !root.0.join("fixture-private-permission").is_file(){return Err("Repository access required".into());}
+                    let commit=std::fs::read_to_string(root.0.join("fixture-private-revision")).map_err(|e|e.to_string())?;
+                    serde_json::to_value(t2e::artifacts::InstallPreview{origin:format!("git:{url}"),bundle:t2e::artifacts::at_commit(&root.0.join("fixture-private-repository"),&commit)?,commit:Some(commit)}).map_err(|e|e.to_string())
+                },
+                "pick_artifact_folder" => serde_json::to_value(t2e::artifacts::preview_folder(
+                    &root.0.join("fixture-package"),
+                )?)
+                .map_err(|e| e.to_string()),
+                "skill_delivery"=>t2e::skill_delivery::handle(&root,serde_json::from_value(component).map_err(|e|e.to_string())?,|_,_,_,prompt|{
+                    if prompt.contains("personal reporting instructions"){Ok("personal reporting output".into())}else if prompt.contains("work reporting instructions"){Ok("work reporting output".into())}else{Err("Unexpected project skill".into())}
+                }),
+                "fixture_flow_autonomy"=> {
+                    let count:i64=db.query_row("SELECT count(*) FROM bot_auto a JOIN bot_flow_jobs j ON a.origin='completed:'||j.request",[],|r|r.get(0)).map_err(|e|e.to_string())?;
+                    Ok(json!(count))
+                }
+                "bot_flow"=>t2e::flows::handle(&root.0,args["thread"].as_str().ok_or("Missing thread")?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|turn,opts|{
+                    let mut flow=model::database(&root.0)?;
+                    model::turn_with_options(&mut flow,turn,&opts,|_|{
+                        if turn.text.starts_with("Design report"){Ok("Design result for report".into())}else if turn.text.starts_with("Review design"){Ok("Peer review passed".into())}else if turn.text.starts_with("Fail once") && !root.0.join("flow-attempted").exists(){std::fs::write(root.0.join("flow-attempted"),b"1").unwrap();Err("Synthetic failure".into())}else{Ok("Step result".into())}
+                    })
+                }),
+                "artifact_market" =>t2e::artifacts::market::handle_with_recommended(serde_json::from_value(component).map_err(|e|e.to_string())?,|url|{
+                    let market=match url.host_str(){Some("market-a.example.invalid")=>"a",Some("market-b.example.invalid")=>"b",_=>return Err("Unknown fixture marketplace".into())};
+                    serde_json::from_slice(&std::fs::read(root.0.join(format!("fixture-catalog-{market}.json"))).map_err(|e|e.to_string())?).map_err(|e|e.to_string())
+                },||match std::fs::read(root.0.join("fixture-recommended.json")){
+                    Ok(bytes)=>serde_json::from_slice(&bytes).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(json!({"schemaVersion":1,"name":"Recommended add-ons","packages":[]})),Err(e)=>Err(e.to_string())
+                },|repo,commit|{
+                    if repo=="https://private.example.invalid/sketchbook.git"&&root.0.join("fixture-private-permission").is_file(){return Ok(t2e::artifacts::InstallPreview{origin:format!("git:{repo}"),commit:Some(commit.to_owned()),bundle:t2e::artifacts::at_commit(&root.0.join("fixture-private-repository"),commit)?});}
+                    let market=match repo{"https://market-a.example.invalid/repo.git"=>"a","https://market-b.example.invalid/repo.git"=>"b",_=>return Err("Unknown fixture repository".into())};
+                    Ok(t2e::artifacts::InstallPreview{origin:format!("git:{repo}"),commit:Some(commit.to_owned()),bundle:t2e::artifacts::at_commit(&root.0.join(format!("fixture-market-{market}")),commit)?})
+                }),
+                "artifact_script" => t2e::artifacts::script::handle(&root,serde_json::from_value(component).map_err(|e|e.to_string())?,|call|t2e::artifacts::run_with_transport(&root,call,|action|connector_double(&root,action))),
+                "mcp_connections" => mcp.invoke(&root.0,args),
+                "google_import_client" => Ok(json!(true)),
+                "google_receipts" => Ok(json!([])),
+                "google_authorize" => Ok(
+                    json!({"id":uuid::Uuid::new_v4(),"organization":args["organization"],"label":args["label"],"connector":args["connector"],"service":if args["service"]=="gmail"{"google-gmail"}else{"google-calendar"}}),
+                ),
+                "google_cancel" => Ok(Value::Null),
+                "telegram_account"=>telegram.handle(&root.0,args["organization"].as_str().ok_or("Missing org")?,serde_json::from_value(args["connector"].clone()).map_err(|e|e.to_string())?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|op,_,_|Ok(match op{
+                  "begin"=>json!({"stage":"code","session":"native-only","phoneCodeHash":"fixture"}),
+                  "code"=>json!({"stage":"password","session":"native-only"}),
+                  "password"=>json!({"stage":"consent","session":"native-only","choices":[{"peer":"channel:7","title":"Build channel"}]}),
+                  _=>return Err("Invalid fixture Telegram login operation".into()),
+                }),|id,bytes|t2e::organizations::vault::write_secret(&root.0,&organization_fixture::TestKey,id,bytes)),
+
+                "project_background"=>t2e::organizations::background::handle(&root.0,args["thread"].as_str().ok_or("Missing thread")?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,&std::env::current_exe().map_err(|e|e.to_string())?),
+                "project_process" => processes.handle_with(
+                    &root.0,
+                    args["thread"].as_str().ok_or("Thread required")?,
+                    serde_json::from_value(args["action"].clone()).map_err(|e| e.to_string())?,
+                    &organization_fixture::TestKey,
+                ),
+                "project_git_action" => git_cards.handle(
+                    &root.0,
+                    args["thread"].as_str().ok_or("Thread required")?,
+                    serde_json::from_value(args["action"].clone()).map_err(|e| e.to_string())?,
+                    |r|github_fixture::transfer(&root.0,r),
+                ),
+                "project_git" => processes.git(
+                    &root.0,
+                    args["thread"].as_str().ok_or("Thread ID required")?,
+                    args["action"].as_str().ok_or("Action required")?,
+                    args["path"].as_str(),
+                ),
+                "run_artifact_action" => {
+                    t2e::artifacts::run_with_transport(&root, args["call"].clone(), |action| {
+                        connector_double(&root, action)
+                    })
+                }
+                "external_choose" => {
+                    let path = root.0.join("synthetic-conversation.jsonl");
+                    t2e::external_logs::attach(&root.0,args["project"].as_str().ok_or("missing project")?,&path).map(Value::String)
+                },
+                "external_sources" => t2e::external_logs::list(&root.0,args["project"].as_str().ok_or("missing project")?).map(Value::Array),
+                "external_stop" => t2e::external_logs::stop(&root.0,args["project"].as_str().ok_or("missing project")?,args["thread"].as_str().ok_or("missing thread")?).map(|_|Value::Null),
+                "fixture_external_tick" => t2e::external_logs::sync_all(&root.0).map(|(_,changed)|Value::Bool(changed)),
+                "runner_skills" => t2e::external_logs::skills::list_for(&root,args["project"].as_str().map(str::to_owned),args["runner"].as_str().ok_or("missing runner")?.into()).map(Value::Array),
+                "runner_skill_change" => t2e::external_logs::skills::handle(&root,args["project"].as_str().map(str::to_owned),args["runner"].as_str().ok_or("missing runner")?.into(),serde_json::from_value(args["change"].clone()).map_err(|e|e.to_string())?),
+                "artifact_library" => t2e::artifacts::handle(
+                    &root.0,
+                    serde_json::from_value(component).map_err(|e| e.to_string())?,
+                ),
+                "choose_vault_transfer"=>{let preview=t2e::organizations::vault_transfer::Transfer::review(&root.0,&root.0.join("transfer-source"))?;let value=preview.summary();transfer=Some(preview);Ok(value)},
+                "apply_vault_transfer"=>{let p=transfer.as_ref().ok_or("Missing selected source")?;if p.summary()["ticket"]!=args["ticket"]{return Err("Bad ticket".into())}p.apply(&root.0,&organization_fixture::TestKey,&organization_fixture::TestKey,&serde_json::from_value::<Vec<String>>(args["ids"].clone()).map_err(|e|e.to_string())?)?;Ok(Value::Null)},
+                "native_control"=>t2e::native_controls::handle(&root.0,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|input|{
+                    match input["op"].as_str(){
+                        Some("apps")=>Ok(json!({"trusted":true,"apps":[{"id":"com.apple.calculator","name":"Calculator"}]})),
+                        Some("inspect") if input["bundle"]=="com.apple.calculator"=>Ok(json!({"pid":42,"window":"Synthetic calculator","controls":[{"id":"0.1","role":"AXButton","label":"Clear"}]})),
+                        Some("press") if input["bundle"]=="com.apple.calculator"&&input["pid"]==42&&input["label"]=="Clear"=>Ok(json!({"pressed":true})),
+                        _=>Err("Unknown synthetic control".into())
+                    }
+                }),
+                "project_github_account" | "vault_control" | "choose_env_credentials" | "choose_password_csv"
+                | "import_env_credentials"
+                | "store_key"
+                | "choose_git_repository"
+                | "apply_git_profile" => {
+                    organization_fixture::invoke(&root.0, &mut env_preview, &request.command, args)
+                }
+                "jobs_control" if args["action"]["kind"]=="worker"=>{
+                    let action=serde_json::from_value(args["action"]["request"].clone()).map_err(|e|e.to_string())?;
+                    t2e::jobs::worker::run_with(&root.0,action,&|alias,input|{
+                        if alias!="fixture-worker"{return Err("Unknown fixture worker".into());}
+                        let binary=std::env::var_os("T2E_FIXTURE_WORKER_BIN").ok_or("No synthetic worker binary configured")?;
+                        let mut proc=std::process::Command::new(binary).arg("rpc").env_clear().env("T2E_WORKER_ROOT",root.0.join("server")).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e|e.to_string())?;
+                        serde_json::to_writer(proc.stdin.take().ok_or("Missing fixture RPC stdin")?,&input).map_err(|e|e.to_string())?;
+                        let out=proc.wait_with_output().map_err(|e|e.to_string())?;
+                        let response:Value=serde_json::from_slice(&out.stdout).map_err(|e|e.to_string())?;
+                        if response["ok"]==true{Ok(response["value"].clone())}else{Err(response["error"].as_str().unwrap_or("Worker test RPC error").into())}
+                    })
+                }
+                "jobs_control" if args["action"]["kind"]=="stall" || args["action"]["kind"]=="status" => {
+                    let minutes=if args["action"]["kind"]=="stall" {Some(args["action"]["minutes"].as_i64().ok_or("Expected minutes")?)}else{None};
+                    Ok(json!({"jobs":[],"stallMinutes":t2e::jobs::stall_policy(&db,minutes)?}))
+                }
+                "usage_refresh_quota" => {
+                    let runner=serde_json::from_value(args["runner"].clone()).map_err(|e|e.to_string())?;
+                    let cmd=std::process::Command::new(root.0.join("quota-command"));
+                    t2e::usage::quota::refresh(&root.0,runner,cmd,1_900_000_000)
+                }
+                "pet_set" => {
+                    let enabled = args["enabled"].as_bool().ok_or("Invalid state")?;
+                    if enabled {
+                        t2e::desktop_pet::require(&root)?;
+                    }
+                    t2e::desktop_pet::save_window_preference(&root,enabled)?;
+                    pet_open = enabled;
+                    Ok(json!(enabled))
+                }
+                "weather_location"=>{
+                    if root.0.join("deny-location").is_file(){return Err("Location access was denied".into());}
+                    Ok(json!({"latitude":37.56,"longitude":126.98}))
+                }
+                "pet_status" => {
+                    t2e::desktop_pet::require(&root)?;
+                    let mut data = t2e::desktop_pet::snapshot(&root, &pet)?;
+                    data["enabled"] = json!(pet_open);
+                    data["language"] = json!("en");
+                    Ok(data)
+                }
+                "pet_open" => {
+                    t2e::desktop_pet::require(&root)?;
+                    t2e::desktop_pet::target(
+                        &root,
+                        &pet,
+                        args["thread"].as_str().ok_or("Missing conversation")?,
+                    )
+                }
+                "pet_drag" => Ok(Value::Null),
+                "pet_track" => {
+                    pet.track(
+                        args["thread"].as_str().ok_or("Missing conversation")?,
+                        args["active"].as_bool().ok_or("Invalid state")?,
+                    )?;
+                    Ok(Value::Null)
+                }
+                "collector_status" => {
+                    t2e::inbox::model::setup(&db)?;
+                    t2e::inbox::collector::status(
+                        &db,
+                        args["organization"]
+                            .as_str()
+                            .ok_or("Organization missing")?,
+                    )
+                }
+                "collector_set" => t2e::inbox::collector::set_enabled(
+                    &root,
+                    args["organization"]
+                        .as_str()
+                        .ok_or("Organization missing")?,
+                    args["enabled"].as_bool().ok_or("Enabled required")?,
+                    |_| Ok(()),
+                ),
+                "inbox_action" => t2e::inbox::act(
+                    &root,
+                    serde_json::from_value(component).map_err(|e| e.to_string())?,
+                ),
+                "inbox_automation" => t2e::inbox::automation::act(&root,serde_json::from_value(component).map_err(|e|e.to_string())?),
+                "inbox_sync" => t2e::inbox::sync_with(
+                    &root,
+                    args["organization"]
+                        .as_str()
+                        .ok_or("Organization required")?,
+                    args["id"].as_str().ok_or("Source ID required")?,
+                    |call| {
+                        t2e::artifacts::run_with_transport(&root, call, |a| {
+                            connector_double(&root, a)
+                        })
+                    },
+                )
+                .map(|v| json!(v)),
+                "inbox_reply" => t2e::inbox::reply_with(
+                    &root,
+                    args["organization"]
+                        .as_str()
+                        .ok_or("Organization required")?,
+                    args["ticket"].as_str().ok_or("Ticket required")?,
+                    |call| {
+                        t2e::artifacts::run_with_transport(&root, call, |a| {
+                            connector_double(&root, a)
+                        })
+                    },
+                )
+                .map(|_| Value::Null),
+                "workspace_query" => model::conditional_query(
+                    &db,
+                    serde_json::from_value(component).map_err(|e| e.to_string())?,
+                    args["summary"]==true,
+                    args["known"].as_str(),
+                ),
+                "journal_fixture_tick"=>t2e::workspace::model::reminders::tick(&mut db,args["now"].as_i64().ok_or("Missing fixture time")?).map(|next|json!(next)),
+                "workspace_mutate" => processes.mutate(
+                    &mut db,
+                    serde_json::from_value(component).map_err(|e| e.to_string())?,
+                ),
+                "workspace_drain" => {
+                    let id = args["id"].as_str().ok_or("Missing thread")?;
+                    model::followups::recover(&db, id)?;
+                    model::followups::drain(
+                        &mut db,
+                        id,
+                        |db, turn, _| model::turn(db, turn, |_| Ok("Local runner response".into())),
+                        || {},
+                    )?;
+                    Ok(Value::Null)
+                }
+                "workspace_review" => {
+                    t2e::workspace::review::run(&root.0,serde_json::from_value(component).map_err(|e|e.to_string())?,|_,ctx,runner|{
+                        let record=json!({"runner":runner,"readOnly":ctx.cwd.is_none(),"prompt":ctx.prompt});
+                        let mut ledger=std::fs::OpenOptions::new().create(true).append(true).open(root.0.join("review-calls.jsonl")).map_err(|e|e.to_string())?;
+                        writeln!(ledger,"{record}").map_err(|e|e.to_string())?;
+                        Ok(if record["runner"]=="claude"{"Claude finding"}else{"Codex confirmed the Claude finding"}.to_owned())
+                    })?;Ok(Value::Null)
+                }
+                "fixture_bot_tick" => {
+                    let profile=root.0.clone();
+                    t2e::today::dispatch_bot_task(&profile,&mut db,false,|turn,options,_delegated|{
+                        let mut store=model::database(&profile)?;
+                        model::turn_with_options(&mut store,turn,&options,|_|Ok(args["reply"].as_str().ok_or("Missing local model response")?.to_owned()))
+                    }).map(|next|json!(next))
+                }
+                "fixture_bot_turn" => {
+                    let turn:model::Turn=serde_json::from_value(args["turn"].clone()).map_err(|e|e.to_string())?;
+                    model::turn(&mut db,&turn,|ctx|{
+                        for part in args["expectedPrompt"].as_array().into_iter().flatten() {
+                            if !ctx.prompt.contains(part.as_str().ok_or("Expected a fixture string")?){return Err("The current bot rules or history are absent from the replay.".into());}
+                        }
+                        Ok(args["reply"].as_str().ok_or("Missing captured reply")?.to_owned())
+                    })?;
+                    Ok(Value::Null)
+                }
+                "workspace_run" => {
+                    let turn = serde_json::from_value(component).map_err(|e| e.to_string())?;
+                    let opts = serde_json::from_value(args["options"].clone())
+                        .map_err(|e| e.to_string())?;
+                    let result=model::turn_with_options(&mut db, &turn, &opts, |ctx| {
+                        let card = match turn.text.as_str() {
+                            "내 캘린더에 워크숍 일정 잡아줘" if ctx.prompt.contains("t2e-calendar")=>return Ok(format!("```t2e-calendar\n{}\n```",json!({"action":"create","details":{"calendarId":"primary","summary":"Workshop","start":"2026-12-09","end":"2026-12-10"}}))),
+                            text if text.starts_with("Fixture flow ")=>return Ok(format!("```t2e-flow\n{}\n```",&text["Fixture flow ".len()..])),
+                            "Fixture exhausted subscription"=>return Err(t2e::workspace::USAGE_LIMIT.into()),
+                            "Fixture search project deadline"=>return Ok(format!("```t2e-memory\n{}\n```",json!({"op":"search","query":"fixture deadline"}))),
+                            "Fixture request project memory"=>return Ok(format!("```t2e-memory\n{}\n```",json!({"op":"remember","category":"decision","text":"Issue the second proof."}))),
+                            "Fixture approval request" => {
+                                json!({"kind":"approval","prompt":"Proceed with the review?"})
+                            }
+                            "Fixture multiple-choice question" => {
+                                json!({"kind":"question","prompt":"Which day?","choices":["Thursday","Friday"]})
+                            }
+                            _ => return Ok("Local runner response".into()),
+                        };
+                        Ok(format!("```t2e-decision\n{card}\n```"))
+                    });
+                    model::fallback::continue_if_needed(&mut db,&turn,result,|db,next,options|model::turn_with_options(db,next,&options,|_|Ok("Alternate runner finished".into())))?;
+                    Ok(Value::Null)
+                }
+                "read_profile_section" => Ok(root
+                    .read(args["section"].as_str().ok_or("Section required")?)
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or(Value::Null)),
+                "write_profile_section" => {
+                    root.write(
+                        args["section"].as_str().ok_or("Section required")?,
+                        &args["value"],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok(Value::Null)
+                }
+                "onboarding_connect" | "release_status" | "storage_notice" => Ok(Value::Null),
+                "media_selection" => Ok(json!([])),
+                "media_list" => Ok(json!([])),
+                _ => Err(format!(
+                    "Unexpected fixture host command: {}",
+                    request.command
+                )),
+            }
+        })();
+        let envelope = match reply {
+            Ok(value) => json!({"result":value}),
+            Err(error) => json!({"error":error}),
+        };
+        writeln!(std::io::stdout().lock(), "{envelope}").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

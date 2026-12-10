@@ -1,0 +1,173 @@
+pub mod automation;
+mod calendar;
+pub mod collector;
+pub mod model;
+#[cfg(test)]
+mod tests;
+
+use crate::{artifacts, profile::ProfileRoot, workspace};
+use model::{Action, Result, Source};
+use serde_json::{json, Value};
+use std::path::Path;
+use tauri::State;
+use uuid::Uuid;
+
+fn database(root: &Path) -> Result<rusqlite::Connection> {
+    let db = workspace::model::database(root)?;
+    model::setup(&db)?;
+    db.execute_batch(automation::SCHEMA)
+        .map_err(|e| e.to_string())?;
+    Ok(db)
+}
+fn validate_connector(root: &Path, org: &str, src: &Source) -> Result<Value> {
+    let entry = artifacts::handle(
+        root,
+        json!({"op":"get","id":src.connector,"context":{"organization":org}}),
+    )?;
+    if entry["revision"].as_u64() != Some(src.revision) {
+        return Err("Source connector changed. Reconnect it.".into());
+    }
+    let manifest = &entry["bundle"]["manifest"];
+    let format = match manifest["provider"].as_str() {
+        Some("googleGmail") => Some("gmail"),
+        Some("googleCalendar") => Some("calendar"),
+        Some(v @ ("slack" | "notion" | "figma" | "telegram")) => Some(v),
+        Some(_) => return Err("This connector does not provide notifications".into()),
+        None => None,
+    };
+    if format.is_some_and(|expected| expected != src.service)
+        || (src.service == "calendar" && format != Some("calendar"))
+    {
+        return Err("The notification format does not match this service".into());
+    }
+    let actions = manifest["actions"].as_array().ok_or("Select a connector")?;
+    if !actions
+        .iter()
+        .any(|a| a["id"] == src.read_action && a["operation"] == "read")
+    {
+        return Err("Select a read action for notification sync".into());
+    }
+    if let Some(action) = &src.reply_action {
+        if !actions
+            .iter()
+            .any(|a| a["id"] == *action && a["operation"] == "create")
+        {
+            return Err("Select a create action for replies".into());
+        }
+    }
+    Ok(manifest.clone())
+}
+#[tauri::command(async)]
+pub fn inbox_action(root: State<ProfileRoot>, request: Action) -> Result<Value> {
+    act(&root, request)
+}
+pub fn act(root: &ProfileRoot, request: Action) -> Result<Value> {
+    if let Action::SaveSource {
+        organization,
+        source,
+    } = &request
+    {
+        let manifest = validate_connector(&root.0, organization, source)?;
+        let auth = manifest["requiresAuth"].as_bool().unwrap_or(false);
+        if auth || source.account.is_some() {
+            let settings = root
+                .read("organizations")
+                .map_err(|e| e.to_string())?
+                .unwrap_or(Value::Null);
+            let origin = url::Url::parse(
+                manifest["baseUrl"]
+                    .as_str()
+                    .ok_or("Connector endpoint is missing")?,
+            )
+            .map_err(|_| "Invalid connector URL")?;
+            crate::organizations::connector::authorize_reference(
+                &settings,
+                organization,
+                &source.connector,
+                &origin,
+                source.account.as_deref(),
+                auth,
+            )?;
+        }
+    }
+    model::dispatch(&mut database(&root.0)?, request)
+}
+pub fn sync_with(
+    root: &ProfileRoot,
+    org: &str,
+    id: &str,
+    mut send: impl FnMut(Value) -> Result<Value>,
+) -> Result<usize> {
+    let mut db = database(&root.0)?;
+    let src = model::source(&db, org, id)?;
+    let _sync = collector::source_lock(&root.0, id)?;
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM inbox_paused WHERE source=?)",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(|e| e.to_string())?
+    {
+        return Err("This collection source is paused.".into());
+    }
+    let requested_day = chrono::Local::now().date_naive();
+    let snapshot = (|| {
+        let manifest = validate_connector(&root.0, org, &src)?;
+        let input = match (manifest["provider"].as_str(), src.service.as_str()) {
+            (Some("googleCalendar"), "calendar") => Some(calendar::bounds(requested_day)?),
+            (Some(_), "slack" | "notion" | "figma" | "telegram") => {
+                Some(json!({"target":src.target}))
+            }
+            _ => None,
+        };
+        let call = model::connector_call(
+            org,
+            &src,
+            &src.read_action,
+            &Uuid::new_v4().to_string(),
+            input,
+        );
+        let response = send(call)?;
+        let count = model::ingest_on(&mut db, org, id, &response, requested_day)?;
+        Ok::<_, String>((response, count))
+    })();
+    let (response, count) = match snapshot {
+        Ok(result) => result,
+        Err(err) => {
+            if src.service == "calendar" {
+                calendar::status(&db, id, requested_day, false)?;
+            }
+            return Err(err);
+        }
+    };
+    automation::process(root, &mut db, org, id, &response, send)?;
+    Ok(count)
+}
+pub fn reply_with(
+    root: &ProfileRoot,
+    org: &str,
+    ticket: &str,
+    send: impl FnOnce(Value) -> Result<Value>,
+) -> Result<()> {
+    let mut db = database(&root.0)?;
+    model::submit_reply(&mut db, org, ticket, send)
+}
+#[tauri::command(async)]
+pub fn inbox_sync(root: State<ProfileRoot>, organization: String, id: String) -> Result<usize> {
+    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        return Err("Live notification sync is disabled for an isolated profile".into());
+    }
+    sync_with(&root, &organization, &id, |call| {
+        artifacts::run_local_action(&root, call)
+    })
+}
+#[tauri::command(async)]
+pub fn inbox_reply(root: State<ProfileRoot>, organization: String, ticket: String) -> Result<()> {
+    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        return Err("Live notification sending is disabled for an isolated profile".into());
+    }
+    reply_with(&root, &organization, &ticket, |call| {
+        artifacts::run_local_action(&root, call)
+    })
+}

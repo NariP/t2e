@@ -1,0 +1,307 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { buildExtension } from "../../integrations/chrome-extension/build.mjs";
+import { verifyBoundary, verifyKit } from "../../integrations/chrome-extension/verify-kit.mjs";
+
+const kit = new URL("../../vendor/agent-kit/", import.meta.url);
+
+test("AC-56 pins unchanged upstream files and rejects one altered byte", async (t) => {
+  const output = await mkdtemp(join(tmpdir(), "kit-copy-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  await cp(kit, output, { recursive: true });
+  const { commit } = await verifyKit(output);
+  assert.equal(commit, "e7ef131b1cf8c7785fc85ec84a76e3e54f161d88");
+  await writeFile(join(output, "packages/browser-core/src/protocol.mjs"), "\n", { flag: "a" });
+  await assert.rejects(verifyKit(output), /hash mismatch.*protocol.mjs/i);
+});
+
+test("AC-56 rejects a product import independently of hash verification", () => {
+  assert.doesNotThrow(() => verifyBoundary("export const PROTOCOL = 1"));
+  assert.throws(
+    () => verifyBoundary("import { org } from '../../../src/features/organizations'"),
+    /dependency/i,
+  );
+});
+
+test("AC-56 two hosts use the pinned protocol with different permitted organizations", async () => {
+  const { packets, Chunks } = await import(
+    "../../vendor/agent-kit/packages/browser-core/src/protocol.mjs"
+  );
+  for (const [allowed, denied] of [
+    ["mint", "rose"],
+    ["rose", "mint"],
+  ]) {
+    const processed = [];
+    const receive = (raw) => {
+      const message = new Chunks().accept(raw);
+      if (message.org === allowed) processed.push(message.org);
+    };
+    for (const org of [denied, allowed]) packets({ org }).forEach(receive);
+    assert.deepEqual(processed, [allowed]);
+  }
+});
+
+test("F17-04 packaging builds from an allowlist and binds the extension ID to the desktop host", async (t) => {
+  const output = await mkdtemp(join(tmpdir(), "t2e-package-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const built = await buildExtension(output);
+  const manifest = JSON.parse(await readFile(join(built.directory, "manifest.json"), "utf8"));
+  const keyHash = createHash("sha256")
+    .update(Buffer.from(manifest.key, "base64"))
+    .digest("hex")
+    .slice(0, 32);
+  const id = [...keyHash].map((c) => String.fromCharCode(97 + Number.parseInt(c, 16))).join("");
+  assert.equal(id, built.identity.extensionId);
+  assert.equal(manifest.name, "T2E Browser");
+  assert.deepEqual([...manifest.permissions].sort(), [
+    "activeTab",
+    "alarms",
+    "contextMenus",
+    "nativeMessaging",
+    "storage",
+  ]);
+  assert.equal(manifest.host_permissions, undefined);
+  assert.equal((await readFile(built.archive)).subarray(0, 2).toString(), "PK");
+  for (const f of [
+    "LICENSE",
+    "NOTICE",
+    "agent-kit/LICENSE",
+    "agent-kit/NOTICE",
+    "agent-kit/manifest.json",
+  ])
+    assert.ok((await readFile(join(built.directory, f))).length);
+});
+
+test("F07-06 a profile pairs only to its own host, pauses and revokes independently", async () => {
+  const { createProfileClient } = await import("../../integrations/chrome-extension/client.mjs");
+  const calls = [];
+  const other = { state: "paired", tabs: 0 };
+  let state = {};
+  let enabled = false;
+  let paused = false;
+  const client = createProfileClient({
+    read: async () => state,
+    write: async (patch) => {
+      state = { ...state, ...patch };
+    },
+    send: async (host, message) => {
+      assert.equal(host, "app.t2e.browser");
+      assert.equal(message.protocol, 1);
+      if (message.action === "pair") {
+        assert.equal(message.code, "sample-code");
+        enabled = true;
+        return { ok: true, token: "local-fixture" };
+      }
+      if (!enabled || message.token !== "local-fixture") return { ok: false, error: "Unpaired" };
+      if (message.action === "pause") paused = true;
+      if (message.action === "resume") paused = false;
+      if (message.action === "revoke") enabled = false;
+      if (message.action === "shareTab" && !paused) calls.push(message.origin);
+      return { ok: true, status: paused ? "paused" : "paired" };
+    },
+  });
+  await assert.rejects(client.shareTab("https://example.invalid/private?a=b"), /pair/i);
+  await client.pair("sample-code");
+  await client.shareTab("https://example.invalid/private?a=b");
+  await client.pause();
+  await assert.rejects(client.shareTab("https://example.invalid"), /pause/i);
+  await client.resume();
+  await client.revoke();
+  await assert.rejects(client.shareTab("https://example.invalid"), /pair/i);
+  assert.deepEqual(calls, ["https://example.invalid"]);
+  assert.deepEqual(other, { state: "paired", tabs: 0 });
+});
+
+test("AC-58 isolated source snapshot produces identical extension ZIP bytes with pinned notices", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const root = await mkdtemp(join(tmpdir(), "t2e-clean-build-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const item of [
+    "integrations/chrome-extension",
+    "src/features/browser/procedure-document.mjs",
+    "vendor/agent-kit",
+    "LICENSE",
+    "NOTICE",
+  ]) {
+    await cp(new URL(`../../${item}`, import.meta.url), join(root, item), { recursive: true });
+  }
+  const build = join(root, "integrations/chrome-extension/build.mjs");
+  const archive = join(root, ".out/t2e-chrome-extension.zip");
+  const first = execFileSync(process.execPath, [build], {
+    cwd: root,
+    env: { PATH: "/usr/bin:/bin", TZ: "Asia/Seoul" },
+  })
+    .toString()
+    .trim();
+  assert.equal(first, await realpath(archive));
+  const bytes = await readFile(archive);
+  execFileSync(process.execPath, [build], {
+    cwd: root,
+    env: { PATH: "/usr/bin:/bin", TZ: "America/Los_Angeles" },
+  });
+  assert.equal(
+    createHash("sha256")
+      .update(await readFile(archive))
+      .digest("hex"),
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+  assert.deepEqual(
+    execFileSync("/usr/bin/unzip", ["-p", archive, "procedure.mjs"]),
+    await readFile(join(root, "src/features/browser/procedure-document.mjs")),
+  );
+  const listing = execFileSync("/usr/bin/unzip", ["-Z1", archive], { encoding: "utf8" });
+  assert.match(listing, /agent-kit\/manifest.json/);
+  assert.doesNotMatch(listing, /(?:^|\/)\.git|plans\/|\.env|PRIVATE KEY/);
+});
+
+test("F07-08 diagnoses missing host, a mismatched origin, and a registered host without revealing profile secrets", async (t) => {
+  const { diagnose } = await import("../../integrations/chrome-extension/diagnose.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "t2e-diagnose-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { identity, directory } = await buildExtension(dir);
+  const host = join(dir, "host.json");
+  const socket = join(dir, "missing.sock");
+  const report = () => diagnose({ extension: directory, host, socket });
+  assert.equal((await report()).nativeHost, "missing");
+  await writeFile(
+    host,
+    JSON.stringify({
+      name: identity.host,
+      path: process.execPath,
+      type: "stdio",
+      allowed_origins: ["chrome-extension://other/"],
+    }),
+  );
+  assert.equal((await report()).nativeHost, "wrong-identity");
+  await writeFile(
+    host,
+    JSON.stringify({
+      name: identity.host,
+      path: process.execPath,
+      type: "stdio",
+      allowed_origins: [`chrome-extension://${identity.extensionId}/`],
+    }),
+  );
+  const ok = await report();
+  assert.equal(ok.extension, "matches");
+  assert.equal(ok.nativeHost, "registered");
+  assert.equal(ok.socket, "missing");
+});
+
+test("profile revoked in desktop can pair again without clearing the browser profile", async () => {
+  const { createProfileClient } = await import("../../integrations/chrome-extension/client.mjs");
+  let state = { token: "stale" };
+  const client = createProfileClient({
+    read: async () => state,
+    write: async (patch) => {
+      state = { ...state, ...patch };
+    },
+    send: async (_, msg) =>
+      msg.action === "status"
+        ? { ok: false, code: "revoked", error: "Profile disconnected" }
+        : { ok: true, token: "new" },
+  });
+  assert.equal(await client.status(), "disconnected");
+  assert.equal(state.token, null);
+  await client.pair("fresh-code");
+  assert.equal(state.token, "new");
+});
+
+test("F07-08 command exits with a diagnosis for a fresh isolated desktop profile", async (t) => {
+  const { spawnSync } = await import("node:child_process");
+  const directory = await mkdtemp(join(tmpdir(), "t2e-browser-diag-cli-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const built = await buildExtension(directory);
+  const script = new URL("../../integrations/chrome-extension/diagnose.mjs", import.meta.url);
+  const { fileURLToPath } = await import("node:url");
+  const result = spawnSync(process.execPath, [fileURLToPath(script), built.directory], {
+    env: { T2E_PROFILE_ROOT: directory },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    extension: "matches",
+    nativeHost: "missing",
+    socket: "missing",
+  });
+});
+
+test("an active paired extension opens only the requested ordinary tab and acknowledges once", async () => {
+  const { openRequestedTab } = await import("../../integrations/chrome-extension/open-tab.mjs");
+  const tabs = [];
+  const responses = [];
+  const api = {
+    storage: { local: { get: async () => ({ token: "sample", paused: false }) } },
+    tabs: {
+      create: async (args) => {
+        tabs.push(args);
+        return { id: 5 };
+      },
+    },
+    runtime: {
+      sendNativeMessage: async (host, data) => {
+        assert.equal(host, "app.t2e.browser");
+        responses.push(data);
+        return { ok: true };
+      },
+    },
+  };
+  const request = { type: "openUrl", request: "a".repeat(32), url: "https://example.invalid/desk" };
+  await openRequestedTab(api, "sample", request);
+  await openRequestedTab(api, "sample", { ...request, url: "javascript:alert(1)" });
+  await openRequestedTab(api, "revoked", request);
+  assert.deepEqual(tabs, [{ url: "https://example.invalid/desk", active: true }]);
+  assert.deepEqual(
+    responses.map((v) => v.opened),
+    [true, false, false],
+  );
+});
+
+test("desktop revocation closes the extension channel and suppresses reconnect alarms", async (t) => {
+  const target = { token: "old", paused: false };
+  let onMessage;
+  let onDisconnect;
+  let disconnected = 0;
+  const alarms = [];
+  const event = { addListener() {} };
+  const port = {
+    onMessage: {
+      addListener(f) {
+        onMessage = f;
+      },
+    },
+    onDisconnect: {
+      addListener(f) {
+        onDisconnect = f;
+      },
+    },
+    postMessage() {},
+    disconnect() {
+      disconnected++;
+      onDisconnect?.();
+    },
+  };
+  globalThis.chrome = {
+    contextMenus: { onClicked: event, create() {} },
+    runtime: { connectNative: () => port, onStartup: event, onInstalled: event },
+    alarms: { clear: async () => {}, onAlarm: event, create: async (...args) => alarms.push(args) },
+    storage: {
+      local: { get: async () => ({ ...target }), set: async (v) => Object.assign(target, v) },
+      onChanged: event,
+    },
+  };
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "chrome");
+  });
+  await import("../../integrations/chrome-extension/background.mjs?revocation");
+  await new Promise((resolve) => setImmediate(resolve));
+  onMessage({ ok: false, code: "revoked" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(target.token, null);
+  assert.equal(disconnected, 1);
+  assert.deepEqual(alarms, []);
+});

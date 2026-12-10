@@ -1,0 +1,140 @@
+import type { Provider } from "@/lib/providers";
+import { isTauri } from "@tauri-apps/api/core";
+import type { BotRow, Suggestion } from "./bots";
+import { useHide, withoutHiddenOrgs } from "./hide-mode";
+import { hostCommand } from "./host-commands";
+import { mark } from "./jank-probe";
+import { createStablePoll } from "./stable-poll.ts";
+export const remoteWorkspace = location.pathname === "/remote" || location.pathname === "/remote/";
+export const nativeWorkspace = isTauri() || remoteWorkspace;
+export type Project = { assistant?: boolean; id: string; name: string; path: string; org: string };
+export type Memory = {
+  id: string;
+  projectId: string;
+  title: string;
+  content: string;
+  kind: "note" | "run" | "decision" | "observation";
+  sourceSession: string | null;
+  updatedAt: string;
+};
+export type Approval = {
+  id: string;
+  kind: string;
+  title: string;
+  details: string;
+  questions?: {
+    id?: string;
+    question: string;
+    header?: string;
+    options?: { label: string; description?: string }[];
+  }[];
+};
+export type ModelChoice = {
+  id: string;
+  name: string;
+  description: string;
+  efforts: string[];
+};
+export type Session = {
+  summaryOnly?: boolean;
+  runId?: string;
+  followUps?: {
+    message: Session["messages"][number];
+    immediate: boolean;
+    state: string;
+    error?: string | null;
+  }[];
+  permissionMode?: PermissionMode;
+  botId?: string;
+  kind?: "" | "bot-chat" | "bot-task";
+  archived: boolean;
+  reviewOnly: boolean;
+  model: string | null;
+  effort: string | null;
+  settingsHistory: {
+    event?: string;
+    outcome?: {
+      status: string;
+      summary?: string;
+      evidence?: string[];
+      remaining?: string[];
+      source?: string;
+    };
+    messageCount?: number;
+    from?: Provider;
+    to?: Provider;
+    injectedChars?: number;
+    at: string;
+    model: string;
+    effort: string;
+    runId: string;
+  }[];
+  id: string;
+  projectId: string;
+  provider: Provider;
+  title: string;
+  remoteId: string | null;
+  status: string;
+  messages: {
+    author?: string;
+    internal?: boolean;
+    id: string;
+    role: string;
+    text: string;
+    attachments?: { id: string; name: string; mime: string; size: number }[];
+  }[];
+  activities: { text: string; detail: string }[];
+  approvals: Approval[];
+  error: string | null;
+  updatedAt: string;
+  context: string;
+  usage: unknown;
+};
+export type Workspace = {
+  projects: Project[];
+  sessions: Session[];
+  memoryRevision?: number;
+  bots?: BotRow[];
+  suggestions?: Suggestion[];
+  botsRevision?: number;
+};
+export type PermissionMode = "bypass" | "guarded" | "ask";
+export type Engines = {
+  nodeFound: boolean;
+  claude: { installed: boolean; subscription: boolean };
+  codex: { installed: boolean; subscription: boolean };
+  gemini: { installed: boolean; subscription: boolean };
+};
+export class RemoteRpcError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+export function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (remoteWorkspace)
+    return fetch("/api/rpc", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command, args: args || {} }),
+    }).then(async (response) => {
+      const body = await response.json();
+      if (!response.ok) throw new RemoteRpcError(body.error || "원격 연결 오류", response.status);
+      return body.result as T;
+    });
+  if (!nativeWorkspace)
+    return Promise.reject(new Error("프로젝트 연결과 실행은 설치한 T2E Mac 앱에서 이용해 주세요."));
+  const started = performance.now();
+  return (hostCommand(command, args) as Promise<T>)
+    .then((result) =>
+      command === "workspace_sync" ? result : withoutHiddenOrgs(result, useHide.getState()),
+    )
+    .finally(() => mark(`call:${command}`, performance.now() - started));
+}
+
+export const poll = createStablePoll(call) as <T>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>;

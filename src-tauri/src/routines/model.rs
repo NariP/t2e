@@ -1,0 +1,420 @@
+use super::artifact::Reference;
+use crate::workspace::{model::Turn, Options};
+use chrono::{Datelike, Days, Duration, Local, TimeZone, Weekday};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+pub type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Repeat {
+    Once,
+    Daily,
+    Weekdays,
+    Weekly,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Trigger {
+    Clock { at: i64, repeat: Repeat },
+    After { parent: String, on: Condition },
+}
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Condition {
+    Success,
+    Failure,
+    Always,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Definition {
+    pub name: String,
+    pub project: String,
+    pub options: Options,
+    pub prompt: String,
+    pub thread: Option<String>,
+    pub trigger: Trigger,
+    pub artifact_ref: Option<Reference>,
+}
+pub struct Dispatch {
+    pub routine: String,
+    pub org: String,
+    pub spec: Definition,
+    pub turn: Turn,
+}
+
+pub fn install(db: &Connection) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY,org TEXT NOT NULL,definition TEXT NOT NULL,enabled INTEGER NOT NULL,next_at INTEGER, parent TEXT REFERENCES routines(id) DEFERRABLE INITIALLY DEFERRED); CREATE INDEX IF NOT EXISTS routines_due ON routines(next_at) WHERE enabled=1 AND next_at IS NOT NULL; CREATE INDEX IF NOT EXISTS routines_after ON routines(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS routine_runs(id TEXT PRIMARY KEY,routine TEXT NOT NULL REFERENCES routines(id),cause TEXT NOT NULL,due INTEGER NOT NULL,thread TEXT,status TEXT NOT NULL,detail TEXT,UNIQUE(routine,cause)); CREATE INDEX IF NOT EXISTS routine_pending ON routine_runs(status,due);").map_err(err)
+}
+pub fn advance(at: i64, repeat: Repeat, now: i64) -> Result<Option<i64>> {
+    if repeat == Repeat::Once {
+        return Ok(None);
+    }
+    let base = Local
+        .timestamp_opt(at, 0)
+        .single()
+        .ok_or("Invalid schedule time.")?;
+    let current = Local
+        .timestamp_opt(now, 0)
+        .single()
+        .ok_or("Invalid current time.")?;
+    let step = if repeat == Repeat::Weekly { 7 } else { 1 };
+    let elapsed = (current.date_naive() - base.date_naive()).num_days().max(0) as u64;
+    let mut days = (elapsed / step * step).max(step);
+    loop {
+        let date = base
+            .date_naive()
+            .checked_add_days(Days::new(days))
+            .ok_or("Schedule exceeds the calendar.")?;
+        if repeat != Repeat::Weekdays || !matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
+            let wanted = date.and_time(base.time());
+            if let Some(next) = (0..=180).find_map(|minute| {
+                Local
+                    .from_local_datetime(&(wanted + Duration::minutes(minute)))
+                    .earliest()
+            }) {
+                if next.timestamp() > now {
+                    return Ok(Some(next.timestamp()));
+                }
+            }
+        }
+        days += step;
+    }
+}
+pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<()> {
+    if spec.name.trim().is_empty()
+        || spec.name.chars().count() > 160
+        || spec.prompt.trim().is_empty()
+        || spec.prompt.len() > 65_536
+    {
+        return Err("Provide a name and instructions within the supported limits.".into());
+    }
+    let scoped: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND org=? AND kind='project')",
+            params![spec.project, org],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !scoped {
+        return Err("Choose a project in this organization.".into());
+    }
+    if let Some(thread) = &spec.thread {
+        let valid: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=?)",
+                params![thread, spec.project],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if !valid {
+            return Err("Choose a conversation in this project.".into());
+        }
+    }
+    if let Some(reference) = &spec.artifact_ref {
+        if reference.organization != org
+            || reference
+                .project
+                .as_deref()
+                .is_some_and(|p| p != spec.project)
+        {
+            return Err("Choose an artifact in this routine's scope.".into());
+        }
+    }
+    match &spec.trigger {
+        Trigger::Clock { at, .. } => {
+            Local
+                .timestamp_opt(*at, 0)
+                .single()
+                .ok_or("Invalid schedule time.")?;
+        }
+        Trigger::After { parent, .. } => {
+            let valid: bool = db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM routines WHERE id=? AND org=?)",
+                    params![parent, org],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            let cycle:bool=db.query_row("WITH RECURSIVE chain(id) AS (VALUES(?1) UNION SELECT parent FROM routines JOIN chain USING(id) WHERE parent IS NOT NULL) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?2)",params![parent,id],|r|r.get(0)).map_err(err)?;
+            if !valid || cycle {
+                return Err("Choose an existing parent routine without a dependency cycle.".into());
+            }
+        }
+    }
+    Ok(())
+}
+pub fn put(db: &Connection, id: &str, org: &str, spec: &Definition, enabled: bool) -> Result<()> {
+    let (at, parent) = match &spec.trigger {
+        Trigger::Clock { at, .. } => (Some(*at), None),
+        Trigger::After { parent, .. } => (None, Some(parent)),
+    };
+    let changed=db.execute("INSERT INTO routines(id,org,definition,enabled,next_at,parent) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,enabled=excluded.enabled,next_at=CASE WHEN json_extract(routines.definition,'$.trigger') = json_extract(excluded.definition,'$.trigger') THEN routines.next_at ELSE excluded.next_at END,parent=excluded.parent WHERE routines.org=excluded.org",params![id,org,serde_json::to_string(spec).map_err(err)?,enabled,at,parent]).map_err(err)?;
+    if changed != 1 {
+        return Err("Routine belongs to another organization.".into());
+    }
+    Ok(())
+}
+pub fn save(
+    db: &mut Connection,
+    org: &str,
+    id: Option<&str>,
+    spec: Definition,
+    enabled: bool,
+) -> Result<String> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let id = match id {
+        Some(id) => {
+            let existing: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM routines WHERE id=? AND org=?)",
+                    params![id, org],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            if !existing {
+                return Err("Routine is unavailable.".into());
+            }
+            id.to_owned()
+        }
+        None => Uuid::new_v4().to_string(),
+    };
+    check(&tx, &id, org, &spec)?;
+    put(&tx, &id, org, &spec, enabled)?;
+    tx.commit().map_err(err)?;
+    Ok(id)
+}
+pub fn remove(db: &mut Connection, org: &str, id: &str) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM routines WHERE parent=?1) OR EXISTS(SELECT 1 FROM routine_runs WHERE routine=?1 AND status='running')",[id],|r|r.get(0)).map_err(err)?;
+    if busy {
+        return Err("실행 중이거나 연결된 하위 루틴이 있습니다.".into());
+    }
+    tx.execute("DELETE FROM routine_runs WHERE routine=? AND EXISTS(SELECT 1 FROM routines WHERE id=? AND org=?)",params![id,id,org]).map_err(err)?;
+    if tx
+        .execute(
+            "DELETE FROM routines WHERE id=? AND org=?",
+            params![id, org],
+        )
+        .map_err(err)?
+        != 1
+    {
+        return Err("이 조직에서 루틴을 찾을 수 없어요.".into());
+    }
+    tx.commit().map_err(err)
+}
+pub fn toggle(db: &mut Connection, org: &str, id: &str, enabled: bool) -> Result<()> {
+    set_enabled(db, org, id, None, enabled)
+}
+pub fn set_enabled(
+    db: &mut Connection,
+    org: &str,
+    id: &str,
+    expected: Option<bool>,
+    enabled: bool,
+) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let n = tx
+        .execute(
+            "UPDATE routines SET enabled=? WHERE id=? AND org=? AND (?4 IS NULL OR enabled=?4)",
+            params![enabled, id, org, expected],
+        )
+        .map_err(err)?;
+    if n != 1 {
+        return Err("Routine unavailable in this organization.".into());
+    }
+    if !enabled {
+        tx.execute("UPDATE routine_runs SET status='cancelled',detail='Routine paused before dispatch' WHERE routine=? AND status='ready'",[id]).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+pub fn list(db: &Connection, org: &str) -> Result<Value> {
+    let mut query=db.prepare("SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('status',status,'detail',detail,'thread',thread,'at',due) FROM routine_runs WHERE routine=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id").map_err(err)?;
+    let rows = query
+        .query_map([org], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .map_err(err)?;
+    let mut out = vec![];
+    for row in rows {
+        let (id, spec, enabled, next, last) = row.map_err(err)?;
+        out.push(json!({"id":id,"spec":serde_json::from_str::<Value>(&spec).map_err(err)?,"enabled":enabled,"nextAt":next,"last":last.map(|s|serde_json::from_str::<Value>(&s)).transpose().map_err(err)?}));
+    }
+    Ok(Value::Array(out))
+}
+fn enqueue(db: &Connection, id: &str, cause: &str, time: i64) -> Result<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO routine_runs(id,routine,cause,due,status) VALUES(?,?,?,?,'ready')",
+        params![Uuid::new_v4().to_string(), id, cause, time],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+pub fn claim(db: &mut Connection, now: i64) -> Result<Option<Dispatch>> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let mut clocks = tx
+        .prepare("SELECT id,definition,next_at FROM routines WHERE enabled=1 AND next_at<=?")
+        .map_err(err)?;
+    let due = clocks
+        .query_map([now], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(clocks);
+    for (id, raw, at) in due {
+        let spec: Definition = serde_json::from_str(&raw).map_err(err)?;
+        if let Trigger::Clock { at: anchor, repeat } = spec.trigger {
+            enqueue(&tx, &id, &format!("clock:{at}"), at)?;
+            let next = advance(anchor, repeat, now)?;
+            tx.execute(
+                "UPDATE routines SET next_at=?1,enabled=(?1 IS NOT NULL) WHERE id=?2",
+                params![next, id],
+            )
+            .map_err(err)?;
+        }
+    }
+    let row=tx.query_row("SELECT q.id,q.routine,r.org,r.definition FROM routine_runs q JOIN routines r ON r.id=q.routine WHERE q.status='ready' ORDER BY q.due,q.rowid LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional().map_err(err)?;
+    let dispatch = if let Some((request, routine, org, raw)) = row {
+        let spec: Definition = serde_json::from_str(&raw).map_err(err)?;
+        let thread = if let Some(id) = &spec.thread {
+            id.clone()
+        } else {
+            let id = Uuid::new_v4().simple().to_string();
+            tx.execute(
+                "INSERT INTO threads(id,space,title) VALUES(?,?,?)",
+                params![id, spec.project, spec.name],
+            )
+            .map_err(err)?;
+            id
+        };
+        tx.execute(
+            "UPDATE routine_runs SET status='submitted',thread=? WHERE id=?",
+            params![thread, request],
+        )
+        .map_err(err)?;
+        Some(Dispatch {
+            routine,
+            org,
+            turn: Turn {
+                id: thread,
+                request,
+                text: spec.prompt.clone(),
+            },
+            spec,
+        })
+    } else {
+        None
+    };
+    tx.commit().map_err(err)?;
+    Ok(dispatch)
+}
+fn complete(db: &Connection, request: &str, state: &str, detail: &str, at: i64) -> Result<()> {
+    let changed=db.execute("UPDATE routine_runs SET status=?,detail=? WHERE id=? AND status IN ('submitted','waiting')",params![state,detail,request]).map_err(err)?;
+    if changed == 0 || !matches!(state, "succeeded" | "failed" | "cancelled") {
+        return Ok(());
+    }
+    let condition = if state == "succeeded" {
+        "success"
+    } else {
+        "failure"
+    };
+    let mut q=db.prepare("SELECT id FROM routines WHERE parent=(SELECT routine FROM routine_runs WHERE id=?) AND enabled=1 AND json_extract(definition,'$.trigger.on') IN (?, 'always')").map_err(err)?;
+    let ids = q
+        .query_map(params![request, condition], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(q);
+    for id in ids {
+        enqueue(db, &id, request, at)?
+    }
+    Ok(())
+}
+pub fn finish(
+    db: &mut Connection,
+    request: &str,
+    state: &str,
+    detail: &str,
+    at: i64,
+) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    complete(&tx, request, state, detail, at)?;
+    tx.commit().map_err(err)
+}
+pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let has_jobs: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='run_jobs')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let sql = if has_jobs {
+        "SELECT q.id,json_extract(j.record,'$.state') FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.status IN ('submitted','waiting')"
+    } else {
+        "SELECT id,NULL FROM routine_runs WHERE status IN ('submitted','waiting')"
+    };
+    let mut stmt = tx.prepare(sql).map_err(err)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(stmt);
+    for (id, state) in rows {
+        match state.as_deref() {
+            Some("succeeded" | "failed" | "cancelled" | "uncertain") => {
+                complete(&tx, &id, state.as_deref().unwrap_or("uncertain"), "", at)?
+            }
+            Some("waiting") => {
+                tx.execute("UPDATE routine_runs SET status='waiting' WHERE id=?", [id])
+                    .map_err(err)?;
+            }
+            Some("running" | "queued") | None if restart => complete(
+                &tx,
+                &id,
+                "uncertain",
+                "The app restarted before it recorded a final result.",
+                at,
+            )?,
+            _ => (),
+        }
+    }
+    tx.commit().map_err(err)
+}
+pub fn next(db: &Connection, now: i64) -> Result<Option<i64>> {
+    db.query_row("SELECT min(at) FROM (SELECT min(next_at) AS at FROM routines WHERE enabled=1 UNION ALL SELECT min(CASE WHEN status='ready' THEN ?1 ELSE ?1+5 END) FROM routine_runs WHERE status IN ('ready','submitted','waiting'))",[now],|r|r.get(0)).map_err(err)
+}

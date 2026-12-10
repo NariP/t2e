@@ -1,0 +1,592 @@
+[
+  {
+    "id": "github",
+    "name": "GitHub",
+    "adapter": "cli",
+    "url": "https://github.com/login",
+    "capabilities": ["계정 확인", "저장소 조회"],
+    "schemaVersion": 1,
+    "api": {
+      "baseUrl": "https://api.github.com",
+      "auth": {
+        "type": "bearer"
+      },
+      "kind": "text",
+      "defaultModel": "",
+      "resources": {
+        "path": "/user/repos?per_page=50&sort=updated",
+        "items": [""],
+        "id": "/id",
+        "name": "/full_name",
+        "status": "/visibility"
+      }
+    }
+  },
+  {
+    "id": "gcp",
+    "name": "Google Cloud",
+    "adapter": "cli",
+    "url": "https://console.cloud.google.com/",
+    "capabilities": ["계정 확인", "프로젝트 조회"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "vercel",
+    "name": "Vercel",
+    "adapter": "cli",
+    "url": "https://vercel.com/dashboard",
+    "capabilities": ["계정 확인", "프로젝트 조회"],
+    "schemaVersion": 1,
+    "api": {
+      "baseUrl": "https://api.vercel.com",
+      "auth": {
+        "type": "bearer"
+      },
+      "kind": "text",
+      "defaultModel": "",
+      "resources": {
+        "path": "/v10/projects?limit=50",
+        "items": ["/projects", ""],
+        "id": "/id",
+        "name": "/name",
+        "status": "/framework"
+      }
+    }
+  },
+  {
+    "id": "oci",
+    "name": "Oracle Cloud",
+    "adapter": "cli",
+    "url": "https://cloud.oracle.com/",
+    "capabilities": ["프로필 확인", "컴파트먼트 조회"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "google",
+    "name": "Google",
+    "adapter": "browser",
+    "url": "https://accounts.google.com/AccountChooser",
+    "capabilities": ["브라우저 열기"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "minimax",
+    "name": "MiniMax",
+    "adapter": "api-key",
+    "url": "https://platform.minimax.io/",
+    "capabilities": ["영상 생성", "작업 상태 조회", "키체인 보관"],
+    "schemaVersion": 1,
+    "api": {
+      "balance": {
+        "path": "/account/query_balance",
+        "amount": "/available_amount",
+        "currency": "USD"
+      },
+      "baseUrl": "https://api.minimax.io",
+      "auth": {
+        "type": "bearer"
+      },
+      "kind": "video",
+      "defaultModel": "MiniMax-H3",
+      "reference": true,
+      "submit": {
+        "path": "/v2/video_generation",
+        "method": "POST",
+        "body": {
+          "model": "{{model}}",
+          "content": "{{content}}",
+          "duration": 6,
+          "resolution": "768P",
+          "ratio": "1:1"
+        },
+        "fields": {
+          "taskId": ["/task_id", "/id"]
+        }
+      },
+      "poll": {
+        "path": "/v2/query/video_generation/{taskId}",
+        "method": "GET",
+        "body": null,
+        "fields": {
+          "status": ["/task/status", "/status"],
+          "urls": ["/task/content/url", "/content/video_url", "/content/url"],
+          "usage": ["/task/usage", "/usage"]
+        }
+      },
+      "inputFields": [
+        {
+          "key": "duration",
+          "label": "영상 길이 (초)",
+          "choices": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+          "models": ["MiniMax-H3"]
+        },
+        {
+          "key": "resolution",
+          "label": "해상도",
+          "choices": ["768P", "2K"],
+          "models": ["MiniMax-H3"]
+        },
+        {
+          "key": "ratio",
+          "label": "화면 비율",
+          "choices": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+          "models": ["MiniMax-H3"]
+        }
+      ],
+      "mediaRoles": [
+        {
+          "role": "first_frame",
+          "label": "첫 프레임",
+          "kind": "image",
+          "max": 1
+        },
+        {
+          "role": "last_frame",
+          "label": "끝 프레임",
+          "kind": "image",
+          "max": 1
+        },
+        {
+          "role": "reference_image",
+          "label": "참조 이미지",
+          "kind": "image",
+          "max": 9
+        },
+        {
+          "role": "reference_video",
+          "label": "참조 영상",
+          "kind": "video",
+          "max": 3
+        },
+        {
+          "role": "reference_audio",
+          "label": "참조 음성",
+          "kind": "audio",
+          "max": 3
+        }
+      ]
+    }
+  },
+  {
+    "id": "seedance",
+    "name": "Seedance",
+    "adapter": "api-key",
+    "url": "https://console.volcengine.com/ark",
+    "capabilities": ["영상 생성", "작업 상태 조회", "키체인 보관"],
+    "schemaVersion": 1,
+    "api": {
+      "billingConsole": {
+        "url": "https://console.volcengine.com/finance/account-overview/",
+        "labels": ["可用余额", "可用金额", "Available balance"],
+        "unit": "CNY"
+      },
+      "baseUrl": "https://ark.cn-beijing.volces.com",
+      "auth": {
+        "type": "bearer"
+      },
+      "kind": "video",
+      "defaultModel": "doubao-seedance-2-0-260128",
+      "reference": true,
+      "submit": {
+        "path": "/api/v3/contents/generations/tasks",
+        "method": "POST",
+        "body": {
+          "model": "{{model}}",
+          "content": "{{content}}",
+          "duration": 6,
+          "resolution": "720p",
+          "ratio": "1:1"
+        },
+        "fields": {
+          "taskId": ["/task_id", "/id"]
+        }
+      },
+      "poll": {
+        "path": "/api/v3/contents/generations/tasks/{taskId}",
+        "method": "GET",
+        "body": null,
+        "fields": {
+          "status": ["/task/status", "/status"],
+          "urls": ["/task/content/url", "/content/video_url", "/content/url"],
+          "usage": ["/task/usage", "/usage"]
+        }
+      },
+      "inputFields": [
+        {
+          "key": "duration",
+          "label": "영상 길이 (초)",
+          "choices": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+          "models": ["doubao-seedance-2-0-260128"]
+        },
+        {
+          "key": "resolution",
+          "label": "해상도",
+          "choices": ["480p", "720p"],
+          "models": ["doubao-seedance-2-0-260128"]
+        },
+        {
+          "key": "ratio",
+          "label": "화면 비율",
+          "choices": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+          "models": ["doubao-seedance-2-0-260128"]
+        }
+      ],
+      "mediaRoles": [
+        {
+          "role": "first_frame",
+          "label": "첫 프레임",
+          "kind": "image",
+          "max": 1
+        },
+        {
+          "role": "last_frame",
+          "label": "끝 프레임",
+          "kind": "image",
+          "max": 1
+        },
+        {
+          "role": "reference_image",
+          "label": "참조 이미지",
+          "kind": "image",
+          "max": 9
+        },
+        {
+          "role": "reference_video",
+          "label": "참조 영상",
+          "kind": "video",
+          "max": 3
+        },
+        {
+          "role": "reference_audio",
+          "label": "참조 음성",
+          "kind": "audio",
+          "max": 3
+        }
+      ]
+    }
+  },
+  {
+    "id": "comfyui",
+    "name": "ComfyUI",
+    "adapter": "browser",
+    "url": "http://127.0.0.1:8188",
+    "capabilities": ["워크플로 실행", "결과 조회", "브라우저 열기"],
+    "schemaVersion": 1,
+    "api": {
+      "baseUrl": "http://127.0.0.1:8188",
+      "auth": {
+        "type": "none"
+      },
+      "kind": "comfyui",
+      "defaultModel": "workflow",
+      "submit": {
+        "path": "/prompt",
+        "method": "POST",
+        "body": {
+          "prompt": "{{workflow}}"
+        },
+        "fields": {
+          "taskId": ["/prompt_id"]
+        }
+      },
+      "poll": {
+        "path": "/history/{taskId}",
+        "method": "GET",
+        "body": null,
+        "fields": {}
+      }
+    }
+  },
+  {
+    "id": "mureka",
+    "name": "Mureka",
+    "adapter": "api-key",
+    "url": "https://www.mureka.ai/",
+    "capabilities": ["음악 생성", "작업 상태 조회", "잔액 조회"],
+    "schemaVersion": 1,
+    "api": {
+      "baseUrl": "https://api.mureka.ai",
+      "auth": {
+        "type": "bearer"
+      },
+      "kind": "audio",
+      "defaultModel": "auto",
+      "submit": {
+        "path": "/v1/song/easy-generate",
+        "method": "POST",
+        "body": {
+          "model": "{{model}}",
+          "prompt": "{{prompt}}",
+          "n": 1
+        },
+        "fields": {
+          "taskId": ["/id"]
+        }
+      },
+      "poll": {
+        "path": "/v1/song/query/{taskId}",
+        "method": "GET",
+        "body": null,
+        "fields": {
+          "status": ["/status"],
+          "urls": ["/choices/0/url", "/choices/1/url", "/choices/2/url"]
+        }
+      },
+      "balance": {
+        "path": "/v1/account/billing",
+        "amount": "/balance",
+        "currency": "USD",
+        "scale": 0.01
+      }
+    }
+  },
+  {
+    "id": "claude",
+    "name": "Claude Code",
+    "adapter": "subscription",
+    "url": "https://claude.ai/",
+    "capabilities": ["구독 실행"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "codex",
+    "name": "Codex",
+    "adapter": "subscription",
+    "url": "https://chatgpt.com/",
+    "capabilities": ["구독 실행"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "chatgpt",
+    "name": "ChatGPT 웹",
+    "adapter": "browser",
+    "url": "https://chatgpt.com/",
+    "capabilities": ["웹 대화 열기"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "figma",
+    "name": "Figma",
+    "adapter": "browser",
+    "url": "https://www.figma.com/files/",
+    "capabilities": ["브라우저 열기"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "gemini",
+    "name": "Gemini",
+    "url": "https://aistudio.google.com/",
+    "adapter": "api-key",
+    "capabilities": ["윤문 실행", "키 보관"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "pinterest",
+    "name": "Pinterest",
+    "url": "https://www.pinterest.com/",
+    "adapter": "browser",
+    "capabilities": ["레퍼런스 탐색", "브라우저 열기"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "meta-ad-library",
+    "name": "Meta 광고 라이브러리",
+    "url": "https://www.facebook.com/ads/library/",
+    "adapter": "browser",
+    "capabilities": ["광고 레퍼런스 탐색", "브라우저 열기"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "google-ad-library",
+    "name": "Google 광고 투명성 센터",
+    "url": "https://adstransparency.google.com/",
+    "adapter": "browser",
+    "capabilities": ["광고 레퍼런스 탐색", "브라우저 열기"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "saved-password",
+    "name": "저장된 비밀번호",
+    "adapter": "password",
+    "url": "https://passwords.google.com/",
+    "capabilities": ["키체인 보관", "브라우저 CSV 가져오기"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "git-profiles",
+    "name": "Git 프로필",
+    "adapter": "local",
+    "url": "app://git-profiles",
+    "capabilities": ["조직별 Git 작성자·계정 조회"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "system-status",
+    "name": "시스템 상태",
+    "adapter": "local",
+    "url": "app://system-status",
+    "capabilities": ["디스크·메모리·배터리 조회"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "keep-awake",
+    "name": "잠자기 방지",
+    "adapter": "local",
+    "url": "app://keep-awake",
+    "capabilities": ["잠자기 방지 상태", "Mac만 깨우기", "화면도 켜두기", "1시간 유지", "끄기"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "slack",
+    "name": "Slack",
+    "adapter": "api-key",
+    "url": "https://api.slack.com/apps",
+    "capabilities": ["멘션·DM 수집", "키체인 보관"],
+    "schemaVersion": 1
+  },
+  {
+    "id": "gmail",
+    "name": "Gmail",
+    "adapter": "api-key",
+    "url": "https://mail.google.com/",
+    "capabilities": [
+      "Google OAuth 로그인",
+      "Gmail 읽기 전용",
+      "오늘 메일 수집",
+      "키체인 자동 갱신"
+    ],
+    "schemaVersion": 1
+  },
+  {
+    "id": "google-calendar",
+    "name": "Google Calendar",
+    "adapter": "api-key",
+    "url": "https://calendar.google.com/",
+    "capabilities": [
+      "Google OAuth 로그인",
+      "일정 조회 · 권한 승인 시 추가·수정·삭제",
+      "오늘 일정 브리핑"
+    ],
+    "schemaVersion": 1
+  },
+  {
+    "id": "notion",
+    "name": "Notion",
+    "adapter": "api-key",
+    "url": "https://www.notion.so/profile/integrations",
+    "capabilities": ["지정 페이지 댓글 수집", "키체인 보관"],
+    "schemaVersion": 1
+  },
+  {
+    "schemaVersion": 1,
+    "id": "env-secret",
+    "name": "기타 API 키",
+    "adapter": "api-key",
+    "url": "https://localhost",
+    "capabilities": ["금고 보관 · 실행 연결 별도"]
+  },
+  {
+    "schemaVersion": 1,
+    "id": "telegram",
+    "name": "Telegram",
+    "adapter": "subscription",
+    "url": "https://my.telegram.org",
+    "capabilities": ["선택한 대화 조회", "common-channel 메시지 전송"]
+  },
+  {
+    "id": "sentry",
+    "name": "Sentry",
+    "adapter": "api-key",
+    "url": "https://sentry.io/",
+    "capabilities": ["프로젝트 조회", "오류·발생 횟수 조회"],
+    "schemaVersion": 1,
+    "api": {
+      "baseUrl": "https://sentry.io",
+      "auth": {
+        "type": "bearer"
+      },
+      "kind": "text",
+      "defaultModel": "",
+      "resources": {
+        "path": "/api/0/projects/",
+        "items": [""],
+        "id": "/id",
+        "name": "/name",
+        "status": "/platform"
+      }
+    }
+  },
+  {
+    "id": "clarity",
+    "name": "Microsoft Clarity",
+    "adapter": "api-key",
+    "url": "https://clarity.microsoft.com/",
+    "capabilities": ["최근 24시간 사용자 행동 지표", "분노 클릭·스크롤·방문 지표"],
+    "schemaVersion": 1,
+    "api": {
+      "baseUrl": "https://www.clarity.ms",
+      "auth": {
+        "type": "bearer"
+      },
+      "kind": "text",
+      "defaultModel": "",
+      "resources": {
+        "path": "/export-data/api/v1/project-live-insights?numOfDays=1",
+        "items": [""],
+        "id": "/metricName",
+        "name": "/metricName",
+        "status": ""
+      }
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "jev",
+    "name": "Jev · TypeSafe",
+    "adapter": "api-key",
+    "url": "https://typesafe.ai/",
+    "capabilities": ["브라우저 다음 동작 판단", "동작·대상 동시 선택"],
+    "api": {
+      "billingConsole": {
+        "url": "https://console.typesafe.ai/settings/billing",
+        "labels": ["Available credits"],
+        "unit": "credits"
+      },
+      "baseUrl": "https://api.typesafe.ai",
+      "auth": {
+        "type": "bearer"
+      },
+      "kind": "decision",
+      "defaultModel": "jev-latest"
+    }
+  },
+  {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "adapter": "api-key",
+    "url": "https://platform.deepseek.com",
+    "capabilities": ["모델 조회", "키체인 보관"],
+    "schemaVersion": 1,
+    "api": {
+      "balance": {
+        "path": "/user/balance",
+        "items": "/balance_infos",
+        "amount": "/total_balance",
+        "currencyPath": "/currency"
+      },
+      "baseUrl": "https://api.deepseek.com",
+      "auth": {
+        "type": "bearer"
+      },
+      "kind": "text",
+      "defaultModel": "deepseek-flash",
+      "resources": {
+        "path": "/models",
+        "items": ["/data"],
+        "id": "/id",
+        "name": "/id",
+        "status": "/object"
+      }
+    }
+  }
+]

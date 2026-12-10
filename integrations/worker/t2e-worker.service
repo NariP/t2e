@@ -1,0 +1,12 @@
+[Unit]
+Description=T2E private task worker
+
+[Service]
+ExecStart=%h/.local/bin/t2e-worker serve
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,436 @@
+use super::{
+    dirs, dispatch,
+    manifest::{Bundle, Content, Operation, Provider},
+    Context, Request,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    fs::OpenOptions,
+    io::{Read, Write},
+    net::{IpAddr, ToSocketAddrs},
+    path::Path,
+    process::{Command, Stdio},
+};
+use url::Url;
+use uuid::Uuid;
+
+#[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Allow,
+    Risky,
+    Ask,
+}
+impl Mode {
+    fn for_thread(db: &rusqlite::Connection, thread: &str) -> Result<Self, String> {
+        let saved: String = db
+            .query_row(
+                "SELECT coalesce((SELECT mode FROM permissions WHERE thread=?1),'risky')",
+                [thread],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        match saved.as_str() {
+            "allow" => Ok(Self::Allow),
+            "risky" => Ok(Self::Risky),
+            "ask" => Ok(Self::Ask),
+            _ => Err("Invalid conversation permission.".into()),
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Call {
+    id: Uuid,
+    revision: u64,
+    action: String,
+    request_id: Uuid,
+    #[serde(default)]
+    thread_id: Option<String>,
+    context: Context,
+    mode: Mode,
+    confirmed: bool,
+    #[serde(default)]
+    account: Option<String>,
+    #[serde(default)]
+    body: Option<Value>,
+}
+#[derive(Clone)]
+pub struct HttpAction {
+    pub mixpanel: bool,
+    pub oracle_cli: bool,
+    pub public_no_credentials: bool,
+    pub url: Url,
+    pub organization: String,
+    pub connector_id: String,
+    pub account: Option<String>,
+    pub requires_auth: bool,
+    pub method: &'static str,
+    pub etag: Option<String>,
+    pub body: Option<Value>,
+}
+
+pub fn execute(
+    root: &Path,
+    call: Call,
+    mut send: impl FnMut(&HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let entry = dispatch(
+        root,
+        Request::Get {
+            id: call.id,
+            context: Some(call.context.clone()),
+        },
+    )?;
+    if entry["revision"].as_u64() != Some(call.revision) {
+        return Err("The connector changed. Review its actions again.".into());
+    }
+    let bundle: Bundle =
+        serde_json::from_value(entry["bundle"].clone()).map_err(|e| e.to_string())?;
+    let Content::Connector {
+        base_url,
+        actions,
+        requires_auth,
+        provider,
+    } = bundle.manifest.content
+    else {
+        return Err("Choose a connector".into());
+    };
+    let action = actions
+        .iter()
+        .find(|a| a.id == call.action)
+        .ok_or("Unknown connector action")?;
+    let originating = if let Some(thread) = call.thread_id.as_deref() {
+        let db = crate::workspace::model::database(root)?;
+        crate::today::proposals::validate_context(
+            &db,
+            &call.context.organization,
+            thread,
+            call.context.project.as_deref(),
+        )?;
+        Some((db, call.context.organization.clone(), thread))
+    } else {
+        None
+    };
+    let effective_mode = if let Some((db, _, thread)) = &originating {
+        call.mode.max(Mode::for_thread(db, thread)?)
+    } else {
+        call.mode
+    };
+    let confirm = match effective_mode {
+        Mode::Ask => true,
+        Mode::Risky => {
+            let send_reply = matches!(
+                &provider,
+                Some(Provider::Slack | Provider::Notion | Provider::Figma | Provider::GoogleGmail)
+            ) && action.id == "reply"
+                && action.operation == Operation::Create;
+            let remembered = if let Some((db, _, thread)) = &originating {
+                send_reply && crate::today::bots::may_skip_ask(db, thread, "send")?
+            } else {
+                false
+            };
+            action.operation != Operation::Read && !remembered
+        }
+        Mode::Allow => false,
+    };
+    if confirm && !call.confirmed {
+        return Err("This action needs confirmation in the current conversation".into());
+    }
+    if provider.is_none() && action.operation == Operation::Read && call.body.is_some() {
+        return Err("Read actions have no request body".into());
+    }
+    if let Some(body) = &call.body {
+        let limit = if matches!(provider, Some(Provider::Generation)) {
+            12 * 1024 * 1024
+        } else {
+            64_000
+        };
+        if serde_json::to_vec(body).map_err(|e| e.to_string())?.len() > limit {
+            return Err("The request body exceeds this connector’s size limit".into());
+        }
+    }
+    let url = Url::parse(&base_url)
+        .and_then(|u| u.join(&action.path))
+        .map_err(|_| "Invalid endpoint")?;
+    let method = match action.operation {
+        Operation::Read => "GET",
+        Operation::Create => "POST",
+        Operation::Update => "PATCH",
+        Operation::Delete => "DELETE",
+    };
+    let folder = dirs(root, Path::new("connector-runs"), true)?;
+    let file = folder.join(call.request_id.to_string());
+    let mut receipt = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(file)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                "This request was already attempted. Review its result before submitting again."
+                    .to_string()
+            } else {
+                e.to_string()
+            }
+        })?;
+    writeln!(receipt, "started {}", call.id)
+        .and_then(|()| receipt.sync_all())
+        .map_err(|e| e.to_string())?;
+    let mut plan = HttpAction {
+        mixpanel: matches!(&provider, Some(Provider::Mixpanel)),
+        oracle_cli: matches!(&provider, Some(Provider::Deployment))
+            && url
+                .host_str()
+                .is_some_and(|h| h.ends_with(".oraclecloud.com")),
+        public_no_credentials: matches!(&provider, Some(Provider::OpenMeteo)),
+        url,
+        organization: call.context.organization,
+        connector_id: call.id.to_string(),
+        account: call.account,
+        requires_auth,
+        method,
+        body: call.body,
+        etag: None,
+    };
+    let result = match provider {
+        Some(Provider::RecordLookup) => {
+            let input = plan.body.take().ok_or("A record reference is required.")?;
+            let key = input["reference"]
+                .as_str()
+                .filter(|s| super::manifest::identifier(s))
+                .ok_or("Choose a valid record reference.")?;
+            plan.url.query_pairs_mut().append_pair("reference", key);
+            send(&plan)
+        }
+        Some(Provider::GeminiText) => super::polish::run(plan, &mut send),
+        Some(Provider::CloudResources) => super::resources::run(plan, &action.id, &mut send),
+        Some(Provider::Mixpanel) => super::mixpanel::run(plan, &action.id, &mut send),
+        Some(Provider::Generation) => super::generation::run(plan, &action.id, &mut send),
+        Some(Provider::Deployment) => super::deployment::run(plan, &action.id, &mut send),
+        Some(Provider::GithubPulls) => {
+            let args = plan.body.take().unwrap_or(Value::Null);
+            super::github::run(&plan, &action.id, &args, &mut send)
+        }
+        Some(Provider::OpenMeteo) => super::weather::run(plan, &action.id, &mut send),
+        Some(Provider::Telegram) => {
+            plan.method = "MTPROTO";
+            send(&plan)
+        }
+        Some(Provider::GoogleCalendar) => {
+            let args = plan.body.take().unwrap_or(Value::Null);
+            super::calendar::run(&plan, &action.id, &args, call.request_id, &mut send)
+        }
+        Some(Provider::GoogleGmail) => {
+            let args = plan.body.take().unwrap_or(Value::Null);
+            super::gmail::run(&plan, &action.id, &args, &mut send)
+        }
+        Some(adapter @ (Provider::Slack | Provider::Notion | Provider::Figma)) => {
+            let args = plan.body.take().unwrap_or(Value::Null);
+            super::comments::run(&adapter, &plan, &action.id, &args, &mut send)
+        }
+        None => send(&plan),
+    };
+    let state = if result.is_ok() {
+        "complete"
+    } else {
+        "failed-or-unknown"
+    };
+    writeln!(receipt, "{state}")
+        .and_then(|()| receipt.sync_all())
+        .map_err(|e| e.to_string())?;
+    if result.is_ok() {
+        if let Some((db, org, thread)) = originating {
+            let _ = crate::today::proposals::record(
+                &db,
+                &org,
+                thread,
+                &call.id.to_string(),
+                &action.id,
+                chrono::Utc::now().timestamp(),
+            );
+        }
+    }
+    result
+}
+pub fn public_host(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, c, _] = v.octets();
+            !matches!(a, 0 | 10 | 127 | 224..=255)
+                && !matches!(
+                    (a, b),
+                    (100, 64..=127) | (169, 254) | (172, 16..=31) | (192, 168) | (198, 18..=19)
+                )
+                && !matches!(
+                    (a, b, c),
+                    (192, 0, 0 | 2) | (192, 88, 99) | (198, 51, 100) | (203, 0, 113)
+                )
+        }
+        IpAddr::V6(v) => {
+            let s = v.segments();
+            s[0] & 0xe000 == 0x2000
+                && s[0] != 0x2002
+                && !(s[0] == 0x2001 && (s[1] <= 0x1ff || s[1] == 0xdb8))
+                && !(s[0] == 0x3fff && s[1] & 0xf000 == 0)
+        }
+    }
+}
+pub fn send_http(action: &HttpAction, bearer: Option<&str>) -> Result<Value, String> {
+    send_authenticated(action, bearer, &[])
+}
+pub fn send_authenticated(
+    action: &HttpAction,
+    bearer: Option<&str>,
+    sensitive: &[&str],
+) -> Result<Value, String> {
+    let mut config = zeroize::Zeroizing::new(String::new());
+    if let Some(token) = bearer {
+        if token.is_empty()
+            || token.len() > 16384
+            || !token.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_' | b'.' | b'~')
+            })
+        {
+            return Err("Invalid bearer credential format".into());
+        }
+        if action.url.host_str() == Some("generativelanguage.googleapis.com")
+            && action.url.path() == "/v1beta/models/gemini-3.8-flash:generateContent"
+        {
+            config.push_str("header = \"x-goog-api-key: ");
+        } else if action.mixpanel {
+            config.push_str("header = \"Authorization: Basic ");
+        } else if action.url.host_str() == Some("api.figma.com") {
+            config.push_str("header = \"X-Figma-Token: ");
+        } else {
+            config.push_str("header = \"Authorization: Bearer ");
+        }
+
+        config.push_str(token);
+        config.push_str("\"\n");
+    }
+    if let Some(body) = &action.body {
+        let json = serde_json::to_string(body).map_err(|e| e.to_string())?;
+        config.push_str("data-binary = \"");
+        for c in json.chars() {
+            if c == '\\' || c == '\"' {
+                config.push('\\');
+            }
+            config.push(c);
+        }
+        config.push_str("\"\n");
+    }
+    let host = action
+        .url
+        .host_str()
+        .ok_or("Missing connector host")?
+        .trim_matches(['[', ']']);
+    let port = action
+        .url
+        .port_or_known_default()
+        .ok_or("Missing HTTPS port")?;
+    let mut resolved = (host, port)
+        .to_socket_addrs()
+        .map_err(|_| "Connector hostname lookup failed")?
+        .map(|addr| addr.ip())
+        .collect::<Vec<_>>();
+    if resolved.is_empty() || !resolved.iter().copied().all(public_host) {
+        return Err("The connector must resolve to a public HTTPS endpoint".into());
+    }
+    let ip = resolved.remove(0);
+    let addr = match ip {
+        IpAddr::V4(v) => v.to_string(),
+        IpAddr::V6(v) => format!("[{v}]"),
+    };
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "--disable",
+        "--globoff",
+        "--proto",
+        "=https",
+        "--noproxy",
+        "*",
+        "--silent",
+        "--connect-timeout",
+        "5",
+        "--max-time",
+        "20",
+        "--max-filesize",
+        "1000000",
+        "--header",
+        "Accept: application/json",
+        "--request",
+        action.method,
+    ]);
+    if host.parse::<IpAddr>().is_err() {
+        cmd.args(["--resolve", &format!("{host}:{port}:{addr}")]);
+    }
+    cmd.args([
+        "--write-out",
+        "\n%{response_code}",
+        "--url",
+        action.url.as_str(),
+    ]);
+    if action.body.is_some() {
+        cmd.args(["--header", "Content-Type: application/json"]);
+    }
+    if host == "api.notion.com" {
+        cmd.args(["--header", "Notion-Version: 2022-06-28"]);
+    }
+    if let Some(etag) = &action.etag {
+        cmd.args(["--header", &format!("If-Match: {etag}")]);
+    }
+    cmd.args(["--config", "-"]);
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut stdin = child.stdin.take().ok_or("Connector input unavailable")?;
+    if stdin.write_all(config.as_bytes()).is_err() {
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("Could not send request data".into());
+    }
+    drop(stdin);
+    let mut bytes = Vec::new();
+    let mut stdout = child.stdout.take().ok_or("Connector output unavailable")?;
+    let read = stdout.by_ref().take(1_000_011).read_to_end(&mut bytes);
+    drop(stdout);
+    if read.is_err() || bytes.len() > 1_000_010 {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("Connector response exceeded the size limit or could not be read".into());
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("Connector request failed or exceeded its deadline".into());
+    }
+    let response = std::str::from_utf8(&bytes).map_err(|_| "Expected a JSON response")?;
+    let (body, code) = response.rsplit_once('\n').ok_or("Missing HTTP status")?;
+    if !code.starts_with('2') {
+        let reason = match code {
+            "401" | "403" => "Reconnect an account with the required permissions",
+            "409" => "This resource already exists; check its current state",
+            "412" => "The item changed. Fetch its current ETag before editing",
+            "429" => "The service rate limit was reached",
+            _ => "The service rejected the request",
+        };
+        return Err(format!("{reason} (HTTP {code})"));
+    }
+    if body.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    if let Some(token) = bearer {
+        if body.contains(token) || sensitive.iter().any(|s| body.contains(s)) {
+            return Err("The service echoed a credential; its response was discarded".into());
+        }
+    }
+    if action.mixpanel {
+        return super::mixpanel::response(body, action.url.path() == "/api/2.0/export");
+    }
+    serde_json::from_str(body).map_err(|_| "Expected a JSON response".into())
+}

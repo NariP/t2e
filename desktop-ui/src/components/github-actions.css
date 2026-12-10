@@ -1,0 +1,106 @@
+.github-actions {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.github-action-section {
+  padding: 20px 0;
+}
+.github-action-section + .github-action-section {
+  border-top: 1px solid var(--border);
+}
+.github-action-section h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+.github-action-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+}
+.github-action-form label,
+.github-inputs label {
+  display: flex;
+  flex: 1;
+  min-width: 150px;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.github-actions input,
+.github-actions select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  padding: 9px 10px;
+  font-size: 13px;
+}
+.github-actions input:focus-visible,
+.github-actions select:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 1px;
+}
+.github-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+.github-inputs > button {
+  align-self: flex-start;
+}
+.github-actions :is(small, [data-inline="small"]) {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.github-environment,
+.github-run {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  min-width: 0;
+}
+.github-environment > :is(div, [data-block="div"]):last-child {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: none;
+}
+.github-run > :is(div, [data-block="div"]):first-child {
+  min-width: 0;
+}
+.github-run > :is(div, [data-block="div"]):last-child {
+  display: flex;
+  flex-direction: column;
+  align-items: end;
+  gap: 6px;
+  flex: none;
+}
+.github-run + .github-run,
+.github-approval + .github-approval {
+  border-top: 1px solid var(--border);
+}
+.github-approval {
+  padding: 14px 0;
+}
+.github-run strong,
+.github-approval strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.build-approval-dialog a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--icon-label-gap-compact);
+  font-size: 12px;
+}

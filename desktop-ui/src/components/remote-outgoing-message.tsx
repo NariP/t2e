@@ -1,0 +1,78 @@
+import type { Provider } from "@/lib/providers";
+import type { PermissionMode } from "@/lib/workspace";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { ChatLink } from "./chat-link";
+import { AttachmentChip, type DraftAttachment } from "./composer-attachments";
+import { Button } from "./ui/button";
+
+export type Outgoing = {
+  delivery?: "queue" | "now";
+  clientMessageId: string;
+  projectId: string;
+  sessionId: string;
+  acceptedId?: string;
+  provider: Provider;
+  permissionMode: PermissionMode;
+  model: string;
+  effort: string;
+  prompt: string;
+  files: DraftAttachment[];
+  phase: "sending" | "accepted" | "failed";
+  error?: string;
+  rejected?: boolean;
+};
+
+export function RemoteOutgoingMessage({
+  item,
+  canRetry,
+  canEdit,
+  onRetry,
+  onEdit,
+}: {
+  item: Outgoing;
+  canRetry: boolean;
+  canEdit: boolean;
+  onRetry: () => void;
+  onEdit: () => void;
+}) {
+  return (
+    <div className="remote-outgoing">
+      <article className="remote-message user" aria-label="내 메시지">
+        <div className="markdown">
+          {item.files.length > 0 && (
+            <div className="composer-attachments sent-attachments">
+              {item.files.map((f) => (
+                <AttachmentChip
+                  key={f.id}
+                  name={f.name}
+                  image={f.dataUrl.startsWith("data:image/") ? f.dataUrl : undefined}
+                />
+              ))}
+            </div>
+          )}
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ChatLink }}>
+            {item.prompt || "첨부 파일을 확인해 주세요."}
+          </ReactMarkdown>
+        </div>
+      </article>
+      {item.phase === "failed" && (
+        <span role="alert" data-inline="small">
+          {item.error}
+        </span>
+      )}
+      {item.phase === "failed" && (
+        <div>
+          <Button variant="outline" size="xs" type="button" disabled={!canRetry} onClick={onRetry}>
+            다시 보내기
+          </Button>
+          {item.rejected && (
+            <Button variant="ghost" size="xs" type="button" disabled={!canEdit} onClick={onEdit}>
+              입력창으로
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

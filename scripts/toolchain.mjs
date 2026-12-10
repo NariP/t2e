@@ -1,0 +1,165 @@
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import {
+  checkObservation,
+  openRun,
+  rustObservations,
+  saveSuite,
+  summarize,
+} from "./verification.mjs";
+
+import { locateRustSources } from "./source-snapshot.mjs";
+const [command, ...args] = process.argv.slice(2);
+const env = {
+  ...process.env,
+  CARGO_TERM_COLOR: "never",
+  ...(command === "verify" || command === "test-records"
+    ? { CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? "0" }
+    : {}),
+  PATH: [process.env.PATH, join(homedir(), ".cargo", "bin")].join(delimiter),
+};
+if (
+  command === "tauri" &&
+  args[0] === "build" &&
+  !args.includes("--debug") &&
+  !args.includes("-d")
+) {
+  const project = process.cwd();
+  const roots = new Map();
+  for (const [path, label] of [
+    [homedir(), "/build/home"],
+    [tmpdir(), "/build/tmp"],
+    [project, "/build/t2e"],
+    [env.CARGO_HOME || join(homedir(), ".cargo"), "/build/cargo"],
+    [env.RUSTUP_HOME || join(homedir(), ".rustup"), "/build/rust"],
+    [env.CARGO_TARGET_DIR || join(project, "src-tauri/target"), "/build/target"],
+  ]) {
+    roots.set(resolve(path), label);
+    if (existsSync(path)) roots.set(realpathSync(path), label);
+  }
+  const flags =
+    env.CARGO_ENCODED_RUSTFLAGS !== undefined
+      ? env.CARGO_ENCODED_RUSTFLAGS.split("\x1f").filter(Boolean)
+      : (env.RUSTFLAGS || "").split(/\s+/u).filter(Boolean);
+  for (const [from, to] of [...roots].sort(([a], [b]) => a.length - b.length)) {
+    flags.push("--remap-path-prefix", `${from}=${to}`);
+  }
+  if (process.platform === "darwin") flags.push("-C", "link-arg=-Wl,-S");
+  env.CARGO_ENCODED_RUSTFLAGS = flags.join("\x1f");
+}
+const crates = [
+  "src-tauri/Cargo.toml",
+  "integrations/chrome-host/Cargo.toml",
+  "integrations/worker/Cargo.toml",
+  "quality/rust-properties/Cargo.toml",
+];
+const cargo = (manifest, ...flags) => ["cargo", ...flags, "--manifest-path", manifest];
+const checks =
+  command === "verify"
+    ? [
+        ...crates.map((m) => cargo(m, "fmt", "--check")),
+        ...crates.map((m) => [
+          ...cargo(m, "clippy", "--locked", "--all-targets"),
+          "--",
+          "-D",
+          "warnings",
+        ]),
+      ]
+    : [];
+const record = ["verify", "test-records"].includes(command);
+async function rustTests(manifest, verification) {
+  const args = [
+    "test",
+    "--locked",
+    "--no-fail-fast",
+    "--manifest-path",
+    manifest,
+    "--",
+    "--color",
+    "never",
+    "--format",
+    "pretty",
+  ];
+  const child = spawn("/bin/sh", ["-c", 'exec "$@" 2>&1', "cargo-tests", "cargo", ...args], {
+    env,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const done = once(child, "close");
+  let out = "";
+  child.stdout.setEncoding("utf8");
+  for await (const chunk of child.stdout) {
+    process.stdout.write(chunk);
+    out += chunk;
+  }
+  const [exit, signal] = await done;
+  const rows = await locateRustSources(manifest, rustObservations(manifest, out));
+  await saveSuite(
+    verification,
+    `rust-${manifest.split("/").slice(0, -1).join("-")}`,
+    exit ?? 1,
+    rows,
+    signal
+      ? String(signal)
+      : exit
+        ? (out
+            .split("\n")
+            .find((line) => line.startsWith("error:"))
+            ?.slice(0, 1024) ?? "Cargo tests failed")
+        : null,
+  );
+  return exit ?? 1;
+}
+const run = record ? await openRun() : null;
+const checkRows = [];
+for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
+  const startedAt = Date.now();
+  const result = spawnSync(program, parameters, { stdio: "inherit", env });
+  if (command === "verify") {
+    const manifest = parameters[parameters.indexOf("--manifest-path") + 1];
+    checkRows.push(
+      checkObservation(
+        manifest,
+        [program, ...parameters],
+        result.status ?? 1,
+        Date.now() - startedAt,
+      ),
+    );
+    await saveSuite(run, "check-rust", checkRows.find((row) => row.exit)?.exit ?? 0, checkRows);
+  }
+  if (result.error) {
+    if (!record) throw result.error;
+    console.error(result.error.message);
+  }
+  if (result.status !== 0) {
+    process.exitCode = result.status ?? 1;
+    if (!record) break;
+  }
+}
+if (record) {
+  for (const manifest of crates) {
+    const code = await rustTests(manifest, run);
+    if (code) process.exitCode = code;
+  }
+  await summarize(run);
+}
+
+if (
+  !process.exitCode &&
+  command === "tauri" &&
+  args[0] === "build" &&
+  !args.includes("--debug") &&
+  !args.includes("-d")
+) {
+  const app = join(
+    env.CARGO_TARGET_DIR || resolve("src-tauri/target"),
+    "release/bundle/macos/t2e.app",
+  );
+  if (existsSync(app)) {
+    const { publishDesktop } = await import("./local-builds.mjs");
+    await publishDesktop(process.cwd(), app);
+    console.log("Local app: .out/local-builds/desktop/latest.app");
+  }
+}

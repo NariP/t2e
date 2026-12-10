@@ -1,0 +1,33 @@
+.reply-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px 6px 10px;
+  border-radius: 8px;
+  background: var(--secondary);
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+.reply-chip :is(span, [data-inline="span"]) {
+  flex: none;
+}
+.reply-chip b {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.reply-chip q {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  quotes: none;
+}
+.message-reply {
+  margin-top: 8px;
+  display: flex;
+}
+.message-reply button {
+  border-radius: 999px;
+}

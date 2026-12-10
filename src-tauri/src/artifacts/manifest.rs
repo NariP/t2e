@@ -1,0 +1,454 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path};
+use url::Url;
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Bundle {
+    pub manifest: Manifest,
+    #[serde(default)]
+    pub files: BTreeMap<String, Document>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Manifest {
+    pub schema_version: u32,
+    pub package_id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(flatten)]
+    pub content: Content,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Content {
+    Connector {
+        base_url: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        requires_auth: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<Provider>,
+        actions: Vec<Action>,
+    },
+    Addon {
+        #[serde(default)]
+        panels: Vec<Panel>,
+        #[serde(default)]
+        headers: Vec<Header>,
+        #[serde(default)]
+        scripts: Vec<String>,
+    },
+    Workflow {
+        steps: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        calls: Vec<ToolStep>,
+    },
+    Script {
+        steps: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        calls: Vec<ToolStep>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolStep {
+    pub connector: uuid::Uuid,
+    pub revision: u64,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+}
+fn valid_calls(steps: &[String], calls: &[ToolStep]) -> bool {
+    calls.is_empty()
+        || (calls.len() == steps.len()
+            && calls.len() <= 30
+            && calls.iter().all(|c| {
+                c.revision > 0 && identifier(&c.action) && c.input.as_deref().is_none_or(identifier)
+            }))
+}
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Provider {
+    CloudResources,
+    RecordLookup,
+    GeminiText,
+    Mixpanel,
+    Generation,
+    Deployment,
+    Telegram,
+    GithubPulls,
+    OpenMeteo,
+    GoogleCalendar,
+    GoogleGmail,
+    Slack,
+    Notion,
+    Figma,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    pub id: String,
+    pub title: String,
+    pub operation: Operation,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Operation {
+    Create,
+    Read,
+    Update,
+    Delete,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Panel {
+    pub id: String,
+    pub title: String,
+    pub entry: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Header {
+    pub id: String,
+    pub title: String,
+    pub panel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Placement {
+    Button,
+    Menu,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Document {
+    #[serde(rename = "journalEvent")]
+    JournalEvent {
+        topic: String,
+        prefix: String,
+    },
+    #[serde(rename = "inboxLookup")]
+    InboxLookup {
+        prefix: String,
+        field: String,
+    },
+    Simulator {
+        label: String,
+        min: u32,
+        max: u32,
+        initial: u32,
+        values: Vec<u32>,
+    },
+    List {
+        items: Vec<String>,
+    },
+    Table {
+        columns: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
+    Steps {
+        steps: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        calls: Vec<ToolStep>,
+    },
+}
+
+pub fn identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 120
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        && !value.starts_with('.')
+}
+fn text(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
+}
+fn lines(values: &[String]) -> bool {
+    values.len() <= 256 && values.iter().all(|v| text(v))
+}
+
+fn file_reference(value: &str) -> bool {
+    let parts: Vec<_> = Path::new(value).components().collect();
+    value.len() <= 240
+        && value.ends_with(".json")
+        && parts.len() >= 2
+        && parts.len() <= 6
+        && parts
+            .iter()
+            .all(|part| matches!(part,Component::Normal(s) if s.to_str().is_some_and(identifier)))
+        && !value.split('/').any(|s| s.is_empty() || s == ".")
+}
+
+impl Manifest {
+    pub fn folder(&self) -> &'static str {
+        match self.content {
+            Content::Connector { .. } => "connectors",
+            Content::Addon { .. } => "addons",
+            Content::Workflow { .. } => "workflows",
+            Content::Script { .. } => "scripts",
+        }
+    }
+    pub fn references(&self) -> Vec<&str> {
+        match &self.content {
+            Content::Addon {
+                panels, scripts, ..
+            } => panels
+                .iter()
+                .map(|p| p.entry.as_str())
+                .chain(scripts.iter().map(String::as_str))
+                .collect(),
+            _ => vec![],
+        }
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version != 1
+            || !identifier(&self.package_id)
+            || !text(&self.name)
+            || self.name.len() > 180
+        {
+            return Err("Invalid schema version, package ID, or display name".into());
+        }
+        let version: Vec<_> = self.version.split('.').collect();
+        if version.len() != 3
+            || version
+                .iter()
+                .any(|n| n.is_empty() || n.len() > 9 || !n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err("Specify a package version such as 1.0.0".into());
+        }
+        match &self.content {
+            Content::Connector {
+                base_url,
+                actions,
+                provider,
+                requires_auth,
+            } => {
+                if let Some(adapter) = provider {
+                    let allowed = |a: &Action| match adapter {
+                        Provider::GeminiText => super::polish::allowed(base_url, a),
+                        Provider::RecordLookup => {
+                            a.id == "lookup" && a.operation == Operation::Read
+                        }
+                        Provider::CloudResources => super::resources::allowed(base_url, a),
+                        Provider::Mixpanel => super::mixpanel::allowed(base_url, a),
+                        Provider::Generation => super::generation::allowed(base_url, a),
+                        Provider::Deployment => super::deployment::allowed(base_url, a),
+                        Provider::Telegram => {
+                            base_url == "https://telegram.org"
+                                && a.id == "collect"
+                                && a.operation == Operation::Read
+                                && a.path == "/unread"
+                        }
+
+                        Provider::GithubPulls => super::github::allowed(base_url, a),
+                        Provider::OpenMeteo => super::weather::allowed(base_url, a),
+                        Provider::Slack | Provider::Notion | Provider::Figma => {
+                            super::comments::allowed(adapter, base_url, a)
+                        }
+                        Provider::GoogleCalendar => {
+                            super::calendar::allowed(base_url, &a.id, &a.operation)
+                                && a.path
+                                    == if a.id == "today" {
+                                        "/calendar/v3/users/me/calendarList"
+                                    } else {
+                                        "/calendar/v3/calendars"
+                                    }
+                        }
+                        Provider::GoogleGmail => {
+                            base_url == "https://www.googleapis.com"
+                                && a.path == "/gmail/v1/users/me/messages"
+                                && matches!(a.id.as_str(), "important" | "unread")
+                                && a.operation == Operation::Read
+                        }
+                    };
+                    if *requires_auth == matches!(adapter, Provider::OpenMeteo)
+                        || !actions.iter().all(allowed)
+                    {
+                        return Err("Invalid service endpoint or action".into());
+                    }
+                }
+                let base = Url::parse(base_url).map_err(|_| "Invalid connector base URL")?;
+                if base.scheme() != "https"
+                    || base.host_str().is_none()
+                    || !base.username().is_empty()
+                    || base.password().is_some()
+                    || base.query().is_some()
+                    || base.fragment().is_some()
+                {
+                    return Err(
+                        "Use an HTTPS base URL without credentials, query, or fragment".into(),
+                    );
+                }
+                let mut ids = BTreeSet::new();
+                if actions.is_empty() || actions.len() > 128 {
+                    return Err("Specify 1–128 connector actions".into());
+                }
+                for a in actions {
+                    let path = &a.path;
+                    if !identifier(&a.id)
+                        || !ids.insert(&a.id)
+                        || !text(&a.title)
+                        || !path.starts_with('/')
+                        || path.starts_with("//")
+                        || path.contains(['?', '#', '\\', '%'])
+                        || path.chars().any(char::is_control)
+                        || path.split('/').any(|s| s == ".." || s == ".")
+                        || base.join(path).map_err(|_| "Invalid action path")?.origin()
+                            != base.origin()
+                    {
+                        return Err(format!("Invalid connector action or path: {}", a.id));
+                    }
+                }
+            }
+            Content::Script { steps, calls } | Content::Workflow { steps, calls }
+                if !valid_calls(steps, calls) =>
+            {
+                return Err("Choose one valid connector action per script step (up to 30).".into())
+            }
+            Content::Workflow { steps, .. } | Content::Script { steps, .. } => {
+                if steps.is_empty() || !lines(steps) {
+                    return Err("Specify at least one valid step".into());
+                }
+            }
+            Content::Addon {
+                panels,
+                headers,
+                scripts,
+            } => {
+                let mut ids = BTreeSet::new();
+                if panels.len() + headers.len() + scripts.len() > 256 {
+                    return Err("Too many add-on entries".into());
+                }
+                for panel in panels {
+                    if !identifier(&panel.id) || !ids.insert(&panel.id) || !text(&panel.title) {
+                        return Err(format!("Invalid panel: {}", panel.id));
+                    }
+                }
+                let mut header_ids = BTreeSet::new();
+                for header in headers {
+                    if !identifier(&header.id)
+                        || !header_ids.insert(&header.id)
+                        || !text(&header.title)
+                        || !ids.contains(&header.panel)
+                    {
+                        return Err(format!("Invalid header target: {}", header.id));
+                    }
+                }
+                if let Some(entry) = self
+                    .references()
+                    .iter()
+                    .find(|entry| !file_reference(entry))
+                {
+                    return Err(format!("Invalid package path: {entry}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Bundle {
+    pub fn validate(&self) -> Result<(), String> {
+        self.manifest.validate()?;
+        let references: BTreeSet<_> = self.manifest.references().into_iter().collect();
+        for path in &references {
+            if !self.files.contains_key(*path) {
+                return Err(format!("Missing package entry: {path}"));
+            }
+        }
+        for (path, doc) in &self.files {
+            if !references.contains(path.as_str()) {
+                return Err(format!("Unregistered package file: {path}"));
+            }
+            let valid = match doc {
+                Document::Simulator {
+                    label,
+                    min,
+                    max,
+                    initial,
+                    values,
+                } => {
+                    text(label)
+                        && min < max
+                        && *max <= 1_000_000
+                        && (*min..=*max).contains(initial)
+                        && (2..=64).contains(&values.len())
+                        && values.iter().all(|n| *n <= 1_000_000)
+                }
+                Document::JournalEvent { topic, prefix } => {
+                    identifier(topic)
+                        && prefix.len() <= 128
+                        && !prefix.chars().any(char::is_control)
+                }
+                Document::InboxLookup { prefix, field } => {
+                    identifier(prefix) && prefix.len() <= 24 && identifier(field)
+                }
+                Document::List { items } => lines(items),
+                Document::Steps { steps, calls } => lines(steps) && valid_calls(steps, calls),
+                Document::Table { columns, rows } => {
+                    !columns.is_empty()
+                        && lines(columns)
+                        && rows.len() <= 512
+                        && rows
+                            .iter()
+                            .all(|row| row.len() == columns.len() && lines(row))
+                }
+            };
+            if !valid {
+                return Err(format!("Invalid content in {path}"));
+            }
+        }
+        if let Content::Addon {
+            scripts, panels, ..
+        } = &self.manifest.content
+        {
+            for path in scripts {
+                if !matches!(
+                    self.files.get(path),
+                    Some(
+                        Document::JournalEvent { .. }
+                            | Document::Steps { .. }
+                            | Document::InboxLookup { .. }
+                    )
+                ) {
+                    return Err(format!("Expected steps in {path}"));
+                }
+            }
+            for panel in panels {
+                if matches!(
+                    self.files.get(&panel.entry),
+                    Some(
+                        Document::JournalEvent { .. }
+                            | Document::Steps { .. }
+                            | Document::InboxLookup { .. }
+                    )
+                ) {
+                    return Err(format!("Expected view in {}", panel.entry));
+                }
+            }
+        }
+        if serde_json::to_vec(self).map_err(|e| e.to_string())?.len() > 1_000_000 {
+            return Err("The package exceeds 1 MB".into());
+        }
+        Ok(())
+    }
+}

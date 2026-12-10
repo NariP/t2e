@@ -1,0 +1,621 @@
+use super::{
+    connectors,
+    local_data::LocalData,
+    vault::{Account, Vault},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    io::Read,
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
+
+const OCI: &str = "oci";
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    VercelRedeploy {
+        deployment: String,
+        production: bool,
+        #[serde(default)]
+        latest: bool,
+    },
+    VercelPromote {
+        deployment: String,
+    },
+    OracleRun {
+        pipeline: String,
+    },
+    OracleApprove {
+        deployment: String,
+        stage: String,
+        approve: bool,
+        reason: String,
+    },
+}
+fn s<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+fn hash(v: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(v))
+}
+fn segment(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() < 256
+        && v.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+}
+fn ocid(v: &str, kind: &str) -> bool {
+    segment(v) && v.starts_with(&format!("ocid1.{kind}."))
+}
+fn validate(a: &Account, action: &Action) -> Result<(), String> {
+    let valid = match action {
+        Action::VercelRedeploy { deployment, .. } | Action::VercelPromote { deployment } => {
+            super::cloud_services::uses_api_key(&a.service)
+                && a.kind == "api-key"
+                && segment(deployment)
+                && deployment.starts_with("dpl_")
+        }
+        Action::OracleRun { pipeline } => {
+            a.service == OCI && a.kind == "cli" && ocid(pipeline, "devopsdeploypipeline")
+        }
+        Action::OracleApprove {
+            deployment,
+            stage,
+            reason,
+            ..
+        } => {
+            a.service == OCI
+                && a.kind == "cli"
+                && ocid(deployment, "devopsdeployment")
+                && ocid(stage, "devopsdeploystage")
+                && !reason.trim().is_empty()
+                && reason.len() <= 500
+        }
+    };
+    if a.archived || !valid {
+        return Err("등록된 계정과 배포 대상을 확인해 주세요. Vercel 실행에는 금고의 API 키 연결이 필요해요.".into());
+    }
+    if a.service == OCI
+        && (!segment(&a.identity) || !(ocid(&a.scope, "tenancy") || ocid(&a.scope, "compartment")))
+    {
+        return Err("Oracle 프로필과 컴파트먼트 범위를 확인해 주세요.".into());
+    }
+    Ok(())
+}
+trait Api {
+    fn get(&self, path: &str) -> Result<Value, String>;
+    fn post(&self, path: &str, body: Value) -> Result<Value, String>;
+    fn oci(&self, args: &[&str]) -> Result<Value, String>;
+}
+struct Provider<'a> {
+    account: &'a Account,
+    token: zeroize::Zeroizing<String>,
+    team: Option<String>,
+    client: reqwest::blocking::Client,
+}
+impl<'a> Provider<'a> {
+    fn new(vault: &Vault, a: &'a Account) -> Result<Self, String> {
+        if a.archived
+            || !matches!(
+                (a.service.as_str(), a.kind.as_str()),
+                ("vercel", "api-key") | ("oci", "cli")
+            )
+        {
+            return Err("Vercel API 키 또는 Oracle CLI 계정을 선택해 주세요.".into());
+        }
+        let mut p = Self {
+            account: a,
+            token: zeroize::Zeroizing::new(if super::cloud_services::uses_api_key(&a.service) {
+                vault.api_key_for_collection(&a.org, &a.id, &a.service, false)?
+            } else {
+                String::new()
+            }),
+            team: None,
+            client: reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| "연결 초기화 실패")?,
+        };
+        if super::cloud_services::uses_api_key(&a.service)
+            && !a.scope.is_empty()
+            && !a.scope.starts_with("env:")
+        {
+            p.team = Some(if a.scope.starts_with("team_") {
+                if !segment(&a.scope) {
+                    return Err("팀 ID 오류".into());
+                }
+                a.scope.clone()
+            } else {
+                let teams = p.get("/v2/teams?limit=100")?;
+                let found: Vec<_> = teams["teams"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| ["id", "name", "slug"].iter().any(|k| s(t, k) == a.scope))
+                    .collect();
+                if found.len() != 1 || !segment(s(found[0], "id")) {
+                    return Err(
+                        "등록한 Vercel 팀을 확인하지 못했어요. 범위를 넓혀 실행하지 않습니다."
+                            .into(),
+                    );
+                }
+                s(found[0], "id").into()
+            });
+        }
+        Ok(p)
+    }
+    fn request(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
+        let mut url = reqwest::Url::parse(&format!("https://api.vercel.com{path}"))
+            .map_err(|_| "Vercel 경로 오류")?;
+        if let Some(t) = &self.team {
+            url.query_pairs_mut().append_pair("teamId", t);
+        }
+        let req = if let Some(body) = body {
+            self.client.post(url).json(&body)
+        } else {
+            self.client.get(url)
+        };
+        let response=req.bearer_auth(self.token.as_str()).send().map_err(|_|"Vercel 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 배포 목록을 확인해 주세요.")?;
+        let code = response.status().as_u16();
+        if !(200..300).contains(&code) {
+            return Err(match code {
+                401 | 403 => "Vercel 토큰 만료 또는 배포 권한을 확인해 주세요.".into(),
+                409 | 412 => "배포 상태가 바뀌었어요. 다시 조회해 주세요.".into(),
+                _ => format!("Vercel 요청 실패 (HTTP {code})"),
+            });
+        }
+        let mut bytes = vec![];
+        response
+            .take(2_000_001)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "응답 읽기 실패")?;
+        if bytes.len() > 2_000_000 {
+            return Err("응답 크기 초과".into());
+        }
+        if bytes.is_empty() {
+            Ok(json!({}))
+        } else {
+            serde_json::from_slice(&bytes).map_err(|_| "Vercel 응답 형식 오류".into())
+        }
+    }
+}
+impl Api for Provider<'_> {
+    fn get(&self, path: &str) -> Result<Value, String> {
+        self.request(path, None)
+    }
+    fn post(&self, path: &str, body: Value) -> Result<Value, String> {
+        self.request(path, Some(body))
+    }
+    fn oci(&self, args: &[&str]) -> Result<Value, String> {
+        let a = self.account;
+        let auth = if connectors::oci_security_session(&a.identity) {
+            "security_token"
+        } else {
+            "api_key"
+        };
+        let mut command = args.to_vec();
+        command.extend([
+            "--profile",
+            &a.identity,
+            "--auth",
+            auth,
+            "--output",
+            "json",
+            "--no-retry",
+            "--connection-timeout",
+            "5",
+            "--read-timeout",
+            "15",
+        ]);
+        let out=connectors::run("oci",&command,None).map_err(|_|if auth=="security_token"{"Oracle 세션 만료 또는 권한 오류예요. Mac에서 해당 프로필의 2차 인증을 갱신해 주세요. 반복 로그인을 줄이려면 API 서명 키 프로필로 연결할 수 있어요.".to_string()}else{"Oracle API 서명 키·프로필·IAM 권한을 확인해 주세요.".to_string()})?;
+        if out.trim().is_empty() {
+            Ok(json!({}))
+        } else {
+            serde_json::from_str(&out).map_err(|_| "Oracle 응답 형식 오류".into())
+        }
+    }
+}
+fn vercel_row(v: &Value) -> Value {
+    json!({"id":v.get("id").or_else(||v.get("uid")),"name":v["name"],"project":v.get("projectId").or_else(||v.pointer("/project/id")),"state":v.get("readyState").or_else(||v.get("state")),"target":v["target"],"branch":v.pointer("/meta/githubCommitRef").or_else(||v.pointer("/meta/gitlabCommitRef")).or_else(||v.pointer("/meta/bitbucketCommitRef")),"commit":v.pointer("/meta/githubCommitSha").or_else(||v.pointer("/meta/gitlabCommitSha")).or_else(||v.pointer("/meta/bitbucketCommitSha")),"url":format!("https://vercel.com/deployments/{}",v.get("id").or_else(||v.get("uid")).and_then(Value::as_str).filter(|v|segment(v)).unwrap_or(""))})
+}
+fn oracle_row(v: &Value) -> Value {
+    json!({"id":v["id"],"name":v["display-name"],"state":v["lifecycle-state"],"pipeline":v["deploy-pipeline-id"]})
+}
+fn stages(v: &Value) -> Vec<Value> {
+    v.pointer("/deployment-execution-progress/deploy-stage-execution-progress").and_then(Value::as_object).into_iter().flat_map(|m|m.values()).filter(|p|s(p,"deploy-stage-type")=="MANUAL_APPROVAL"&&s(p,"status")=="IN_PROGRESS").map(|p|json!({"id":p["deploy-stage-id"],"name":p["deploy-stage-display-name"],"state":p["status"]})).collect()
+}
+fn compartment(v: &Value, a: &Account) -> Result<(), String> {
+    if s(v, "compartment-id") != a.scope {
+        return Err("등록한 Oracle 컴파트먼트 밖의 대상이에요.".into());
+    }
+    Ok(())
+}
+fn oracle_get(
+    api: &impl Api,
+    a: &Account,
+    kind: &str,
+    flag: &str,
+    id: &str,
+) -> Result<Value, String> {
+    let result = api.oci(&["devops", kind, "get", flag, id])?;
+    let v = result["data"].clone();
+    if s(&v, "id") != id {
+        return Err("Oracle 대상 ID가 일치하지 않아요.".into());
+    }
+    compartment(&v, a)?;
+    Ok(v)
+}
+fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, String), String> {
+    validate(a, action)?;
+    match action {
+        Action::VercelRedeploy { deployment, .. } | Action::VercelPromote { deployment } => {
+            let v = api.get(&format!("/v13/deployments/{deployment}"))?;
+            let row = vercel_row(&v);
+            if s(&row, "id") != deployment || !segment(s(&row, "project")) {
+                return Err("배포와 프로젝트 정보를 확인하지 못했어요.".into());
+            }
+            if !["READY", "ERROR", "CANCELED"].contains(&s(&row, "state")) {
+                return Err("진행 중인 배포는 완료된 뒤 다시 선택해 주세요.".into());
+            }
+            if matches!(action, Action::VercelPromote { .. }) && s(&row, "state") != "READY" {
+                return Err("준비가 완료된 배포만 운영에 반영할 수 있어요.".into());
+            }
+            let project = api.get(&format!("/v9/projects/{}", s(&row, "project")))?;
+            if s(&project, "id") != s(&row, "project") {
+                return Err("프로젝트 응답 불일치".into());
+            }
+            let latest = matches!(action, Action::VercelRedeploy { latest: true, .. });
+            if latest && s(&row, "branch").is_empty() {
+                return Err("브랜치 정보가 없는 배포예요. 같은 소스로 재배포하거나 콘솔에서 소스를 지정해 주세요.".into());
+            }
+            let mut displayed = row.clone();
+            if latest {
+                displayed["commit"] = Value::Null;
+            }
+            let summary = json!({"deployment":displayed,"sourceMode":if latest{"선택한 브랜치의 실행 시점 최신 커밋"}else{"선택한 기존 배포의 소스"},"operation":if matches!(action,Action::VercelPromote{..}){"운영 반영 승인"}else{"재배포"},"environment":match action{Action::VercelRedeploy{production:false,..}=>"preview",_=>"production"},"rebuild":!matches!(action,Action::VercelPromote{..})||s(&row,"target")!="production","note":if latest{"확인 후에도 브랜치가 바뀔 수 있으며, 전송 시점의 최신 커밋을 빌드합니다. 운영 배포는 도메인 트래픽을 변경할 수 있어요."}else{"선택한 배포의 소스를 사용합니다. 운영 반영은 도메인 트래픽을 변경할 수 있어요."}});
+            let fingerprint = hash(json!([row, project]).to_string());
+            Ok((summary, fingerprint))
+        }
+        Action::OracleRun { pipeline } => {
+            let p = oracle_get(api, a, "deploy-pipeline", "--pipeline-id", pipeline)?;
+            if s(&p, "lifecycle-state") != "ACTIVE" {
+                return Err("활성 Oracle 배포 파이프라인만 실행할 수 있어요.".into());
+            }
+            let st = api.oci(&[
+                "devops",
+                "deploy-stage",
+                "list",
+                "--pipeline-id",
+                pipeline,
+                "--limit",
+                "100",
+            ])?;
+            if st["opc-next-page"].is_string() {
+                return Err("단계가 100개를 초과해 전체 확인할 수 없어요.".into());
+            }
+            let summary = json!({"pipeline":oracle_row(&p),"operation":"파이프라인 실행","note":"Oracle에 등록된 아티팩트와 기본 인자로 실행합니다. 서버·트래픽이 변경될 수 있어요.","stages":st["data"]["items"].as_array().into_iter().flatten().map(|v|json!({"name":v["display-name"],"type":v["deploy-stage-type"]})).collect::<Vec<_>>()});
+            Ok((summary, hash(json!([p, st]).to_string())))
+        }
+        Action::OracleApprove {
+            deployment,
+            stage,
+            approve,
+            reason,
+        } => {
+            let v = oracle_get(api, a, "deployment", "--deployment-id", deployment)?;
+            let pending = stages(&v);
+            if s(&v, "lifecycle-state") != "IN_PROGRESS"
+                || !pending.iter().any(|p| s(p, "id") == stage)
+            {
+                return Err("이 단계는 더 이상 수동 승인 대기가 아니에요.".into());
+            }
+            let st = oracle_get(api, a, "deploy-stage", "--stage-id", stage)?;
+            if st["deploy-pipeline-id"] != v["deploy-pipeline-id"]
+                || s(&st, "deploy-stage-type") != "MANUAL_APPROVAL"
+            {
+                return Err("승인 단계가 배포 파이프라인과 일치하지 않아요.".into());
+            }
+            let summary = json!({"deployment":oracle_row(&v),"stage":stage,"reason":reason,"operation":if *approve{"배포 승인"}else{"배포 거절"}});
+            Ok((summary, hash(json!([v, st]).to_string())))
+        }
+    }
+}
+fn submit(api: &impl Api, action: &Action, summary: &Value) -> Result<Value, String> {
+    match action {
+        Action::VercelRedeploy {
+            deployment,
+            production,
+            latest,
+        } => {
+            let mut body = json!({"deploymentId":deployment,"name":summary["deployment"]["name"],"withLatestCommit":latest});
+            if *production {
+                body["target"] = json!("production")
+            }
+            api.post("/v13/deployments", body).map(|v| vercel_row(&v))
+        }
+        Action::VercelPromote { deployment } => {
+            if s(&summary["deployment"], "target") == "production" {
+                api.post(
+                    &format!(
+                        "/v10/projects/{}/promote/{deployment}",
+                        s(&summary["deployment"], "project")
+                    ),
+                    json!({}),
+                )?;
+                Ok(summary["deployment"].clone())
+            } else {
+                api.post("/v13/deployments",json!({"deploymentId":deployment,"name":summary["deployment"]["name"],"target":"production","meta":{"action":"promote"}})).map(|v|vercel_row(&v))
+            }
+        }
+        Action::OracleRun { pipeline } => api
+            .oci(&[
+                "devops",
+                "deployment",
+                "create-pipeline-deployment",
+                "--pipeline-id",
+                pipeline,
+            ])
+            .map(|v| oracle_row(&v["data"])),
+        Action::OracleApprove {
+            deployment,
+            stage,
+            approve,
+            reason,
+        } => {
+            api.oci(&[
+                "devops",
+                "deployment",
+                "approve",
+                "--deployment-id",
+                deployment,
+                "--stage-id",
+                stage,
+                "--action",
+                if *approve { "APPROVE" } else { "REJECT" },
+                "--reason",
+                reason,
+            ])?;
+            Ok(summary["deployment"].clone())
+        }
+    }
+}
+pub fn list(vault: &Vault, org: &str, id: &str, deployment: Option<&str>) -> Result<Value, String> {
+    let a = vault.account(org, id)?;
+    let api = Provider::new(vault, &a)?;
+    if let Some(id) = deployment {
+        if a.service != OCI || !ocid(id, "devopsdeployment") {
+            return Err("Oracle 배포 ID 오류".into());
+        }
+        let v = oracle_get(&api, &a, "deployment", "--deployment-id", id)?;
+        let mut row = oracle_row(&v);
+        row["stages"] = json!(stages(&v));
+        return Ok(row);
+    }
+    let (rows, pipelines, auth, limited) = if super::cloud_services::uses_api_key(&a.service) {
+        let v = api.get("/v6/deployments?limit=30")?;
+        let rows = v["deployments"]
+            .as_array()
+            .ok_or("Vercel 배포 목록 형식 오류")?
+            .iter()
+            .map(vercel_row)
+            .collect::<Vec<_>>();
+        (rows, vec![], "api_key", v["pagination"]["next"].is_number())
+    } else {
+        if !segment(&a.identity) || !(ocid(&a.scope, "tenancy") || ocid(&a.scope, "compartment")) {
+            return Err("Oracle 프로필·컴파트먼트를 확인해 주세요.".into());
+        }
+        let p = api.oci(&[
+            "devops",
+            "deploy-pipeline",
+            "list",
+            "--compartment-id",
+            &a.scope,
+            "--limit",
+            "50",
+        ])?;
+        let d = api.oci(&[
+            "devops",
+            "deployment",
+            "list",
+            "--compartment-id",
+            &a.scope,
+            "--limit",
+            "30",
+            "--sort-order",
+            "DESC",
+        ])?;
+        let pipelines = p["data"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| s(v, "compartment-id") == a.scope)
+            .map(oracle_row)
+            .collect();
+        let rows = d["data"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| s(v, "compartment-id") == a.scope)
+            .map(|v| {
+                let mut row = oracle_row(v);
+                row["stages"] = json!(stages(v));
+                row
+            })
+            .collect();
+        (
+            rows,
+            pipelines,
+            if connectors::oci_security_session(&a.identity) {
+                "security_token"
+            } else {
+                "api_key"
+            },
+            p["opc-next-page"].is_string() || d["opc-next-page"].is_string(),
+        )
+    };
+    Ok(
+        json!({"kind":"cloud-releases","org":org,"account":{"id":a.id,"label":a.label,"service":a.service},"rows":rows,"pipelines":pipelines,"authentication":auth,"limited":limited,"checkedAt":chrono::Utc::now().to_rfc3339()}),
+    )
+}
+#[derive(Clone)]
+struct Ticket {
+    org: String,
+    account: String,
+    identity: String,
+    scope: String,
+    action: Action,
+    summary: Value,
+    fingerprint: String,
+    expires: i64,
+}
+#[derive(Default)]
+struct Decisions {
+    tickets: Mutex<HashMap<String, Ticket>>,
+    serial: Mutex<()>,
+}
+static DECISIONS: OnceLock<Decisions> = OnceLock::new();
+fn audit_key(a: &Account, action: &Action) -> String {
+    let target = match action {
+        Action::OracleApprove {
+            deployment, stage, ..
+        } => json!([deployment, stage]),
+        _ => serde_json::to_value(action).unwrap(),
+    };
+    format!(
+        "cloud-release-{}",
+        hash(json!([a.service, a.identity, a.scope, target]).to_string())
+    )
+}
+fn blocks(prior: &Value, action: &Action) -> bool {
+    if !prior.is_object() {
+        return false;
+    }
+    if matches!(action, Action::OracleApprove { .. }) || prior["state"] != "accepted" {
+        return true;
+    }
+    prior["at"]
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .is_none_or(|at| chrono::Utc::now().signed_duration_since(at).num_seconds() < 120)
+}
+impl Decisions {
+    fn prepare(
+        &self,
+        data: &LocalData,
+        api: &impl Api,
+        a: &Account,
+        org: &str,
+        action: Action,
+    ) -> Result<Value, String> {
+        let (summary, fingerprint) = inspect(api, a, &action)?;
+        let prior = data.read(&audit_key(a, &action))?;
+        if blocks(&prior, &action) {
+            return Err("이 대상은 이미 실행을 요청했어요. 새 배포를 선택하거나 콘솔에서 결과를 확인해 주세요.".into());
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        let id = uuid::Uuid::new_v4().to_string();
+        let expires = now + 120000;
+        let mut tickets = self.tickets.lock().map_err(|_| "확인 상태 오류")?;
+        tickets.retain(|_, t| t.expires > now);
+        if tickets.len() >= 100 {
+            return Err("열린 확인 요청이 많아요.".into());
+        }
+        tickets.insert(
+            id.clone(),
+            Ticket {
+                org: org.into(),
+                account: a.id.clone(),
+                identity: a.identity.clone(),
+                scope: a.scope.clone(),
+                action,
+                summary: summary.clone(),
+                fingerprint,
+                expires,
+            },
+        );
+        Ok(
+            json!({"ticket":id,"expiresAt":expires,"org":org,"account":{"id":a.id,"label":a.label},"summary":summary}),
+        )
+    }
+    fn commit(
+        &self,
+        data: &LocalData,
+        api: &impl Api,
+        a: &Account,
+        org: &str,
+        id: &str,
+    ) -> Result<Value, String> {
+        let t = self
+            .tickets
+            .lock()
+            .map_err(|_| "확인 상태 오류")?
+            .remove(id)
+            .ok_or("확인 시간이 지났거나 이미 사용한 요청이에요.")?;
+        if t.org != org
+            || t.account != a.id
+            || t.identity != a.identity
+            || t.scope != a.scope
+            || t.expires <= chrono::Utc::now().timestamp_millis()
+        {
+            return Err("계정·조직 범위가 바뀌었거나 확인 시간이 지났어요.".into());
+        }
+        let _lock = self.serial.lock().map_err(|_| "실행 잠금 오류")?;
+        let key = audit_key(a, &t.action);
+        if blocks(&data.read(&key)?, &t.action) {
+            return Err("이미 처리 시도한 요청이에요. 중복 전송하지 않습니다.".into());
+        }
+        let (_, current) = inspect(api, a, &t.action)?;
+        if current != t.fingerprint {
+            return Err("확인 후 대상이 바뀌었어요. 새 상태를 검토해 주세요.".into());
+        }
+        let mut audit = json!({"org":org,"accountId":a.id,"state":"unconfirmed","at":chrono::Utc::now().to_rfc3339(),"summary":t.summary});
+        data.write(&key, audit.clone())?;
+        let sent = submit(api, &t.action, &t.summary);
+        let accepted = sent.is_ok();
+        audit["state"] = json!(if accepted { "accepted" } else { "unconfirmed" });
+        let result = sent.as_ref().ok().cloned();
+        if let Some(v) = &result {
+            audit["result"] = v.clone()
+        }
+        let saved = data.write(&key, audit).is_ok();
+        Ok(
+            json!({"accepted":accepted,"result":result,"auditSaved":saved,"error":sent.err(),"message":if accepted{"서비스가 요청을 접수했어요. 배포·운영 반영 완료는 목록에서 확인해 주세요."}else{"전송 결과를 확인하지 못했어요. 자동 재전송하지 않습니다. 콘솔에서 상태를 확인해 주세요."}}),
+        )
+    }
+}
+pub fn prepare(
+    data: &LocalData,
+    vault: &Vault,
+    org: &str,
+    id: &str,
+    action: Action,
+) -> Result<Value, String> {
+    let a = vault.account(org, id)?;
+    validate(&a, &action)?;
+    let api = Provider::new(vault, &a)?;
+    DECISIONS
+        .get_or_init(Default::default)
+        .prepare(data, &api, &a, org, action)
+}
+pub fn commit(
+    data: &LocalData,
+    vault: &Vault,
+    org: &str,
+    id: &str,
+    ticket: &str,
+) -> Result<Value, String> {
+    let a = vault.account(org, id)?;
+    let api = Provider::new(vault, &a)?;
+    DECISIONS
+        .get_or_init(Default::default)
+        .commit(data, &api, &a, org, ticket)
+}
+
+#[cfg(test)]
+#[path = "cloud_releases_tests.rs"]
+mod tests;

@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { withDevProfile } from "../../scripts/dev-profile.mjs";
+
+test("development window gets a consistent private copy; nested auth and future jobs stay behind", async (t) => {
+  const source = await mkdtemp(join(tmpdir(), "t2e-dev-source-"));
+  t.after(() => rm(source, { recursive: true, force: true }));
+  const db = new DatabaseSync(join(source, "workspace.sqlite3"));
+  t.after(() => db.close());
+  db.exec(
+    "PRAGMA journal_mode=WAL;CREATE TABLE sample(note TEXT);INSERT INTO sample VALUES('before')",
+  );
+  await mkdir(join(source, "settings"));
+  await writeFile(
+    join(source, "settings", "organizations.json"),
+    JSON.stringify({
+      organizations: [{ id: "personal", name: "Personal", color: "#123456" }],
+      accounts: [{ id: "fixture-key" }],
+      current: "personal",
+      defaults: [],
+    }),
+  );
+  await writeFile(
+    join(source, "settings", "onboarding.json"),
+    JSON.stringify({
+      runner: "codex",
+      language: "ko",
+      guideFinished: true,
+      chrome: { personal: [{ name: "Real", id: "ignored" }] },
+    }),
+  );
+  for (const name of ["vault.sqlite", "jobs.json", "chrome", "auth.json"])
+    await writeFile(join(source, name), "sensitive fixture");
+  let temporary;
+  await withDevProfile(source, async (env) => {
+    temporary = env.T2E_PROFILE_ROOT;
+    assert.equal(env.T2E_DEV_INSTANCE, "1");
+    assert.notEqual(temporary, source);
+    assert.deepEqual((await readdir(temporary)).sort(), ["settings", "workspace.sqlite3"]);
+    assert.deepEqual(
+      JSON.parse(await readFile(join(temporary, "settings", "organizations.json"), "utf8"))
+        .accounts,
+      [],
+    );
+    assert.deepEqual(
+      JSON.parse(await readFile(join(temporary, "settings", "onboarding.json"), "utf8")).chrome,
+      {},
+    );
+    const copy = new DatabaseSync(join(temporary, "workspace.sqlite3"));
+    try {
+      assert.equal(copy.prepare("SELECT note FROM sample").get().note, "before");
+      copy.exec("UPDATE sample SET note='after'");
+    } finally {
+      copy.close();
+    }
+  });
+  assert.equal(db.prepare("SELECT note FROM sample").get().note, "before");
+  await assert.rejects(lstat(temporary), { code: "ENOENT" });
+});
+
+test("empty development profile opens without importing; a symlinked source is rejected", async (t) => {
+  await withDevProfile(null, async (env) =>
+    assert.deepEqual(await readdir(env.T2E_PROFILE_ROOT), []),
+  );
+  const source = await mkdtemp(join(tmpdir(), "t2e-dev-source-"));
+  t.after(() => rm(source, { recursive: true, force: true }));
+  await writeFile(join(source, "private"), "fixture");
+  await symlink("private", join(source, "workspace.sqlite3"));
+  await assert.rejects(
+    withDevProfile(source, async () => assert.fail("must not start")),
+    /regular file/,
+  );
+});

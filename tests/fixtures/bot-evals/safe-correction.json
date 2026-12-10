@@ -1,0 +1,12 @@
+{
+  "name": "tool-error-is-not-user-work",
+  "source": "T2E tool-error-is-not-user-work, synthetic memory correction",
+  "history": [{ "user": "Remember draft guidelines.", "assistant": "I saved both review days." }],
+  "memory": "Review on Monday\nReview on Friday",
+  "request": "Keep the other line intact. Fix the ambiguous previous tool call.",
+  "modelReply": "```t2e-bot\n{\"kind\":\"memory\",\"patch\":{\"replace\":[{\"from\":\"Monday\",\"to\":\"Review on Tuesday\"}]}}\n```",
+  "expectedPrompt": ["Review on Friday", "previous tool call", "patch.replace"],
+  "expectedReply": "Updated the matching lines",
+  "expectedPending": 0,
+  "expectedMemory": "Review on Tuesday\nReview on Friday"
+}

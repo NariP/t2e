@@ -1,0 +1,521 @@
+use super::*;
+use crate::onboarding::RunnerId::{Claude, Codex, Gemini};
+use serde_json::json;
+use tempfile::tempdir;
+
+#[test]
+fn runner_lanes_limit_delegation_borrow_for_direct_dialogue_and_free_waiting_slots() {
+    let policy = Policy::default();
+    let direct = (0..12)
+        .map(|_| Active {
+            runner: Claude,
+            delegated: false,
+            started: 0,
+        })
+        .collect::<Vec<_>>();
+    assert!(!policy.permits(&direct, Claude, false, 20));
+    assert!(policy.permits(&direct, Gemini, false, 20));
+    let delegated = (0..3)
+        .map(|_| Active {
+            runner: Claude,
+            delegated: true,
+            started: 0,
+        })
+        .collect::<Vec<_>>();
+    assert!(!policy.permits(&delegated, Claude, true, 599));
+    assert!(policy.permits(&delegated, Claude, true, 600));
+    assert!(policy.permits(&delegated, Codex, false, 40));
+}
+#[test]
+fn scoped_jobs_use_one_runner_and_reject_changed_retries() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let id = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Test".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut turn = Turn {
+        id,
+        request: "fixture-id".into(),
+        text: "hello".into(),
+    };
+    with_slot(root.path(), &turn, Codex, false, || Ok(())).unwrap();
+    with_slot(root.path(), &turn, Codex, false, || {
+        panic!("duplicate execution")
+    })
+    .unwrap();
+    turn.text = "changed".into();
+    assert!(with_slot(root.path(), &turn, Codex, false, || panic!(
+        "conflicting execution"
+    ))
+    .is_err());
+}
+#[test]
+fn short_and_durable_waits_survive_restarts_and_deliver_only_once() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let mut thread = |title: &str| {
+        crate::workspace::model::mutate(
+            &mut db,
+            crate::workspace::model::Mutation::NewThread {
+                space: "today".into(),
+                title: title.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let owner = thread("Owner");
+    let target = thread("Target");
+    init(&db).unwrap();
+    let run = Turn {
+        id: owner.clone(),
+        request: "run".into(),
+        text: "ask".into(),
+    };
+    let job = enroll(&mut db, &run, Claude, false, 1).unwrap();
+    let claimed = admit(&mut db, &job.id, 1).unwrap().unwrap();
+    short_wait(&mut db, &claimed.id, 30).unwrap();
+    short_wait(&mut db, &claimed.id, 30).unwrap();
+    short_wait(&mut db, &claimed.id, 60).unwrap();
+    assert!(short_wait(&mut db, &claimed.id, 1).is_err());
+    let waiting = WaitFor::Conversation { id: target.clone() };
+    wait_for(&mut db, &claimed.id, &waiting, None, 10).unwrap();
+    assert!(short_wait(&mut db, &claimed.id, 1).is_err());
+    drop(db);
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    assert_eq!(wake(&mut db, 11).unwrap(), 0);
+    signal(
+        &mut db,
+        &WaitFor::Conversation { id: target },
+        "Finished",
+        12,
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, 13).unwrap(), 1);
+    assert_eq!(wake(&mut db, 14).unwrap(), 0);
+    let value = crate::workspace::model::query(
+        &db,
+        crate::workspace::model::Query::Messages {
+            id: owner,
+            before: None,
+        },
+    )
+    .unwrap();
+    assert!(value
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["text"].as_str().is_some_and(|s| s.contains("Finished"))));
+    assert!(
+        serde_json::from_value::<WaitFor>(json!({"kind":"system","command":"unexpected"})).is_err()
+    );
+}
+
+#[test]
+fn chat_wait_command_yields_without_starting_a_cli_and_wakes_to_the_same_thread() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let thread = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Wake here".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let turn = Turn {
+        id: thread.clone(),
+        request: "watch".into(),
+        text: "/wait_for time 5".into(),
+    };
+    with_slot(root.path(), &turn, Gemini, false, || {
+        panic!("A wait must not start an AI CLI")
+    })
+    .unwrap();
+    let before = list(&db).unwrap();
+    assert_eq!(before["jobs"][0]["state"], "waiting");
+    with_slot(root.path(), &turn, Gemini, false, || {
+        panic!("retry must not start a CLI")
+    })
+    .unwrap();
+    assert_eq!(wake(&mut db, now() + 6).unwrap(), 1);
+    let messages = crate::workspace::model::query(
+        &db,
+        crate::workspace::model::Query::Messages {
+            id: thread,
+            before: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(messages[0]["text"], "/wait_for time 5");
+    assert_eq!(
+        messages.as_array().unwrap().last().unwrap()["text"],
+        "Scheduled time reached"
+    );
+}
+
+#[test]
+fn idle_profiles_have_no_maintenance_deadline_and_timer_cancellation_removes_its_deadline() {
+    let root = tempdir().unwrap();
+    assert_eq!(next_due(root.path()).unwrap(), None);
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    init(&db).unwrap();
+    assert_eq!(next_due(root.path()).unwrap(), None);
+    let id = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Wake".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    register_watch(&mut db, id, &WaitFor::Timer { at: 55 }, None, 10).unwrap();
+    assert_eq!(next_due(root.path()).unwrap(), Some(55));
+    let job = list(&db).unwrap()["jobs"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    cancel(&mut db, &job).unwrap();
+    assert_eq!(next_due(root.path()).unwrap(), None);
+}
+
+#[test]
+fn worker_routes_persist_explicit_alias_and_scope_without_overwriting_mac_defaults() {
+    let root = tempdir().unwrap();
+    let remote = tempdir().unwrap();
+    let calls = std::cell::Cell::new(0);
+    let transport = |alias: &str, operation: t2e_worker::Input| {
+        assert_eq!(alias, "test-remote");
+        calls.set(calls.get() + 1);
+        let mut db = t2e_worker::open(remote.path())?;
+        let service = worker::LocalService::new(remote.path());
+        let mut value = t2e_worker::command(&mut db, &service, now(), operation)?;
+        value["serviceRunning"] = json!(true);
+        value["capabilities"]["browser"] = json!(false);
+        Ok(value)
+    };
+    let id =
+        worker::connect_with(root.path(), "mint", "Server", "test-remote", &transport).unwrap();
+    assert!(worker::connect_with(
+        root.path(),
+        "mint",
+        "bad",
+        "-oProxyCommand=evil",
+        &transport
+    )
+    .is_err());
+    assert_eq!(calls.get(), 1);
+    assert_eq!(
+        worker::locations(root.path(), "mint")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        worker::locations(root.path(), "rose")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let task = t2e_worker::Input::Submit {
+        organization: "mint".into(),
+        id: "single".into(),
+        operation: t2e_worker::Operation::Record { text: "one".into() },
+        when: t2e_worker::When::Once,
+    };
+    worker::send_with(root.path(), "mint", &id, task.clone(), &transport).unwrap();
+    assert!(worker::send_with(root.path(), "rose", &id, task, &transport).is_err());
+    let remote_state = worker::send_with(
+        root.path(),
+        "mint",
+        &id,
+        t2e_worker::Input::State {
+            organization: "mint".into(),
+        },
+        &transport,
+    )
+    .unwrap();
+    assert_eq!(remote_state["jobs"].as_array().unwrap().len(), 1);
+    let mac = worker::send_with(
+        root.path(),
+        "mint",
+        "mac",
+        t2e_worker::Input::State {
+            organization: "mint".into(),
+        },
+        &transport,
+    )
+    .unwrap();
+    assert!(mac["jobs"].as_array().unwrap().is_empty());
+    assert!(mac["results"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn generation_completion_restores_original_runner_settings_and_queues_one_scoped_resume() {
+    use crate::workspace::model::{self, followups, Mutation};
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    let thread = model::mutate(
+        &mut db,
+        Mutation::NewThread {
+            space: "today:work".into(),
+            title: "Report".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute_batch("CREATE TABLE IF NOT EXISTS creative_jobs(id TEXT PRIMARY KEY,org TEXT,thread TEXT,state TEXT)").unwrap();
+    let item = uuid::Uuid::new_v4().to_string();
+    db.execute(
+        "INSERT INTO creative_jobs(id,org,thread,state)VALUES(?,'work',?,'polling')",
+        rusqlite::params![item, thread],
+    )
+    .unwrap();
+    let turn = crate::workspace::model::Turn {
+        id: thread.clone(),
+        request: "gen-resume-test".into(),
+        text: format!("/wait_for generation {item}"),
+    };
+    let opts = serde_json::from_value(json!({"runner":"gemini","model":"fixture","effort":"low"}))
+        .unwrap();
+    with_options(root.path(), &turn, &opts, false, || {
+        panic!("wait may not invoke AI")
+    })
+    .unwrap();
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+    db.execute(
+        "UPDATE creative_jobs SET org='other',state='done' WHERE id=?",
+        [&item],
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+    db.execute("UPDATE creative_jobs SET org='work' WHERE id=?", [&item])
+        .unwrap();
+    assert!(next_due(root.path()).unwrap().unwrap() <= now());
+    assert_eq!(wake(&mut db, now()).unwrap(), 1);
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+    assert_eq!(
+        resume::dispatchable(&mut db, now()).unwrap(),
+        vec![thread.clone()]
+    );
+    assert!(resume::dispatchable(&mut db, now()).unwrap().is_empty());
+    let job = followups::claim(&mut db, &thread).unwrap().unwrap();
+    assert!(job.text.contains("done"));
+    assert_eq!(
+        serde_json::to_value(&job.options).unwrap()["model"],
+        "fixture"
+    );
+    followups::finish(&db, &job, Ok(())).unwrap();
+    assert!(next_due(root.path()).unwrap().is_none());
+}
+
+#[test]
+fn background_wait_observes_the_independent_project_worker_and_rejects_another_organization() {
+    use crate::workspace::model::{self, Mutation};
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    let make = |db: &mut rusqlite::Connection, org: &str| {
+        model::mutate(
+            db,
+            Mutation::NewThread {
+                space: format!("today:{org}"),
+                title: "Reports".into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let thread = make(&mut db, "own");
+    let other = make(&mut db, "other");
+    let external = uuid::Uuid::new_v4().to_string();
+    db.execute_batch("CREATE TABLE IF NOT EXISTS background_commands(id TEXT PRIMARY KEY,thread TEXT NOT NULL,recipe TEXT,code INTEGER,output TEXT,state TEXT)").unwrap();
+    db.execute("INSERT INTO background_commands(id,thread,recipe,code,output,state)VALUES(?,?,'build',0,'','running')",rusqlite::params![external,thread]).unwrap();
+    init(&db).unwrap();
+    let wait = WaitFor::Background {
+        id: external.clone(),
+    };
+    assert!(register_watch(&mut db, other, &wait, None, now()).is_err());
+    register_watch(&mut db, thread.clone(), &wait, None, now()).unwrap();
+    assert!(next_due(root.path()).unwrap().unwrap() <= now() + 3);
+    db.execute(
+        "UPDATE background_commands SET state='complete',code=0 WHERE id=?",
+        [&external],
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, now()).unwrap(), 1);
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+    let content: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread=? ORDER BY id DESC LIMIT 1",
+            [thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(content.contains("complete") && content.contains('0'));
+    assert!(next_due(root.path()).unwrap().is_none());
+}
+
+#[test]
+fn short_chat_wait_holds_one_run_without_a_runner_and_rejects_excess_before_sleep() {
+    use crate::workspace::model::{self, Mutation, Turn};
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    let thread = model::mutate(
+        &mut db,
+        Mutation::NewThread {
+            space: "today:work".into(),
+            title: "Wait".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut turn = Turn {
+        id: thread.clone(),
+        request: "short-1".into(),
+        text: "/wait 1".into(),
+    };
+    with_slot(root.path(), &turn, Codex, false, || {
+        panic!("no AI for short wait")
+    })
+    .unwrap();
+    let elapsed: i64 = db
+        .query_row(
+            "SELECT short_seconds FROM run_jobs WHERE id='short-1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(elapsed, 1);
+    for (idx, text) in ["/wait 61 60", "/wait 1 1 1 1", "/wait invalid"]
+        .iter()
+        .enumerate()
+    {
+        turn.request = format!("short-invalid-{idx}");
+        turn.text = text.to_string();
+        assert!(with_slot(root.path(), &turn, Codex, false, || panic!(
+            "no AI on invalid wait"
+        ))
+        .is_err());
+    }
+}
+
+#[test]
+fn pending_approval_frees_the_runner_and_only_its_final_answer_wakes_the_watcher() {
+    use crate::workspace::model::{self, decisions, Mutation};
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    let mut create = |title: &str| {
+        model::mutate(
+            &mut db,
+            Mutation::NewThread {
+                space: "today:work".into(),
+                title: title.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let actor = create("Actor");
+    let observer = create("Observer");
+    let opts =
+        serde_json::from_value(json!({"runner":"codex","model":"fixture","effort":"low"})).unwrap();
+    let target = WaitFor::Conversation { id: actor.clone() };
+    init(&db).unwrap();
+    register_watch(&mut db, observer, &target, None, now()).unwrap();
+    let run = Turn {
+        id: actor.clone(),
+        request: "approval-test".into(),
+        text: "Review my change".into(),
+    };
+    let reply="\u{60}\u{60}\u{60}t2e-decision\n{\"kind\":\"approval\",\"prompt\":\"Use the edited copy?\"}\n\u{60}\u{60}\u{60}";
+    with_options(root.path(), &run, &opts, false, || {
+        model::turn_with_options(&mut db, &run, &opts, |_| Ok(reply.into()))
+    })
+    .unwrap();
+    let items = list(&db).unwrap();
+    assert!(items["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|j| j["lane"].is_null()));
+    let pending = decisions::pending(&db, None, Some(&actor)).unwrap();
+    assert_eq!(pending[0]["state"], "pending");
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+    decisions::answer(&db, &actor, pending[0]["id"].as_str().unwrap(), "approve").unwrap();
+    let job = model::followups::claim(&mut db, &actor).unwrap().unwrap();
+    let run = Turn {
+        id: actor.clone(),
+        request: job.request.clone(),
+        text: job.text.clone(),
+    };
+    with_options(root.path(), &run, &opts, false, || {
+        model::turn_with_options(&mut db, &run, &opts, |_| {
+            Ok("Completed the approved change.".into())
+        })
+    })
+    .unwrap();
+    assert_eq!(wake(&mut db, now()).unwrap(), 1);
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+}
+
+#[test]
+fn watching_a_completed_delegated_job_delivers_once_and_preserves_organization_scope() {
+    use crate::workspace::model::{self, Mutation};
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    let mut create = |org: &str| {
+        model::mutate(
+            &mut db,
+            Mutation::NewThread {
+                space: format!("today:{org}"),
+                title: "Job".into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let child = create("team");
+    let own = create("team");
+    let other = create("other");
+    let run = Turn {
+        id: child,
+        request: "finished-delegated".into(),
+        text: "Generate fixture".into(),
+    };
+    with_slot(root.path(), &run, Gemini, true, || Ok(())).unwrap();
+    let target = WaitFor::Background { id: run.request };
+    assert!(register_watch(&mut db, other, &target, None, now()).is_err());
+    register_watch(&mut db, own, &target, None, now()).unwrap();
+    assert_eq!(wake(&mut db, now()).unwrap(), 1);
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+}

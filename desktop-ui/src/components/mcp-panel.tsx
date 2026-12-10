@@ -1,0 +1,181 @@
+import { attempt } from "@/lib/attempt";
+import { useWorkspaceProjects } from "@/lib/use-workspace";
+import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
+import { RefreshCw } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { OriginalTerminal } from "./session-command-panel";
+import { Button } from "./ui/button";
+import { Select } from "./ui/select";
+import "./mcp-panel.css";
+type Server = { name: string; status: string; canAuthenticate: boolean; tools: { name: string }[] };
+const statuses: Record<string, string> = {
+  connected: "연결됨",
+  failed: "연결 실패",
+  "needs-auth": "로그인 필요",
+  pending: "연결 중",
+  disabled: "사용 안 함",
+};
+export function McpPanel({ scope, active }: { scope: string; active: boolean }) {
+  const [org = "", location = "", scopedProject = ""] = scope.split(":");
+  const data = useWorkspaceProjects(org);
+  const [selected, setSelected] = useState(
+    ["project", "assistant"].includes(location) ? scopedProject : "",
+  );
+  const [servers, setServers] = useState<Server[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [terminal, setTerminal] = useState("");
+  const [authName, setAuthName] = useState("");
+  const revision = useRef(0);
+  const alive = useRef(true);
+  const terminalRef = useRef("");
+  const pid = selected || data.assistantProjects[0]?.id || data.projects[0]?.id;
+  const local = nativeWorkspace && !remoteWorkspace;
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (terminalRef.current)
+        void call("terminal_close", { id: terminalRef.current }).catch(() => {});
+    };
+  }, []);
+  async function fetchServers() {
+    const seq = ++revision.current;
+    await attempt(
+      async () => {
+        const result = await call<{ servers: Server[] }>("engine_capabilities", {
+          provider: "claude",
+          projectId: pid,
+        });
+        if (alive.current && seq === revision.current) setServers(result.servers);
+      },
+      (e) => {
+        if (alive.current && seq === revision.current) setError(String(e));
+      },
+      () => {
+        if (alive.current && seq === revision.current) setBusy(false);
+      },
+    );
+  }
+  async function refresh() {
+    if (!pid || !local) return;
+    setBusy(true);
+    setError("");
+    await fetchServers();
+  }
+  const [shown, setShown] = useState<{ pid?: string; active: boolean } | null>(null);
+  if (!shown || shown.pid !== pid || shown.active !== active) {
+    setShown({ pid, active });
+    setServers([]);
+    if (active && !terminal && pid && local) {
+      setBusy(true);
+      setError("");
+    }
+  }
+  const onShow = useEffectEvent(() => {
+    revision.current++;
+    if (active && !terminal && pid && local) void fetchServers();
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  useEffect(() => {
+    onShow();
+  }, [pid, active]);
+  async function login(server: Server) {
+    if (!pid) return;
+    setBusy(true);
+    setError("");
+    return await attempt(
+      async () => {
+        const id = await call<string>("mcp_login", { projectId: pid, server: server.name });
+        if (!alive.current) {
+          void call("terminal_close", { id });
+          return;
+        }
+        terminalRef.current = id;
+        setTerminal(id);
+        setAuthName(server.name);
+      },
+      (e) => {
+        if (alive.current) setError(String(e));
+      },
+      () => {
+        if (alive.current) setBusy(false);
+      },
+    );
+  }
+  async function close() {
+    await attempt(
+      async () => {
+        await call("terminal_close", { id: terminalRef.current });
+        terminalRef.current = "";
+        setTerminal("");
+        setAuthName("");
+        void refresh();
+      },
+      (e) => {
+        setError(String(e));
+      },
+    );
+  }
+  return (
+    <section className="tool-pane mcp-panel">
+      <header>
+        <h2>MCP 연결</h2>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="MCP 연결 새로고침"
+          disabled={busy || !local || !!terminal}
+          onClick={() => void refresh()}
+        >
+          <RefreshCw size={16} />
+        </Button>
+      </header>
+      <p>Claude Code에서 쓰던 연결을 확인하고 로그인해요.</p>
+      <Select
+        label="MCP 프로젝트"
+        value={pid || ""}
+        disabled={!!terminal || busy}
+        onValueChange={setSelected}
+        options={data.allProjects.map((p) => ({ value: p.id, label: p.name }))}
+      />
+      {!local && <p>인증은 설치된 T2E Mac 앱에서 진행해 주세요.</p>}
+      {error && <p role="alert">{error}</p>}
+      {terminal ? (
+        <div className="mcp-auth">
+          <h3>{authName} 로그인</h3>
+          <p>
+            열린 브라우저에서 권한을 확인하고 승인해 주세요. 인증이 끝나면 아래 창을 닫아 연결
+            상태를 갱신하세요. 이후 보내는 요청부터 적용돼요.
+          </p>
+          <OriginalTerminal id={terminal} closeOnUnmount={false} onClose={() => void close()} />
+        </div>
+      ) : (
+        <>
+          {busy && <output>연결 확인 중…</output>}
+          {!busy && local && !error && !servers.length && (
+            <p>이 프로젝트에 등록된 MCP 연결이 없어요.</p>
+          )}
+          <ul className="mcp-server-list">
+            {servers.map((server) => (
+              <li key={server.name}>
+                <div>
+                  <strong>{server.name}</strong>
+                  <span>
+                    {statuses[server.status] || "상태 확인 필요"}
+                    {server.status === "connected" ? ` · 도구 ${server.tools.length}개` : ""}
+                  </span>
+                </div>
+                {server.canAuthenticate && (
+                  <Button variant="outline" disabled={busy} onClick={() => void login(server)}>
+                    {server.status === "connected" ? "다시 인증" : "로그인"}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}

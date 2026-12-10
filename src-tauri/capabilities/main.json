@@ -1,0 +1,6 @@
+{
+  "identifier": "main-window",
+  "description": "The local t2e desktop window.",
+  "webviews": ["main"],
+  "permissions": ["core:default"]
+}

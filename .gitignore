@@ -12,6 +12,7 @@ src-tauri/gen/
 !.env.example
 *.local
 .npmrc
+.out/
 
 # Credentials and signing material
 *.pem
@@ -35,6 +36,8 @@ src-tauri/gen/
 
 # Agent config (private for now; split public/private before release)
 AGENTS.md
+# Feature spec (private for now: names personal and company setups; split before release)
+SPEC.md
 AGENTS.local.md
 AGENTS.override.md
 CLAUDE.md
@@ -47,3 +50,8 @@ GEMINI.md
 
 # Planning notes (private)
 plans/
+# Docs (private for now: ask before committing any AI-written document)
+docs/
+public/brand/services/SOURCES.md
+
+/marketplace/*.lock

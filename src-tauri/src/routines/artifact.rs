@@ -1,0 +1,33 @@
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use uuid::Uuid;
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    pub id: Uuid,
+    pub organization: String,
+    #[serde(default)]
+    pub project: Option<String>,
+}
+pub fn resolve(
+    root: &Path,
+    organization: &str,
+    project: Option<&str>,
+    reference: &Reference,
+) -> Result<String, String> {
+    if reference.organization != organization || reference.project.as_deref() != project {
+        return Err("Scheduled artifact scope does not match this routine".into());
+    }
+    let row = crate::artifacts::handle(
+        root,
+        serde_json::json!({"op":"get","id":reference.id,"context":{"organization":organization,"project":project}}),
+    )?;
+    let m = &row["bundle"]["manifest"];
+    if !matches!(m["kind"].as_str(), Some("workflow" | "script")) {
+        return Err("Choose a workflow or script for this routine".into());
+    }
+    serde_json::to_string(&serde_json::json!({"artifactId":reference.id,"revision":row["revision"],"name":m["name"],"kind":m["kind"],"steps":m["steps"]})).map_err(|e|e.to_string())
+}
+#[cfg(test)]
+#[path = "artifact_tests.rs"]
+mod tests;

@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { createInterface } from "node:readline";
+export function host(binary, root, env = {}) {
+  const proc = spawn(binary, [root], {
+    env: { ...process.env, ...env, T2E_PROFILE_ROOT: root },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const closed = new Promise((resolve) => proc.once("close", resolve));
+  let closing = false;
+  let failed;
+  const waiters = [];
+  const calls = [];
+  createInterface({ input: proc.stdout }).on("line", (line) => {
+    const pair = waiters.shift();
+    if (!pair) return;
+    const reply = JSON.parse(line);
+    if (reply.error) pair.reject(new Error(reply.error));
+    else pair.resolve(reply.result);
+  });
+  const fail = (e) => {
+    failed = e;
+    for (const pair of waiters.splice(0)) pair.reject(e);
+  };
+  proc.on("error", fail);
+  proc.stdin.on("error", fail);
+  proc.on("exit", (code) => fail(new Error(`Host exited with ${code}`)));
+  return {
+    calls,
+    close() {
+      if (!closing) {
+        closing = true;
+        proc.stdin.end();
+      }
+      return closed;
+    },
+    invoke(command, args = {}) {
+      if (failed) return Promise.reject(failed);
+      if (closing) return Promise.reject(new Error("Fixture host is closing"));
+      calls.push({ command, args });
+      return new Promise((resolve, reject) => {
+        waiters.push({ resolve, reject });
+        proc.stdin.write(`${JSON.stringify({ command, args })}\n`);
+      });
+    },
+  };
+}
+export function cleanupProfile(t, directory) {
+  let active;
+  t.after(async () => {
+    await active?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  return (bridge) => {
+    active = bridge;
+    return bridge;
+  };
+}
+export function buildFixtureBinary(name) {
+  const prepared = process.env.T2E_TEST_BINARIES && JSON.parse(process.env.T2E_TEST_BINARIES)[name];
+  if (prepared) return prepared;
+  const run = spawnSync(
+    "cargo",
+    [
+      "build",
+      "--locked",
+      "--offline",
+      "--manifest-path",
+      "src-tauri/Cargo.toml",
+      "--example",
+      name,
+      "--message-format",
+      "json",
+    ],
+    {
+      env: {
+        ...process.env,
+        PATH: [process.env.PATH, join(homedir(), ".cargo/bin")].join(delimiter),
+      },
+      encoding: "utf8",
+      maxBuffer: 12 * 1024 * 1024,
+    },
+  );
+  if (run.error) throw run.error;
+  const messages = run.stdout
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  if (run.status !== 0)
+    throw new Error(
+      messages
+        .filter((row) => row.message?.level === "error")
+        .map((row) => row.message.rendered)
+        .join("\n") || run.stderr,
+    );
+  const binary = messages.find((v) => v.target?.name === name && v.executable)?.executable;
+  assert.ok(binary);
+  return binary;
+}
+export async function makeWorkspaceHost(t, env = {}) {
+  const root = await mkdtemp(join(tmpdir(), "t2e-dom-fixture-"));
+  await writeFile(join(root, "fixture-marker"), "synthetic");
+  const bridge = host(buildFixtureBinary("workspace-fixture"), root, env);
+  t.after(async () => {
+    await bridge.close();
+    return rm(root, { recursive: true, force: true });
+  });
+  return { ...bridge, root };
+}
+
+export function buildWorkerBinary() {
+  const lines = execFileSync(
+    "cargo",
+    [
+      "build",
+      "--locked",
+      "--offline",
+      "--manifest-path",
+      "integrations/worker/Cargo.toml",
+      "--bin",
+      "t2e-worker",
+      "--message-format",
+      "json",
+    ],
+    {
+      encoding: "utf8",
+      maxBuffer: 12 * 1024 * 1024,
+      env: {
+        ...process.env,
+        PATH: [process.env.PATH, join(homedir(), ".cargo/bin")].join(delimiter),
+      },
+    },
+  )
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  return lines.find((x) => x.executable)?.executable;
+}

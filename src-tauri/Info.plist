@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSLocationUsageDescription</key><string>Show the weather near this Mac when you choose Use current Mac location. Forecasts use coordinates rounded to about one kilometer.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Dictate a draft message when you press the microphone button.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Convert your speech into editable conversation text.</string>
+</dict></plist>

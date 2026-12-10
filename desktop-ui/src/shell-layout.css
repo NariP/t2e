@@ -1,0 +1,265 @@
+.workbench:has(.compact-shell) {
+  background: var(--workspace-background);
+}
+.workbench-main:has(.compact-shell) {
+  overflow: hidden;
+}
+.workbench-main .compact-shell {
+  height: 100dvh;
+  min-height: 0;
+  background: var(--workspace-background);
+}
+.compact-shell .main-shell {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+}
+.compact-shell .main-shell > .topbar {
+  height: 48px;
+  min-height: 48px;
+  flex: none;
+  padding: 0 8px 0 14px;
+  border: 0;
+  background: transparent;
+  position: relative;
+}
+.compact-shell .header-date {
+  font-size: 12px;
+  color: var(--muted);
+}
+.compact-shell .topbar-right {
+  gap: 2px;
+}
+.workbench:has(> .panel-reopen) .compact-shell .main-shell > .topbar {
+  padding-right: 52px;
+}
+.workbench:has(.compact-shell) > .panel-reopen {
+  z-index: 46;
+  top: 4px;
+  right: 8px;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.workbench:has(.compact-shell) > .panel-reopen:hover {
+  background: var(--secondary);
+}
+.compact-shell .topbar-right > button,
+.compact-shell .topbar-right .energy-trigger {
+  width: 40px;
+  height: 40px;
+  padding: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.compact-shell .main-shell > main {
+  flex: 1;
+  min-height: 0;
+  max-width: none;
+  width: auto;
+  margin: 0 4px 4px 0;
+  border: 1px solid var(--workspace-border);
+  border-radius: 14px;
+  background: var(--background);
+  box-shadow: var(--workspace-shadow);
+  overflow: auto;
+}
+.compact-shell .main-shell > main.page-home,
+.compact-shell .main-shell > main.page-projects {
+  height: auto;
+  overflow: hidden;
+}
+.workbench .compact-shell .sidebar {
+  background: transparent;
+  border: 0;
+  padding-top: 8px;
+  padding-bottom: 16px;
+}
+.compact-shell .sidebar-heading {
+  min-height: 36px;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+.compact-shell .sidebar-heading .brand {
+  padding-bottom: 0;
+}
+.compact-shell .sidebar-navigation {
+  margin-top: -7px;
+}
+.compact-shell .sidebar .sidebar-secondary-nav {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+.compact-shell .sidebar nav {
+  gap: 4px;
+}
+.compact-shell .sidebar-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.compact-shell .sidebar-bottom {
+  gap: 4px;
+}
+.compact-shell .sidebar-bottom .nav-item {
+  margin: 0;
+}
+.compact-shell .header-overflow-trigger[data-state="open"],
+.compact-shell .nav-item[data-state="open"] {
+  background: var(--secondary);
+}
+.shell-overflow-menu {
+  z-index: 100;
+  min-width: 210px;
+  max-width: calc(100vw - 24px);
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow: auto;
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: var(--workspace-shadow);
+}
+.shell-overflow-menu [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 10px;
+  font-size: 14px;
+  border-radius: 7px;
+  outline: none;
+  cursor: pointer;
+}
+.shell-overflow-menu [role="menuitem"][data-highlighted],
+.shell-overflow-menu [role="menuitem"][data-current="true"] {
+  background: var(--secondary);
+}
+.shell-overflow-menu [role="menuitem"] svg,
+.shell-overflow-menu [role="menuitem"] img {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.shell-overflow-menu [role="separator"] {
+  height: 1px;
+  background: var(--border);
+  margin: 5px 4px;
+}
+@media (min-width: 701px) {
+  .compact-shell.icon-rail .sidebar {
+    width: 52px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .compact-shell.icon-rail .main-shell {
+    margin-left: 52px;
+  }
+  .compact-shell.icon-rail .nav-item,
+  .compact-shell.icon-rail .search-trigger {
+    width: 44px;
+    min-height: 40px;
+    padding: 10px 13px;
+    justify-content: center;
+    gap: 0;
+  }
+  .compact-shell .brand-compact {
+    width: 34px;
+    height: 34px;
+  }
+  .compact-shell .sidebar .brand {
+    padding: 0;
+    justify-content: center;
+    width: 44px;
+    min-height: 32px;
+  }
+  .workbench:has(.compact-shell) {
+    --sidebar-size: 52px;
+  }
+  .workbench:has(.compact-shell) > .workbench-panel {
+    margin: 48px 4px 4px 0;
+    height: calc(100dvh - 52px);
+    border: 1px solid var(--workspace-border);
+    border-radius: 14px;
+    box-shadow: var(--workspace-shadow);
+  }
+  .workbench:has(.compact-shell) > .workbench-panel > .workbench-tabs {
+    height: 38px;
+    border-radius: 14px 14px 0 0;
+    overflow: hidden;
+  }
+  .workbench:has(.compact-shell) > .workbench-panel > .workbench-tab-body {
+    border-radius: 0 0 14px 14px;
+  }
+  .workbench.panel-expanded:has(.compact-shell) > .workbench-panel {
+    margin: 48px 4px 4px 8px;
+    height: calc(100dvh - 52px);
+    width: calc(100% - 12px);
+  }
+}
+@media (max-width: 700px) {
+  .compact-shell .main-shell > main {
+    margin: 0 3px 3px 6px;
+    border-radius: 12px;
+  }
+  .compact-shell .main-shell > .topbar {
+    padding: 0 6px;
+  }
+  .compact-shell .sidebar.open {
+    background: var(--workspace-background);
+  }
+  .compact-shell .header-date {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .workbench:has(.compact-shell) > .workbench-panel {
+    top: 48px;
+    height: calc(100dvh - 48px);
+  }
+}
+
+.compact-shell .sidebar .nav-item.active {
+  background: transparent;
+  color: var(--foreground);
+}
+.compact-shell .sidebar .sidebar-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  overflow: visible;
+}
+.compact-shell .sidebar .sidebar-icon > svg {
+  position: absolute;
+  inset: 0;
+  width: 18px;
+  height: 18px;
+}
+.compact-shell .sidebar .sidebar-icon-back {
+  color: var(--interactive-accent);
+  fill: var(--interactive-accent);
+  transform: translate(3px, -3px);
+}
+.compact-shell .sidebar .sidebar-icon.is-active .sidebar-icon-front {
+  color: var(--foreground);
+  fill: var(--workspace-background);
+}
+.compact-shell .sidebar .sidebar-icon-detail {
+  color: var(--foreground);
+  fill: none;
+}

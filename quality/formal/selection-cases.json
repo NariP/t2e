@@ -1,0 +1,10 @@
+[
+  { "allowed": [], "explicit": null, "preferred": null, "ready": null },
+  { "allowed": [1], "explicit": null, "preferred": null, "ready": 1 },
+  { "allowed": [1, 2], "explicit": 2, "preferred": 1, "ready": 2 },
+  { "allowed": [1, 2], "explicit": null, "preferred": 2, "ready": 2 },
+  { "allowed": [1, 2], "explicit": null, "preferred": 9, "ready": null },
+  { "allowed": [1], "explicit": 9, "preferred": 1, "ready": null },
+  { "allowed": [1], "explicit": null, "preferred": 9, "ready": 1 },
+  { "allowed": [1, 2], "explicit": null, "preferred": null, "ready": null }
+]

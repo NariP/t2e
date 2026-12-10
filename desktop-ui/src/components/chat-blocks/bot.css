@@ -1,0 +1,83 @@
+.bot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.bot-card > header,
+.bot-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bot-card :is(p, output:not([data-inline], [data-block])) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.bot-responsibility {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bot-card .bot-meta {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.bot-actions {
+  justify-content: flex-start;
+  margin-top: 8px;
+}
+.bot-editor,
+.bot-task {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.bot-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bot-card input,
+.bot-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+}
+.bot-card textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+.bot-task > button {
+  align-self: flex-end;
+}
+.bot-task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 0;
+}
+.bot-task-row :is(p, output:not([data-inline], [data-block])) {
+  flex-basis: 100%;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.bots-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.bots-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 16px;
+  align-items: start;
+}

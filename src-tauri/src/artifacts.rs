@@ -1,0 +1,157 @@
+pub mod google;
+pub mod mcp;
+pub mod oci;
+mod store;
+pub mod telegram;
+pub use store::execution::{public_host, HttpAction};
+pub use store::git::{at_commit, InstallPreview};
+pub use store::{market, script};
+
+pub(crate) fn require_installed(
+    root: &std::path::Path,
+    bundle: &serde_json::Value,
+    name: &str,
+) -> Result<(), String> {
+    let installed = handle(root, serde_json::json!({"op":"list","context":null}))?;
+    if installed.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["origin"].is_string() && item["bundle"] == *bundle)
+    }) {
+        Ok(())
+    } else {
+        Err(format!("Install the {name} add-on first."))
+    }
+}
+#[tauri::command]
+pub async fn artifact_library(
+    root: tauri::State<'_, crate::profile::ProfileRoot>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let path = root.0.clone();
+    tauri::async_runtime::spawn_blocking(move || handle(&path, request))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub fn handle(
+    root: &std::path::Path,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    store::dispatch(
+        root,
+        serde_json::from_value(request).map_err(|e| e.to_string())?,
+    )
+}
+
+#[tauri::command]
+pub async fn preview_artifact_git(url: String) -> Result<store::git::InstallPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || store::git::preview(&url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn pick_artifact_folder() -> Result<Option<store::git::InstallPreview>, String> {
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_title("Open artifact package")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    let path = folder.path().canonicalize().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || preview_folder(&path).map(Some))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub fn preview_folder(path: &std::path::Path) -> Result<store::git::InstallPreview, String> {
+    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    let bundle = store::read_bundle(&path)?;
+    Ok(store::git::InstallPreview {
+        origin: format!("local:{}", path.display()),
+        bundle,
+        commit: None,
+    })
+}
+
+pub fn run_with_transport(
+    root: &crate::profile::ProfileRoot,
+    call: serde_json::Value,
+    send: impl FnMut(&HttpAction) -> Result<serde_json::Value, String>,
+) -> Result<serde_json::Value, String> {
+    store::execution::execute(
+        &root.0,
+        serde_json::from_value(call).map_err(|e| e.to_string())?,
+        send,
+    )
+}
+
+pub fn run_local_action(
+    root: &crate::profile::ProfileRoot,
+    call: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    run_with_transport(root, call, |action| {
+        if action.public_no_credentials {
+            return store::execution::send_http(action, None);
+        }
+        let credential = crate::organizations::connector::connector_secret(
+            root,
+            &action.organization,
+            &action.connector_id,
+            &action.url,
+            action.account.as_deref(),
+            action.requires_auth,
+        )?;
+        if action.method.starts_with("CLI-") {
+            let (_, bytes) = credential.ok_or("Bind the selected service account first.")?;
+            return store::resources::cli(action, &bytes);
+        }
+        if action.mixpanel {
+            let (_, raw) = credential.ok_or("Connect a Mixpanel service account.")?;
+            let (encoded, user, secret) = store::mixpanel::auth(&raw)?;
+            return store::execution::send_authenticated(action, Some(&encoded), &[user, secret]);
+        }
+        if action.method == "MTPROTO" {
+            let (_, bytes) = credential.ok_or("Connect a Telegram account first.")?;
+            return telegram::collect(&bytes, action);
+        }
+        if action.oracle_cli {
+            let (_, profile) = credential.ok_or("Connect an Oracle CLI profile.")?;
+            return oci::invoke(action, &profile);
+        }
+        let bearer = credential
+            .map(|(id, bytes)| {
+                if bytes.first() == Some(&b'{') {
+                    google::resolve(&root.0, &id, &bytes, &action.url, action.method)
+                } else {
+                    let value =
+                        std::str::from_utf8(&bytes).map_err(|_| "Invalid bearer credential")?;
+                    Ok(zeroize::Zeroizing::new(value.to_owned()))
+                }
+            })
+            .transpose()?;
+        store::execution::send_http(action, bearer.as_deref().map(String::as_str))
+    })
+}
+
+#[tauri::command]
+pub async fn run_artifact_action(
+    app: tauri::AppHandle,
+    root: tauri::State<'_, crate::profile::ProfileRoot>,
+    call: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let path = root.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let origin = call["threadId"].is_string();
+        let root = crate::profile::ProfileRoot(path);
+        let result = run_local_action(&root, call);
+        if origin && result.is_ok() {
+            crate::routines::start(&app, &root.0);
+        }
+        result
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

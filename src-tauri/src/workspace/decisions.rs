@@ -1,0 +1,141 @@
+use super::{delegation, error, followups, required, rows, Result};
+use crate::workspace::Options;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS thread_decisions(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,source TEXT NOT NULL UNIQUE,root TEXT NOT NULL,kind TEXT NOT NULL,prompt TEXT NOT NULL,choices TEXT NOT NULL,options TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',answer TEXT NOT NULL DEFAULT '',resume TEXT UNIQUE);CREATE INDEX IF NOT EXISTS pending_by_thread ON thread_decisions(thread,state);";
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Card {
+    kind: String,
+    prompt: String,
+    #[serde(default)]
+    choices: Vec<String>,
+}
+fn card(raw: &str) -> Option<Card> {
+    let data = raw
+        .trim()
+        .strip_prefix("```t2e-decision\n")?
+        .strip_suffix("```")?;
+    let mut value: Card = serde_json::from_str(data.trim()).ok()?;
+    if required(&value.prompt, 2000).is_err()
+        || value.choices.len() > 12
+        || value
+            .choices
+            .iter()
+            .any(|v| v.trim() != v || required(v, 160).is_err())
+    {
+        return None;
+    }
+    if value
+        .choices
+        .iter()
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+        != value.choices.len()
+    {
+        return None;
+    }
+    match value.kind.as_str() {
+        "approval" => value.choices = vec!["approve".into(), "deny".into()],
+        "question" => (),
+        _ => return None,
+    }
+    Some(value)
+}
+pub fn root_request(db: &Connection, thread: &str, request: &str) -> Result<String> {
+    Ok(db
+        .query_row(
+            "SELECT root FROM thread_decisions WHERE thread=? AND resume=?",
+            params![thread, request],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?
+        .unwrap_or_else(|| request.into()))
+}
+pub fn from_reply(
+    db: &Connection,
+    thread: &str,
+    source: &str,
+    root: &str,
+    reply: &str,
+    opts: &Options,
+) -> Result<Option<String>> {
+    let Some(card) = card(reply) else {
+        return Ok(None);
+    };
+    let id = uuid::Uuid::new_v4().to_string();
+    db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?)",params![id,thread,source,root,card.kind,card.prompt,json!(card.choices).to_string(),json!(opts).to_string()]).map_err(error)?;
+    Ok(Some(card.prompt))
+}
+pub fn pending(db: &Connection, org: Option<&str>, thread: Option<&str>) -> Result<Value> {
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space WHERE d.state='pending' AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
+}
+#[derive(Deserialize)]
+struct Stored {
+    state: String,
+    kind: String,
+    answer: String,
+    prompt: String,
+    choices: Vec<String>,
+    options: Options,
+    root: String,
+}
+pub fn answer(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Value> {
+    let result = required(input, 4000)?;
+    if let Some(done) = crate::workspace::bridge::answer(db, thread, id, result)? {
+        return Ok(done);
+    }
+    let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json(d.options),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
+    let card: Stored = serde_json::from_str(&raw).map_err(error)?;
+    if card.state != "pending" {
+        return if card.answer == result {
+            Ok(json!({"state":card.state}))
+        } else {
+            Err("This decision already has a different answer.".into())
+        };
+    }
+    if !card.choices.is_empty() && !card.choices.iter().any(|v| v == result) {
+        return Err("Choose one of the displayed answers.".into());
+    }
+    let denied = card.kind == "approval" && result == "deny";
+    let state = if denied { "denied" } else { "answered" };
+    let text = format!("{}\n{}", card.prompt, result);
+    let mut resume = None::<String>;
+    if denied {
+        crate::jobs::decision_denied(db, thread, &card.root)?;
+        db.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
+            params![thread, text],
+        )
+        .map_err(error)?;
+        delegation::report(
+            db,
+            thread,
+            &card.root,
+            "Permission denied by user.",
+            "cancelled",
+        )?;
+        super::relay::report(
+            db,
+            thread,
+            &card.root,
+            "Permission denied by user.",
+            "cancelled",
+        )?;
+    } else {
+        super::memory_tools::approve(db, thread, id)?;
+        let row = followups::add(db, thread, &text, card.options)?;
+        resume = Some(
+            db.query_row(
+                "SELECT request FROM followups WHERE id=?",
+                [row["id"].as_i64()],
+                |r| r.get(0),
+            )
+            .map_err(error)?,
+        );
+    }
+    db.execute("UPDATE thread_decisions SET state=?,answer=?,resume=? WHERE id=? AND thread=? AND state='pending'",params![state,result,resume,id,thread]).map_err(error)?;
+    Ok(json!({"state":state}))
+}

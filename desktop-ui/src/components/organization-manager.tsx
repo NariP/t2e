@@ -1,0 +1,120 @@
+import { type FormEvent, useRef, useState } from "react";
+import {
+  type Organization,
+  addOrganization,
+  changeOrganization,
+} from "../../../src/features/organizations/policy";
+import { updateDirectory, useDirectory } from "../../../src/features/organizations/store";
+import { attempt } from "../lib/attempt";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
+import { Input } from "./ui/input";
+
+function Editor({ row, close }: { row: Organization | null; close: () => void }) {
+  const [name, setName] = useState(row?.name ?? "");
+  const [color, setColor] = useState(row?.color ?? "#487b69");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim() || saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    await attempt(
+      async () => {
+        const id = row?.id ?? crypto.randomUUID();
+        await updateDirectory((directory) =>
+          row
+            ? changeOrganization(directory, id, name, color)
+            : addOrganization(directory, id, name),
+        );
+        close();
+      },
+      (cause) => {
+        setError(
+          cause instanceof Error && cause.message === "That organization name is already in use."
+            ? "이미 사용 중인 조직 이름이에요."
+            : String(cause),
+        );
+      },
+      () => {
+        saving.current = false;
+        setBusy(false);
+      },
+    );
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving.current) close();
+      }}
+    >
+      <DialogContent aria-describedby={undefined} closeLabel="닫기">
+        <DialogTitle>{row ? "조직 편집" : "새 조직"}</DialogTitle>
+        <form className="space-y-4" onSubmit={submit}>
+          <label className="grid gap-1">
+            조직 이름
+            <Input
+              value={name}
+              maxLength={120}
+              required
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          {row && (
+            <label className="grid gap-1">
+              색상
+              <Input
+                type="color"
+                bare
+                value={color}
+                onChange={(event) => setColor(event.target.value)}
+              />
+            </label>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" disabled={busy} onClick={close}>
+              취소
+            </Button>
+            <Button type="submit" disabled={busy || !name.trim()}>
+              {row ? "변경 저장" : "조직 만들기"}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function OrganizationManager() {
+  const { directory, error } = useDirectory();
+  const [editing, setEditing] = useState<Organization | null | undefined>(undefined);
+  if (!directory) return <output>{error ?? "조직을 불러오는 중…"}</output>;
+  return (
+    <section className="settings-section">
+      <div className="settings-row">
+        <h3>조직</h3>
+        <Button variant="outline" onClick={() => setEditing(null)}>
+          새 조직
+        </Button>
+      </div>
+      {directory.organizations.map((row) => (
+        <div className="settings-row" key={row.id}>
+          <span className="flex items-center gap-2">
+            <span aria-hidden="true" style={{ color: row.color }}>
+              ●
+            </span>
+            {row.name}
+          </span>
+          <Button variant="ghost" aria-label={`${row.name} 편집`} onClick={() => setEditing(row)}>
+            편집
+          </Button>
+        </div>
+      ))}
+      {editing !== undefined && <Editor row={editing} close={() => setEditing(undefined)} />}
+    </section>
+  );
+}

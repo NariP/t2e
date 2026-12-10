@@ -1,0 +1,46 @@
+.remote-session-card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.remote-session-card > header,
+.remote-session-card > header > :is(span, [data-inline="span"]),
+.remote-session-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-label-gap-compact);
+}
+.remote-session-card > header {
+  justify-content: space-between;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.remote-session-card > strong {
+  font-size: 15px;
+}
+.remote-session-card > :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+}
+.remote-session-card > button,
+.remote-session-card > a {
+  justify-self: start;
+}
+.remote-session-card > a,
+.remote-session-actions summary {
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.remote-session-actions {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.remote-session-actions svg {
+  margin-top: 6px;
+}

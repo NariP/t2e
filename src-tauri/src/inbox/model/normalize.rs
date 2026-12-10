@@ -1,0 +1,180 @@
+use super::{Result, Source};
+use serde_json::{json, Value};
+
+pub(super) struct Event {
+    pub id: String,
+    pub sender: String,
+    pub title: String,
+    pub body: String,
+    pub place: String,
+    pub target: String,
+    pub starts: i64,
+    pub attention: bool,
+    pub important: bool,
+}
+fn string(v: &Value, k: &str) -> String {
+    v[k].as_str().unwrap_or("").to_owned()
+}
+fn cut(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+fn rich(v: &Value) -> String {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .take(100)
+        .filter_map(|part| {
+            part["plain_text"]
+                .as_str()
+                .or(part["text"]["content"].as_str())
+        })
+        .collect::<Vec<_>>()
+        .join("")
+}
+pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
+    if v["ok"].as_bool() == Some(false) || v["object"] == "error" || v["err"].is_string() {
+        return Err("Connector reported an error".into());
+    }
+    let field = match src.service.as_str() {
+        "gmail" | "slack" => "messages",
+        "calendar" => "events",
+        "notion" => "results",
+        "figma" => "comments",
+        "generic" => "items",
+        _ => return Err("Unknown notification format".into()),
+    };
+    let data = if src.service == "slack" && v["messages"]["matches"].is_array() {
+        &v["messages"]["matches"]
+    } else {
+        &v[field]
+    };
+    let rows = data
+        .as_array()
+        .ok_or_else(|| format!("Notification connector must return a {field} list"))?;
+    if rows.len() > 1000 {
+        return Err("Notification page exceeds 1,000 items".into());
+    }
+    let mut result = Vec::with_capacity(rows.len());
+    for raw in rows {
+        let mut e = Event {
+            starts: 0,
+            id: string(raw, "id"),
+            sender: string(raw, "sender"),
+            title: string(raw, "title"),
+            body: string(raw, "body"),
+            place: src.place.clone(),
+            target: String::new(),
+            attention: raw["needsReply"].as_bool() == Some(true),
+            important: raw["important"].as_bool() == Some(true),
+        };
+        match src.service.as_str() {
+            "calendar" => {
+                let fields = crate::inbox::calendar::fields(raw)?;
+                e.id = fields.external;
+                e.title = fields.title;
+                e.place = fields.place;
+                e.body = fields.when;
+                e.starts = fields.starts;
+            }
+            "gmail" => {
+                e.sender = string(raw, "from");
+                e.title = string(raw, "subject");
+                e.body = string(raw, "snippet");
+            }
+            "slack" => {
+                if raw["channel"]["id"]
+                    .as_str()
+                    .is_some_and(|id| !src.target.is_empty() && id != src.target)
+                {
+                    continue;
+                }
+                e.id = string(raw, "ts");
+                e.sender = string(raw, "user");
+                e.body = string(raw, "text");
+                e.title = cut(&e.body, 150);
+                e.target = raw["thread_ts"].as_str().unwrap_or(&e.id).to_owned();
+                if src.target.is_empty() {
+                    let channel = raw["channel"]["id"]
+                        .as_str()
+                        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric()))
+                        .ok_or("Slack notification missing its originating channel")?;
+                    if e.id.is_empty() {
+                        return Err("Missing Slack timestamp".into());
+                    }
+                    e.target = format!("{channel}:{}", e.target);
+                    e.id = if raw["discussion"] == true {
+                        format!("{}:talk", e.target)
+                    } else {
+                        format!("{channel}:{}", e.id)
+                    };
+                }
+                if let Some(name) = raw["channel"]["name"].as_str() {
+                    e.place = name.into();
+                }
+            }
+            "notion" => {
+                e.sender = raw["created_by"]["name"]
+                    .as_str()
+                    .or(raw["created_by"]["id"].as_str())
+                    .unwrap_or("")
+                    .into();
+                e.body = rich(&raw["rich_text"]);
+                e.title = cut(&e.body, 150);
+                e.target = string(raw, "discussion_id");
+            }
+            "figma" => {
+                e.sender = raw["user"]["handle"].as_str().unwrap_or("").into();
+                e.body = string(raw, "message");
+                e.title = cut(&e.body, 150);
+                e.target = raw["parent_id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&e.id)
+                    .into();
+            }
+            _ => {
+                e.target = string(raw, "replyTarget");
+                if let Some(p) = raw["place"].as_str() {
+                    e.place = p.into();
+                }
+            }
+        }
+        if e.id.is_empty() || e.id.len() > 512 {
+            return Err("Notification lacks a stable service ID".into());
+        }
+        if e.title.trim().is_empty() {
+            e.title = cut(&e.body, 150);
+        }
+        if e.title.trim().is_empty() {
+            e.title = e.id.clone();
+        }
+        e.title = cut(&e.title, 250);
+        e.body = cut(&e.body, 60_000);
+        e.sender = cut(&e.sender, 300);
+        e.place = cut(&e.place, 300);
+        e.attention |= raw["discussion"] != true && e.body.trim_end().ends_with('?');
+        result.push(e);
+    }
+    Ok(result)
+}
+pub(super) fn reply(src: &Source, target: &str, body: &str) -> Result<Value> {
+    if target.is_empty() || target.len() > 512 {
+        return Err("Missing reply target".into());
+    }
+    match src.service.as_str() {
+        "slack" => {
+            let (channel, thread) = if src.target.is_empty() {
+                target.split_once(':').ok_or("Slack reply target missing")?
+            } else {
+                (src.target.as_str(), target)
+            };
+            Ok(json!({"channel":channel,"thread_ts":thread,"text":body}))
+        }
+        "notion" => Ok(
+            json!({"discussion_id":target,"rich_text":[{"type":"text","text":{"content":body}}]}),
+        ),
+        "figma" => Ok(json!({"fileKey":src.target,"comment_id":target,"message":body})),
+        "generic" => Ok(json!({"target":target,"text":body})),
+        _ => Err("This source does not support replies".into()),
+    }
+}

@@ -1,0 +1,298 @@
+
+import {gitAccountHook} from './git-account-routing.ts';
+import {questionHook} from './claude-questions.ts';
+import {managedServerHook} from './dev-servers.ts';
+import {existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {isSupersededClaudeResult} from "./claude-result.ts";
+import {ClaudeBackgroundTasks,backgroundCompletionPrompt} from './claude-background.ts';
+import {taggedBrowserHook} from './chrome-routing.ts';
+import {claudeContext} from './context-meter.ts';
+import {classifyClaudeTool} from './risk.ts';
+import {grant} from './risk.ts';
+import {contextPrompt} from "./context.ts";
+import {claudeLimits} from './limits.ts';
+import {claudeTools} from './app-tools.ts';
+import {claudeContent} from "./attachments.ts";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, HookCallback, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import {execFileSync} from "node:child_process";
+import { randomUUID } from "node:crypto";
+import type {EngineMessage, RunHost} from './run-host.ts';
+interface ClaudeInput {
+  type: 'user';
+  uuid: string;
+  priority?: 'now';
+  message: {role: 'user'; content: string | ReturnType<typeof claudeContent>};
+  parent_tool_use_id: null;
+}
+const sdkHook = (fn: (event: any, id?: unknown, options?: {signal?: AbortSignal}) => Promise<unknown>): HookCallback =>
+  (input, id, options) => fn(input, id, options) as ReturnType<HookCallback>;
+const bundledHelper=fileURLToPath(new URL('./dev-servers.mjs',import.meta.url));
+const devServerHelper=existsSync(bundledHelper)?bundledHelper:fileURLToPath(new URL('./dev-servers.ts',import.meta.url));
+
+export async function runClaude(host: RunHost) {
+  const {emit,appTool,steerAck,finish,ask,fullContext,cleanEnv,runAbort}=host;
+  const config=host.config;
+  const env = cleanEnv();
+  const auth = JSON.parse(
+    execFileSync(config.claudePath ?? "claude", ["auth", "status", "--json"], {
+      cwd: process.env.HOME || undefined,
+      env,
+      timeout: 15000,
+      encoding: "utf8",
+    }),
+  );
+  if (
+    !auth.loggedIn ||
+    auth.authMethod !== "claude.ai" ||
+    auth.apiProvider !== "firstParty"
+  )
+    throw new Error(
+      "Claude Code에서 구독 계정으로 로그인해 주세요. API 키로는 실행하지 않습니다.",
+    );
+  const controller = new AbortController();
+  host.stopAgent = () => controller.abort();
+  host.cleanup = () => controller.abort();
+  if (config.limits) {
+    async function* idle(){await new Promise(()=>{});}
+    const q=query({prompt:idle(),options:{cwd:config.cwd,pathToClaudeCodeExecutable:config.claudePath,env,abortController:controller,settingSources:[],permissionMode:"default",canUseTool:async()=>({behavior:"deny",message:"사용량 조회만 수행합니다."})}});
+    try{const method=q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;if(typeof method!=="function")throw new Error("이 Claude Code 버전은 구독 한도 조회를 제공하지 않습니다. 업데이트 후 다시 확인하세요.");emit({type:"limits",data:claudeLimits(await method.call(q,{skipBehaviors:true}) as Parameters<typeof claudeLimits>[0])});}finally{q.close();}
+    finish("completed");return;
+  }
+  if (config.capabilities) {
+    async function* idle() { await new Promise(() => {}); }
+    const session = query({ prompt: idle(), options: {
+      cwd: config.cwd, pathToClaudeCodeExecutable: config.claudePath, env,
+      abortController: controller, settingSources: ["user", "project", "local"], extraArgs:{"no-chrome":null},
+      permissionMode: "default", canUseTool: async () => ({ behavior: "deny", message: "목록 조회에서는 도구를 실행하지 않습니다." }),
+    }});
+    try {
+      const [commands, agents, servers] = await Promise.all([
+        session.supportedCommands(), session.supportedAgents(), session.mcpServerStatus(),
+      ]);
+      emit({ type: "capabilities", data: {
+        provider: "claude", fetchedAt: new Date().toISOString(),
+        commands: commands.map(c => ({ name: c.name, description: c.description || "", insert: `/${c.name} `, kind: c.builtin ? "command" : "skill", enabled: true })),
+        agents: agents.map(a => ({ name: a.name, description: a.description || "" })),
+        servers: servers.map(server => ({ name: server.name, status: server.status, canAuthenticate: server.status === "needs-auth" || ["http", "sse", "claudeai-proxy"].includes(server.config?.type ?? ""), tools: (server.tools || []).map(t => ({ name: t.name, description: t.description || "" })) })),
+        note: "프로젝트 설정에서 발견한 목록입니다. 도구 실행에는 기존 권한과 승인이 적용됩니다.",
+      }});
+    } finally { session.close(); }
+    finish("completed"); return;
+  }
+  if (config.catalog) {
+    async function* idle() {
+      await new Promise(() => {});
+    }
+    const catalogQuery = query({
+      prompt: idle(),
+      options: {
+        pathToClaudeCodeExecutable: config.claudePath,
+        env,
+        abortController: controller,
+        settingSources: [],
+        permissionMode: "default",
+      },
+    });
+    try {
+      const models = await catalogQuery.supportedModels();
+      emit({
+        type: "catalog",
+        models: models.map((m) => ({
+          id: m.value,
+          name: m.displayName,
+          efforts: m.supportedEffortLevels || [],
+          description: m.description,
+        })),
+      });
+    } finally {
+      catalogQuery.close();
+    }
+    finish("completed");
+    return;
+  }
+  emit({type:"context_policy",revision:config.contextRevision,injectedChars:(config.contextUpdate||"").length});
+  const initialInputId=randomUUID();
+  const prompt=config.prompt ?? "";
+  const inputs: ClaudeInput[]=[{type:"user",uuid:initialInputId,message:{role:"user",content:claudeContent(contextPrompt(config),config.attachments)},parent_tool_use_id:null}];
+  let wake: (() => void) | undefined,endingTimer: NodeJS.Timeout | undefined;
+  let latestInputId: string=initialInputId;
+  const awaiting=new Set<string>([initialInputId]);
+  const submitted=new Set<string>([initialInputId]);
+  const internalInputs=new Set<string>([initialInputId]);
+  const background=new ClaudeBackgroundTasks();
+  async function* prompts(): AsyncGenerator<ClaudeInput>{
+    while(!host.finished&&!host.stopped){
+      const next=inputs.shift();
+      if(next)yield next;
+      else await new Promise<void>(resolve=>{wake=resolve});
+    }
+  }
+  host.steer=async packet=>{
+    const uuid=(packet.id ?? '').replace(/^remote-/,"");
+    const content=claudeContent(packet.prompt,packet.attachments);
+    awaiting.add(uuid);submitted.add(uuid);latestInputId=uuid;
+    inputs.push({type:"user",uuid,priority:"now",message:{role:"user",content},parent_tool_use_id:null});
+    wake?.();
+  };
+  host.cleanup=()=>{clearTimeout(endingTimer);wake?.();controller.abort()};
+  const q = query({
+    prompt: prompts() as unknown as AsyncIterable<SDKUserMessage>,
+    options: {
+      cwd: config.cwd,
+      pathToClaudeCodeExecutable: config.claudePath,
+      env,
+      abortController: controller,
+      extraArgs:{"no-chrome":null},
+      permissionMode: !config.readOnly && config.permissionMode==="bypass" && !config.botChat ? "bypassPermissions" : "default",
+      ...(!config.readOnly && config.permissionMode==="bypass" && !config.botChat ? {allowDangerouslySkipPermissions:true} : {}),
+      ...(config.appTools&&!config.readOnly ? {mcpServers:claudeTools(appTool)} : {}),
+      ...(config.readOnly ? { tools: ["Read", "Glob", "Grep"] } : {}),
+      ...(config.botChat ? { disallowedTools: ["Bash","BashOutput","KillShell","Edit","MultiEdit","Write","NotebookEdit"], strictMcpConfig: true } : {}),
+      ...(config.model ? { model: config.model } : {}),
+      ...(config.effort ? { effort: config.effort as EffortLevel } : {}),
+      settingSources: config.botChat ? [] : ["user", "project", "local"],
+      ...(config.resume ? { resume: config.resume } : {}),
+      includePartialMessages: true,
+      hooks: {PreToolUse:[{matcher:"Bash",hooks:[sdkHook(managedServerHook(config,devServerHelper)),sdkHook(taggedBrowserHook(config)),sdkHook(gitAccountHook(config))]},...(!config.readOnly&&config.permissionMode==='bypass'&&!config.botChat?[{matcher:'AskUserQuestion',timeout:86400,hooks:[sdkHook(questionHook(ask,runAbort.signal))]}]:[])]},
+      systemPrompt: {
+        type: "preset",
+        preset: "claude_code",
+        append: fullContext(),
+      },
+      canUseTool: async (tool, args, options) => {
+        if(config.readOnly) return ["Read","Glob","Grep"].includes(tool) ? {behavior:"allow",updatedInput:args} : {behavior:"deny",message:"읽기 전용 리뷰입니다."};
+        if(tool.startsWith("mcp__t2e__")) return {behavior:"allow",updatedInput:args};
+        if(config.botChat && !["Read","Glob","Grep","WebSearch","WebFetch","AskUserQuestion"].includes(tool)) return {behavior:"deny",message:"봇 대화에서는 파일을 바꾸거나 명령을 실행하지 않아요. bot_run으로 프로젝트에 맡기세요."};
+        if(tool!=="AskUserQuestion" && (config.permissionMode==="guarded"||config.botChat)){
+          const risk=classifyClaudeTool(tool,args,config.cwd,{outward:true,allowed:config.allowActions});
+          if(risk.risk==="low") return {behavior:"allow",updatedInput:args};
+          args={...args};Object.defineProperty(args,"__t2eReason",{value:risk.reason,enumerable:false});Object.defineProperty(args,"__t2eAsk",{value:risk.ask,enumerable:false});
+        }
+        if (options.signal.aborted)
+          return { behavior: "deny", message: "작업이 중단되었습니다." };
+        const answer = await ask(
+          tool === "AskUserQuestion" ? "question" : "permission",
+          tool,
+          args.__t2eReason ? JSON.stringify({reason:args.__t2eReason,input:args}, null, 2) : JSON.stringify(args, null, 2),
+          tool === "AskUserQuestion" ? args.questions as unknown[] : undefined,
+        );
+        if (answer.allow) grant(args.__t2eAsk as string | undefined);
+        if (answer.allow)
+          return {
+            behavior: "allow",
+            updatedInput:
+              tool === "AskUserQuestion"
+                ? { ...args, answers: answer.answers || {} }
+                : args,
+          };
+        return {
+          behavior: "deny",
+          message: "사용자가 이 작업을 거절했습니다.",
+        };
+      },
+      stderr: (text) => emit({ type: "diagnostic", text: text.slice(-2000) }),
+    },
+  });
+  let lastContextMessage = null;
+  let contextModels = {};
+  let compacting = false;
+  const compactStatus = (value: boolean) => { if (compacting === value) return; compacting = value; emit({type:"activity",text:value?"대화 최적화 중":"대화 최적화 종료",detail:value?"t2e:compaction:start":"t2e:compaction:end"}); };
+  if (prompt.trim() === "/compact") compactStatus(true);
+  let streamText = "",
+    streamId = "",
+    lastEmit = 0;
+  for await (const message of q as AsyncIterable<EngineMessage>) {
+    clearTimeout(endingTimer);
+    background.observe(message);
+    if(!host.stopped && background.takeContinuation()) {
+      if(!awaiting.size) {
+        const uuid=randomUUID();
+        internalInputs.add(uuid);awaiting.add(uuid);submitted.add(uuid);latestInputId=uuid;
+        inputs.push({type:'user',uuid,message:{role:'user',content:backgroundCompletionPrompt},parent_tool_use_id:null});
+        wake?.();
+      }
+      emit({type:'activity',text:'백그라운드 결과 확인 중',detail:'t2e:background:verifying'});
+    }
+    const echoes=[...(message.user_message_uuids||[message.user_message_uuid])];
+    for(const uuid of echoes){
+      const received=awaiting.delete(uuid);
+      if(received && uuid===initialInputId && config.conversationHistory && !prompt.trim().startsWith('/')) emit({type:"context_received"});
+      if(received&&!internalInputs.has(uuid))steerAck("remote-"+uuid,"received");
+    }
+    const foreignTurn=echoes.some(Boolean)&&!echoes.some(id=>submitted.has(id));
+    if (message.type === "system" && message.subtype === "init")
+      emit({
+        type: "configuration",
+        model: message.model,
+        effort: config.effort || "default",
+      });
+    if (message.type === "system" && message.subtype === "status") compactStatus(message.status === "compacting");
+    if (message.type === "system" && message.subtype === "compact_boundary") {
+      compactStatus(false);
+      lastContextMessage = null;
+      emit({type:"compaction",data:message.compact_metadata || {}});
+      emit({type:"activity",text:"대화 압축 완료",detail:JSON.stringify(message.compact_metadata || {})});
+    }
+    if (message.session_id) emit({ type: "session", id: message.session_id });
+    if (message.type === "stream_event" && !awaiting.has(initialInputId) && !foreignTurn) {
+      const event = message.event;
+      if (event.type === "message_start") {
+        streamText = "";
+        streamId = event.message.id;
+        lastEmit = 0;
+      }
+      if (
+        event.type === "content_block_delta" &&
+        event.delta?.type === "text_delta"
+      ) {
+        streamText += event.delta.text;
+        if (Date.now() - lastEmit > 120) {
+          emit({ type: "message", id: streamId, text: streamText });
+          lastEmit = Date.now();
+        }
+      }
+    }
+    if (message.type === "assistant" && !awaiting.has(initialInputId) && !foreignTurn) {
+      if (!message.parent_tool_use_id) {
+        lastContextMessage = message.message;
+        emit({type:"usage",data:{context:claudeContext(lastContextMessage,contextModels)}});
+      }
+      const text = message.message.content
+        .filter((c: EngineMessage) => c.type === "text")
+        .map((c: EngineMessage) => c.text)
+        .join("\n");
+      if (text) emit({ type: "message", id: message.message.id, text });
+      for (const block of message.message.content)
+        if (block.type === "tool_use")
+          emit({
+            type: "activity",
+            text: block.name,
+            detail: JSON.stringify(block.input).slice(0, 10000),
+          });
+    }
+    if (message.type === "result") {
+      if(!host.stopped&&((!message.is_error&&(awaiting.size||foreignTurn))||isSupersededClaudeResult(message,{initialInputId,latestInputId,awaiting,submitted}))){
+        endingTimer=setTimeout(()=>finish("failed","요청의 처리 완료를 확인하지 못했어요. 대화를 확인한 뒤 이어서 요청해 주세요."),120000);
+        continue;
+      }
+      contextModels = message.modelUsage || {};
+      emit({ type: "usage", data: {...message.usage,context:claudeContext(lastContextMessage,contextModels)} });
+      if(!host.stopped && background.hold(message)) {
+        emit({type:'activity',text:`백그라운드 작업 ${background.tasks.size}개 진행 중`,detail:'t2e:background:waiting'});
+        continue;
+      }
+      if (message.result) emit({ type: "result", text: message.result });
+      finish(
+        host.stopped ? "stopped" : message.is_error ? "failed" : "completed",
+        message.errors?.join("\n") || (message.is_error && typeof message.result === "string" ? message.result : undefined),
+      );
+    }
+  }
+  if (!host.finished)
+    finish(
+      host.stopped ? "stopped" : "failed",
+      "실행기가 완료 결과 없이 종료되었습니다.",
+    );
+}

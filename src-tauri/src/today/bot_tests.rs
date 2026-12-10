@@ -1,0 +1,369 @@
+use super::*;
+use serde_json::json;
+fn act(db: &mut Connection, org: &str, v: Value) -> Result<Value> {
+    control(db, org, serde_json::from_value(v).unwrap(), &[])
+}
+#[test]
+fn approved_bot_definitions_shape_scoped_roster_reordering_memory_and_ask_rules() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('base','bot','Base','one'),('other','bot','Other','two'),('p','project','Release','one'),('q','project','Elsewhere','two');").unwrap();
+    let mut spec = json!({"name":"Editor","duty":"Review release writing","skills":["style"],"projects":["p"],"runner":"claude"});
+    let proposal = act(
+        &mut db,
+        "one",
+        json!({"kind":"propose","bot":null,"definition":spec}),
+    )
+    .unwrap();
+    assert_eq!(roster(&db).unwrap().as_array().unwrap().len(), 2);
+    assert!(act(
+        &mut db,
+        "two",
+        json!({"kind":"decide","proposal":proposal["id"],"approve":true})
+    )
+    .is_err());
+    let id = act(
+        &mut db,
+        "one",
+        json!({"kind":"decide","proposal":proposal["id"],"approve":true}),
+    )
+    .unwrap()["bot"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    act(
+        &mut db,
+        "one",
+        json!({"kind":"decide","proposal":proposal["id"],"approve":true}),
+    )
+    .unwrap();
+    assert_eq!(roster(&db).unwrap().as_array().unwrap().len(), 3);
+    spec["runner"] = json!("gemini");
+    spec["projects"] = json!(["q"]);
+    assert!(act(
+        &mut db,
+        "one",
+        json!({"kind":"propose","bot":id,"definition":spec})
+    )
+    .is_err());
+    spec["projects"] = json!(["p"]);
+    let p = act(
+        &mut db,
+        "one",
+        json!({"kind":"propose","bot":id,"definition":spec}),
+    )
+    .unwrap();
+    assert_eq!(
+        details(&db, "one", &id).unwrap()["definition"]["runner"],
+        "claude"
+    );
+    act(
+        &mut db,
+        "one",
+        json!({"kind":"decide","proposal":p["id"],"approve":true}),
+    )
+    .unwrap();
+    assert_eq!(
+        details(&db, "one", &id).unwrap()["definition"]["runner"],
+        "gemini"
+    );
+    act(&mut db, "one", json!({"kind":"reorder","ids":[id,"base"]})).unwrap();
+    let org = roster(&db)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["org"] == "one")
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(org[0]["id"], id);
+    assert!(act(
+        &mut db,
+        "one",
+        json!({"kind":"reorder","ids":["other","base"]})
+    )
+    .is_err());
+    act(
+        &mut db,
+        "one",
+        json!({"kind":"editMemory","bot":id,"patch":{"add":["Build on Monday","Build on Friday"]}}),
+    )
+    .unwrap();
+    assert!(act(
+        &mut db,
+        "one",
+        json!({"kind":"editMemory","bot":id,"patch":{"remove":["Build on"]}})
+    )
+    .is_err());
+    act(&mut db,"one",json!({"kind":"editMemory","bot":id,"patch":{"replace":[{"from":"Monday","to":"Build on Tuesday"}]}})).unwrap();
+    assert!(act(
+        &mut db,
+        "one",
+        json!({"kind":"editMemory","bot":id,"patch":{"add":["a".repeat(8001)]}})
+    )
+    .is_err());
+    act(
+        &mut db,
+        "one",
+        json!({"kind":"setAsk","bot":id,"category":"send","allowed":true}),
+    )
+    .unwrap();
+    assert!(act(
+        &mut db,
+        "one",
+        json!({"kind":"setAsk","bot":"other","category":"send","allowed":true})
+    )
+    .is_err());
+    let config = details(&db, "one", &id).unwrap();
+    assert_eq!(config["ask"], json!(["send"]));
+    assert_eq!(config["memory"], "Build on Tuesday\nBuild on Friday");
+}
+
+#[test]
+fn handoff_uses_same_organization_unique_role_match_and_model_can_only_request_changes_to_its_own_bot(
+) {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org)VALUES('a','bot','Editor','one'),('b','bot','Editor','two'),('today:one','today','Today','one');INSERT INTO threads(id,space,title)VALUES('today-q','today:one','Today');").unwrap();
+    let data = json!({"name":"Editor","duty":"review release announcements","skills":["writing"],"runner":"codex","projects":[]});
+    let proposed = act(
+        &mut db,
+        "one",
+        json!({"kind":"propose","bot":"a","definition":data}),
+    )
+    .unwrap();
+    act(
+        &mut db,
+        "one",
+        json!({"kind":"decide","proposal":proposed["id"],"approve":true}),
+    )
+    .unwrap();
+    let key = uuid::Uuid::new_v4().to_string();
+    let handoff = json!({"kind":"handoff","source":"today-q","request":key,"bot":null,"text":"review release writing"});
+    let result = act(&mut db, "one", handoff.clone()).unwrap();
+    assert_eq!(result["bot"], "a");
+    assert_eq!(
+        act(&mut db, "one", handoff.clone()).unwrap()["thread"],
+        result["thread"]
+    );
+    assert!(control(
+        &mut db,
+        "one",
+        serde_json::from_value(handoff).unwrap(),
+        &["a".into()]
+    )
+    .is_err());
+    let thread = result["thread"].as_str().unwrap();
+    let reply = |v: Value| format!("```t2e-bot\n{v}\n```");
+    let mem = reply(json!({"kind":"memory","patch":{"add":["Prefer short release summaries"]}}));
+    let run = crate::workspace::model::Turn {
+        id: thread.into(),
+        text: "Remember my preference".into(),
+        request: uuid::Uuid::new_v4().to_string(),
+    };
+    crate::workspace::model::turn(&mut db, &run, |ctx| {
+        assert!(ctx.prompt.contains("review release announcements"));
+        Ok(mem)
+    })
+    .unwrap();
+    assert_eq!(
+        details(&db, "one", "a").unwrap()["memory"],
+        "Prefer short release summaries"
+    );
+    assert!(from_reply(
+        &db,
+        thread,
+        "synthetic",
+        &reply(json!({"kind":"decide","approve":true}))
+    )
+    .unwrap()
+    .unwrap()
+    .contains("review"));
+    assert!(from_reply(
+        &db,
+        "today-q",
+        "synthetic",
+        &reply(json!({"kind":"memory","patch":{"remove":["Prefer"]}}))
+    )
+    .unwrap()
+    .is_none());
+    assert!(details(&db, "two", "b").unwrap()["memory"]
+        .as_str()
+        .unwrap()
+        .is_empty());
+    let seen = roster(&db).unwrap();
+    assert!(seen
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == "a")
+        .unwrap()["line"]
+        .as_str()
+        .unwrap()
+        .contains("Updated the matching lines"));
+}
+
+#[test]
+fn read_tools_exclude_foreign_projects_and_roster_renders_the_exact_active_job() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = crate::workspace::model::database(temp.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','org'),('p','project','Visible release','org'),('q','project','Private foreign project','elsewhere');INSERT INTO threads(id,space,title) VALUES('thread','bot','Latest review');CREATE TABLE run_jobs(id TEXT PRIMARY KEY,thread TEXT,record TEXT,started INTEGER);").unwrap();
+    let read = from_reply(
+        &db,
+        "thread",
+        "synthetic",
+        "```t2e-bot\n{\"kind\":\"read\",\"section\":\"projects\"}\n```",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(read.contains("Visible release"));
+    assert!(!read.contains("Private foreign project"));
+    let denied = from_reply(
+        &db,
+        "thread",
+        "synthetic",
+        "```t2e-bot\n{\"kind\":\"shell\",\"command\":\"unavailable\"}\n```",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(denied.contains("Unknown bot action"));
+    db.execute(
+        "INSERT INTO run_jobs VALUES('a','thread',?,100)",
+        [json!({"state":"queued"}).to_string()],
+    )
+    .unwrap();
+    assert_eq!(roster(&db).unwrap()[0]["status"], "queued");
+    db.execute(
+        "UPDATE run_jobs SET record=?",
+        [json!({"state":"running"}).to_string()],
+    )
+    .unwrap();
+    let r = roster(&db).unwrap();
+    assert_eq!(r[0]["status"], "running");
+    assert_eq!(r[0]["line"], "Latest review");
+    db.execute(
+        "UPDATE run_jobs SET record=?",
+        [json!({"state":"succeeded"}).to_string()],
+    )
+    .unwrap();
+    db.execute("INSERT INTO messages(thread,role,body)VALUES('thread','assistant','Approved first line'||char(10)||'Another line')",[]).unwrap();
+    assert_eq!(roster(&db).unwrap()[0]["line"], "Approved first line");
+}
+#[test]
+fn dismissed_proposals_respect_scope_and_bot_visibility() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('hidden-bot','bot','Hidden','one');",
+    )
+    .unwrap();
+    for (org, bot, state) in [
+        ("one", None, "pending"),
+        ("one", None, "dismissed"),
+        ("one", Some("hidden-bot"), "dismissed"),
+        ("two", None, "dismissed"),
+        ("one", None, "approved"),
+    ] {
+        db.execute(
+            "INSERT INTO bot_proposals(org,bot,version,definition,state) VALUES(?,?,0,'{}',?)",
+            params![org, bot, state],
+        )
+        .unwrap();
+    }
+    let pending = act(&mut db, "one", json!({"kind":"proposals"})).unwrap();
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert_eq!(pending[0]["dismissed"], false);
+    let with_hidden = control(
+        &mut db,
+        "one",
+        serde_json::from_value(json!({"kind":"proposals","dismissed":true})).unwrap(),
+        &["hidden-bot".into()],
+    )
+    .unwrap();
+    assert_eq!(with_hidden.as_array().unwrap().len(), 2);
+    assert_eq!(with_hidden[1]["dismissed"], true);
+}
+
+#[test]
+fn conversation_creation_uses_the_original_scope_and_waits_for_card_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Release','globex'),('today:work','today','Today','work'); INSERT INTO threads(id,space,title) VALUES('t','p','Chat'),('s','today','Today'),('w','today:work','Today');").unwrap();
+    let definition = json!({"name":"리포트 봇","duty":"매주 리포트 정리","skills":[],"projects":["p"],"runner":null});
+    let reply = |definition: Value| {
+        format!(
+            "제안이에요.\n```t2e-bot\n{}\n```",
+            json!({"kind":"propose","definition":definition})
+        )
+    };
+    let answer = reply(definition.clone());
+    assert!(prompt(&db, "t").unwrap().contains("propose"));
+    let turn = crate::workspace::model::Turn {
+        id: "t".into(),
+        request: "request".into(),
+        text: "이 일을 맡을 봇 만들어 줘".into(),
+    };
+    crate::workspace::model::turn(&mut db, &turn, |context| {
+        assert!(context.prompt.contains("kind=propose"));
+        Ok(answer.clone())
+    })
+    .unwrap();
+    let card:String=db.query_row("SELECT body FROM messages WHERE thread='t' AND role='assistant' ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).unwrap();
+    assert!(card.contains("```t2e-bot"));
+    assert_eq!(
+        from_reply(&db, "t", "request", &answer).unwrap().unwrap(),
+        card
+    );
+    assert_eq!(roster(&db).unwrap(), json!([]));
+    let proposal = act(&mut db, "globex", json!({"kind":"proposals"})).unwrap()[0]["id"].clone();
+    let read = json!({"kind":"creationCard","space":"p","proposal":proposal});
+    let record = act(&mut db, "globex", read.clone()).unwrap();
+    assert_eq!(record["status"], "proposed");
+    assert_eq!(record["scopeLabel"], "globex · Release");
+    assert!(act(&mut db, "personal", read.clone()).is_err());
+    assert!(act(
+        &mut db,
+        "globex",
+        json!({"kind":"creationCard","space":"today","proposal":proposal,"approve":true})
+    )
+    .is_err());
+    for _ in 0..2 {
+        let mut approve = read.clone();
+        approve["approve"] = json!(true);
+        assert_eq!(act(&mut db, "globex", approve).unwrap()["status"], "active");
+    }
+    assert_eq!(roster(&db).unwrap().as_array().unwrap().len(), 1);
+    let bot_id = roster(&db).unwrap()[0]["id"].clone();
+    let open = json!({"kind":"openChat","bot":bot_id});
+    assert!(act(&mut db, "work", open.clone()).is_err());
+    let first = act(&mut db, "globex", open.clone()).unwrap();
+    assert_eq!(act(&mut db, "globex", open.clone()).unwrap(), first);
+    db.execute(
+        "UPDATE threads SET archived=1 WHERE id=?",
+        [first["sessionId"].as_str().unwrap()],
+    )
+    .unwrap();
+    assert_ne!(act(&mut db, "globex", open).unwrap(), first);
+    let mut without_projects = definition.clone();
+    without_projects["projects"] = json!([]);
+    for (thread, org) in [("s", "personal"), ("w", "work")] {
+        assert!(
+            from_reply(&db, thread, "other", &reply(without_projects.clone()))
+                .unwrap()
+                .unwrap()
+                .contains("```t2e-bot")
+        );
+        assert_eq!(
+            act(&mut db, org, json!({"kind":"proposals"}))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    assert!(!from_reply(&db, "w", "foreign", &answer)
+        .unwrap()
+        .unwrap()
+        .contains("```t2e-bot"));
+}

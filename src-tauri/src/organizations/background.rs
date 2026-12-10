@@ -1,0 +1,335 @@
+use super::process::directory;
+use crate::workspace::model;
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Read,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+};
+use uuid::Uuid;
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+const SCHEMA:&str="CREATE TABLE IF NOT EXISTS background_commands(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,recipe TEXT NOT NULL,script TEXT NOT NULL,cwd TEXT NOT NULL,state TEXT NOT NULL,pid INTEGER,started INTEGER,output TEXT NOT NULL DEFAULT '',code INTEGER);CREATE INDEX IF NOT EXISTS background_queue ON background_commands(state);";
+fn open(root: &Path) -> Result<Connection> {
+    let db = model::database(root)?;
+    db.execute_batch(SCHEMA).map_err(err)?;
+    Ok(db)
+}
+fn recipes(cwd: &Path) -> Result<BTreeMap<String, String>> {
+    let p = cwd.join("package.json");
+    if !p.try_exists().map_err(err)? {
+        return Ok(BTreeMap::new());
+    }
+    if p.canonicalize().map_err(err)? != p
+        || !p
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024)
+    {
+        return Err("Invalid project package metadata.".into());
+    }
+    let value: Value = serde_json::from_reader(fs::File::open(p).map_err(err)?)
+        .map_err(|_| "Invalid package.json.")?;
+    Ok(value["scripts"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(n, v)| {
+            let s = v.as_str()?.trim();
+            (n.len() <= 100
+                && n.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+                && !s.is_empty()
+                && s.len() <= 8192)
+                .then(|| (n.clone(), s.to_owned()))
+        })
+        .take(256)
+        .collect())
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Action {
+    List,
+    Submit {
+        id: Uuid,
+        recipe: String,
+        expected: String,
+    },
+}
+fn finish(
+    db: &mut Connection,
+    id: &str,
+    state: &str,
+    code: Option<i32>,
+    output: &str,
+) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let card:Option<(String,String)>=tx.query_row("UPDATE background_commands SET state=?,code=?,output=? WHERE id=? AND state IN ('running','starting') RETURNING thread,recipe",params![state,code,output,id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
+    if let Some((thread, recipe)) = card {
+        tx.execute(
+            "INSERT INTO messages(thread,role,body)VALUES(?,'assistant',?)",
+            params![thread, format!("{recipe} · {state}")],
+        )
+        .map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+fn recover(db: &mut Connection) -> Result<()> {
+    let active: Vec<(String, Option<i32>)> = {
+        let mut s=db.prepare("SELECT id,pid FROM background_commands WHERE state IN('running','starting') AND started<unixepoch()-30").map_err(err)?;
+        let rows = s
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)?
+    };
+    for (id, pid) in active {
+        if pid
+            .and_then(rustix::process::Pid::from_raw)
+            .is_none_or(|id| {
+                rustix::process::test_kill_process(id).is_err_and(|e| e == rustix::io::Errno::SRCH)
+            })
+        {
+            finish(
+                db,
+                &id,
+                "interrupted",
+                None,
+                "The worker stopped. Review the project output before retrying.",
+            )?
+        }
+    }
+    Ok(())
+}
+fn dispatch(root: &Path, program: &Path, app: Option<&tauri::AppHandle>) -> Result<()> {
+    let mut db = open(root)?;
+    recover(&mut db)?;
+    loop {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let next:Option<String>=tx.query_row("UPDATE background_commands SET state='starting',started=unixepoch() WHERE id=(SELECT id FROM background_commands WHERE state='queued' ORDER BY rowid LIMIT 1) AND (SELECT count(*) FROM background_commands WHERE state IN('running','starting'))<2 RETURNING id",[],|r|r.get(0)).optional().map_err(err)?;
+        tx.commit().map_err(err)?;
+        let Some(id) = next else { return Ok(()) };
+        let result = Command::new(program)
+            .arg("--t2e-project-job")
+            .arg(root)
+            .arg(&id)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match result {
+            Ok(mut child) => {
+                let pid = child.id();
+                db.execute(
+                    "UPDATE background_commands SET pid=? WHERE id=? AND state='starting'",
+                    params![pid, id],
+                )
+                .map_err(err)?;
+                let wake = app.map(|app| (app.clone(), root.to_owned()));
+                thread::spawn(move || {
+                    let _ = child.wait();
+                    if let Some((app, root)) = wake {
+                        crate::jobs::start_wakes(&app, &root);
+                    }
+                });
+            }
+            Err(_) => finish(
+                &mut db,
+                &id,
+                "failed",
+                None,
+                "Cannot start the local job worker.",
+            )?,
+        }
+    }
+}
+pub fn handle(root: &Path, thread: &str, action: Action, program: &Path) -> Result<Value> {
+    handle_with(root, thread, action, program, None)
+}
+fn handle_with(
+    root: &Path,
+    thread: &str,
+    action: Action,
+    program: &Path,
+    app: Option<&tauri::AppHandle>,
+) -> Result<Value> {
+    let guard = if matches!(action, Action::Submit { .. }) {
+        Some(super::project_git::lock_for_command(root, thread)?)
+    } else {
+        None
+    };
+    let (cwd, _) = directory(root, thread)?;
+    let choices = recipes(&cwd)?;
+    let db = open(root)?;
+    if let Action::Submit {
+        id,
+        recipe,
+        expected,
+    } = action
+    {
+        if choices.get(&recipe) != Some(&expected) {
+            return Err("The project command changed. Review it again.".into());
+        }
+        let cwd = cwd.to_str().ok_or("Invalid project folder")?;
+        let saved:Option<String>=db.query_row("INSERT INTO background_commands(id,thread,recipe,script,cwd,state)VALUES(?1,?2,?3,?4,?5,'queued') ON CONFLICT(id) DO UPDATE SET id=excluded.id WHERE thread=excluded.thread AND recipe=excluded.recipe AND script=excluded.script AND cwd=excluded.cwd RETURNING id", params![id.to_string(),thread,recipe,expected,cwd],|r|r.get(0)).optional().map_err(err)?;
+        if saved.is_none() {
+            return Err("This job ID belongs to a different reviewed command.".into());
+        }
+    }
+    drop(guard);
+    dispatch(root, program, app)?;
+    let mut st=db.prepare("SELECT id,recipe,state,output,code FROM background_commands WHERE thread=? ORDER BY rowid DESC LIMIT 50").map_err(err)?;
+    let jobs=st.query_map([thread],|r|Ok(json!({"id":r.get::<_,String>(0)?,"recipe":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"output":r.get::<_,String>(3)?,"code":r.get::<_,Option<i32>>(4)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    Ok(json!({"recipes":choices,"jobs":jobs}))
+}
+fn capture(stream: impl Read) -> String {
+    let mut r = std::io::BufReader::new(stream);
+    let mut bytes = std::collections::VecDeque::new();
+    let mut buf = [0; 4096];
+    while let Ok(n) = r.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        bytes.extend(&buf[..n]);
+        let extra = bytes.len().saturating_sub(4096);
+        bytes.drain(..extra);
+    }
+    String::from_utf8_lossy(bytes.make_contiguous()).into_owned()
+}
+fn execute(
+    root: &Path,
+    thread: &str,
+    cwd: &str,
+    recipe: &str,
+    script: &str,
+) -> Result<(Option<i32>, String)> {
+    let (actual, _) = directory(root, thread)?;
+    if actual != Path::new(cwd) || recipes(&actual)?.get(recipe).map(String::as_str) != Some(script)
+    {
+        return Err("Project command changed after review.".into());
+    }
+    let home = root.join("process-home");
+    fs::create_dir_all(&home).map_err(err)?;
+    let mut paths = vec![actual.join("node_modules/.bin")];
+    paths.extend(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|p| p.is_absolute()),
+    );
+    paths.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", script])
+        .current_dir(actual)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::join_paths(paths).map_err(err)?)
+        .env("NPM_CONFIG_OFFLINE", "true")
+        .env("COREPACK_ENABLE_NETWORK", "0")
+        .env("LANG", "en_US.UTF-8")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| "Cannot start the reviewed command")?;
+    let out = child.stdout.take().ok_or("Cannot open command output")?;
+    let errors = child.stderr.take().ok_or("Cannot open command output")?;
+    let reader = thread::spawn(move || capture(errors));
+    let output = capture(out);
+    let status = child.wait().map_err(err)?;
+    Ok((
+        status.code(),
+        format!(
+            "{}\n{}",
+            output.trim_end(),
+            reader.join().unwrap_or_default().trim_end()
+        )
+        .trim()
+        .to_owned(),
+    ))
+}
+fn work(root: &Path, id: &str, program: &Path) -> Result<()> {
+    Uuid::parse_str(id).map_err(|_| "Invalid job ID")?;
+    if !root.is_absolute() || !root.join("workspace.sqlite3").is_file() {
+        return Err("Missing job profile".into());
+    }
+    let mut db = open(root)?;
+    let row:Option<(String,String,String,String)>=db.query_row("UPDATE background_commands SET state='running',pid=?,started=unixepoch() WHERE id=? AND state='starting' RETURNING thread,cwd,recipe,script",params![std::process::id(),id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
+    let Some((thread, cwd, recipe, script)) = row else {
+        return Ok(());
+    };
+    match execute(root, &thread, &cwd, &recipe, &script) {
+        Ok((code, out)) => finish(
+            &mut db,
+            id,
+            if code == Some(0) {
+                "complete"
+            } else {
+                "failed"
+            },
+            code,
+            &out,
+        )?,
+        Err(e) => finish(&mut db, id, "failed", None, &e)?,
+    }
+    dispatch(root, program, None)
+}
+pub fn headless() -> Option<Result<()>> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("--t2e-project-job")) {
+        return None;
+    }
+    Some((|| {
+        let path = PathBuf::from(args.next().ok_or("Missing job profile")?);
+        let id = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or("Missing job ID")?;
+        work(&path, &id, &std::env::current_exe().map_err(err)?)
+    })())
+}
+#[tauri::command]
+pub async fn project_background(
+    app: tauri::AppHandle,
+    root: tauri::State<'_, crate::profile::ProfileRoot>,
+    thread: String,
+    action: Action,
+) -> Result<Value> {
+    let root = root.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle_with(
+            &root,
+            &thread,
+            action,
+            &std::env::current_exe().map_err(err)?,
+            Some(&app),
+        )
+    })
+    .await
+    .map_err(err)?
+}
+
+fn installed(db: &Connection) -> Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='background_commands')",[],|r|r.get(0)).map_err(err)
+}
+pub(super) fn busy_tree(db: &Connection, thread: &str, tree: &Path) -> Result<bool> {
+    if !installed(db)? {
+        return Ok(false);
+    }
+    db.query_row("SELECT EXISTS(SELECT 1 FROM background_commands WHERE thread=? AND state IN ('queued','starting','running') AND instr(cwd||'/',?||'/')=1)",params![thread,tree.to_str().ok_or("Invalid worktree path")?],|r|r.get(0)).map_err(err)
+}
+pub fn job_state(db: &Connection, org: &str, id: &str) -> Result<Option<String>> {
+    if !installed(db)? {
+        return Ok(None);
+    }
+    db.query_row("SELECT j.state FROM background_commands j JOIN threads t ON j.thread=t.id JOIN spaces s ON s.id=t.space WHERE j.id=? AND s.org=?",params![id,org],|r|r.get(0)).optional().map_err(err)
+}

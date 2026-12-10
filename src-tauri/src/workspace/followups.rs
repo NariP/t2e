@@ -1,0 +1,170 @@
+use super::{changed, error, required, rows, Result};
+use crate::workspace::Options;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS followups(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,text TEXT NOT NULL,options TEXT NOT NULL,rank INTEGER NOT NULL,state TEXT NOT NULL DEFAULT 'ready',request TEXT NOT NULL DEFAULT(lower(hex(randomblob(16)))),error TEXT NOT NULL DEFAULT '');CREATE INDEX IF NOT EXISTS followups_order ON followups(thread,state,rank,id);";
+#[derive(Deserialize, Copy, Clone)]
+#[serde(rename_all = "camelCase")]
+pub enum Control {
+    Edit,
+    Hold,
+    First,
+    Release,
+    Delete,
+    Retry,
+}
+pub fn add(db: &Connection, thread: &str, text: &str, options: Options) -> Result<Value> {
+    let text = required(text, 64000)?;
+    let id:i64=db.query_row("INSERT INTO followups(thread,text,options,rank) SELECT id,?2,?3,coalesce((SELECT max(rank)+1 FROM followups WHERE thread=?1),0) FROM threads WHERE id=?1 AND archived=0 RETURNING id",params![thread,text,serde_json::to_string(&options).map_err(error)?],|r|r.get(0)).map_err(error)?;
+    Ok(json!({"id":id}))
+}
+pub fn list(db: &Connection, thread: &str) -> Result<Value> {
+    rows(db,"SELECT json_object('id',id,'text',text,'state',state,'error',error) FROM followups WHERE thread=? ORDER BY rank,id",[thread])
+}
+pub fn control(
+    db: &Connection,
+    thread: &str,
+    id: i64,
+    op: Control,
+    text: &str,
+    expected: Option<&str>,
+) -> Result<Value> {
+    let original: String = db
+        .query_row(
+            "SELECT request FROM followups WHERE thread=? AND id=?",
+            params![thread, id],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if let Some(expected) = expected {
+        let matches: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM followups WHERE thread=? AND id=? AND text=?)",
+                params![thread, id, expected],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if !matches {
+            return Err("다른 화면에서 대기 메시지를 변경했어요.".into());
+        }
+    }
+    let params = params![thread, id];
+    let n=match op{
+        Control::Hold=>db.execute("UPDATE followups SET state='held' WHERE thread=?1 AND id=?2 AND state='ready'",params),
+        Control::Release=>db.execute("UPDATE followups SET state='ready' WHERE thread=?1 AND id=?2 AND state='held'",params),
+        Control::First=>db.execute("UPDATE followups SET state='ready',rank=(SELECT min(rank)-1 FROM followups WHERE thread=?1) WHERE thread=?1 AND id=?2 AND state IN ('held','ready')",params),
+        Control::Edit=>db.execute("UPDATE followups SET text=?3,state=CASE WHEN ?4 THEN 'ready' ELSE state END WHERE thread=?1 AND id=?2 AND state IN ('held','ready')",params![thread,id,required(text,64000)?,expected.is_some()]),
+        Control::Delete=>db.execute("DELETE FROM followups WHERE thread=?1 AND id=?2 AND state IN ('held','ready','failed')",params),
+        Control::Retry=>db.execute("UPDATE followups SET state='ready',error='',request=lower(hex(randomblob(16))) WHERE thread=?1 AND id=?2 AND state='failed'",params)
+    }.map_err(error)?;
+    changed(n)?;
+    match op {
+        Control::Retry => {
+            let new: String = db
+                .query_row(
+                    "SELECT request FROM followups WHERE thread=? AND id=?",
+                    params![thread, id],
+                    |r| r.get(0),
+                )
+                .map_err(error)?;
+            db.execute(
+                "UPDATE conversation_mail SET queue_request=?,state='queued' WHERE queue_request=?",
+                params![new, original],
+            )
+            .map_err(error)?;
+            db.execute(
+                "UPDATE runner_switches SET target=? WHERE target=?",
+                params![new, original],
+            )
+            .map_err(error)?;
+            db.execute(
+                "UPDATE thread_decisions SET resume=? WHERE resume=?",
+                params![new, original],
+            )
+            .map_err(error)?;
+        }
+        Control::Delete => {
+            db.execute(
+                "UPDATE conversation_mail SET state='cancelled' WHERE queue_request=?",
+                [original],
+            )
+            .map_err(error)?;
+        }
+        _ => (),
+    }
+    Ok(Value::Null)
+}
+pub struct Claim {
+    pub id: i64,
+    pub request: String,
+    pub text: String,
+    pub options: Options,
+}
+pub fn claim(db: &mut Connection, thread: &str) -> Result<Option<Claim>> {
+    claim_next(db, thread, None)
+}
+pub fn claim_selected(db: &mut Connection, thread: &str, request: &str) -> Result<Option<Claim>> {
+    claim_next(db, thread, Some(request))
+}
+fn claim_next(db: &mut Connection, thread: &str, wanted: Option<&str>) -> Result<Option<Claim>> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let next:Option<(i64,String,String,String)>=tx.query_row("UPDATE followups SET state='running' WHERE id=(SELECT f.id FROM followups f JOIN threads t ON t.id=f.thread WHERE f.thread=?1 AND f.state='ready' AND t.archived=0 AND (?2 IS NULL OR f.request=?2) ORDER BY rank,f.id LIMIT 1) RETURNING id,request,text,options",params![thread,wanted],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?;
+    let value = match next {
+        Some((id, request, text, raw)) => Some(Claim {
+            id,
+            request,
+            text,
+            options: serde_json::from_str(&raw).map_err(error)?,
+        }),
+        None => None,
+    };
+    tx.commit().map_err(error)?;
+    Ok(value)
+}
+pub fn finish(db: &Connection, item: &Claim, result: std::result::Result<(), &str>) -> Result<()> {
+    match result{
+        Ok(())=>db.execute("DELETE FROM followups WHERE id=? AND request=? AND state='running'",params![item.id,item.request]),
+        Err(reason)=>db.execute("UPDATE followups SET state='failed',error=? WHERE id=? AND request=? AND state='running'",params![reason,item.id,item.request])
+    }.map_err(error)?;
+    Ok(())
+}
+pub fn recover(db: &Connection, thread: &str) -> Result<()> {
+    db.execute("DELETE FROM followups WHERE thread=? AND state='running' AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=followups.request AND d.state='done')",[thread]).map_err(error)?;
+    db.execute("UPDATE followups SET state='failed',error='Delivery was interrupted. Check the conversation before retrying.' WHERE thread=? AND state='running'",[thread]).map_err(error)?;
+    Ok(())
+}
+
+pub fn drain(
+    db: &mut Connection,
+    thread: &str,
+    mut dispatch: impl FnMut(&mut Connection, &super::Turn, Options) -> Result<()>,
+    notify: impl Fn(),
+) -> Result<()> {
+    while let Some(item) = claim(db, thread)? {
+        notify();
+        let turn = super::Turn {
+            id: thread.into(),
+            request: item.request.clone(),
+            text: item.text.clone(),
+        };
+        let mut outcome = dispatch(db, &turn, item.options.clone());
+        if outcome
+            .as_ref()
+            .err()
+            .is_some_and(|e| e == crate::workspace::USAGE_LIMIT)
+            && super::fallback::target(db, thread, &turn.request)?.is_some()
+        {
+            outcome = Ok(());
+        }
+        finish(
+            db,
+            &item,
+            outcome.as_ref().map(|_| ()).map_err(String::as_str),
+        )?;
+        notify();
+    }
+    Ok(())
+}

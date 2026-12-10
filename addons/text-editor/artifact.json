@@ -1,0 +1,1 @@
+{"schemaVersion":1,"packageId":"32cae65e-7163-439c-9694-09ec6b4b0ef1","kind":"addon","name":"Text editor","version":"1.0.0","panels":[{"id":"editor","title":"Text editor","entry":"panels/edit.json"}],"headers":[],"scripts":[]}

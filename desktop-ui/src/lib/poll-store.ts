@@ -1,0 +1,69 @@
+import { type StoreApi, createStore } from "zustand/vanilla";
+import { mark } from "./jank-probe.ts";
+export type Polled<T> = { data: T; error: string };
+export type PollStore<T> = StoreApi<Polled<T>> & {
+  getSnapshot: () => Polled<T>;
+  refresh: () => Promise<void>;
+};
+export function createPollStore<T>(
+  initial: T,
+  read: () => Promise<T>,
+  interval: () => number,
+  identityOnly = false,
+): PollStore<T> {
+  const store = createStore<Polled<T>>(() => ({ data: initial, error: "" }));
+  let serialized = identityOnly ? "" : JSON.stringify(initial);
+  let pending: Promise<void> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let watchers = 0;
+  function publish(next: Polled<T>) {
+    const started = performance.now();
+    store.setState(next, true);
+    mark(`store:${watchers}`, performance.now() - started);
+  }
+  function schedule() {
+    if (timer) clearTimeout(timer);
+    if (watchers)
+      timer = setTimeout(() => {
+        timer = undefined;
+        void refresh();
+      }, interval());
+  }
+  function refresh(): Promise<void> {
+    if (pending) return pending;
+    pending = read()
+      .then((data) => {
+        const now = store.getState();
+        if (data === now.data && !now.error) return;
+        const next = identityOnly ? "" : JSON.stringify(data);
+        if (identityOnly || next !== serialized || now.error) {
+          serialized = next;
+          publish({ data, error: "" });
+        }
+      })
+      .catch((e) => {
+        const error = String(e);
+        const now = store.getState();
+        if (error !== now.error) publish({ ...now, error });
+      })
+      .finally(() => {
+        pending = undefined;
+        schedule();
+      });
+    return pending;
+  }
+  const subscribe: typeof store.subscribe = (listener) => {
+    const off = store.subscribe(listener);
+    watchers += 1;
+    if (watchers === 1) void refresh();
+    return () => {
+      off();
+      watchers -= 1;
+      if (!watchers && timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+  };
+  return { ...store, subscribe, getSnapshot: store.getState, refresh };
+}

@@ -1,0 +1,924 @@
+use super::*;
+use tempfile::tempdir;
+
+fn action(db: &mut Connection, data: Value) -> Result<Value> {
+    mutate(db, serde_json::from_value(data).unwrap())
+}
+fn lookup(db: &Connection, data: Value) -> Value {
+    query(db, serde_json::from_value(data).unwrap()).unwrap()
+}
+#[test]
+fn project_reconnects_without_removing_files_or_history() {
+    let profile = tempdir().unwrap();
+    let folder = tempdir().unwrap();
+    std::fs::write(folder.path().join("kept"), b"present").unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let connect = json!({"kind":"connectProject","path":folder.path(),"org":"personal"});
+    let project = action(&mut db, connect.clone()).unwrap();
+    let key = project["id"].clone();
+    assert_eq!(action(&mut db, connect.clone()).unwrap()["id"], key);
+    assert!(action(
+        &mut db,
+        json!({"kind":"connectProject","path":folder.path(),"org":"company"})
+    )
+    .is_err());
+    action(&mut db, json!({"kind":"disconnectProject","id":key})).unwrap();
+    assert_eq!(lookup(&db, json!({"kind":"projects"})), json!([]));
+    assert!(folder.path().join("kept").is_file());
+    assert_eq!(action(&mut db, connect).unwrap()["id"], key);
+}
+#[test]
+fn conversations_are_scoped_searchable_and_only_archived_ones_can_be_erased() {
+    let profile = tempdir().unwrap();
+    let folder = tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let project = action(
+        &mut db,
+        json!({"kind":"connectProject","path":folder.path(),"org":"personal"}),
+    )
+    .unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":project["id"],"title":"Review April changes"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    action(&mut db, json!({"kind":"draft","id":id,"text":"unsent"})).unwrap();
+    let other = action(
+        &mut db,
+        json!({"kind":"newThread","space":project["id"],"title":"Other"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    drop(db);
+    let mut db = database(profile.path()).unwrap();
+    assert_eq!(
+        lookup(&db, json!({"kind":"thread","id":id}))["draft"],
+        "unsent"
+    );
+    assert_eq!(
+        lookup(&db, json!({"kind":"thread","id":other}))["draft"],
+        ""
+    );
+    assert!(action(&mut db, json!({"kind":"deleteThread","id":id})).is_err());
+    let search = json!({"kind":"threads","space":project["id"],"search":"april","archived":false});
+    assert_eq!(lookup(&db, search.clone()).as_array().unwrap().len(), 1);
+    action(
+        &mut db,
+        json!({"kind":"archiveThread","id":id,"archived":true}),
+    )
+    .unwrap();
+    assert_eq!(lookup(&db, search), json!([]));
+    action(&mut db, json!({"kind":"deleteThread","id":id})).unwrap();
+    assert!(query(
+        &db,
+        serde_json::from_value(json!({"kind":"thread","id":id})).unwrap()
+    )
+    .is_err());
+}
+#[test]
+fn profile_and_bot_memory_remain_isolated() {
+    let a = tempdir().unwrap();
+    let b = tempdir().unwrap();
+    let mut db = database(a.path()).unwrap();
+    let bot = action(
+        &mut db,
+        json!({"kind":"newBot","name":"Editor","org":"team"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    action(
+        &mut db,
+        json!({"kind":"botMemory","id":bot,"text":"line one\nline two"}),
+    )
+    .unwrap();
+    assert!(action(
+        &mut db,
+        json!({"kind":"botMemory","id":bot,"text":"a".repeat(8001)})
+    )
+    .is_err());
+    assert_eq!(
+        lookup(&db, json!({"kind":"bots"}))[0]["memory"],
+        "line one\nline two"
+    );
+    assert_eq!(
+        lookup(&database(b.path()).unwrap(), json!({"kind":"bots"})),
+        json!([])
+    );
+}
+#[test]
+fn dispatch_uses_thread_context_and_replaying_a_completed_request_never_calls_twice() {
+    let profile = tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let thread = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Conversation"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let send = |request: &str, text: &str| Turn {
+        id: thread.clone(),
+        request: request.into(),
+        text: text.into(),
+    };
+    let first = send("11111111-1111-4111-8111-111111111111", "Remember oranges");
+    turn(&mut db, &first, |ctx| {
+        assert!(ctx.prompt.contains("Remember oranges"));
+        Ok("Noted.".into())
+    })
+    .unwrap();
+    turn(&mut db, &first, |_| panic!("duplicate delivery")).unwrap();
+    let second = send("22222222-2222-4222-8222-222222222222", "Which fruit?");
+    turn(&mut db, &second, |ctx| {
+        assert!(ctx.prompt.contains("Remember oranges"));
+        assert!(ctx.prompt.contains("Noted."));
+        Ok("Oranges".into())
+    })
+    .unwrap();
+    let messages = lookup(&db, json!({"kind":"messages","id":thread}));
+    assert_eq!(messages.as_array().unwrap().len(), 4);
+    assert_eq!(messages[3]["text"], "Oranges");
+    action(
+        &mut db,
+        json!({"kind":"feedback","id":messages[3]["id"],"rating":"up","feedback":"Correct"}),
+    )
+    .unwrap();
+    assert_eq!(
+        lookup(&db, json!({"kind":"messages","id":thread}))[3]["feedback"],
+        "Correct"
+    );
+}
+#[test]
+fn an_unknown_delivery_result_keeps_the_request_and_does_not_silently_resubmit() {
+    let profile = tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let thread = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Test"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let request = Turn {
+        id: thread.clone(),
+        request: "33333333-3333-4333-8333-333333333333".into(),
+        text: "Hi".into(),
+    };
+    assert!(turn(&mut db, &request, |_| Err("Interrupted".into())).is_err());
+    assert!(turn(&mut db, &request, |_| panic!("unexpected retry")).is_err());
+    assert_eq!(
+        lookup(&db, json!({"kind":"messages","id":thread}))[1]["text"],
+        "Interrupted"
+    );
+}
+#[test]
+fn todays_conversations_stay_in_the_organization_where_they_started() {
+    let profile = tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today:team","title":"Team planning"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    action(&mut db,json!({"kind":"localExchange","id":id,"text":"organization list","answer":"Team, Personal"})).unwrap();
+    assert_eq!(
+        lookup(&db, json!({"kind":"messages","id":id}))[1]["text"],
+        "Team, Personal"
+    );
+    assert_eq!(
+        lookup(
+            &db,
+            json!({"kind":"threads","space":"today:personal","search":"","archived":false})
+        ),
+        json!([])
+    );
+}
+
+#[test]
+fn permission_is_per_thread_and_memory_is_scoped_to_the_selected_project() {
+    let root = tempdir().unwrap();
+    let a = tempdir().unwrap();
+    let b = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let pa = action(
+        &mut db,
+        json!({"kind":"connectProject","org":"team","path":a.path()}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let pb = action(
+        &mut db,
+        json!({"kind":"connectProject","org":"team","path":b.path()}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let one = action(
+        &mut db,
+        json!({"kind":"newThread","space":pa,"title":"One"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let two = action(
+        &mut db,
+        json!({"kind":"newThread","space":pb,"title":"Two"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    assert_eq!(
+        lookup(&db, json!({"kind":"thread","id":one}))["permission"],
+        "risky"
+    );
+    action(&mut db, json!({"kind":"permission","id":one,"mode":"ask"})).unwrap();
+    assert_eq!(
+        lookup(&db, json!({"kind":"thread","id":two}))["permission"],
+        "risky"
+    );
+    let saved=action(&mut db,json!({"kind":"saveMemory","space":pa,"category":"decision","text":"Use a weekly report","id":null})).unwrap()["id"].clone();
+    assert!(action(
+        &mut db,
+        json!({"kind":"saveMemory","space":pb,"category":"note","text":"Wrong project","id":saved})
+    )
+    .is_err());
+    assert_eq!(
+        lookup(&db, json!({"kind":"memories","space":pb})),
+        json!([])
+    );
+    let run = Turn {
+        id: one.as_str().unwrap().to_owned(),
+        request: "memory-example".into(),
+        text: "Summarize".into(),
+    };
+    turn(&mut db, &run, |ctx| {
+        assert!(ctx.prompt.contains("Use a weekly report"));
+        Ok("Done".into())
+    })
+    .unwrap();
+    action(
+        &mut db,
+        json!({"kind":"deleteMemory","space":pa,"id":saved}),
+    )
+    .unwrap();
+    let memories = lookup(&db, json!({"kind":"memories","space":pa}));
+    assert_eq!(memories.as_array().unwrap().len(), 1);
+    assert_eq!(memories[0]["category"], "run");
+    assert_eq!(memories[0]["text"], "Summarize\nDone");
+    assert_eq!(
+        lookup(&db, json!({"kind":"memories","space":pb})),
+        json!([])
+    );
+}
+#[test]
+fn journal_scopes_filters_completion_proof_and_saved_message_origin_survive_reopen() {
+    let profile = tempdir().unwrap();
+    let folder = tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let project = action(
+        &mut db,
+        json!({"kind":"connectProject","org":"personal","path":folder.path()}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let thread = action(
+        &mut db,
+        json!({"kind":"newThread","space":project,"title":"Planning"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    action(
+        &mut db,
+        json!({"kind":"localExchange","id":thread,"text":"progress","answer":"done"}),
+    )
+    .unwrap();
+    let message = lookup(&db, json!({"kind":"messages","id":thread}))[1]["id"].clone();
+    let entry=action(&mut db,json!({"kind":"saveEntry","entry":{"kind":"todo","id":null,"org":"personal","project":project,"day":"2028-02-29","tag":"finance","title":"Submit","body":"Attach receipt","source":message}})).unwrap()["id"].clone();
+    let list = json!({"kind":"entries","org":"personal","project":project,"tag":"finance","start":"2028-02-01","end":"2028-02-29"});
+    assert!(action(
+        &mut db,
+        json!({"kind":"completeEntry","id":entry,"evidence":""})
+    )
+    .is_err());
+    action(
+        &mut db,
+        json!({"kind":"completeEntry","id":entry,"evidence":"receipt 18"}),
+    )
+    .unwrap();
+    drop(db);
+    let db = database(profile.path()).unwrap();
+    let rows = lookup(&db, list.clone());
+    assert_eq!(rows[0]["evidence"], "receipt 18");
+    assert_eq!(rows[0]["sourceThread"], thread);
+    let mut other = list;
+    other["org"] = json!("company");
+    assert_eq!(lookup(&db, other), json!([]));
+}
+#[test]
+fn delegated_projects_obey_org_and_three_job_limit_and_report_to_origin() {
+    let root = tempdir().unwrap();
+    let folder = tempdir().unwrap();
+    let foreign = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let add = |db: &mut Connection, org: &str, path: &std::path::Path| {
+        action(db, json!({"kind":"connectProject","org":org,"path":path})).unwrap()["id"].clone()
+    };
+    let project = add(&mut db, "personal", folder.path());
+    let other = add(&mut db, "elsewhere", foreign.path());
+    let bot = action(
+        &mut db,
+        json!({"kind":"newBot","name":"Editor","org":"personal"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let parent = action(
+        &mut db,
+        json!({"kind":"newThread","space":bot,"title":"Reports"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let delegate = |db: &mut Connection, target: &Value, key: &str| {
+        action(
+            db,
+            json!({"kind":"delegate","from":parent,"project":target,"text":"Prepare report","request":key}),
+        )
+    };
+    assert!(delegate(&mut db, &other, "foreign").is_err());
+    let first = delegate(&mut db, &project, "first").unwrap()["id"].clone();
+    assert_eq!(delegate(&mut db, &project, "first").unwrap()["id"], first);
+    delegate(&mut db, &project, "second").unwrap();
+    delegate(&mut db, &project, "third").unwrap();
+    assert!(delegate(&mut db, &project, "fourth").is_err());
+    let run = Turn {
+        id: first.as_str().unwrap().into(),
+        request: "first".into(),
+        text: "Prepare report".into(),
+    };
+    turn(&mut db, &run, |_| Ok("Report ready".into())).unwrap();
+    assert!(
+        lookup(&db, json!({"kind":"messages","id":parent}))[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Report ready")
+    );
+    assert!(delegate(&mut db, &project, "fourth").is_ok());
+    assert_eq!(
+        lookup(&db, json!({"kind":"relations","id":parent}))
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        lookup(&db, json!({"kind":"relations","id":first}))[0]["parent"],
+        parent
+    );
+}
+#[test]
+fn completed_assignment_archives_only_after_thirty_minutes() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let dir = tempdir().unwrap();
+    let project = action(
+        &mut db,
+        json!({"kind":"connectProject","org":"personal","path":dir.path()}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let origin = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Dispatch"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let child=action(&mut db,json!({"kind":"delegate","from":origin,"project":project,"request":"job","text":"Research"})).unwrap()["id"].clone();
+    db.execute(
+        "UPDATE tasks SET state='done',finished=9000 WHERE request='job'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(delegation::archive_due(&db, 10799).unwrap(), 0);
+    assert_eq!(delegation::archive_due(&db, 10800).unwrap(), 1);
+    assert_eq!(delegation::archive_due(&db, 10801).unwrap(), 0);
+    assert_eq!(
+        lookup(
+            &db,
+            json!({"kind":"threads","space":project,"archived":true,"search":""})
+        )[0]["id"],
+        child
+    );
+}
+#[test]
+fn followups_are_editable_before_claim_and_failed_delivery_needs_an_explicit_retry() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let thread = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Queue"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let enqueue = |db: &mut Connection, text: &str| {
+        action(db,json!({"kind":"queueMessage","id":thread,"text":text,"options":{"runner":"codex","model":"","effort":null}})).unwrap()["id"].clone()
+    };
+    let control = |db: &mut Connection, id: &Value, op: &str, text: &str| {
+        action(
+            db,
+            json!({"kind":"queueControl","thread":thread,"id":id,"op":op,"text":text}),
+        )
+    };
+    let first = enqueue(&mut db, "one");
+    let second = enqueue(&mut db, "two");
+    let third = enqueue(&mut db, "three");
+    control(&mut db, &first, "hold", "").unwrap();
+    control(&mut db, &second, "edit", "edited").unwrap();
+    control(&mut db, &third, "first", "").unwrap();
+    let item = followups::claim(&mut db, &thread).unwrap().unwrap();
+    assert_eq!(json!(item.id), third);
+    assert!(control(&mut db, &third, "delete", "").is_err());
+    followups::finish(&db, &item, Err("failed")).unwrap();
+    assert!(control(&mut db, &third, "first", "").is_err());
+    let next = followups::claim(&mut db, &thread).unwrap().unwrap();
+    assert_eq!(next.text, "edited");
+    followups::finish(&db, &next, Ok(())).unwrap();
+    assert!(followups::claim(&mut db, &thread).unwrap().is_none());
+    control(&mut db, &third, "retry", "").unwrap();
+    let retry = followups::claim(&mut db, &thread).unwrap().unwrap();
+    assert_ne!(retry.request, item.request);
+    control(&mut db, &first, "delete", "").unwrap();
+}
+
+#[test]
+fn running_conversation_cannot_be_archived_before_reply_and_recovered_queue_never_resends_it() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Busy"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    action(&mut db,json!({"kind":"queueMessage","id":id,"text":"single","options":{"runner":"codex","model":"","effort":null}})).unwrap();
+    let item = followups::claim(&mut db, &id).unwrap().unwrap();
+    let run = Turn {
+        id: id.clone(),
+        request: item.request.clone(),
+        text: item.text.clone(),
+    };
+    turn(&mut db, &run, |_| {
+        let mut other = database(root.path())?;
+        assert!(action(
+            &mut other,
+            json!({"kind":"archiveThread","id":id,"archived":true})
+        )
+        .is_err());
+        Ok("Result".into())
+    })
+    .unwrap();
+    drop(db);
+    let db = database(root.path()).unwrap();
+    followups::recover(&db, &id).unwrap();
+    assert_eq!(followups::list(&db, &id).unwrap(), json!([]));
+    assert_eq!(
+        lookup(&db, json!({"kind":"messages","id":id}))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn interrupted_delivery_has_visible_status_and_can_be_archived_without_resending() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Interrupted"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute(
+        "INSERT INTO deliveries VALUES ('unknown',?,'confirm','submitted')",
+        [&id],
+    )
+    .unwrap();
+    super::recover_interrupted(&mut db, &id).unwrap();
+    super::recover_interrupted(&mut db, &id).unwrap();
+    assert_eq!(
+        lookup(&db, json!({"kind":"messages","id":id}))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let r = Turn {
+        id: id.clone(),
+        request: "unknown".into(),
+        text: "confirm".into(),
+    };
+    assert!(turn(&mut db, &r, |_| panic!(
+        "uncertain requests cannot be resent"
+    ))
+    .is_err());
+    action(
+        &mut db,
+        json!({"kind":"archiveThread","id":id,"archived":true}),
+    )
+    .unwrap();
+}
+
+#[test]
+fn performance_contract_message_delta_transfers_only_new_or_edited_rows_and_no_change_fits_in_200_bytes(
+) {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"History"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for n in 0..500 {
+        db.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+            params![id, format!("Message {n}")],
+        )
+        .unwrap();
+    }
+    let sync = |db: &Connection, cursor: &Value| {
+        lookup(
+            db,
+            json!({"kind":"messageFeed","id":id,"cursor":cursor,"before":null,"oldest":1}),
+        )
+    };
+    let opened = sync(&db, &Value::Null);
+    assert_eq!(opened["messages"].as_array().unwrap().len(), 50);
+    assert!(opened.to_string().len() < 9000);
+    let idle = sync(&db, &opened["cursor"]);
+    assert_eq!(idle["messages"], json!([]));
+    assert!(idle.to_string().len() < 200);
+    let rows = db.total_changes();
+    db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','One extra')",
+        [&id],
+    )
+    .unwrap();
+    assert_eq!(db.total_changes() - rows, 1);
+    let delta = sync(&db, &idle["cursor"]);
+    assert_eq!(delta["messages"].as_array().unwrap().len(), 1);
+    assert!(delta.to_string().len() < 12000);
+    action(
+        &mut db,
+        json!({"kind":"feedback","id":488,"rating":"up","feedback":"Great"}),
+    )
+    .unwrap();
+    let rated = sync(&db, &delta["cursor"]);
+    assert_eq!(rated["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(rated["messages"][0]["id"], 488);
+    assert_eq!(rated["messages"][0]["feedback"], "Great");
+    assert_eq!(sync(&db, &rated["cursor"])["messages"], json!([]));
+}
+
+#[test]
+fn conversation_relay_is_idempotent_and_keeps_source_material_separate_from_the_question() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let mut new = |space: &str| {
+        action(
+            &mut db,
+            json!({"kind":"newThread","space":space,"title":"Trial"}),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let from = new("today:one");
+    let to = new("today:one");
+    let other = new("today:two");
+    action(
+        &mut db,
+        json!({"kind":"localExchange","id":from,"text":"Initial","answer":"LATEST"}),
+    )
+    .unwrap();
+    let relay = |db: &mut Connection, target: &str, op: &str, key: &str| {
+        action(
+            db,
+            json!({"kind":"relayMessage","source":from,"target":target,"action":op,"instruction":"Please check","request":key,"options":{"runner":"claude","model":"","effort":null}}),
+        )
+    };
+    assert!(relay(&mut db, &other, "forward", "foreign").is_err());
+    let first = relay(&mut db, &to, "forward", "same").unwrap();
+    assert_eq!(relay(&mut db, &to, "forward", "same").unwrap(), first);
+    assert!(relay(&mut db, &to, "ask", "same").is_err());
+    let before = followups::list(&db, &to).unwrap();
+    assert_eq!(before.as_array().unwrap().len(), 1);
+    assert!(before[0]["text"].as_str().unwrap().contains("LATEST"));
+    followups::drain(
+        &mut db,
+        &to,
+        |db, turn, _| super::turn(db, turn, |_| Ok("Checked".into())),
+        || {},
+    )
+    .unwrap();
+    relay(&mut db, &to, "ask", "ask").unwrap();
+    let asked = followups::list(&db, &to).unwrap();
+    assert!(!asked[0]["text"].as_str().unwrap().contains("LATEST"));
+    followups::drain(
+        &mut db,
+        &to,
+        |db, turn, _| super::turn(db, turn, |_| Ok("No blockers".into())),
+        || {},
+    )
+    .unwrap();
+    assert!(lookup(&db, json!({"kind":"messages","id":from}))
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .contains("No blockers"));
+    assert_eq!(
+        lookup(&db, json!({"kind":"messages","id":other})),
+        json!([])
+    );
+}
+
+#[test]
+fn pending_question_releases_the_runner_and_one_valid_answer_resumes_it_in_the_same_thread() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today:studio","title":"Question"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let req = Turn {
+        id: id.clone(),
+        request: "story".into(),
+        text: "We need a title".into(),
+    };
+    let opts: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"gemini","model":"model-a","effort":"low"}))
+            .unwrap();
+    super::turn_with_options(&mut db, &req, &opts, |_| {
+        Ok(r#"```t2e-decision
+{"kind":"question","prompt":"Choose the title","choices":["A","B"]}
+```"#
+            .into())
+    })
+    .unwrap();
+    let filter = json!({"kind":"pendingDecisions","org":"studio","thread":id});
+    let q = lookup(&db, filter.clone());
+    let ticket = q[0]["id"].clone();
+    assert_eq!(q[0]["prompt"], "Choose the title");
+    assert_eq!(
+        lookup(&db, json!({"kind":"pendingDecisions","org":"wrong"})),
+        json!([])
+    );
+    let answer = |db: &mut Connection, input: &str| {
+        action(
+            db,
+            json!({"kind":"answerDecision","id":ticket,"thread":id,"answer":input}),
+        )
+    };
+    assert!(answer(&mut db, "C").is_err());
+    answer(&mut db, "B").unwrap();
+    answer(&mut db, "B").unwrap();
+    assert!(answer(&mut db, "A").is_err());
+    assert_eq!(lookup(&db, filter), json!([]));
+    let mut sends = 0;
+    followups::drain(
+        &mut db,
+        &id,
+        |db, turn, same| {
+            sends += 1;
+            assert_eq!(
+                serde_json::to_value(&same).unwrap(),
+                serde_json::to_value(&opts).unwrap()
+            );
+            super::turn(db, turn, |ctx| {
+                assert!(ctx.prompt.contains("Choose the title"));
+                Ok("B it is".into())
+            })
+        },
+        || {},
+    )
+    .unwrap();
+    assert_eq!(sends, 1);
+}
+
+#[test]
+fn retry_and_cancel_update_the_sender_delivery_receipt() {
+    let dir = tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let mut new = || {
+        action(
+            &mut db,
+            json!({"kind":"newThread","space":"today","title":"Mail"}),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let source = new();
+    let target = new();
+    let mail = |db: &mut Connection, key: &str| {
+        action(
+            db,
+            json!({"kind":"relayMessage","source":source,"target":target,"instruction":"Any blockers?","action":"ask","request":key,"options":{"runner":"codex","model":"","effort":null}}),
+        )
+    };
+    mail(&mut db, "first").unwrap();
+    followups::drain(
+        &mut db,
+        &target,
+        |_, _, _| Err("Slot unavailable".into()),
+        || {},
+    )
+    .unwrap();
+    let state = |db: &Connection| {
+        lookup(db, json!({"kind":"relayReceipts","id":source}))[0]["state"].clone()
+    };
+    assert_eq!(state(&db), "failed");
+    let control = |db: &mut Connection, op: &str| {
+        let row = followups::list(db, &target).unwrap()[0]["id"].clone();
+        action(
+            db,
+            json!({"kind":"queueControl","thread":target,"id":row,"op":op,"text":""}),
+        )
+    };
+    control(&mut db, "retry").unwrap();
+    followups::drain(
+        &mut db,
+        &target,
+        |db, t, _| turn(db, t, |_| Ok("Clear".into())),
+        || {},
+    )
+    .unwrap();
+    assert_eq!(state(&db), "done");
+    mail(&mut db, "second").unwrap();
+    control(&mut db, "delete").unwrap();
+    assert_eq!(state(&db), "cancelled");
+}
+
+#[test]
+fn only_a_confirmed_subscription_limit_switches_to_the_other_runner_once() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Quota"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let req = Turn {
+        id: id.clone(),
+        request: "turn".into(),
+        text: "Review the draft".into(),
+    };
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"claude-test","effort":"high"}))
+            .unwrap();
+    let failure = super::turn_with_options(&mut db, &req, &options, |_| {
+        Err(crate::workspace::USAGE_LIMIT.into())
+    });
+    assert!(failure.is_err());
+    let mut tries = 0;
+    followups::drain(
+        &mut db,
+        &id,
+        |db, r, next| {
+            tries += 1;
+            assert_eq!(next.runner, crate::onboarding::RunnerId::Codex);
+            assert_eq!(next.model, "");
+            super::turn_with_options(db, r, &next, |_| Err(crate::workspace::USAGE_LIMIT.into()))
+        },
+        || {},
+    )
+    .unwrap();
+    assert_eq!(tries, 1);
+    let rows = lookup(&db, json!({"kind":"messages","id":id}));
+    assert_eq!(
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["role"] == "user")
+            .count(),
+        1
+    );
+    assert!(rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["role"] == "system" && r["text"].as_str().unwrap().contains("Codex")));
+    assert_eq!(
+        followups::list(&db, &id).unwrap().as_array().unwrap().len(),
+        1
+    );
+    let permanent = Turn {
+        id: id.clone(),
+        request: "auth-failed".into(),
+        text: "Draft".into(),
+    };
+    assert!(
+        super::turn_with_options(&mut db, &permanent, &options, |_| Err(
+            "Authentication failed".into()
+        ))
+        .is_err()
+    );
+    assert_eq!(
+        followups::list(&db, &id).unwrap().as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn compaction_preserves_visible_history_and_commits_only_successful_prefixes() {
+    let profile = tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today:personal","title":"Checkpoint"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let request = |key: &str, text: &str| Turn {
+        id: id.clone(),
+        request: key.into(),
+        text: text.into(),
+    };
+    for (key, input, output) in [
+        ("a", "Unique raw opening", "We agreed to use apples"),
+        ("b", "Colour?", "Green"),
+    ] {
+        turn(&mut db, &request(key, input), |_| Ok(output.into())).unwrap();
+    }
+    turn(&mut db, &request("shrink", "/compact"), |ctx| {
+        assert!(ctx.prompt.contains("We agreed to use apples"));
+        assert!(ctx.prompt.contains("Summarize"));
+        Ok("Green apples selected".into())
+    })
+    .unwrap();
+    drop(db);
+    let mut db = database(profile.path()).unwrap();
+    turn(&mut db, &request("next", "Continue"), |ctx| {
+        assert!(ctx.prompt.contains("Green apples selected"));
+        assert!(!ctx.prompt.contains("Unique raw opening"));
+        Ok("Fresh reply".into())
+    })
+    .unwrap();
+    assert!(turn(&mut db, &request("stronger", "/compact"), |_| Err(
+        "unavailable".into()
+    ))
+    .is_err());
+    turn(&mut db, &request("verify", "Proceed"), |ctx| {
+        assert!(ctx.prompt.contains("Green apples selected"));
+        assert!(ctx.prompt.contains("Fresh reply"));
+        Ok("done".into())
+    })
+    .unwrap();
+    assert!(lookup(&db, json!({"kind":"messages","id":id}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["text"] == "Unique raw opening"));
+}
+
+#[test]
+fn renderer_summary_and_first_send_retries_use_one_conversation() {
+    let profile = tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let submit = json!({"kind":"submissionThread","space":"today:personal","request":"fixture-id","title":"Fixture conversation"});
+    let first = action(&mut db, submit.clone()).unwrap();
+    assert_eq!(action(&mut db, submit).unwrap(), first);
+    assert!(action(&mut db, json!({"kind":"submissionThread","space":"today:another","request":"fixture-id","title":"Fixture conversation"})).is_err());
+    action(&mut db,json!({"kind":"localExchange","id":first["id"],"text":"private fixture body","answer":"fixture reply"})).unwrap();
+    let list = conditional_query(&db, Query::RendererIndex, true, None).unwrap();
+    assert_eq!(list["rows"]["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(list["rows"]["sessions"][0]["org"], "personal");
+    assert!(!list.to_string().contains("private fixture body"));
+    assert_eq!(
+        conditional_query(&db, Query::RendererIndex, true, list["revision"].as_str()).unwrap(),
+        json!({"revision":list["revision"]})
+    );
+}

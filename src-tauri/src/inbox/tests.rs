@@ -1,0 +1,525 @@
+use super::model::*;
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use tempfile::tempdir;
+
+fn profile() -> (tempfile::TempDir, Connection) {
+    let dir = tempdir().unwrap();
+    let db = crate::workspace::model::database(dir.path()).unwrap();
+    setup(&db).unwrap();
+    (dir, db)
+}
+fn action(db: &mut Connection, input: Value) -> Value {
+    dispatch(db, serde_json::from_value(input).unwrap()).unwrap()
+}
+fn source(db: &mut Connection, org: &str) -> String {
+    let v = action(
+        db,
+        json!({"kind":"saveSource","organization":org,"name":"Channel inbox","service":"slack","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":2,"readAction":"history","replyAction":"reply","account":null,"target":"channel-id","place":"Support"}),
+    );
+    v["id"].as_str().unwrap().into()
+}
+fn sample(n: usize) -> Value {
+    json!({"messages":[{"ts":format!("evt{n}"),"user":"Guest","text":format!("Question {n}?"),"thread_ts":"thread"}]})
+}
+fn notices(db: &mut Connection, org: &str) -> Vec<Value> {
+    action(db,json!({"kind":"list","organization":org,"search":"","unread":false,"includeHidden":true,"offset":0})).as_array().unwrap().clone()
+}
+fn ingest(db: &mut Connection, org: &str, id: &str, data: &Value) -> Result<usize> {
+    super::model::ingest_on(db, org, id, data, chrono::Local::now().date_naive())
+}
+
+#[test]
+fn calendar_snapshot_replaces_only_its_membership_for_the_requested_local_day() {
+    let (_dir, mut db) = profile();
+    let org = "personal";
+    let source = action(
+        &mut db,
+        json!({"kind":"saveSource","organization":org,"name":"My calendars","service":"calendar","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"today","replyAction":null,"account":null,"target":"","place":""}),
+    );
+    let id = source["id"].as_str().unwrap();
+    let day = chrono::Local::now().date_naive();
+    let event = |calendar: &str| json!({"calendarId":calendar,"eventId":"meeting","summary":calendar,"start":{"date":day.to_string()}});
+    let both = json!({"events":[event("Team"),event("Personal")]});
+    super::model::ingest_on(&mut db, org, id, &both, day).unwrap();
+    let rows = notices(&mut db, org);
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .all(|r| r["body"].as_str().unwrap().contains("All day") && r["canReply"] == false));
+    let kept = rows.iter().find(|r| r["title"] == "Team").unwrap()["id"].clone();
+    let todo = action(
+        &mut db,
+        json!({"kind":"todo","organization":org,"id":kept,"day":day.to_string()}),
+    );
+    assert!(super::model::ingest_on(
+        &mut db,
+        org,
+        id,
+        &json!({"events":[event("Other"),{}]}),
+        day
+    )
+    .is_err());
+    assert_eq!(notices(&mut db, org).len(), 2);
+    super::model::ingest_on(&mut db, org, id, &json!({"events":[event("Team")]}), day).unwrap();
+    let remaining = notices(&mut db, org);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["id"], kept);
+    assert_eq!(remaining[0]["todo"], todo["id"]);
+    super::model::ingest_on(&mut db, org, id, &both, day.pred_opt().unwrap()).unwrap();
+    assert!(notices(&mut db, org).is_empty());
+    super::model::ingest_on(&mut db, org, id, &json!({"events":[]}), day).unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM journal WHERE id=?",
+            [todo["id"].as_i64().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn calendar_agenda_deduplicates_across_visible_sources_and_keeps_the_original_event_time() {
+    let (_dir, mut db) = profile();
+    let day = chrono::Local::now().date_naive();
+    let make = |db: &mut Connection, org: &str| {
+        action(db,json!({"kind":"saveSource","organization":org,"name":org,"service":"calendar","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"today","replyAction":null,"account":null,"target":"","place":""}))["id"].as_str().unwrap().to_string()
+    };
+    let a = make(&mut db, "personal");
+    let b = make(&mut db, "work");
+    let read = |db: &Connection, orgs: &[&str]| {
+        super::calendar::agenda(db, &orgs.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+            .unwrap()
+    };
+    assert_eq!(read(&db, &["personal"])["unavailable"], json!(["personal"]));
+    let event = |id: &str, time: &str| json!({"calendarId":"common","eventId":id,"summary":id,"start":{"dateTime":time}});
+    let first = event("Previously started", "2026-12-07T23:00:00+09:00");
+    let last = event("Afternoon", "2026-12-09T12:00:00+09:00");
+    super::model::ingest_on(
+        &mut db,
+        "personal",
+        &a,
+        &json!({"events":[last,first]}),
+        day,
+    )
+    .unwrap();
+    super::model::ingest_on(&mut db, "work", &b, &json!({"events":[first]}), day).unwrap();
+    let all = read(&db, &["personal", "work"]);
+    assert_eq!(all["events"].as_array().unwrap().len(), 2);
+    assert_eq!(all["events"][0]["title"], "Previously started");
+    assert_eq!(all["events"][1]["title"], "Afternoon");
+    assert_eq!(read(&db, &["work"])["events"].as_array().unwrap().len(), 1);
+    super::calendar::status(&db, &a, day, false).unwrap();
+    let partial = read(&db, &["personal", "work"]);
+    assert_eq!(partial["unavailable"], json!(["personal"]));
+    assert_eq!(partial["events"].as_array().unwrap().len(), 1);
+    assert!(read(&db, &["unrelated"])["events"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn source_dedup_search_precedence_project_and_feedback_preserve_organization_boundaries() {
+    let (_p, mut db) = profile();
+    let a = source(&mut db, "personal");
+    let b = source(&mut db, "other");
+    for n in 0..6 {
+        ingest(&mut db, "personal", &a, &sample(n)).unwrap();
+    }
+    ingest(&mut db, "personal", &a, &sample(0)).unwrap();
+    ingest(&mut db, "other", &b, &sample(1)).unwrap();
+    assert!(ingest(&mut db, "other", &a, &sample(4)).is_err());
+    assert_eq!(notices(&mut db, "personal").len(), 6);
+    assert_eq!(notices(&mut db, "other").len(), 1);
+    let rows = notices(&mut db, "personal");
+    for row in rows.iter().take(5) {
+        action(
+            &mut db,
+            json!({"kind":"mark","organization":"personal","id":row["id"],"action":"skip"}),
+        );
+    }
+    assert_eq!(notices(&mut db, "personal")[0]["adjustment"], -15);
+    action(
+        &mut db,
+        json!({"kind":"rule","organization":"personal","field":"place","term":"Support","label":"hide"}),
+    );
+    assert!(notices(&mut db, "personal")
+        .iter()
+        .all(|n| n["bucket"] == "hide"));
+    assert_ne!(notices(&mut db, "other")[0]["bucket"], "hide");
+    action(
+        &mut db,
+        json!({"kind":"rule","organization":"personal","field":"subject","term":"Question 1","label":"important"}),
+    );
+    let one = action(
+        &mut db,
+        json!({"kind":"list","organization":"personal","search":"Question 1","unread":false,"includeHidden":true,"offset":0}),
+    );
+    assert_eq!(one[0]["bucket"], "important");
+}
+#[test]
+fn approved_replies_send_once_and_cancel_sends_nothing() {
+    let (_p, mut db) = profile();
+    let src = source(&mut db, "personal");
+    ingest(&mut db, "personal", &src, &sample(1)).unwrap();
+    let row = notices(&mut db, "personal").pop().unwrap();
+    let request =
+        json!({"kind":"draftReply","organization":"personal","id":row["id"],"text":"A reply"});
+    let offer = action(&mut db, request.clone());
+    let ticket = offer["ticket"].as_str().unwrap();
+    action(
+        &mut db,
+        json!({"kind":"cancelReply","organization":"personal","ticket":ticket}),
+    );
+    let mut calls = 0;
+    assert!(submit_reply(&mut db, "personal", ticket, |_| {
+        calls += 1;
+        Ok(json!({"ok":true}))
+    })
+    .is_err());
+    let next = action(&mut db, request);
+    let token = next["ticket"].as_str().unwrap();
+    assert!(submit_reply(&mut db, "foreign", token, |_| {
+        calls += 1;
+        Ok(Value::Null)
+    })
+    .is_err());
+    submit_reply(&mut db, "personal", token, |call| {
+        calls += 1;
+        assert_eq!(
+            call["body"],
+            json!({"channel":"channel-id","thread_ts":"thread","text":"A reply"})
+        );
+        assert_eq!(call["confirmed"], true);
+        Ok(json!({"ok":true}))
+    })
+    .unwrap();
+    assert!(submit_reply(&mut db, "personal", token, |_| {
+        calls += 1;
+        Ok(Value::Null)
+    })
+    .is_err());
+    assert_eq!(calls, 1);
+}
+#[test]
+fn task_conversion_is_atomic_and_source_marks_survive_resync() {
+    let (_p, mut db) = profile();
+    let src = source(&mut db, "work");
+    ingest(&mut db, "work", &src, &sample(2)).unwrap();
+    let id = notices(&mut db, "work")[0]["id"].as_i64().unwrap();
+    let request = json!({"kind":"todo","organization":"work","id":id,"day":"2026-12-09"});
+    assert_eq!(action(&mut db, request.clone()), action(&mut db, request));
+    ingest(&mut db, "work", &src, &sample(2)).unwrap();
+    assert_eq!(notices(&mut db, "work")[0]["unread"], false);
+    let actual: i64 = db
+        .query_row(
+            "SELECT count(*) FROM journal WHERE kind='todo' AND org='work'",
+            params![],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(actual, 1);
+}
+
+#[test]
+fn today_shows_only_unread_visible_titles_and_counts_by_bucket_with_a_per_bucket_limit() {
+    let (_dir, mut db) = profile();
+    let org = "personal";
+    let src = source(&mut db, org);
+    let foreign = source(&mut db, "work");
+    ingest(&mut db, "work", &foreign, &sample(600)).unwrap();
+    for n in 0..7 {
+        ingest(&mut db, org, &src, &sample(n)).unwrap();
+    }
+    let id = notices(&mut db, org)[0]["id"].clone();
+    action(
+        &mut db,
+        json!({"kind":"mark","organization":org,"id":id,"action":"read"}),
+    );
+    action(
+        &mut db,
+        json!({"kind":"rule","organization":org,"field":"subject","term":"Question 3","label":"hide"}),
+    );
+    let summary = action(&mut db, json!({"kind":"summary","organization":org}));
+    let items = summary.as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(items
+        .iter()
+        .all(|row| row["count"] == 5 && row["bucket"] == "reply" && row.get("body").is_none()));
+    assert_eq!(items[0]["title"], "Question 5?");
+    assert_eq!(
+        action(
+            &mut db,
+            json!({"kind":"summary","organization":"no-such-org"})
+        ),
+        json!([])
+    );
+}
+
+#[test]
+fn stale_recipient_cannot_send_and_timed_out_delivery_is_never_retried() {
+    let (_dir, mut db) = profile();
+    let org = "personal";
+    let src = source(&mut db, org);
+    ingest(&mut db, org, &src, &sample(5)).unwrap();
+    let id = notices(&mut db, org)[0]["id"].clone();
+    let draft = json!({"kind":"draftReply","organization":org,"id":id,"text":"Review"});
+    let first = action(&mut db, draft.clone());
+    let ticket = first["ticket"].as_str().unwrap();
+    let mut new = sample(5);
+    new["messages"][0]["thread_ts"] = json!("changed-thread");
+    ingest(&mut db, org, &src, &new).unwrap();
+    assert!(submit_reply(&mut db, org, ticket, |_| panic!("stale target sent")).is_err());
+    action(
+        &mut db,
+        json!({"kind":"cancelReply","organization":org,"ticket":ticket}),
+    );
+    let second = action(&mut db, draft);
+    let ticket = second["ticket"].as_str().unwrap();
+    assert!(submit_reply(&mut db, org, ticket, |_| Err("transport timed out".into())).is_err());
+    assert!(submit_reply(&mut db, org, ticket, |_| panic!("duplicate transport")).is_err());
+    assert_eq!(notices(&mut db, org)[0]["replyState"], "unconfirmed");
+}
+
+#[test]
+fn headless_collector_reads_only_enabled_sources_throttles_parallel_ticks_and_remembers_failures() {
+    let (dir, mut db) = profile();
+    let org = "personal";
+    let primary = source(&mut db, org);
+    source(&mut db, "work");
+    let root = crate::profile::ProfileRoot(dir.path().to_path_buf());
+    let mut installs = vec![];
+    super::collector::set_enabled(&root, org, true, |on| {
+        installs.push(on);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(installs, [true]);
+    let mut calls = 0;
+    let run = |now: i64, calls: &mut i32, fail: bool| {
+        super::collector::tick(&root, now, |_, org, id| {
+            assert_eq!(org, "personal");
+            assert_eq!(id, primary);
+            *calls += 1;
+            if fail {
+                Err("fixture source unavailable".into())
+            } else {
+                Ok(1)
+            }
+        })
+        .unwrap()
+    };
+    run(1000, &mut calls, false);
+    run(1170, &mut calls, false);
+    assert_eq!(calls, 1);
+    run(1180, &mut calls, true);
+    run(1250, &mut calls, false);
+    assert_eq!(calls, 2);
+    assert_eq!(super::collector::status(&db, org).unwrap()["failed"], 1);
+    run(1360, &mut calls, false);
+    assert_eq!(calls, 3);
+    super::collector::set_enabled(&root, org, false, |on| {
+        installs.push(on);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(installs, [true, false]);
+    run(1800, &mut calls, false);
+    assert_eq!(calls, 3);
+    assert!(!super::collector::status(&db, org).unwrap()["enabled"]
+        .as_bool()
+        .unwrap());
+}
+
+#[test]
+fn failed_install_cannot_enable_collection_or_change_another_organization() {
+    let (dir, mut db) = profile();
+    source(&mut db, "personal");
+    let root = crate::profile::ProfileRoot(dir.path().to_path_buf());
+    assert!(
+        super::collector::set_enabled(&root, "personal", true, |_| Err("permission denied".into()))
+            .is_err()
+    );
+    assert_eq!(
+        super::collector::status(&db, "personal").unwrap()["enabled"],
+        false
+    );
+    assert!(super::collector::set_enabled(&root, "other", true, |_| panic!("no source")).is_err());
+}
+
+#[test]
+fn project_name_promotes_only_its_own_org_and_only_while_connected() {
+    let (_dir, mut db) = profile();
+    let a = source(&mut db, "personal");
+    let b = source(&mut db, "work");
+    db.execute(
+        "INSERT INTO spaces(kind,name,org) VALUES('project','Atlas','personal')",
+        [],
+    )
+    .unwrap();
+    let message = json!({"messages":[{"ts":"1","user":"A","text":"Atlas build ready"}]});
+    ingest(&mut db, "personal", &a, &message).unwrap();
+    ingest(&mut db, "work", &b, &message).unwrap();
+    assert_eq!(notices(&mut db, "personal")[0]["bucket"], "important");
+    assert_eq!(notices(&mut db, "work")[0]["bucket"], "normal");
+    db.execute("UPDATE spaces SET connected=0 WHERE name='Atlas'", [])
+        .unwrap();
+    assert_eq!(notices(&mut db, "personal")[0]["bucket"], "normal");
+}
+
+#[test]
+fn feedback_expires_and_the_same_positive_signal_never_counts_twice_per_notice() {
+    let (_dir, mut db) = profile();
+    let org = "personal";
+    let src = source(&mut db, org);
+    for n in 0..5 {
+        ingest(&mut db, org, &src, &sample(n)).unwrap();
+    }
+    for note in notices(&mut db, org) {
+        let todo = json!({"kind":"todo","organization":org,"id":note["id"],"day":"2026-12-09"});
+        action(&mut db, todo.clone());
+        action(&mut db, todo);
+    }
+    assert_eq!(notices(&mut db, org)[0]["adjustment"], 15);
+    db.execute(
+        "UPDATE notices SET reacted=unixepoch()-2592001 WHERE id=(SELECT min(id) FROM notices)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(notices(&mut db, org)[0]["adjustment"], 0);
+}
+
+#[test]
+fn telegram_groups_unread_server_errors_per_day_and_separates_accounts_and_peers() {
+    let (_dir, mut db) = profile();
+    let org = "personal";
+    let src = action(
+        &mut db,
+        json!({"kind":"saveSource","organization":org,"name":"Telegram","service":"telegram","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"collect","replyAction":null,"account":null,"target":"","place":""}),
+    );
+    let id = src["id"].as_str().unwrap();
+    let text = "[Service] 서버 오류\n환경: prod\n예외: Timeout\n원인: delayed\n위치: queue";
+    let error = |peer: &str, n: i64, date: &str| json!({"id":n,"peer":peer,"title":"Team","text":text,"date":date,"kind":"watched","type":"channel"});
+    let first = error("channel:15", 33, "2026-12-10T17:50:00+09:00");
+    let later = error("channel:15", 34, "2026-12-10T18:00:00+09:00");
+    let other = error("channel:80", 33, "2026-12-10T18:00:00+09:00");
+    let next = error("channel:15", 35, "2026-12-12T15:00:00+09:00");
+    let dm = json!({"id":33,"peer":"user:20","title":"Kim","text":"Can you look?","date":"2026-12-10T18:00:00+09:00","kind":"dm"});
+    let page = json!({"items":[first.clone(),later.clone(),other,next,dm,first]});
+    ingest(&mut db, org, id, &page).unwrap();
+    ingest(&mut db, org, id, &page).unwrap();
+    let rows = notices(&mut db, org);
+    assert_eq!(rows.len(), 4);
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r["title"].as_str().unwrap().contains("Timeout"))
+            .count(),
+        3
+    );
+    assert!(rows
+        .iter()
+        .any(|r| r["body"].as_str().unwrap().contains("2번")));
+    assert!(rows
+        .iter()
+        .any(|r| r["sender"] == "Kim" && r["bucket"] == "reply"));
+    assert!(rows.iter().all(|r| r["canReply"] == false));
+}
+
+#[test]
+fn watch_delivers_new_matching_notices_once_to_the_selected_bot_without_executing_them() {
+    let (_dir, mut db) = profile();
+    db.execute("INSERT INTO spaces(id,kind,name,org) VALUES('botA','bot','Alpha','personal'),('botB','bot','Other','work')",[]).unwrap();
+    let src = source(&mut db, "personal");
+    let other = source(&mut db, "work");
+    let org = "personal";
+    let bot = "botA";
+    ingest(&mut db, org, &src, &sample(1)).unwrap();
+    let watch = json!({"kind":"saveWatch","organization":org,"bot":bot,"source":src,"sender":"Guest","subject":"Question","importantOnly":false});
+    action(&mut db, watch.clone());
+    let mut wrong = watch.clone();
+    wrong["source"] = json!(other);
+    assert!(dispatch(&mut db, serde_json::from_value(wrong).unwrap()).is_err());
+    let mut wrong = watch;
+    wrong["bot"] = json!("botB");
+    assert!(dispatch(&mut db, serde_json::from_value(wrong).unwrap()).is_err());
+    ingest(&mut db, org, &src, &sample(2)).unwrap();
+    let mut ignore = sample(3);
+    ignore["messages"][0]["user"] = json!("Ignored");
+    ingest(&mut db, org, &src, &ignore).unwrap();
+    let list = json!({"kind":"watched","organization":org,"bot":bot});
+    let rows = action(&mut db, list.clone());
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["title"], "Question 2?");
+    let hand = json!({"kind":"handoff","organization":org,"bot":bot,"notice":rows[0]["id"],"language":"en"});
+    let first = action(&mut db, hand.clone());
+    assert_eq!(first, action(&mut db, hand));
+    let (space, draft): (String, String) = db
+        .query_row(
+            "SELECT space,draft FROM threads WHERE id=?",
+            [first["thread"].as_str().unwrap()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(space, bot);
+    assert!(draft.contains("Question 2?"));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM deliveries", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    action(
+        &mut db,
+        json!({"kind":"rule","organization":org,"field":"subject","term":"Question","label":"hide"}),
+    );
+    assert!(action(&mut db, list).as_array().unwrap().is_empty());
+}
+
+#[test]
+fn desktop_notice_actions_keep_organization_edited_todo_and_pause() {
+    let (_dir, mut db) = profile();
+    let org = "personal";
+    let source = action(
+        &mut db,
+        json!({"kind":"saveSource","organization":org,"name":"Team","service":"slack","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"collect","replyAction":null,"account":null,"target":"","place":""}),
+    );
+    db.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important)VALUES(?,'source-id','Ann','original','original body','room','',0,0)",[source["id"].as_str().unwrap()]).unwrap();
+    let id = db.last_insert_rowid();
+    let get = json!({"kind":"todoLookup","organization":org,"id":id});
+    assert_eq!(action(&mut db, get.clone()), Value::Null);
+    for _ in 0..2 {
+        action(
+            &mut db,
+            json!({"kind":"todo","organization":org,"id":id,"day":"2026-12-10","title":"Edited task","body":"My note"}),
+        );
+    }
+    let saved = action(&mut db, get);
+    assert_eq!(saved["title"], "Edited task");
+    assert_eq!(saved["content"], "My note");
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM journal", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert!(super::model::dispatch(
+        &mut db,
+        serde_json::from_value(json!({"kind":"todoLookup","organization":"other","id":id}))
+            .unwrap()
+    )
+    .is_err());
+    action(
+        &mut db,
+        json!({"kind":"mark","organization":org,"id":id,"action":"archive"}),
+    );
+    assert_eq!(notices(&mut db, org)[0]["archived"], true);
+    action(
+        &mut db,
+        json!({"kind":"sourceEnabled","organization":org,"id":source["id"],"enabled":false}),
+    );
+    assert_eq!(
+        action(&mut db, json!({"kind":"sources","organization":org}))[0]["enabled"],
+        false
+    );
+}

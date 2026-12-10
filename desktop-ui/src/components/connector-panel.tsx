@@ -1,0 +1,209 @@
+import { attempt } from "@/lib/attempt";
+import { type Connector, connectorVisible } from "@/lib/connector-spec";
+import { ORGS } from "@/lib/orgs";
+import { call, nativeWorkspace } from "@/lib/workspace";
+import { ArrowUpRight, Plus, Search } from "lucide-react";
+import { useEffect, useState } from "react";
+import builtin from "../../connectors/registry.json";
+import { ConnectorImport, exportConnectors } from "./connector-import";
+import { TelegramConnect } from "./telegram-connect";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Input } from "./ui/input";
+import { Select } from "./ui/select";
+export function ConnectorPanel({
+  org,
+  onOpenBrowser,
+  onAccounts,
+}: {
+  org: string;
+  onOpenBrowser: (url: string) => void;
+  onAccounts: (service?: string, secret?: boolean) => void;
+}) {
+  const [telegramOpen, setTelegramOpen] = useState(false);
+  const [items, setItems] = useState<Connector[]>(builtin as Connector[]);
+  const [search, setSearch] = useState("");
+  const [type, setType] = useState("all");
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    if (nativeWorkspace)
+      void call<Connector[]>("connector_catalog")
+        .then((v) => {
+          if (live) setItems(v);
+        })
+        .catch((e) => {
+          if (live) setError(String(e));
+        });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const visible = items.filter(
+    (c) =>
+      (type === "all" ||
+        (type === "api"
+          ? ["api-key", "password"].includes(c.adapter)
+          : type === "agent"
+            ? ["cli", "subscription"].includes(c.adapter)
+            : c.adapter === type)) &&
+      connectorVisible(c, org) &&
+      `${c.name} ${c.org || ""}`.toLowerCase().includes(search.toLowerCase()),
+  );
+  return (
+    <section className="tool-pane">
+      <div className="tool-controls">
+        <Button variant="outline" disabled={!nativeWorkspace} onClick={() => setAdding(true)}>
+          <Plus size={15} />
+          추가
+        </Button>
+        <Button variant="ghost" onClick={() => onAccounts()}>
+          계정·금고
+        </Button>
+        {nativeWorkspace && (
+          <ConnectorImport onImported={(v) => setItems((old) => [...old, ...v])} />
+        )}
+        <Button variant="ghost" onClick={() => exportConnectors(items)}>
+          정의 내보내기
+        </Button>
+      </div>
+      <div className="tool-controls connector-filters">
+        <label className="connector-search">
+          <Search size={16} />
+          <Input
+            aria-label="커넥터 검색"
+            placeholder="서비스 검색"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <Select
+          label="커넥터 연결 방식"
+          value={type}
+          onValueChange={setType}
+          options={[
+            { value: "all", label: "모든 연결" },
+            { value: "browser", label: "브라우저" },
+            { value: "api", label: "API·비밀번호" },
+            { value: "agent", label: "CLI·구독" },
+            { value: "local", label: "Mac 앱" },
+          ]}
+        />
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <div className="connector-rows">
+        {visible.map((item) => (
+          <article key={item.id}>
+            <div>
+              <strong>{item.name}</strong>
+              <small>
+                {item.org && ORGS.some((o) => o.id === item.org && !o.personal)
+                  ? `${item.org.charAt(0).toUpperCase()}${item.org.slice(1)} · `
+                  : ""}
+                {item.api?.resources
+                  ? "API·CLI 조회"
+                  : item.api
+                    ? `${item.api.kind === "audio" ? "음악" : item.api.kind === "comfyui" ? "워크플로" : "API"} 실행 연결`
+                    : item.adapter === "browser"
+                      ? "브라우저 연결"
+                      : item.capabilities.join(" · ")}
+              </small>
+            </div>
+            {item.adapter === "browser" ? (
+              <Button
+                variant="ghost"
+                disabled={org === "all"}
+                onClick={() => onOpenBrowser(item.url)}
+                aria-label={`${item.name} 열기`}
+              >
+                <ArrowUpRight size={17} />
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                disabled={item.id === "telegram" && (!nativeWorkspace || org === "all")}
+                onClick={() =>
+                  item.id === "telegram"
+                    ? setTelegramOpen(true)
+                    : onAccounts(item.id, ["api-key", "password"].includes(item.adapter))
+                }
+              >
+                설정
+              </Button>
+            )}
+          </article>
+        ))}
+      </div>
+      {!visible.length && <p className="utility-empty">검색 결과가 없어요.</p>}
+      {org === "all" && (
+        <p className="muted">브라우저를 열려면 이 화면에서 계정 태그를 선택하세요.</p>
+      )}
+      <small>
+        브라우저 연결은 해당 웹 도구를 엽니다. 로그인은 공간별로 보관되며, API 자동 실행과는
+        별도입니다.
+      </small>
+      <Dialog open={telegramOpen} onOpenChange={setTelegramOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Telegram 연결</DialogTitle>
+            <DialogDescription>선택한 대화의 최근 알림을 티투이가 조회해요.</DialogDescription>
+          </DialogHeader>
+          {telegramOpen && <TelegramConnect key={org} org={org} />}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={adding} onOpenChange={setAdding}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>커넥터 추가</DialogTitle>
+            <DialogDescription>
+              웹 도구를 등록합니다. API 자동 실행은 별도 연결이 필요합니다.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="workspace-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              setError("");
+              await attempt(
+                async () => {
+                  const item = await call<Connector>("add_connector", { name, url });
+                  setItems((old) => [...old, item]);
+                  setAdding(false);
+                  setName("");
+                  setUrl("");
+                },
+                (e) => {
+                  setError(String(e));
+                },
+                () => {
+                  setBusy(false);
+                },
+              );
+            }}
+          >
+            <Input
+              aria-label="서비스 이름"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <Input
+              aria-label="웹 주소"
+              required
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+            {error && <p role="alert">{error}</p>}
+            <Button disabled={busy}>저장</Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}

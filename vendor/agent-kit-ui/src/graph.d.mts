@@ -1,0 +1,1 @@
+export function indexElements<T extends {id:string;type:string;children?:string[]}>(elements:T[],options?:{maxElements?:number;maxChildren?:number}):{byId:Map<string,T>;roots:T[];children:(item:T,ancestors?:Set<string>)=>T[]};

@@ -1,0 +1,221 @@
+import {orgName} from './orgs.ts';
+import {answerInquiry} from './session-inquiry.ts';
+import {uiCatalog} from './agent-ui.ts';
+import {adaptiveWorkInstructions,recoveryAdvice} from './adaptive-work.ts';
+import {taskOutcome,outcomeInstructions} from './task-outcome.ts';
+import {BrowserSession} from './browser-session.ts';
+import type {AskReply, BridgeEvent, Finish, RunConfig, TaskOutcome} from './types.ts';
+const claudeQuery = query as unknown as Parameters<typeof answerInquiry>[2];
+const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+import {waitForRecheck,continuationInstructions,newWaitBudget} from './task-wait.ts';
+import {chromeBrief, chromeInstructions as baseChromeInstructions} from './chrome-routing.ts';
+import {BrowserLearningBatch,browserLearningInstructions} from './browser-learning.ts';
+const chromeInstructions = baseChromeInstructions + '\n' + browserLearningInstructions;
+
+import {approveCaptchaResult} from './captcha-tools.ts';
+import {classifyAppTool} from './risk.ts';
+import {isUsageLimit} from './limit-detect.ts';
+import {runGemini,geminiInfo} from './gemini.ts';
+import {ensureGeminiProxy,startGeminiTools} from './gemini-tools.ts';
+import {grant} from './risk.ts';
+import {runners} from './runners.ts';
+import type {Provider} from './runners.ts';
+import type {Inbound, RunHost, ToolResult} from './run-host.ts';
+import {runClaude} from './run-claude.ts';
+import {runCodex} from './run-codex.ts';
+import {answerLight} from './light.ts';
+import {botChatActions} from './app-tools.ts';
+import {externalSessions} from './external-sessions.ts';
+import {contextPrompt,todayNotionOrg} from "./context.ts";
+import {computerInstructions, needsAppToolApproval, browserEnvironmentError, isAction, toolHelp, sharedTodoAction} from './app-tools.ts';
+import {attachmentText} from "./attachments.ts";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+const emit = (event: BridgeEvent) => { process.stdout.write(JSON.stringify(event) + "\n"); };
+const pending = new Map<string, (reply: AskReply) => void>();
+const appRequests = new Map<string, {resolve: (result: ToolResult) => void; timer: NodeJS.Timeout}>();
+const runAbort = new AbortController();
+const waitBudget = newWaitBudget();
+let outcome: TaskOutcome | null=null;
+const browserLearning = new BrowserLearningBatch();
+const browserSession = new BrowserSession();
+async function appTool(args: {action: string; input: string}): Promise<ToolResult>{
+ if(config.readOnly || !config.appTools || !isAction(args.action)) return {error:'T2E 도구를 사용할 수 없습니다.'};
+ let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input은 JSON 문자열이어야 합니다.'}};
+ if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
+  try{outcome=taskOutcome(parsed);return {recorded:true,outcome}}catch(e){return {error:errorText(e)}}
+ }
+ if(args.action==="wait" || args.action==="help" && parsed.action==="wait" && parsed.seconds!==undefined)
+  return waitForRecheck(parsed,runAbort.signal,emit,waitBudget);
+ if(args.action==="help" && parsed.action==="dev_servers" && parsed.operation){parsed={...parsed,action:parsed.operation};delete parsed.operation;args={...args,action:"dev_servers"};}
+ if(args.action==="ui_catalog")return uiCatalog(parsed);
+ if(args.action==="help"&&parsed.action==="session_inquiry"&&parsed.operation){args={...args,action:"session_inquiry"};}
+ if(args.action==="help"&&parsed.action==="wait_for"&&parsed.kind){delete parsed.action;args={...args,action:"wait_for"};}
+ if(args.action==="help")return toolHelp(parsed.action);
+ args={...args,action:sharedTodoAction(args.action,parsed)};
+ if((args.action==="chrome_profile" && parsed.action)||args.action==="agent_browser")args={...args,action:"playwright_browser"};
+ if(args.action==='playwright_browser' && parsed.action==='learning_flush')return {error:'학습 정리는 실행이 끝나면 티투이가 자동으로 처리해요.'};
+ const environmentError=browserEnvironmentError(args.action,parsed);
+ if(environmentError)return {error:environmentError};
+ if(config.botChat && !botChatActions.has(args.action))return {error:'봇 대화에서는 이 도구를 쓰지 않아요. 폴더나 외부 작업이 필요하면 bot_run으로 범위 안 프로젝트에 맡기세요.'};
+ if(config.permissionMode==='guarded'){
+  const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,outward:true,allowed:config.allowActions});
+  if(risk.risk==='high'){const approval=await ask('permission','T2E '+args.action,JSON.stringify({reason:risk.reason,input:parsed}));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
+ } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await ask('permission','T2E '+args.action,JSON.stringify(parsed));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
+ const result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed))));
+ return approveCaptchaResult(result,ask);
+}
+async function appRequest(action: string,parsed: unknown,timeoutMs=120000): Promise<ToolResult>{
+ const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'도구 응답 시간 초과. 변경 요청을 자동 재시도하지 마세요.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});
+}
+let browserRulesSent=false;
+function withBrowserRules(action: string,result: ToolResult): ToolResult{
+ if(browserRulesSent||!['playwright_browser','browser_control','agent_browser','browser'].includes(action)||!result||typeof result!=='object')return result;
+ browserRulesSent=true;
+ return {...result,browserRules:chromeInstructions};
+}
+let steer: ((message: Inbound) => Promise<void> | void) | undefined;
+const steerAck=(id: string | undefined,status: string)=>emit({type:"steer_ack",id,status});
+let config!: RunConfig,
+  stopped = false,
+  stopAgent = () => {},
+  cleanup = () => {},
+  finished = false;
+const input = createInterface({ input: process.stdin });
+const finish: Finish = async (status, error) => {
+  if (finished) return;
+  finished = true;
+  runAbort.abort();
+  await browserLearning.finish(status, appRequest);
+  await browserSession.finish(status,outcome,appRequest);
+  const exit = () => process.exit(status === "failed" ? 1 : 0);
+  process.stdout.write(JSON.stringify({ type: "done", status, error, ...(status==="failed"&&isUsageLimit(error)?{code:"usage_limit"}:{}), outcome: status==="completed"?outcome:null }) + "\n", exit);
+  setTimeout(exit, 120000).unref();
+  try {
+    cleanup();
+  } catch {}
+  input.close();
+}
+function ask(kind: 'permission' | 'question' | 'captcha', title: string, details?: string, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal): Promise<AskReply> {
+  if(signal.aborted)return Promise.resolve({allow:false});
+  return new Promise<AskReply>(resolve=>{
+    const abort=()=>{pending.delete(id);emit({type:'resolved',id});settle({allow:false});};
+    const settle=(value: AskReply)=>{signal.removeEventListener('abort',abort);resolve(value);};
+    pending.set(id,settle);
+    signal.addEventListener('abort',abort,{once:true});
+    emit({ type: "approval", id, kind, title:kind==='question'?'확인이 필요해요':title, details:kind==='question'?undefined:details, questions });
+  });
+}
+input.on("line", async (line) => {
+  try {
+    const message: Inbound = JSON.parse(line);
+    if (!config && ["start", "catalog", "capabilities", "limits", "external_sessions", "session_inquiry", "light"].includes(message.type)) {
+      config = message as RunConfig;
+      if(message.type==="light"){try{emit({type:"light",data:await answerLight(config as Parameters<typeof answerLight>[0],cleanEnv(),claudeQuery)})}catch(error){emit({type:"light",data:{error:errorText(error),code:(error as {code?: string}).code||null}})}finish("completed");return;}
+      if(message.type==="session_inquiry"){emit({type:"session_inquiry",data:await answerInquiry(config,cleanEnv(),claudeQuery)});finish("completed");return;}
+      if(message.type==="external_sessions"){emit({type:"external_sessions",data:await externalSessions(config)});finish("completed");return;}
+      config.catalog = message.type === "catalog";
+      config.capabilities = message.type === "capabilities";
+      config.limits = message.type === "limits";
+      const notionOrg=message.type==="start"&&!config.readOnly&&todayNotionOrg(config);
+      if(notionOrg){
+        const result=await appTool({action:"open_connector",input:JSON.stringify({id:"notion",org:notionOrg})});
+        if(result.error){finish("failed",result.error);return}
+        if(!result.value?.browser?.id&&!result.value?.external){finish("failed","노션 탭을 열지 못했어요.");return}
+        emit({type:"message",id:randomUUID(),text:orgName(notionOrg)+" 계정에 연결된 노션 페이지를 열었어요."});
+        finish("completed");return;
+      }
+      await start[config.provider as Provider]();
+    } else if (message.type === "steer") {
+      if(!steer||finished||stopped)steerAck(message.id,"defer");
+      else try{outcome=null;await steer(message)}catch{steerAck(message.id,"uncertain")}
+    } else if (message.type === "tool_result") {
+      const id=message.id ?? '';
+      const r=appRequests.get(id);if(r){clearTimeout(r.timer);appRequests.delete(id);r.resolve(message.error?{error:message.error}:message.result);}
+    } else if (message.type === "answer") {
+      const id = message.id ?? '';
+      const resolve = pending.get(id);
+      if (resolve) {
+        pending.delete(id);
+        emit({ type: "resolved", id });
+        resolve({allow: !!message.allow, answers: message.answers});
+      }
+    } else if (message.type === "stop") {
+      stopped = true;
+      runAbort.abort();
+      for (const resolve of pending.values()) resolve({ allow: false });
+      pending.clear();
+      stopAgent();
+      setTimeout(() => finish("stopped"), 1500);
+    }
+  } catch (error) {
+    finish(stopped ? "stopped" : "failed", errorText(error));
+  }
+});
+input.on("close", () => {
+  if (!finished) {
+    stopped = true;
+    runAbort.abort();
+    stopAgent();
+    setTimeout(() => process.exit(0), 100);
+  }
+});
+process.on("SIGTERM", () => {
+  stopped = true;
+  runAbort.abort();
+  stopAgent();
+  setTimeout(() => process.exit(0), 200);
+});
+
+const host: RunHost = {
+  get config() { return config; },
+  get stopped() { return stopped; },
+  get finished() { return finished; },
+  get stopAgent() { return stopAgent; },
+  set stopAgent(fn) { stopAgent = fn; },
+  get cleanup() { return cleanup; },
+  set cleanup(fn) { cleanup = fn; },
+  get steer() { return steer; },
+  set steer(fn) { steer = fn; },
+  emit, finish, appTool, ask, steerAck, fullContext, cleanEnv, runAbort,
+};
+async function startGemini() {
+    const deps={config,emit,finish,env:cleanEnv(),onStop:(stop: () => void,clean: () => void)=>{stopAgent=stop;cleanup=clean}};
+    if (config.catalog||config.limits||config.capabilities) await geminiInfo(deps);
+    else {
+      const tools=config.appTools&&!config.readOnly&&ensureGeminiProxy()?await startGeminiTools(appTool):null;
+      const context=fullContext();
+      await runGemini({...deps,env:{...deps.env,...runners.gemini.compaction.env(deps.env),...tools?.env},tools:!!tools,onClose:()=>tools?.close(),prompt:attachmentText((config.resume||!context?"":context+"\n\n")+contextPrompt(config),config.attachments)});
+    }
+}
+const start: Record<Provider, () => Promise<void>> = {
+  claude: () => runClaude(host),
+  codex: () => runCodex(host),
+  gemini: startGemini,
+};
+function fullContext() {
+  if (!config.appTools || config.readOnly) return config.context ?? "";
+  const rules = config.botChat
+    ? [adaptiveWorkInstructions, outcomeInstructions]
+    : [computerInstructions, chromeBrief, continuationInstructions, adaptiveWorkInstructions, outcomeInstructions];
+  return (config.context ?? "") + "\n" + rules.join("\n");
+}
+function cleanEnv() {
+  const env = { ...process.env, ...runners.claude.compaction.env(process.env) };
+  for (const key of [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDECODE",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+  ])
+    delete env[key];
+  return env;
+}

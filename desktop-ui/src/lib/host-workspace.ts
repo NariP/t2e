@@ -1,0 +1,322 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { BotRow } from "./bots";
+import { ORGS, currentOrg } from "./orgs";
+import type { Provider } from "./providers";
+import type { Project, Session } from "./workspace";
+import type { SyncRequest, SyncResponse } from "./workspace-sync";
+
+type Thread = {
+  remoteId?: string;
+  reviewOnly?: boolean;
+  id: string;
+  projectId: string;
+  org: string;
+  spaceKind: string;
+  title: string;
+  archived: boolean;
+  runner: Provider | null;
+  model: string | null;
+  effort: string | null;
+  botId: string | null;
+  status: string | null;
+  runId?: string;
+  updatedAt: string | null;
+  permission: "allow" | "ask" | "risky";
+};
+type NativeBot = {
+  definition?: { duty: string; skills: string[]; projects: string[] };
+  revision?: number;
+  paused?: boolean;
+  dailyReport?: BotRow["dailyReport"];
+  meta?: Pick<BotRow, "autonomy" | "watch" | "avatar">;
+  id: string;
+  org: string;
+  status?: "proposed";
+  projectId?: string;
+  name: string;
+  runner: Provider | null;
+  memory: string;
+};
+type Index = { projects: Project[]; sessions: Thread[]; bots: NativeBot[] };
+type Page = {
+  cursor: { message: number; edit: number };
+  more: boolean;
+  messages: { id: number; role: string; text: string }[];
+};
+type Message = Session["messages"][number];
+type History = {
+  cursor: Page["cursor"];
+  messages: Message[];
+  positions: Map<string, number>;
+  controls?: string;
+};
+const epoch = crypto.randomUUID();
+const histories = new Map<string, History>();
+let hiddenBots = new Set<string>();
+let index: Index = { projects: [], sessions: [], bots: [] };
+let summaries = new Map<string, Session>();
+let revision = 0;
+let fingerprint: string | undefined;
+const query = <T>(request: Record<string, unknown>) => invoke<T>("workspace_query", { request });
+export function setHiddenBots(rows: string[]) {
+  hiddenBots = new Set(rows);
+}
+
+function session(row: Thread): Session {
+  const botId = row.spaceKind === "bot" ? row.projectId : (row.botId ?? undefined);
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    title: row.title,
+    archived: row.archived,
+    provider: row.runner ?? "claude",
+    model: row.model,
+    effort: row.effort,
+    botId,
+    kind: row.spaceKind === "bot" ? "bot-chat" : botId ? "bot-task" : "",
+    status: row.status ?? "idle",
+    runId: row.runId,
+    updatedAt: row.updatedAt ?? "",
+    permissionMode:
+      row.permission === "allow" ? "bypass" : row.permission === "ask" ? "ask" : "guarded",
+    summaryOnly: true,
+    settingsHistory: [],
+    messages: [],
+    activities: [],
+    approvals: [],
+    remoteId: row.remoteId ?? null,
+    reviewOnly: row.reviewOnly ?? false,
+    context: "",
+    usage: null,
+    error: null,
+  };
+}
+function bot(row: NativeBot, sessions: Session[]): BotRow {
+  const chats = sessions.filter((s) => s.kind === "bot-chat");
+  return {
+    id: row.id,
+    key: row.id,
+    name: row.name,
+    projectId: row.projectId ?? row.id,
+    provider: row.runner ?? "claude",
+    scope: row.definition?.projects?.length
+      ? { kind: "projects", ids: row.definition.projects }
+      : { kind: "orgs", orgs: [row.org] },
+    memory: row.memory,
+    status: row.paused ? "paused" : row.status === "proposed" ? "proposed" : "active",
+    responsibility: row.definition?.duty ?? "",
+    reason: "",
+    skills: row.definition?.skills ?? [],
+    revision: row.revision ?? 0,
+    sessionIds: sessions.filter((s) => s.kind === "bot-task").map((s) => s.id),
+    chatSessionId: chats[0]?.id,
+    chatHistory: chats.map((s) => s.id),
+    taskInfo: {},
+    dailyReport: row.dailyReport ?? { enabled: false, time: "18:00" },
+    autonomy: row.meta?.autonomy ?? "quiet",
+    avatar: row.meta?.avatar,
+    watch: row.meta?.watch,
+    chain: 0,
+  };
+}
+async function readDetail(metadata: Session, reset: boolean, metaChanged: boolean) {
+  const id = metadata.id;
+  const prior = reset ? undefined : histories.get(id);
+  const read = (args: Record<string, unknown>) => query<Page>({ kind: "messageFeed", id, ...args });
+  const pageRequest = read(
+    prior
+      ? {
+          cursor: prior.cursor,
+          oldest: prior.messages.length ? Number(prior.messages[0]?.id) : undefined,
+        }
+      : {},
+  );
+  const [firstPage, queue, decisions] = await Promise.all([
+    pageRequest,
+    query<{ id: number; text: string; state: string; error: string }[]>({ kind: "followups", id }),
+    query<{ id: string; prompt: string; kind: string; choices: string[] }[]>({
+      kind: "pendingDecisions",
+      thread: id,
+    }),
+  ]);
+  let page = firstPage;
+  const followUps = queue.map((row) => ({
+    message: { id: String(row.id), text: row.text, role: "user" },
+    state:
+      ({ ready: "pending", held: "editing", running: "sending" } as Record<string, string>)[
+        row.state
+      ] ?? row.state,
+    immediate: false,
+    error: row.error,
+  }));
+  const approvals = decisions.map((d) => ({
+    id: d.id,
+    kind: d.kind,
+    title: d.prompt,
+    details: "",
+    ...(d.kind === "question"
+      ? {
+          questions: [
+            { id: d.id, question: d.prompt, options: d.choices.map((label) => ({ label })) },
+          ],
+        }
+      : {}),
+  }));
+  const controlVersion = JSON.stringify([followUps, approvals]);
+  let cursor = page.cursor;
+  const chunks = [page.messages];
+  while (page.more && page.messages.length) {
+    page = await read(
+      prior
+        ? {
+            cursor: page.cursor,
+            oldest: prior.messages.length ? Number(prior.messages[0]?.id) : undefined,
+          }
+        : { before: page.messages[0]?.id },
+    );
+    if (prior) {
+      cursor = page.cursor;
+      chunks.push(page.messages);
+    } else chunks.unshift(page.messages);
+  }
+  const history: History = prior ?? { messages: [], positions: new Map<string, number>(), cursor };
+  const changes = new Map<number, Message>();
+  for (const chunk of chunks)
+    for (const row of chunk) {
+      const key = String(row.id);
+      const index = history.positions.get(key) ?? history.messages.length;
+      const old = history.messages[index];
+      if (old?.text === row.text && old.role === row.role) continue;
+      const message = { id: key, role: row.role, text: row.text };
+      history.positions.set(key, index);
+      history.messages[index] = message;
+      changes.set(index, message);
+    }
+  history.cursor = cursor;
+  histories.set(id, history);
+  if (prior && !changes.size && !metaChanged && history.controls === controlVersion) return;
+  history.controls = controlVersion;
+  return {
+    id,
+    metadata: { ...metadata, followUps, approvals },
+    reset: !prior,
+    messageCount: history.messages.length,
+    messages: [...changes].map(([index, message]) => ({ index, message })),
+  };
+}
+export async function readWorkspace(request: SyncRequest): Promise<SyncResponse> {
+  const reset = request.epoch !== epoch;
+  const list = await invoke<{ revision: string; rows?: Index }>("workspace_query", {
+    request: { kind: "rendererIndex" },
+    summary: true,
+    known: reset ? undefined : fingerprint,
+  });
+  const next: SyncResponse = { epoch, revision, reset, projects: [], sessions: [], details: [] };
+  const changed = new Set<string>();
+  if (list.rows) {
+    const native = list.rows;
+    const orgs = new Set(ORGS.map((row) => row.id));
+    const projects = native.projects.filter((row) => orgs.has(row.org));
+    const bots = native.bots.filter((row) => orgs.has(row.org) && !hiddenBots.has(row.id));
+    const threads = native.sessions.filter(
+      (row) =>
+        (orgs.has(row.org) || (row.spaceKind === "today" && !row.org)) &&
+        !hiddenBots.has(row.projectId) &&
+        !hiddenBots.has(row.botId ?? ""),
+    );
+    const mapped = new Map<string, Session>();
+    for (const row of threads) {
+      const item = session(row);
+      const old = summaries.get(row.id);
+      if (reset || !old || JSON.stringify(item) !== JSON.stringify(old)) {
+        next.sessions.push(item);
+        changed.add(row.id);
+      }
+      mapped.set(row.id, item);
+    }
+    const oldProjects = new Map(index.projects.map((p) => [p.id, JSON.stringify(p)]));
+    const byBot = new Map<string, Session[]>();
+    for (const item of mapped.values())
+      if (item.botId) {
+        const rows = byBot.get(item.botId);
+        if (rows) rows.push(item);
+        else byBot.set(item.botId, [item]);
+      }
+
+    const spaces: Project[] = [
+      ...projects,
+      ...[
+        ...new Map(
+          threads
+            .filter((t) => t.spaceKind === "today")
+            .map((t) => [
+              t.projectId,
+              {
+                id: t.projectId,
+                name: "오늘",
+                org: t.org || (t.spaceKind === "today" ? "all" : ""),
+                path: "",
+                assistant: t.spaceKind === "today",
+              },
+            ]),
+        ).values(),
+      ],
+    ];
+    next.projects = spaces.filter((p) => reset || oldProjects.get(p.id) !== JSON.stringify(p));
+    next.order = { projects: spaces.map((p) => p.id), sessions: threads.map((t) => t.id) };
+    next.orderKey = list.revision;
+    next.bots = bots.map((b) => bot(b, byBot.get(b.id) ?? []));
+    next.botsRevision = revision + 1;
+    summaries = mapped;
+    index = { projects: spaces, bots, sessions: threads };
+  }
+  for (const id of histories.keys())
+    if (!(id in request.details) || !summaries.has(id)) histories.delete(id);
+  const patches = await Promise.all(
+    Object.entries(request.details).map(([id, cursor]) => {
+      const metadata = summaries.get(id);
+      return metadata ? readDetail(metadata, reset || cursor === null, changed.has(id)) : undefined;
+    }),
+  );
+  next.details = patches.filter((value) => value !== undefined);
+  if (list.rows || next.details.length) revision++;
+  next.revision = revision;
+  fingerprint = list.revision;
+  return next;
+}
+export async function workspaceSnapshot() {
+  const rows = await query<Index>({ kind: "rendererIndex" });
+  const orgs = new Set(ORGS.map((row) => row.id));
+  const projects = rows.projects.filter((p) => orgs.has(p.org));
+  const sessions = rows.sessions
+    .filter(
+      (t) =>
+        (orgs.has(t.org) || (t.spaceKind === "today" && !t.org)) &&
+        !hiddenBots.has(t.projectId) &&
+        !hiddenBots.has(t.botId ?? ""),
+    )
+    .map(session);
+  const bots = rows.bots
+    .filter((b) => orgs.has(b.org) && !hiddenBots.has(b.id))
+    .map((b) =>
+      bot(
+        b,
+        sessions.filter((s) => s.botId === b.id),
+      ),
+    );
+  return { projects, sessions, bots };
+}
+export const visibleOrganizations = () =>
+  ORGS.filter((row) => currentOrg === "all" || row.id === currentOrg);
+
+export function botOwner(space: string) {
+  const owner =
+    space === "today"
+      ? "personal"
+      : space.startsWith("today:")
+        ? space.slice(6)
+        : (index.projects.find((project) => project.id === space)?.org ??
+          index.bots.find((bot) => bot.id === space)?.org);
+  if (!owner || !ORGS.some((org) => org.id === owner)) throw Error("이 조직의 봇을 열 수 없어요.");
+  return owner;
+}

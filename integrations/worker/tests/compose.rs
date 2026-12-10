@@ -1,0 +1,123 @@
+use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
+use t2e_worker::{command, open, tick, Capabilities, Input, Service};
+struct Fake {
+    version: RefCell<String>,
+    calls: Cell<u8>,
+}
+impl Service for Fake {
+    fn capabilities(&self, _: &str) -> Capabilities {
+        Capabilities {
+            journal: true,
+            github: false,
+            browser: false,
+        }
+    }
+    fn github(&self, _: &str) -> Result<String, String> {
+        unreachable!()
+    }
+    fn browser(&self, _: &str, _: &str) -> Result<String, String> {
+        unreachable!()
+    }
+    fn compose(&self, org: &str, recipe: &str, expected: Option<&str>) -> Result<Value, String> {
+        assert_eq!(org, "org");
+        assert_eq!(recipe, "web-app");
+        let rev = self.version.borrow().clone();
+        if let Some(v) = expected {
+            if v != rev {
+                return Err("changed".into());
+            }
+            self.calls.set(self.calls.get() + 1);
+        }
+        Ok(json!({"revision":rev,"services":["web"]}))
+    }
+}
+#[test]
+fn registered_recipe_reviews_expire_and_run_once_for_own_org_and_reviewed_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(dir.path()).unwrap();
+    let file = dir.path().join("compose.yml");
+    std::fs::write(&file, "synthetic: true").unwrap();
+    t2e_worker::compose::register(&db, "org", "web-app", &file).unwrap();
+    let service = Fake {
+        version: RefCell::new("a".repeat(64)),
+        calls: Cell::new(0),
+    };
+    let request = |kind: &str, org: &str, ticket: &str| {
+        let mut a = json!({"kind":kind,"organization":org,"recipe":"web-app"});
+        if !ticket.is_empty() {
+            a["ticket"] = json!(ticket);
+        }
+        serde_json::from_value::<Input>(a).unwrap()
+    };
+    let one = command(&mut db, &service, 1, request("composePreview", "org", "")).unwrap();
+    let old = one["ticket"].as_str().unwrap();
+    assert!(command(&mut db, &service, 2, request("composeCommit", "other", old)).is_err());
+    assert!(command(&mut db, &service, 310, request("composeCommit", "org", old)).is_err());
+    let p = command(&mut db, &service, 400, request("composePreview", "org", "")).unwrap();
+    let id = p["ticket"].as_str().unwrap();
+    command(&mut db, &service, 401, request("composeCommit", "org", id)).unwrap();
+    service.version.replace("b".repeat(64));
+    tick(&mut db, &service, 402).unwrap();
+    assert_eq!(service.calls.get(), 0);
+    let p = command(&mut db, &service, 410, request("composePreview", "org", "")).unwrap();
+    let id = p["ticket"].as_str().unwrap();
+    command(&mut db, &service, 411, request("composeCommit", "org", id)).unwrap();
+    drop(db);
+    let mut db = open(dir.path()).unwrap();
+    tick(&mut db, &service, 412).unwrap();
+    let result = command(&mut db, &service, 413, request("composeCommit", "org", id)).unwrap();
+    assert_eq!(result["state"], "complete");
+    tick(&mut db, &service, 414).unwrap();
+    assert_eq!(service.calls.get(), 1);
+    let bad = json!({"kind":"composePreview","organization":"org","recipe":"arbitrary"});
+    assert!(command(&mut db, &service, 500, serde_json::from_value(bad).unwrap()).is_err());
+    let list = |org: &str| json!({"kind":"composeRecipes","organization":org});
+    let own = command(
+        &mut db,
+        &service,
+        501,
+        serde_json::from_value(list("org")).unwrap(),
+    );
+    assert_eq!(own.unwrap(), json!({"recipes":["web-app"]}));
+    let other = command(
+        &mut db,
+        &service,
+        502,
+        serde_json::from_value(list("other")).unwrap(),
+    );
+    assert_eq!(other.unwrap(), json!({"recipes":[]}));
+}
+#[test]
+fn any_locally_registered_recipe_sends_reviewed_models_to_the_fixed_runner() {
+    use t2e_worker::compose::{execute_with, register, unregister};
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(dir.path()).unwrap();
+    let file = dir.path().join("compose.yml");
+    std::fs::write(&file, "synthetic: true").unwrap();
+    let model = json!({"name":"demo","services":{"web":{"environment":{"PRICE":"$10"}}}});
+    let mut applied = Vec::new();
+    let mut docker = |path: &std::path::Path, body: Option<&[u8]>| {
+        assert_eq!(path, file.canonicalize().unwrap());
+        if let Some(v) = body {
+            applied.push(serde_json::from_slice::<Value>(v).unwrap());
+        }
+        Ok(model.to_string().into_bytes())
+    };
+    for recipe in ["web-app", "blog"] {
+        register(&db, "org", recipe, &file).unwrap();
+        let p = execute_with(&db, "org", recipe, None, &mut docker).unwrap();
+        assert_eq!(p["services"], json!(["web"]));
+        assert!(!p.to_string().contains("PRICE"));
+        assert!(execute_with(&db, "other", recipe, None, &mut docker).is_err());
+        assert!(execute_with(&db, "org", recipe, Some("old"), &mut docker).is_err());
+        execute_with(&db, "org", recipe, p["revision"].as_str(), &mut docker).unwrap();
+        unregister(&db, "org", recipe).unwrap();
+        assert!(execute_with(&db, "org", recipe, None, &mut docker).is_err());
+    }
+    assert_eq!(applied.len(), 2);
+    assert_eq!(
+        applied[0]["services"]["web"]["environment"]["PRICE"],
+        "$$10"
+    );
+}

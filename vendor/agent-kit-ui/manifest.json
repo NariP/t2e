@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/NariP/agent-kit",
+  "commit": "e7ef131b1cf8c7785fc85ec84a76e3e54f161d88",
+  "upstream": "packages/ui-core",
+  "localChanges": [],
+  "files": {
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "NOTICE": "c3f38ef5fcc0569b0a1ab6d76202cb954573e50e7473e76d6dae18cd279fe6ac",
+    "src/catalog.d.mts": "0bdb2ccc6deaaee10865dd034073cbdd1575bec2d7250a79c283b4d177aba9a9",
+    "src/catalog.mjs": "864a41ef3b174a2c7eb258d315d78ecd222478573537f822fa44d5465f76b7f4",
+    "src/graph.d.mts": "a2f5dc62055c3ed07e40ea614d466be928e9cb4d7e34cc7c9892e22bbe69176e",
+    "src/graph.mjs": "9fdb9e369d7f15cf3a171db392cb1f6d445b0aabb3490266b0b9ff8890853daa"
+  }
+}

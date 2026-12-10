@@ -1,0 +1,1 @@
+{"schemaVersion":1,"packageId":"billing-console","name":"Billing console","version":"1.0.0","kind":"addon","panels":[{"id":"balance","title":"Billing console","entry":"panels/balance.json"}],"headers":[{"id":"billing","title":"Billing console","panel":"balance","placement":"menu"}],"scripts":[]}
