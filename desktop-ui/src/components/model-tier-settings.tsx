@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { TIERS, type TierKey, type TierTable, modelLabel } from "@/lib/model-tiers";
 import type { Provider } from "@/lib/providers";
 import { type ModelChoice, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
@@ -30,7 +31,7 @@ export function ModelTierSettings() {
     if (!usable) return;
     void call<TierTable>("model_tiers", { operation: "get" })
       .then(setTable)
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(errorMessage(e, "모델 등급표를 저장하지 못했어요.")));
     void call<ModelChoice[]>("model_catalog", { provider: "claude" })
       .then(setClaude)
       .catch(() => setClaude([]));
@@ -64,7 +65,7 @@ export function ModelTierSettings() {
         setTable(await call<TierTable>("model_tiers", { operation, input: next }));
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "모델 등급표를 저장하지 못했어요."));
       },
       () => {
         setSaving(false);

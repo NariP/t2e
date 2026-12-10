@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { useKept } from "@/lib/kept-state";
 import type { Provider } from "@/lib/providers";
 import { readStored, writeStored } from "@/lib/stored";
@@ -59,7 +60,7 @@ export function ReviewPanel({
         });
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "리뷰를 시작하지 못했어요."));
       },
       () => {
         setBusy(false);

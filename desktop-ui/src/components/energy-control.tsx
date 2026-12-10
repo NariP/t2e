@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { useVisibleInterval } from "@/lib/use-event";
 import { call, nativeWorkspace, poll } from "@/lib/workspace";
 import { Candy } from "lucide-react";
@@ -32,7 +33,7 @@ export function EnergyControl() {
         setError("");
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "잠자기 방지 설정을 바꾸지 못했어요."));
       },
     );
   };
@@ -45,7 +46,7 @@ export function EnergyControl() {
         setState(await call<PowerView>("sleep_manual", { mode, hour }));
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "잠자기 방지 설정을 바꾸지 못했어요."));
       },
       () => {
         setBusy(false);

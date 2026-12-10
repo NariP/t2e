@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { useKept } from "@/lib/kept-state";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
@@ -46,7 +47,7 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
           }
         })
         .catch((e) => {
-          if (alive) setError(String(e));
+          if (alive) setError(errorMessage(e, "다듬기 목록을 불러오지 못했어요."));
         });
     return () => {
       alive = false;
@@ -60,7 +61,7 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
         setResult(await call<Result>("polish_text", { org, accountId: account, text, humanize }));
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "다듬기 작업을 마치지 못했어요."));
       },
       () => {
         setBusy(false);

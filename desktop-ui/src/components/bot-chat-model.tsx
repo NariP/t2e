@@ -1,3 +1,4 @@
+import { ignoreOptional } from "@/lib/error-text";
 import { type TierTable, modelLabel, taskModel } from "@/lib/model-tiers";
 import { type Provider, providerName } from "@/lib/providers";
 import type { Session } from "@/lib/workspace";
@@ -11,12 +12,12 @@ export function useLeadLabel(
   const [table, setTable] = useState<TierTable | null>(cached);
   useEffect(() => {
     if (cached || !nativeWorkspace) return;
-    void call<TierTable>("model_tiers", { operation: "get" })
-      .then((t) => {
+    ignoreOptional(
+      call<TierTable>("model_tiers", { operation: "get" }).then((t) => {
         cached = t;
         setTable(t);
-      })
-      .catch(() => {});
+      }),
+    );
   }, []);
   if (!session || session.kind !== "bot-chat") return undefined;
   const chosen = provider ?? session.provider;

@@ -1,3 +1,4 @@
+import { optionalSync } from "./error-text.ts";
 import { tierLabel } from "./model-tiers.ts";
 import type { Plan } from "./plan-view";
 import { taskTitle } from "./task-title.ts";
@@ -303,11 +304,11 @@ export function nowLine(s: Session): string {
   if (!last) return "시작하는 중";
   const name = last.text.replace(/^T2E · /, "");
   let detail = "";
-  try {
+  optionalSync(() => {
     const d = JSON.parse(last.detail) as Record<string, unknown>;
     detail = String(d.description ?? d.file_path ?? d.path ?? d.pattern ?? d.query ?? d.url ?? "");
     if (d.file_path || d.path) detail = detail.split("/").pop() || detail;
-  } catch {}
+  });
   const verb = last.text.startsWith("T2E · ") ? `티투이 도구 ${name}` : verbs[name] || name;
   return (detail ? `${verb} · ${detail}` : verb).slice(0, 120);
 }

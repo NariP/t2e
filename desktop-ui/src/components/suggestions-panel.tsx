@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { type Suggestion, refreshBots, useSuggestions, useWorkspacePart } from "@/lib/bots";
+import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
@@ -70,7 +71,7 @@ function SuggestionCard({
         await fn();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "제안을 처리하지 못했어요."));
       },
       () => {
         setBusy(false);

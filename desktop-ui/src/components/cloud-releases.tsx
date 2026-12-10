@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
+import { errorMessage } from "@/lib/error-text";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { useNow } from "@/lib/use-now";
 import { call } from "@/lib/workspace";
@@ -148,7 +149,7 @@ export function CloudReleases({
       },
       (e) => {
         if (gen === version.current) {
-          setError(String(e));
+          setError(errorMessage(e, "릴리스 작업을 마치지 못했어요."));
           setQueue(null);
         }
       },
@@ -199,7 +200,7 @@ export function CloudReleases({
         if (gen === version.current) setPrepared(p);
       },
       (e) => {
-        if (gen === version.current) setError(String(e));
+        if (gen === version.current) setError(errorMessage(e, "릴리스 정보를 불러오지 못했어요."));
       },
       () => {
         working.current = false;
@@ -230,7 +231,7 @@ export function CloudReleases({
       (e) => {
         if (gen === version.current) {
           setPrepared(null);
-          setError(String(e));
+          setError(errorMessage(e, "릴리스 작업을 마치지 못했어요."));
         }
       },
       () => {
@@ -252,7 +253,7 @@ export function CloudReleases({
           setQueue((q) => (q ? { ...q, rows: q.rows.map((r) => (r.id === id ? row : r)) } : q));
       },
       (e) => {
-        if (gen === version.current) setError(String(e));
+        if (gen === version.current) setError(errorMessage(e, "릴리스 정보를 불러오지 못했어요."));
       },
       () => {
         working.current = false;

@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
+import { errorMessage } from "@/lib/error-text";
 import { ORGS } from "@/lib/orgs";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Plus, Search } from "lucide-react";
@@ -37,7 +38,7 @@ export function ConnectorPanel({
           if (live) setItems(v);
         })
         .catch((e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "커넥터 목록을 불러오지 못했어요."));
         });
     return () => {
       live = false;
@@ -178,7 +179,7 @@ export function ConnectorPanel({
                   setUrl("");
                 },
                 (e) => {
-                  setError(String(e));
+                  setError(errorMessage(e, "커넥터 설정을 바꾸지 못했어요."));
                 },
                 () => {
                   setBusy(false);

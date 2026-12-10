@@ -1,4 +1,5 @@
 import { type BotRow, botState, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
+import { errorMessage } from "@/lib/error-text";
 import { type Session, call, remoteWorkspace } from "@/lib/workspace";
 import { MessageSquare } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -57,7 +58,7 @@ export function BotsPanel({
         if (live) setDismissed(rows.filter((b) => b.status === "dismissed"));
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "봇 목록을 불러오지 못했어요."));
       });
     return () => {
       live = false;

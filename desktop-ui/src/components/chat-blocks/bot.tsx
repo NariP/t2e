@@ -1,6 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { refreshBots } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
+import { errorMessage } from "@/lib/error-text";
 import { type Provider, providerName } from "@/lib/providers";
 import { call } from "@/lib/workspace";
 import { Bot, Pause, Play, RefreshCw, Settings2 } from "lucide-react";
@@ -55,7 +56,7 @@ export function ChatBot({
         if (n === generation.current) setBot(item);
       },
       (e) => {
-        if (n === generation.current) setError(String(e));
+        if (n === generation.current) setError(errorMessage(e, "봇 카드를 불러오지 못했어요."));
       },
     );
   }, [id, projectId]);
@@ -104,7 +105,7 @@ export function ChatBot({
         }
       },
       async (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "봇 제안을 처리하지 못했어요."));
         await load();
       },
       () => {

@@ -8,6 +8,7 @@ import {
   taskStatusLabel,
 } from "@/lib/bots";
 import { contextUsage } from "@/lib/context-usage";
+import { errorMessage } from "@/lib/error-text";
 import { modelLabel, taskModel, tierLabel } from "@/lib/model-tiers";
 import { useSessionGit } from "@/lib/session-git";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -139,7 +140,7 @@ export function BotTaskBoard({
                         refreshBots();
                       },
                       (e) => {
-                        setError(String(e));
+                        setError(errorMessage(e, "맡긴 일을 바꾸지 못했어요."));
                       },
                     );
                   }}

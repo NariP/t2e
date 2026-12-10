@@ -1,4 +1,5 @@
 import { useWorkspaceSelect } from "@/lib/bots";
+import { ignoreOptional } from "@/lib/error-text";
 import { visibleIn } from "@/lib/orgs";
 import { useWindowVisible } from "@/lib/use-event";
 import { call } from "@/lib/workspace";
@@ -55,7 +56,7 @@ export function T2eMotion({ org, briefing = false }: { org: string; briefing?: b
           ? "dance"
           : "idle";
   useEffect(() => {
-    if (isTauri()) void call("desktop_pet_motion", { motion }).catch(() => {});
+    if (isTauri()) ignoreOptional(call("desktop_pet_motion", { motion }));
   }, [motion]);
   return (
     <div className="t2e-motion">

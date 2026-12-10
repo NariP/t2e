@@ -4,6 +4,7 @@ import {
   browserLoginOptions,
   browserTags,
 } from "@/lib/browser-login-options";
+import { errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
 import { onKeptDrop, useKept } from "@/lib/kept-state";
 import { tagLabel } from "@/lib/orgs";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -46,9 +47,9 @@ const blank = (): BrowserTab => ({ id: crypto.randomUUID(), url: "", title: "새
 let visibleOwner: symbol | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 function command(args: Record<string, unknown>, current: () => boolean = () => true) {
-  const result = queue
-    .catch(() => {})
-    .then(() => (current() ? call("browser_action", args) : undefined));
+  const result = optionalRead(queue).then(() =>
+    current() ? call("browser_action", args) : undefined,
+  );
   queue = result;
   return result;
 }
@@ -56,7 +57,7 @@ onKeptDrop<Record<string, BrowserTab[]>>("browser-tabs", (spaces) => {
   if (nativeWorkspace)
     for (const [space, tabs] of Object.entries(spaces))
       for (const tab of tabs)
-        if (tab.url) void command({ action: "close", org: space, tab: tab.id }).catch(() => {});
+        if (tab.url) ignoreOptional(command({ action: "close", org: space, tab: tab.id }));
 });
 function address(value: string) {
   const trimmed = value.trim();
@@ -126,7 +127,7 @@ export function BrowserWorkspace({
           );
         })
         .catch((e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "브라우저 탭을 불러오지 못했어요."));
         });
     }
     return () => {
@@ -265,7 +266,7 @@ export function BrowserWorkspace({
       if (key === previous) return;
       previous = key;
       void command(args, () => live).catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "브라우저 탭을 불러오지 못했어요."));
       });
     };
     sync();
@@ -281,7 +282,7 @@ export function BrowserWorkspace({
       window.removeEventListener("scroll", sync, true);
       if (visibleOwner === me) {
         visibleOwner = null;
-        void command({ action: "hide", org }).catch(() => {});
+        ignoreOptional(command({ action: "hide", org }));
       }
     };
   }, [
@@ -307,7 +308,7 @@ export function BrowserWorkspace({
         await command({ action, org, tab: selected.id, url });
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "브라우저 동작을 마치지 못했어요."));
       },
     );
   }
@@ -329,13 +330,15 @@ export function BrowserWorkspace({
           }));
       },
       (e) => {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorMessage(e, "브라우저 동작을 마치지 못했어요."));
       },
     );
   }
   function closeTab(id: string) {
     if (nativeWorkspace)
-      void command({ action: "close", org, tab: id }).catch((e) => setError(String(e)));
+      void command({ action: "close", org, tab: id }).catch((e) =>
+        setError(errorMessage(e, "브라우저 동작을 마치지 못했어요.")),
+      );
     setSpaces((old) => {
       const rest = (old[org] || []).filter((t) => t.id !== id);
       return { ...old, [org]: rest.length ? rest : [blank()] };
@@ -453,7 +456,7 @@ export function BrowserWorkspace({
                       setLoginEpoch((v) => v + 1);
                     }
                   })
-                  .catch((e) => setError(String(e)))
+                  .catch((e) => setError(errorMessage(e, "브라우저 동작을 마치지 못했어요.")))
                   .finally(() => setChangingLogin(false));
               }}
             />

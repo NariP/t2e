@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { ignoreOptional, optionalRead, optionalSync } from "./error-text.ts";
 
 export type SpeechEvent = {
   id: string;
@@ -47,10 +48,12 @@ async function nativeStartFailure(stage: "listener" | "start", error: unknown): 
   const detail = (error instanceof Error ? `${error.name}: ${error.message}` : String(error))
     .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, "[request]")
     .slice(0, 1000);
-  await invoke("save_app_data", {
-    key: "speech-start-diagnostic",
-    value: { at: new Date().toISOString(), stage, detail },
-  }).catch(() => {});
+  await optionalRead(
+    invoke("save_app_data", {
+      key: "speech-start-diagnostic",
+      value: { at: new Date().toISOString(), stage, detail },
+    }),
+  );
   throw new Error(
     stage === "listener"
       ? "티투이의 음성 입력 연결을 준비하지 못했어요. 다시 시도해 주세요."
@@ -106,7 +109,7 @@ export const speechDriver: SpeechDriver = {
         },
         cancel: () => {
           unlisten();
-          void invoke("speech_input_stop", { id, cancel: true }).catch(() => {});
+          ignoreOptional(invoke("speech_input_stop", { id, cancel: true }));
         },
       };
     }
@@ -128,9 +131,7 @@ export const speechDriver: SpeechDriver = {
       if (ended) return;
       ended = true;
       clear();
-      try {
-        recognition.abort();
-      } catch {}
+      optionalSync(() => recognition.abort());
     };
     const clear = () => {
       clearTimeout(timer);
@@ -144,9 +145,9 @@ export const speechDriver: SpeechDriver = {
       clear();
       emit({ id, state, text, message });
       if (state === "error")
-        try {
+        optionalSync(() => {
           recognition.abort();
-        } catch {}
+        });
     };
     recognition.lang = "ko-KR";
     recognition.continuous = true;
@@ -175,9 +176,9 @@ export const speechDriver: SpeechDriver = {
       emit({ id, state: "stopping", text });
       finishTimer = setTimeout(() => {
         finish("done");
-        try {
+        optionalSync(() => {
           recognition.abort();
-        } catch {}
+        });
       }, 3000);
       try {
         recognition.stop();

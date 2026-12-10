@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { refreshBots, taskSessions, useBotViewOfChat, useSyncedProjects } from "@/lib/bots";
+import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
 import { ApprovalCard } from "./approval-card";
@@ -41,7 +42,7 @@ export function BotTaskApprovals({
                       refreshBots();
                     },
                     (e) => {
-                      setError(String(e));
+                      setError(errorMessage(e, "승인 요청을 처리하지 못했어요."));
                     },
                   );
                 }}

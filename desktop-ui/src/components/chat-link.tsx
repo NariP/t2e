@@ -1,5 +1,6 @@
 import { currentBots, scopeProjects, sessionIndex } from "@/lib/bots";
 import { chatLinkTarget, chatWebUrl, linkOrg } from "@/lib/chat-link";
+import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { workspaceStore } from "@/lib/workspace-store";
@@ -60,7 +61,7 @@ export function ChatLink({
         url,
         bounds: null,
         hidden: null,
-      }).catch((e) => setError(String(e)));
+      }).catch((e) => setError(errorMessage(e, "링크를 열지 못했어요.")));
     }
   };
   return (

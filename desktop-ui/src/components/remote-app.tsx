@@ -2,6 +2,7 @@ import { attempt } from "@/lib/attempt";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
+import { errorMessage } from "@/lib/error-text";
 import { useProjectMemories } from "@/lib/project-memories";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { linkedSession, remoteTarget } from "@/lib/remote-session-link";
@@ -72,9 +73,7 @@ async function deviceIdentity(): Promise<Identity> {
 function actionError(error: unknown) {
   return error instanceof TypeError
     ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
-    : error instanceof Error
-      ? error.message
-      : String(error);
+    : errorMessage(error, "Mac에서 요청을 처리하지 못했어요.");
 }
 function updateLocation(project: string, session = "") {
   const url = new URL(location.href);
@@ -235,9 +234,10 @@ export default function RemoteApp() {
           );
           setReady(true);
           syncFailures.current = 0;
-          setSyncNotice(e.message === "기기를 연결해 주세요." ? "" : e.message);
+          const notice = errorMessage(e, "Mac과 연결하지 못했어요.");
+          setSyncNotice(notice === "기기를 연결해 주세요." ? "" : notice);
         } else if (e instanceof RemoteRpcError && e.status < 500) {
-          setSyncNotice(e.message);
+          setSyncNotice(errorMessage(e, "Mac의 최신 내용을 받지 못했어요."));
         } else {
           syncFailures.current++;
           setSyncNotice(syncFailures.current > 1 ? reconnecting : "");
@@ -404,7 +404,7 @@ export default function RemoteApp() {
         void refresh();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "봇 대화를 열지 못했어요."));
       },
     );
   }
@@ -485,7 +485,9 @@ export default function RemoteApp() {
         update({
           phase: "failed",
           rejected,
-          error: rejected ? e.message : "Mac의 전송 확인을 받지 못했어요.",
+          error: rejected
+            ? errorMessage(e, "Mac이 이 요청을 받지 않았어요.")
+            : "Mac의 전송 확인을 받지 못했어요.",
         });
       },
       () => {

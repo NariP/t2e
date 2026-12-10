@@ -53,6 +53,121 @@ const RAW_FIELDS = {
   button: "Use Button, MenuButton, Item or Pressable from components/ui.",
 };
 
+export const ERROR_BUDGET = { raw: 65, silent: 12 };
+const ERROR_HOME = "lib/error-text.ts";
+const ERROR_NAME = /^(?:e|err|error|reason|cause|ex|exception|failure)$/u;
+const SETTLE = new Set(["attempt", "attemptSync"]);
+
+function bare(node) {
+  let n = node;
+  while (n && ["TSAsExpression", "TSNonNullExpression", "ParenthesizedExpression"].includes(n.type))
+    n = n.expression;
+  return n;
+}
+const isErrorName = (node) => bare(node)?.type === "Identifier" && ERROR_NAME.test(bare(node).name);
+const isFunction = (node) =>
+  node?.type === "ArrowFunctionExpression" || node?.type === "FunctionExpression";
+function quiet(fn) {
+  if (!isFunction(fn)) return false;
+  const body = fn.body;
+  if (body.type === "BlockStatement") return body.body.length === 0;
+  return (
+    body.type === "NullLiteral" ||
+    (body.type === "Identifier" && body.name === "undefined") ||
+    (body.type === "UnaryExpression" && body.operator === "void")
+  );
+}
+function failureHandlers(call) {
+  const callee = call.callee;
+  const method =
+    callee.type === "MemberExpression" && !callee.computed ? callee.property.name : null;
+  if (method === "catch") return [call.arguments[0]];
+  if (method === "then") return [call.arguments[1]];
+  if (callee.type === "Identifier" && SETTLE.has(callee.name)) return [call.arguments[1]];
+  return [];
+}
+function inFailure(path) {
+  for (let p = path; p.parentPath; p = p.parentPath) {
+    const parent = p.parentPath;
+    if (parent.isCatchClause() && p.node === parent.node.body) return true;
+    if (parent.isCallExpression() && failureHandlers(parent.node).includes(p.node)) return true;
+  }
+  return false;
+}
+function toastCall(path) {
+  const callee = path.node.callee;
+  if (callee.type !== "Identifier" || callee.name !== "notify") return false;
+  const binding = path.scope.getBinding("notify");
+  return (
+    binding?.kind === "module" &&
+    /(?:^|\/)ui\/toast$/u.test(binding.path.parentPath.node.source.value)
+  );
+}
+const isErrorKind = (options) =>
+  options?.type === "ObjectExpression" &&
+  options.properties.some(
+    (p) =>
+      p.type === "ObjectProperty" &&
+      keyName(p.key) === "kind" &&
+      p.value.type === "StringLiteral" &&
+      p.value.value === "error",
+  );
+
+export function tallyErrors(file, code) {
+  const raw = [];
+  const silent = [];
+  if (file === ERROR_HOME) return { raw, silent };
+  const ast = parseSync(code, {
+    configFile: false,
+    babelrc: false,
+    parserOpts: { plugins: ["typescript", "jsx"] },
+  });
+  const at = (list, node) => list.push({ file, line: node.loc.start.line });
+  traverse(ast, {
+    CallExpression(p) {
+      const { callee, arguments: args } = p.node;
+      if (callee.type === "Identifier" && callee.name === "String" && isErrorName(args[0]))
+        at(raw, p.node);
+      if (
+        callee.type === "MemberExpression" &&
+        !callee.computed &&
+        callee.property.name === "toString" &&
+        isErrorName(callee.object)
+      )
+        at(raw, p.node);
+      if (failureHandlers(p.node).some(quiet)) at(silent, p.node);
+    },
+    MemberExpression(p) {
+      if (!p.node.computed && p.node.property.name === "message" && isErrorName(p.node.object))
+        at(raw, p.node);
+    },
+    TemplateLiteral(p) {
+      for (const expression of p.node.expressions) if (isErrorName(expression)) at(raw, expression);
+    },
+    CatchClause(p) {
+      if (p.node.body.body.length === 0) at(silent, p.node);
+    },
+  });
+  return { raw, silent };
+}
+
+export function errorBudgetProblems(tally, budget = ERROR_BUDGET) {
+  const problems = [];
+  if (tally.raw.length > budget.raw)
+    problems.push({
+      file: "(error budget)",
+      line: 0,
+      message: `raw error renderings rose to ${tally.raw.length} (budget ${budget.raw}): show errorText/ErrorLine from lib/error-text.ts and components/ui/error-line.tsx`,
+    });
+  if (tally.silent.length > budget.silent)
+    problems.push({
+      file: "(error budget)",
+      line: 0,
+      message: `silent error swallows rose to ${tally.silent.length} (budget ${budget.silent}): show the failure or name the intent with ignoreOptional/optionalRead`,
+    });
+  return problems;
+}
+
 function owner(path) {
   const fn = path.getFunctionParent();
   if (!fn) return null;
@@ -91,6 +206,11 @@ export function inspectSource(file, code) {
     CallExpression(p) {
       const callee = p.node.callee;
       const first = p.node.arguments[0];
+      if (toastCall(p) && inFailure(p) && !isErrorKind(p.node.arguments[1]))
+        report(
+          p.node,
+          "notify inside a failure handler must be an error toast: use notifyFailure from components/ui/toast",
+        );
       if (
         file !== "lib/session-git.ts" &&
         callee.type === "Identifier" &&
@@ -385,6 +505,21 @@ export function inspectLayout(file, code) {
   return problems;
 }
 
+export async function errorTallyOf(root = ROOT) {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  const tally = { raw: [], silent: [] };
+  for (const entry of entries) {
+    if (!entry.isFile() || /\.(test|d)\.tsx?$/u.test(entry.name) || !/\.tsx?$/u.test(entry.name))
+      continue;
+    const path = join(entry.parentPath, entry.name);
+    const file = relative(root, path).split(sep).join("/");
+    const found = tallyErrors(file, await readFile(path, "utf8"));
+    tally.raw.push(...found.raw);
+    tally.silent.push(...found.silent);
+  }
+  return tally;
+}
+
 export async function inspectDesktopUi(root = ROOT) {
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
   const problems = [];
@@ -405,12 +540,17 @@ export async function inspectDesktopUi(root = ROOT) {
   const utilities = await tailwindClasses(root);
   for (const [file, code] of scoped)
     problems.push(...inspectClasses(file, code, styled, utilities), ...inspectLayout(file, code));
+  problems.push(...errorBudgetProblems(await errorTallyOf(root)));
   return problems.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const problems = await inspectDesktopUi();
   for (const p of problems) console.error(`${ROOT}/${p.file}:${p.line} ${p.message}`);
+  const tally = await errorTallyOf();
+  console.log(
+    `Error display: ${tally.raw.length}/${ERROR_BUDGET.raw} raw renderings, ${tally.silent.length}/${ERROR_BUDGET.silent} silent swallows.`,
+  );
   console.log(`Desktop UI guards: ${problems.length} problem(s).`);
   if (problems.length) process.exitCode = 1;
 }

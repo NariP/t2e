@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { RefreshCw } from "lucide-react";
@@ -35,8 +36,7 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
     alive.current = true;
     return () => {
       alive.current = false;
-      if (terminalRef.current)
-        void call("terminal_close", { id: terminalRef.current }).catch(() => {});
+      if (terminalRef.current) ignoreOptional(call("terminal_close", { id: terminalRef.current }));
     };
   }, []);
   async function fetchServers() {
@@ -50,7 +50,8 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
         if (alive.current && seq === revision.current) setServers(result.servers);
       },
       (e) => {
-        if (alive.current && seq === revision.current) setError(String(e));
+        if (alive.current && seq === revision.current)
+          setError(errorMessage(e, "MCP 서버 목록을 불러오지 못했어요."));
       },
       () => {
         if (alive.current && seq === revision.current) setBusy(false);
@@ -96,7 +97,7 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
         setAuthName(server.name);
       },
       (e) => {
-        if (alive.current) setError(String(e));
+        if (alive.current) setError(errorMessage(e, "MCP 서버 목록을 불러오지 못했어요."));
       },
       () => {
         if (alive.current) setBusy(false);
@@ -113,7 +114,7 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
         void refresh();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "MCP 서버 설정을 바꾸지 못했어요."));
       },
     );
   }

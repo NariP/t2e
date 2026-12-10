@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { PERSONAL, isTag } from "@/lib/orgs";
 import { type Provider, providerName } from "@/lib/providers";
 import { type Project, type Session, call, remoteWorkspace } from "@/lib/workspace";
@@ -63,7 +64,8 @@ export function ResumeSessionPicker({
           if (version === generation.current) setPage(p);
         })
         .catch((e) => {
-          if (version === generation.current) setError(String(e));
+          if (version === generation.current)
+            setError(errorMessage(e, "이어 갈 대화 목록을 불러오지 못했어요."));
         })
         .finally(() => {
           if (version === generation.current) setLoading(false);
@@ -96,7 +98,8 @@ export function ResumeSessionPicker({
           }));
       },
       (e) => {
-        if (version === generation.current) setError(String(e));
+        if (version === generation.current)
+          setError(errorMessage(e, "이어 갈 대화 목록을 불러오지 못했어요."));
       },
       () => {
         if (version === generation.current) setLoading(false);
@@ -118,7 +121,7 @@ export function ResumeSessionPicker({
         await onOpen(session);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "대화를 이어 가지 못했어요."));
       },
       () => {
         setOpening("");
@@ -185,7 +188,7 @@ export function ResumeSessionPicker({
                       await onOpen(session);
                     }
                   },
-                  (e) => setError(String(e)),
+                  (e) => setError(errorMessage(e, "대화를 이어 가지 못했어요.")),
                 )
               }
             >

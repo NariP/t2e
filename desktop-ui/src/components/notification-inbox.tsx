@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { type Notice, useInbox } from "@/lib/inbox-store";
 import { useState } from "react";
 import { Sources } from "../features/inbox/InboxPanel";
@@ -46,7 +47,7 @@ export function NotificationInbox({
         await refresh();
       },
       (e) => {
-        setMessage(String(e));
+        setMessage(errorMessage(e, "알림 작업을 마치지 못했어요."));
       },
       () => {
         setBusy(false);

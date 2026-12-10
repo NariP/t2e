@@ -3,6 +3,7 @@ import type { Provider } from "@/lib/providers";
 import { useSyncExternalStore } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { type StoreApi, createStore } from "zustand/vanilla";
+import { optionalSync } from "./error-text.ts";
 import { useHide, visibleWorkspace } from "./hide-mode";
 import { lastReplyLine } from "./reply-line";
 import { signals } from "./signals";
@@ -531,7 +532,7 @@ export function readHandoffs(): Record<string, Handoff> {
   return readStoredJson(HANDOFF_KEY, {});
 }
 export function recordHandoff(noticeId: string, h: Handoff) {
-  try {
+  optionalSync(() => {
     const all = readHandoffs();
     all[noticeId] = h;
     const keep = Object.entries(all)
@@ -539,7 +540,7 @@ export function recordHandoff(noticeId: string, h: Handoff) {
       .slice(0, 300);
     writeStoredJson(HANDOFF_KEY, Object.fromEntries(keep));
     signals.botHandoff.send(undefined);
-  } catch {}
+  });
 }
 export const openBotPage = (botId: string) => signals.openBot.send(botId);
 

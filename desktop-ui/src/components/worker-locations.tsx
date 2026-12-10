@@ -14,6 +14,7 @@ import {
   workersChanged,
 } from "@/features/jobs/worker";
 import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -85,8 +86,8 @@ export function WorkerLocations({ org }: { org: string }) {
   useEffect(() => {
     let live = true;
     setState(null);
-    library.list({ organization: org }).then(
-      (items) => {
+    ignoreOptional(
+      library.list({ organization: org }).then((items) => {
         if (!live) return;
         setAddons(
           items.flatMap((item) => {
@@ -100,8 +101,7 @@ export function WorkerLocations({ org }: { org: string }) {
               : [];
           }),
         );
-      },
-      () => {},
+      }),
     );
     return () => {
       live = false;
@@ -115,7 +115,7 @@ export function WorkerLocations({ org }: { org: string }) {
         if (live) setBindings(value.addons ?? []);
       },
       (e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "실행 위치를 불러오지 못했어요."));
       },
     );
     return () => {
@@ -130,7 +130,7 @@ export function WorkerLocations({ org }: { org: string }) {
     setStatus("");
     await attempt(
       work,
-      (e) => setError(String(e)),
+      (e) => setError(errorMessage(e, "실행 위치를 바꾸지 못했어요.")),
       () => {
         lock.current = false;
         setBusy(false);

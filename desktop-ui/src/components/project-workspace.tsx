@@ -1,6 +1,7 @@
 import { attemptSync, attempt as settle } from "@/lib/attempt";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
+import { errorMessage } from "@/lib/error-text";
 import { tagLabel, visibleIn } from "@/lib/orgs";
 import { type Provider, providerName } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
@@ -330,7 +331,7 @@ export function ProjectWorkspace({
           if (alive) setEngines(v);
         })
         .catch((e) => {
-          if (alive) setError(String(e));
+          if (alive) setError(errorMessage(e, "대화를 불러오지 못했어요."));
         });
     }
     return () => {
@@ -531,7 +532,7 @@ export function ProjectWorkspace({
         await fn();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "대화 작업을 마치지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -653,7 +654,7 @@ export function ProjectWorkspace({
       },
       (e) => {
         submission.reject(draft, clientMessageId);
-        setError(String(e));
+        setError(errorMessage(e, "대화 작업을 마치지 못했어요."));
       },
       () => {
         submission.release();

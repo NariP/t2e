@@ -1,6 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel } from "@/lib/session-status";
@@ -118,11 +119,11 @@ const useBriefing = () => {
   useEffect(() => {
     if (!nativeWorkspace || remoteWorkspace) return;
     let live = true;
-    call<Overview>("today_overview", { organization: null })
-      .then((value) => {
+    ignoreOptional(
+      call<Overview>("today_overview", { organization: null }).then((value) => {
         if (live) setOverview(value);
-      })
-      .catch(() => {});
+      }),
+    );
     return () => {
       live = false;
     };
@@ -423,7 +424,7 @@ export function TodayWorkspace({
       },
       (e) => {
         submission.reject(draft, clientMessageId);
-        setError(String(e));
+        setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
       },
       () => {
         submission.release();
@@ -551,7 +552,7 @@ export function TodayWorkspace({
                         });
                       },
                       (e) => {
-                        setError(String(e));
+                        setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
                       },
                     );
                   }}
@@ -726,7 +727,7 @@ export function TodayWorkspace({
                     onClick={() =>
                       assistant &&
                       void call("stop_work", { sessionId: assistant.id }).catch((e) =>
-                        setError(String(e)),
+                        setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")),
                       )
                     }
                   >
@@ -824,7 +825,7 @@ function AgentActivityCard({
           onClick={() =>
             void call("stop_work", { sessionId: s.id })
               .then(() => onMessage("작업을 중단했습니다."))
-              .catch((e) => onMessage(String(e)))
+              .catch((e) => onMessage(errorMessage(e, "오늘 작업을 마치지 못했어요.")))
           }
         >
           중단

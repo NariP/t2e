@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ignoreOptional } from "./error-text.ts";
 import { accountCommand } from "./host-accounts";
 import { queueConversation, startConversation } from "./host-chat";
 import { council, review, suggestions } from "./host-collaboration";
@@ -172,7 +173,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         expected: args.expected,
       });
       if (op !== "hold" && op !== "delete")
-        void invoke("workspace_drain", { id: args.sessionId }).catch(() => undefined);
+        ignoreOptional(invoke("workspace_drain", { id: args.sessionId }));
       return result;
     }
     case "submit_followup":
@@ -206,7 +207,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         id: args.approvalId,
         answer: args.allow ? answers.join("\n") || "approve" : "deny",
       });
-      void invoke("workspace_drain", { id: args.sessionId }).catch(() => undefined);
+      ignoreOptional(invoke("workspace_drain", { id: args.sessionId }));
       return result;
     }
     case "local_vault_status":

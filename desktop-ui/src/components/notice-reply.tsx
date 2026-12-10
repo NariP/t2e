@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
 import { call } from "@/lib/workspace";
@@ -70,7 +71,7 @@ export function NoticeReply({ notice }: { notice: Notice }) {
         }
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "답장을 보내지 못했어요."));
         if (draft) setDraft({ ...draft, status: "needs_check" });
       },
       () => setBusy(false),

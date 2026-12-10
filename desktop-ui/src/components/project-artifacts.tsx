@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import { MediaPreviewButton } from "./media-preview";
@@ -20,7 +21,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
         setPhoneUrl(preview.url);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "산출물 작업을 마치지 못했어요."));
       },
       () => {
         setPhoneBusy(false);
@@ -47,7 +48,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
         if (alive) setItems(x);
       })
       .catch((e) => {
-        if (alive) setError(String(e));
+        if (alive) setError(errorMessage(e, "프로젝트 산출물을 불러오지 못했어요."));
       });
     return () => {
       alive = false;
@@ -62,7 +63,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
         setVersion((v) => v + 1);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "산출물 작업을 마치지 못했어요."));
       },
     );
   }

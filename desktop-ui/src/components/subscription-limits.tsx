@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { RefreshCw } from "lucide-react";
@@ -31,7 +32,7 @@ function LimitCard({ provider }: { provider: Provider }) {
           setData(await call<Limits>("subscription_limits", { provider }));
         },
         (e) => {
-          setError(String(e));
+          setError(errorMessage(e, "구독 한도를 불러오지 못했어요."));
         },
         () => {
           setBusy(false);

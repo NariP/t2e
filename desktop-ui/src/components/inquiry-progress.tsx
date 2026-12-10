@@ -1,4 +1,4 @@
-import { attempt } from "@/lib/attempt";
+import { optionalRead } from "@/lib/error-text";
 import { poll } from "@/lib/workspace";
 import { CircleSlash, Hourglass, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -23,13 +23,10 @@ export function InquiryProgress({ sessionId }: { sessionId?: string }) {
     let stop = false;
     let timer = 0;
     const tick = async () => {
-      await attempt(
-        async () => {
-          const r = await poll<Item[]>("inquiry_progress", { sessionId });
-          if (!stop) setItems(r);
-        },
-        () => {},
-      );
+      await optionalRead(async () => {
+        const r = await poll<Item[]>("inquiry_progress", { sessionId });
+        if (!stop) setItems(r);
+      });
       if (!stop) timer = window.setTimeout(tick, document.hidden ? 30000 : 4000);
     };
     void tick();

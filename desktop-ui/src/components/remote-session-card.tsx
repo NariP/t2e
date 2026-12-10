@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { sessionLink } from "@/lib/remote-session-link";
 import { signals } from "@/lib/signals";
 import { useVisibleInterval } from "@/lib/use-event";
@@ -28,7 +29,7 @@ export function RemoteSessionCard({
           setError("");
         },
         (e) => {
-          setError(String(e));
+          setError(errorMessage(e, "원격 대화를 열지 못했어요."));
         },
         () => {
           checking.current = false;

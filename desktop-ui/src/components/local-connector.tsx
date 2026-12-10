@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useState } from "react";
 import { useDirectory } from "../features/organizations/store";
@@ -50,7 +51,7 @@ function SystemStatusCard() {
         setData(await call<SystemStatus>("system_status", {}));
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "로컬 커넥터를 실행하지 못했어요."));
       },
       () => {
         setBusy(false);

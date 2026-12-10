@@ -1,5 +1,6 @@
 import { attempt, attemptSync } from "@/lib/attempt";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
+import { errorMessage } from "@/lib/error-text";
 import { useKept } from "@/lib/kept-state";
 import { isShared, visibleIn } from "@/lib/orgs";
 import { preferredProviderId } from "@/lib/provider-selection";
@@ -145,7 +146,7 @@ export function ProviderPanel({
         }
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "AI 연결 정보를 불러오지 못했어요."));
       });
     return () => {
       live = false;
@@ -212,7 +213,7 @@ export function ProviderPanel({
         setDraft(null);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -252,7 +253,7 @@ export function ProviderPanel({
         signals.recordsChange.send("api-jobs");
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -511,7 +512,7 @@ export function ProviderPanel({
                       setError("");
                     },
                     (e) => {
-                      setError(String(e));
+                      setError(errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."));
                     },
                   );
                 }}
@@ -557,7 +558,7 @@ export function ProviderPanel({
                   setResult(`연결됐어요 · ${v.devices.join(", ") || "ComfyUI 서버"}`);
                 },
                 (e) => {
-                  setError(String(e));
+                  setError(errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."));
                 },
                 () => {
                   setBusy(false);
@@ -610,7 +611,7 @@ export function CreativePanel({ org }: { org: string }) {
                   await call("provider_status", { org: job.org, jobId: job.id });
                 },
                 (e) => {
-                  if (live) setError(String(e));
+                  if (live) setError(errorMessage(e, "AI 연결 정보를 불러오지 못했어요."));
                 },
               );
             }
@@ -624,7 +625,7 @@ export function CreativePanel({ org }: { org: string }) {
           }
         },
         (e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "AI 연결 정보를 불러오지 못했어요."));
         },
         () => {
           polling = false;
@@ -656,7 +657,7 @@ export function CreativePanel({ org }: { org: string }) {
         setJobs(await readRecords<Job[]>("api-jobs", []));
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."));
       },
       () => {
         setBusy(null);
@@ -669,7 +670,7 @@ export function CreativePanel({ org }: { org: string }) {
         setJobs(await mutateRecord("api-jobs", job.id, { ...job, archived: !job.archived }, job));
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."));
       },
     );
   }

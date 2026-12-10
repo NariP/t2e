@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { useWorkspacePart } from "@/lib/bots";
+import { errorMessage } from "@/lib/error-text";
 import { poll as ask, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { ChevronDown, ExternalLink, Server, Square, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -49,7 +50,7 @@ export function SessionServers({
           }
         },
         (e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "대화의 MCP 서버를 불러오지 못했어요."));
         },
         () => {
           if (live) timer = setTimeout(poll, 6000);
@@ -71,7 +72,7 @@ export function SessionServers({
         setServers(await call("session_servers", { sessionId, action: "list", id: null }));
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "대화의 MCP 서버를 바꾸지 못했어요."));
       },
       () => {
         setBusy(null);

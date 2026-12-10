@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
 import { themeColor } from "@/lib/theme-color";
@@ -55,7 +56,7 @@ export function OriginalTerminal({
       if (!host.current?.clientWidth) return;
       fit.fit();
       void call("terminal_resize", { id, cols: terminal.cols, rows: terminal.rows }).catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "대화 정보를 불러오지 못했어요."));
       });
     };
     const observer = new ResizeObserver(resize);
@@ -65,7 +66,7 @@ export function OriginalTerminal({
       writes = writes
         .then(() => call<void>("terminal_write", { id, text }))
         .catch((e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "대화 정보를 불러오지 못했어요."));
         });
     });
     async function poll() {
@@ -88,7 +89,7 @@ export function OriginalTerminal({
           return true;
         },
         (e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "대화 정보를 불러오지 못했어요."));
           return false;
         },
       );
@@ -101,7 +102,7 @@ export function OriginalTerminal({
       observer.disconnect();
       input.dispose();
       terminal.dispose();
-      if (closing) void call("terminal_close", { id }).catch(() => {});
+      if (closing) ignoreOptional(call("terminal_close", { id }));
     };
   }, [id]);
   return (
@@ -191,7 +192,7 @@ function SessionCommand({
           if (live) setEngines(v);
         })
         .catch((e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "대화 정보를 불러오지 못했어요."));
         });
     return () => {
       live = false;
@@ -227,7 +228,7 @@ function SessionCommand({
         }
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "명령을 실행하지 못했어요."));
       },
       () => {
         setBusy(false);

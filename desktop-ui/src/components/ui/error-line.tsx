@@ -1,0 +1,64 @@
+import { type Copy, displayLanguage, errorText } from "@/lib/error-text";
+import { cn } from "cn";
+import { Component, type ReactNode } from "react";
+import { Button } from "./button";
+import "./error-line.css";
+
+export function ErrorDetail({ detail }: { detail?: string }) {
+  if (!detail) return null;
+  return (
+    <details className="error-detail">
+      <summary>{displayLanguage() === "en" ? "Details" : "자세히"}</summary>
+      <pre>{detail}</pre>
+    </details>
+  );
+}
+
+export function ErrorLine({
+  error,
+  failed,
+  onRetry,
+  retryLabel,
+  className,
+}: {
+  error: unknown;
+  failed?: Copy;
+  onRetry?: () => void;
+  retryLabel?: string;
+  className?: string;
+}) {
+  if (error == null || error === "" || error === false) return null;
+  const { text, detail } = errorText(error, failed);
+  return (
+    <div className={cn("error-line", className)}>
+      <p role="alert">{text}</p>
+      {onRetry && (
+        <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+          {retryLabel ?? (displayLanguage() === "en" ? "Try again" : "다시 시도")}
+        </Button>
+      )}
+      <ErrorDetail detail={detail} />
+    </div>
+  );
+}
+
+export class ScreenFallback extends Component<
+  { failed: Copy; children: ReactNode },
+  { error: unknown; failed: boolean }
+> {
+  state = { error: null as unknown, failed: false };
+  static getDerivedStateFromError(error: unknown) {
+    return { error, failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <ErrorLine
+        className="error-screen"
+        error={this.state.error ?? "render failed"}
+        failed={this.props.failed}
+        onRetry={() => this.setState({ error: null, failed: false })}
+      />
+    );
+  }
+}

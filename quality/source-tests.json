@@ -1684,5 +1684,45 @@
     "ids": [
       "F02-01"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "a toast raised while handling a failure is an error toast",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "raw error renderings and silent swallows are counted where they are written",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "raw error renderings and silent swallows only go down from their stored budget",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/error-display.test.mjs",
+    "name": "a failed external conversation refresh shows one error toast in plain words that stays until closed and is not raised again for the same cause",
+    "ids": [
+      "F01-11"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/error-display.test.mjs",
+    "name": "a failed connector credential change is told next to the form in plain words and never as a success toast",
+    "ids": [
+      "N-03"
+    ]
   }
 ]

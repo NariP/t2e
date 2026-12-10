@@ -1,5 +1,6 @@
 import { servers, useWorkerLocations, worker, workersChanged } from "@/features/jobs/worker";
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { ALL, currentOrg, useOrganizations } from "@/lib/orgs";
 import { type FormEvent, useRef, useState } from "react";
 import { Button } from "./ui/button";
@@ -25,7 +26,7 @@ export function ServerSettings() {
     setStatus("");
     void attempt(
       work,
-      (e) => setError(String(e)),
+      (e) => setError(errorMessage(e, "서버 설정을 저장하지 못했어요.")),
       () => {
         lock.current = false;
         setBusy(false);

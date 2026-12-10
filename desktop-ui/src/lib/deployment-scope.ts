@@ -1,3 +1,4 @@
+import { optionalSync } from "./error-text.ts";
 import type { Project, Session } from "./workspace";
 
 type Row = { id: string; name: string; url: string };
@@ -26,7 +27,7 @@ export function scopeDeployments<T extends Snapshot>(items: T[], context?: Deplo
   const targets = new Map<string, Set<string>>();
   const commands: string[] = [];
   for (const a of session?.activities || []) {
-    try {
+    optionalSync(() => {
       const e = JSON.parse(a.detail);
       const input = e.input || e.args || e;
       if (typeof input.command === "string") commands.push(input.command);
@@ -45,7 +46,7 @@ export function scopeDeployments<T extends Snapshot>(items: T[], context?: Deplo
         set.add(target);
         targets.set(account, set);
       }
-    } catch {}
+    });
     if (a.text.startsWith("/") || a.text.startsWith("cd ")) commands.push(a.text);
   }
   const corpus = [text, ...commands].join("\n").toLowerCase();

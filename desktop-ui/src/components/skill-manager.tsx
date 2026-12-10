@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -54,7 +55,7 @@ export function SkillManager({ org }: { org: string }) {
         if (live) setSkills(s);
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "스킬 목록을 불러오지 못했어요."));
       })
       .finally(() => {
         if (live) setBusy(false);
@@ -90,7 +91,7 @@ export function SkillManager({ org }: { org: string }) {
         setVersion((v) => v + 1);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "스킬을 바꾸지 못했어요."));
         setBusy(false);
       },
     );
@@ -243,7 +244,7 @@ export function SkillManager({ org }: { org: string }) {
                     setSelected({ ...s, ...doc });
                     setContent(doc.content);
                   })
-                  .catch((e) => setError(String(e)))
+                  .catch((e) => setError(errorMessage(e, "스킬을 바꾸지 못했어요.")))
                   .finally(() => setBusy(false));
               }}
             >
@@ -291,7 +292,7 @@ export function EngineTools({
         if (live) setData(d);
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "스킬 목록을 불러오지 못했어요."));
       })
       .finally(() => {
         if (live) setBusy(false);

@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { showInCodeView } from "@/lib/code-view";
+import { errorMessage } from "@/lib/error-text";
 import { type GitOperation, gitOp, shortSha } from "@/lib/session-git";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
@@ -119,7 +120,7 @@ export function ChatGit({
         setUsed(name);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "Git 작업을 마치지 못했어요."));
       },
       () => {
         setBusy("");

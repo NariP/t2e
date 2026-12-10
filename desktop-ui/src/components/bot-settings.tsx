@@ -7,6 +7,7 @@ import {
   refreshBots,
   useBots,
 } from "@/lib/bots";
+import { errorMessage } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
 import { TAGS } from "@/lib/orgs";
 import { type Project, call } from "@/lib/workspace";
@@ -101,7 +102,7 @@ export function BotSettings({
         if (operation === "save") onDone();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "봇 설정을 저장하지 못했어요."));
       },
       () => {
         setBusy(false);

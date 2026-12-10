@@ -1,0 +1,34 @@
+.error-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--status-error);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.error-line > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.error-screen {
+  margin: 24px auto;
+  max-width: 480px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--status-error-surface);
+}
+.error-detail {
+  flex-basis: 100%;
+  color: var(--muted-foreground);
+}
+.error-detail summary {
+  cursor: pointer;
+  width: max-content;
+}
+.error-detail pre {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}

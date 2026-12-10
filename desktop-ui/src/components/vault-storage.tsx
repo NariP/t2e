@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { visibleIn } from "@/lib/orgs";
 import { signals } from "@/lib/signals";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
@@ -22,7 +23,7 @@ export function VaultStorage({ org }: { org: string }) {
   const refresh = () => {
     void call<Status>("local_vault_status")
       .then(setStatus)
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(errorMessage(e, "저장 위치를 바꾸지 못했어요.")));
   };
   const refreshNow = useEffectEvent(refresh);
   useEffect(() => {
@@ -39,7 +40,7 @@ export function VaultStorage({ org }: { org: string }) {
         signals.vaultChange.send();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "저장 위치를 바꾸지 못했어요."));
       },
       () => {
         setBusy(false);

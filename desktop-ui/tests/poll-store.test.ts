@@ -40,7 +40,10 @@ test("failed read keeps previous state and reports error, then recovers", async 
   );
   await store.refresh();
   assert.equal(store.getSnapshot().data, 1);
-  assert.match(store.getSnapshot().error, /offline/);
+  assert.equal(
+    store.getSnapshot().error,
+    "최신 내용을 불러오지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
+  );
   fail = false;
   await store.refresh();
   assert.deepEqual(store.getSnapshot(), { data: 2, error: "" });

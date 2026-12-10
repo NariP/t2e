@@ -2,6 +2,7 @@ import { attempt } from "@/lib/attempt";
 import { useSession, useSyncedProjects } from "@/lib/bots";
 import { isDeploymentActivity } from "@/lib/deployment-activity";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
+import { errorMessage, optionalSync } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { useNow } from "@/lib/use-now";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
@@ -383,7 +384,7 @@ export function DeploymentDashboard({
         }
       },
       (e) => {
-        if (gen === generation.current) setError(String(e));
+        if (gen === generation.current) setError(errorMessage(e, "배포 상황을 불러오지 못했어요."));
       },
       () => {
         if (gen === generation.current) setLoading(false);
@@ -440,7 +441,7 @@ export function DeploymentDashboard({
         return result;
       },
       (e) => {
-        if (gen === generation.current) setError(String(e));
+        if (gen === generation.current) setError(errorMessage(e, "배포 상황을 불러오지 못했어요."));
       },
       () => {
         if (gen === generation.current)
@@ -485,7 +486,7 @@ export function DeploymentDashboard({
         await refresh(s, id);
       },
       (e) => {
-        if (gen === generation.current) setError(String(e));
+        if (gen === generation.current) setError(errorMessage(e, "배포 상황을 불러오지 못했어요."));
       },
     );
   };
@@ -751,12 +752,11 @@ export function ScopedDeploymentDashboard({
 function latestDeployment(activities: { text: string; detail: string }[] | undefined) {
   for (const a of [...(activities || [])].reverse()) {
     if (!isDeploymentActivity(a.text)) continue;
-    try {
+    const shown = optionalSync(() => {
       const e = JSON.parse(a.detail);
-      const shown = e.result?.ui?.deployments ?? e.result?.value;
-      if (e.event === "t2e-tool" && shown)
-        return shown as Snapshot | Overview | BuildQueue | ActionsData | ReleaseQueue;
-    } catch {}
+      return e.event === "t2e-tool" ? (e.result?.ui?.deployments ?? e.result?.value) : null;
+    }, null);
+    if (shown) return shown as Snapshot | Overview | BuildQueue | ActionsData | ReleaseQueue;
   }
   return null;
 }

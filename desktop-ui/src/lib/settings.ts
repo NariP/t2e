@@ -2,6 +2,7 @@ import { attempt } from "@/lib/attempt";
 import { PROVIDERS } from "@/lib/providers";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { readProfileSection } from "../features/bridge/profile";
+import { optionalRead, setDisplayLanguage } from "./error-text.ts";
 import { signals } from "./signals";
 import { readStored, watchStored, writeStored } from "./stored";
 import { useWindowEvent } from "./use-event";
@@ -154,6 +155,7 @@ export function usePersistentPreferences() {
     };
   }, [on]);
   signals.settingsChange.useOn(save, on);
+  signals.language.useOn(setDisplayLanguage);
   useWindowEvent("focus", () => void load(), { on });
   const changed = useEffectEvent(() => {
     if (!loading.current) save();
@@ -187,9 +189,12 @@ async function followProfile() {
     readProfileSection<{ language?: string }>("onboarding"),
     readProfileSection<{ enabled?: boolean }>("desktop-pet"),
   ]);
-  if (guide?.language === "en" || guide?.language === "ko") signals.language.send(guide.language);
+  if (guide?.language === "en" || guide?.language === "ko") {
+    setDisplayLanguage(guide.language);
+    signals.language.send(guide.language);
+  }
   const wanted = pet?.enabled === true;
-  const shown = await call<{ enabled: boolean }>("desktop_pet_state").catch(() => null);
+  const shown = await optionalRead(call<{ enabled: boolean }>("desktop_pet_state"), null);
   if (shown && shown.enabled !== wanted) {
     await call("desktop_pet_set", { enabled: wanted });
     signals.settingsChange.send();

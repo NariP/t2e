@@ -1,4 +1,5 @@
 import { Select } from "@/components/ui/select";
+import { errorMessage } from "@/lib/error-text";
 import { readStored, writeStored } from "@/lib/stored";
 import { type ModelChoice, call, nativeWorkspace } from "@/lib/workspace";
 import { ChevronDown } from "lucide-react";
@@ -82,7 +83,7 @@ export function ModelSettings({
           if (live) setModels(list);
         })
         .catch((e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "모델 설정을 불러오지 못했어요."));
         });
     }
     return () => {

@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { takeTerminalFocus } from "@/lib/terminal-focus";
 import { useVisibleInterval, useWindowVisible } from "@/lib/use-event";
@@ -38,7 +39,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         setError("");
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "터미널 작업을 마치지 못했어요."));
       },
     );
   }
@@ -66,7 +67,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         setSelected(id);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "터미널 작업을 마치지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -80,7 +81,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         await refresh();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "터미널 작업을 마치지 못했어요."));
       },
     );
   }

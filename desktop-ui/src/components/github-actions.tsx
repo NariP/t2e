@@ -1,4 +1,5 @@
-import { attempt, attemptSync } from "@/lib/attempt";
+import { attempt } from "@/lib/attempt";
+import { errorMessage, optionalSync } from "@/lib/error-text";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -102,14 +103,11 @@ const labels: Record<string, string> = {
 };
 function Link({ url, children }: { url: string; children: React.ReactNode }) {
   let href = "";
-  attemptSync(
-    () => {
-      const u = new URL(url);
-      if (u.protocol === "https:" && u.hostname === "github.com" && !u.username && !u.password)
-        href = u.href;
-    },
-    () => {},
-  );
+  optionalSync(() => {
+    const u = new URL(url);
+    if (u.protocol === "https:" && u.hostname === "github.com" && !u.username && !u.password)
+      href = u.href;
+  });
   return href ? (
     <a href={href} target="_blank" rel="noopener noreferrer">
       {children}
@@ -174,7 +172,7 @@ export function GitHubActions({
       (e) => {
         if (gen === version.current) {
           setData(null);
-          setError(String(e));
+          setError(errorMessage(e, "GitHub Actions 작업을 마치지 못했어요."));
         }
       },
       () => {
@@ -270,7 +268,8 @@ export function GitHubActions({
         }
       },
       (e) => {
-        if (gen === version.current) setError(String(e));
+        if (gen === version.current)
+          setError(errorMessage(e, "GitHub Actions 정보를 불러오지 못했어요."));
       },
       () => {
         lock.current = false;
@@ -295,7 +294,8 @@ export function GitHubActions({
         if (gen === version.current) setPrepared(p);
       },
       (e) => {
-        if (gen === version.current) setError(String(e));
+        if (gen === version.current)
+          setError(errorMessage(e, "GitHub Actions 정보를 불러오지 못했어요."));
       },
       () => {
         lock.current = false;
@@ -327,7 +327,7 @@ export function GitHubActions({
         if (gen === version.current) {
           setPrepared(null);
           await load();
-          setError(String(e));
+          setError(errorMessage(e, "GitHub Actions 작업을 마치지 못했어요."));
         }
       },
       () => {

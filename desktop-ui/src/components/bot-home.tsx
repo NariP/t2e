@@ -13,6 +13,7 @@ import {
   useSyncedProjects,
   useWorkspacePart,
 } from "@/lib/bots";
+import { errorMessage } from "@/lib/error-text";
 import { type Notice, refreshInbox, useInbox } from "@/lib/inbox-store";
 import { useDocumentEvent, useWindowEvent } from "@/lib/use-event";
 import { type Session, call, remoteWorkspace } from "@/lib/workspace";
@@ -132,7 +133,7 @@ export function BotHome({
         setChatId(r.sessionId);
         onChatSession?.(r.sessionId);
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(errorMessage(e, "봇 설정을 저장하지 못했어요.")));
   });
   const [seenId, setSeenId] = useState(id);
   if (seenId !== id) {
@@ -307,7 +308,7 @@ export function BotSidePanel({
         await refreshInbox();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "봇 설정을 저장하지 못했어요."));
       },
       () => {
         setBusy("");

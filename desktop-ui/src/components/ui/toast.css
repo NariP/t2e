@@ -16,3 +16,13 @@
   color: var(--muted-foreground);
   border-color: var(--border);
 }
+[data-sonner-toast][data-type="error"].ui-toast {
+  border-color: var(--status-error);
+}
+[data-sonner-toast][data-type="error"].ui-toast [data-icon],
+[data-sonner-toast][data-type="error"].ui-toast [data-title] {
+  color: var(--status-error);
+}
+[data-sonner-toast][data-type="error"].ui-toast [data-description] {
+  color: var(--muted-foreground);
+}

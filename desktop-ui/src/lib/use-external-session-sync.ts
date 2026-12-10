@@ -1,19 +1,20 @@
-import { dismissNotice, notify } from "@/components/ui/toast";
+import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { attempt } from "@/lib/attempt";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { errorMessage, ignoreOptional } from "./error-text.ts";
 import { useDocumentEvent, useInterval, useWindowEvent } from "./use-event";
 import { type Session, call, nativeWorkspace } from "./workspace";
 
 const pending = new Map<string, Promise<{ status: string; added: number }>>();
-const told = new Map<string, string>();
-function report(id: string, message: string) {
-  if (!message) {
-    if (told.delete(id)) dismissNotice(`external-sync:${id}`);
-    return;
-  }
-  if (told.get(id) === message) return;
-  told.set(id, message);
-  notify(`외부 대화 갱신: ${message}`, { kind: "error", id: `external-sync:${id}` });
+const UNLINKED = "외부 대화와 이어지는 지점을 찾지 못했어요. 기존 기록은 유지했어요.";
+function report(id: string, error?: unknown) {
+  const key = `external-sync:${id}`;
+  if (error === undefined || errorMessage(error, "", "ko") === UNLINKED) clearFailure(key);
+  else
+    notifyFailure(key, error, {
+      ko: "외부 대화를 갱신하지 못했어요.",
+      en: "Couldn't refresh the external conversation.",
+    });
 }
 export function useExternalSessionSync(session: Session | undefined, onUpdated: () => unknown) {
   const updated = useRef(onUpdated);
@@ -38,25 +39,18 @@ export function useExternalSessionSync(session: Session | undefined, onUpdated: 
     if (!request) {
       request = call("sync_external_session", { sessionId: id });
       pending.set(id, request);
-      void request.finally(() => pending.delete(id)).catch(() => {});
+      ignoreOptional(request.finally(() => pending.delete(id)));
     }
     return await attempt(
       async () => {
         const result = await request;
         if (alive()) {
-          report(id, "");
+          report(id);
           if (result.status === "updated") await updated.current();
         }
       },
       (e) => {
-        if (!alive()) return;
-        const message = e instanceof Error ? e.message : String(e);
-        report(
-          id,
-          message === "외부 대화와 이어지는 지점을 찾지 못했어요. 기존 기록은 유지했어요."
-            ? ""
-            : message,
-        );
+        if (alive()) report(id, e);
       },
     );
   }

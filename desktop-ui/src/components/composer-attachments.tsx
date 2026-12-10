@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
 import { File, Paperclip, X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, useEffect, useRef, useState } from "react";
@@ -27,13 +28,13 @@ function database() {
 }
 export function setAttachmentDraft(key: string, files: DraftAttachment[]) {
   useDrafts.setState({ [key]: files });
-  void database()
-    .then((db) => {
+  ignoreOptional(
+    database().then((db) => {
       const store = db.transaction("drafts", "readwrite").objectStore("drafts");
       if (files.length) store.put(files, key);
       else store.delete(key);
-    })
-    .catch(() => {});
+    }),
+  );
 }
 
 export function moveAttachmentDraft(from: string, to: string) {
@@ -59,15 +60,15 @@ export function useComposerAttachments(key: string) {
   }
   useEffect(() => {
     if (draftOf(key) !== undefined) return;
-    void database()
-      .then((db) => {
+    ignoreOptional(
+      database().then((db) => {
         const request = db.transaction("drafts").objectStore("drafts").get(key);
         request.onsuccess = () => {
           if (draftOf(key) === undefined && Array.isArray(request.result))
             useDrafts.setState({ [key]: request.result });
         };
-      })
-      .catch(() => {});
+      }),
+    );
   }, [key]);
   async function add(incoming: File[]) {
     if (!incoming.length || reading.current) return;
@@ -110,7 +111,7 @@ export function useComposerAttachments(key: string) {
         setAttachmentDraft(key, [...(draftOf(key) || empty), ...added]);
       },
       (e) => {
-        setError(String(e instanceof Error ? e.message : e));
+        setError(errorMessage(e, "첨부 파일을 추가하지 못했어요."));
       },
       () => {
         reading.current = false;
@@ -231,11 +232,11 @@ function SavedFile({ file, projectId }: { file: SavedAttachment; projectId: stri
   useEffect(() => {
     let live = true;
     if (file.mime.startsWith("image/"))
-      void call<string>("attachment_image", { projectId, id: file.id })
-        .then((data) => {
+      ignoreOptional(
+        call<string>("attachment_image", { projectId, id: file.id }).then((data) => {
           if (live) setImage(data);
-        })
-        .catch(() => {});
+        }),
+      );
     return () => {
       live = false;
     };

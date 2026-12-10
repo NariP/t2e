@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import type { Connector } from "@/lib/connector-spec";
+import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
@@ -25,7 +26,7 @@ export function ConnectorImport({ onImported }: { onImported: (items: Connector[
         setPreview(await call<Manifest>("validate_connectors", { definition: text }));
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "커넥터를 가져오지 못했어요."));
       },
     );
   }
@@ -41,7 +42,7 @@ export function ConnectorImport({ onImported }: { onImported: (items: Connector[
         setDefinition("");
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "커넥터를 가져오지 못했어요."));
       },
       () => {
         setBusy(false);

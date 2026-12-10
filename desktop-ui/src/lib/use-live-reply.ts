@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { type RefObject, useEffect, useMemo, useState } from "react";
+import { ignoreOptional } from "./error-text.ts";
 import { mark } from "./jank-probe";
 import { type ReplyUpdate, collectReply, visibleMessages } from "./live-reply";
 import { signals } from "./signals";
@@ -53,7 +54,7 @@ function subscribe(id: string, receive: (update: ReplyUpdate) => void) {
             ((frame?.runId !== d.runId && d.sequence !== 1) ||
               (frame?.runId === d.runId && d.sequence !== frame.sequence + 1))
           ) {
-            void snapshot().catch(() => {});
+            ignoreOptional(snapshot());
             return;
           }
           const before =
@@ -76,7 +77,7 @@ function subscribe(id: string, receive: (update: ReplyUpdate) => void) {
       }
     if (!closed) await snapshot();
   }
-  void start().catch(() => {});
+  ignoreOptional(start());
   return () => {
     closed = true;
     for (const stop of cleanups) stop();

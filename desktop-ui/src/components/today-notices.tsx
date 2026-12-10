@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { type Notice, isTodayUnread, useInbox } from "@/lib/inbox-store";
 import { type NoticeGroup, groupNotices, noticeCardDisplay } from "@/lib/notice-display";
 import { talkBucket } from "@/lib/notice-policy";
@@ -98,7 +99,7 @@ export function NoticeChatCard({
         await refresh();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "알림을 처리하지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -111,7 +112,7 @@ export function NoticeChatCard({
         await call("inbox_open", { org: n.org, id: n.id });
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "알림을 처리하지 못했어요."));
       },
     );
   }

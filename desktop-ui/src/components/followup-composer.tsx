@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { type Session, call } from "@/lib/workspace";
 import { type RefObject, createContext, useContext, useRef, useState } from "react";
@@ -48,13 +49,13 @@ export function useFollowupComposer(
       const draft = edit;
       clear(draft);
       focus();
-      void call("hold_followup", {
-        sessionId: draft.sessionId,
-        messageId: draft.messageId,
-        hold: false,
-      })
-        .then(() => signals.workspaceChange.send())
-        .catch(() => {});
+      ignoreOptional(
+        call("hold_followup", {
+          sessionId: draft.sessionId,
+          messageId: draft.messageId,
+          hold: false,
+        }).then(() => signals.workspaceChange.send()),
+      );
     }
   };
   const save = async () => {
@@ -85,7 +86,13 @@ export function useFollowupComposer(
       (e) => {
         setEdits((old) =>
           old[draft.sessionId] === draft
-            ? { ...old, [draft.sessionId]: { ...draft, error: String(e) } }
+            ? {
+                ...old,
+                [draft.sessionId]: {
+                  ...draft,
+                  error: errorMessage(e, "추가 메시지를 보내지 못했어요."),
+                },
+              }
             : old,
         );
       },

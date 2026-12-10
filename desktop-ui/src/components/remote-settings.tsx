@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage, optionalRead } from "@/lib/error-text";
 import { TAGS, tagLabel } from "@/lib/orgs";
 import { useVisibleInterval } from "@/lib/use-event";
 import { type Project, type Workspace, call, nativeWorkspace } from "@/lib/workspace";
@@ -47,7 +48,8 @@ export function RemoteSettings() {
     );
   }
   useVisibleInterval(
-    () => void refresh().catch((e) => setError(e instanceof Error ? e.message : String(e))),
+    () =>
+      void refresh().catch((e) => setError(errorMessage(e, "원격 연결 설정을 바꾸지 못했어요."))),
     10000,
   );
   const remaining = code ? Math.max(0, Math.ceil((code.expires * 1000 - now) / 1000)) : 0;
@@ -59,20 +61,15 @@ export function RemoteSettings() {
       setNow(Date.now());
       if (checking) return;
       checking = true;
-      await attempt(
-        async () => {
-          const next = await call<Status>("remote_status");
-          if (mounted) {
-            setStatus(next);
-            if (next.pendingCodeId !== code.id)
-              setCode((current) => (current?.id === code.id ? null : current));
-          }
-        },
-        () => {},
-        () => {
-          checking = false;
-        },
-      );
+      await optionalRead(async () => {
+        const next = await call<Status>("remote_status");
+        if (mounted) {
+          setStatus(next);
+          if (next.pendingCodeId !== code.id)
+            setCode((current) => (current?.id === code.id ? null : current));
+        }
+      });
+      checking = false;
     };
     const timer = setInterval(() => void tick(), 1000);
     return () => {
@@ -89,7 +86,7 @@ export function RemoteSettings() {
         await refresh();
       },
       (e) => {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorMessage(e, "원격 연결 설정을 바꾸지 못했어요."));
       },
       () => {
         setBusy(false);

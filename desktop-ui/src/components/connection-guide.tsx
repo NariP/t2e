@@ -1,3 +1,4 @@
+import { ignoreOptional } from "@/lib/error-text";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   type ReactNode,
@@ -54,9 +55,9 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       void read("manual").catch(() => setOpen(true));
     };
     const changed = () => {
-      void read("change").catch(() => {});
+      ignoreOptional(read("change"));
     };
-    void read("startup").catch(() => {});
+    ignoreOptional(read("startup"));
     const offShow = signals.openGuide.on(show);
     const offChange = signals.guideChange.on(changed);
     return () => {

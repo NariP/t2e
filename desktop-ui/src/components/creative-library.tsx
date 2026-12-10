@@ -8,6 +8,7 @@ import {
   useWorkspaceSelect,
 } from "@/lib/bots";
 import { type MediaItem, conversationMedia, uniqueMedia } from "@/lib/creative-media";
+import { errorMessage } from "@/lib/error-text";
 import { withKeys } from "@/lib/keys";
 import { visibleIn } from "@/lib/orgs";
 import { readRecords, watchRecords } from "@/lib/records";
@@ -72,7 +73,7 @@ export function CreativeLibrary({
           }
         })
         .catch((e) => {
-          if (live) setRecordError(String(e));
+          if (live) setRecordError(errorMessage(e, "생성 기록을 불러오지 못했어요."));
         });
     load();
     const stop = watchRecords("creative-media", load);
@@ -126,7 +127,7 @@ export function CreativeLibrary({
                     });
               },
               (e) => {
-                failures.push(`${p.name}: ${String(e)}`);
+                failures.push(`${p.name}: ${errorMessage(e, "파일 목록을 읽지 못했어요.")}`);
               },
             );
           }

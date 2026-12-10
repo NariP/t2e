@@ -1,10 +1,10 @@
-import { attemptSync } from "@/lib/attempt";
 import {
   type SavedRoutine,
   belongsToMessage,
   openCapture,
   useCaptureRecords,
 } from "@/lib/capture-records";
+import { optionalSync } from "@/lib/error-text";
 import { type JournalEntry, dateKey } from "@/lib/journal-view";
 import { useNow } from "@/lib/use-now";
 import {
@@ -39,19 +39,16 @@ export function CaptureReceipts({
   const reminders = routines.filter((r) => belongsToMessage(r, sessionId, messageId));
   const latest = new Map<string, boolean>();
   for (const activity of activities) {
-    attemptSync(
-      () => {
-        const e = JSON.parse(activity.detail);
-        if (
-          e.event === "t2e-tool" &&
-          ["journal_save", "todo_update", "routine_save"].includes(e.action) &&
-          e.source?.messageId === messageId &&
-          e.source?.sessionId === sessionId
-        )
-          latest.set(e.action, !!e.error);
-      },
-      () => {},
-    );
+    optionalSync(() => {
+      const e = JSON.parse(activity.detail);
+      if (
+        e.event === "t2e-tool" &&
+        ["journal_save", "todo_update", "routine_save"].includes(e.action) &&
+        e.source?.messageId === messageId &&
+        e.source?.sessionId === sessionId
+      )
+        latest.set(e.action, !!e.error);
+    });
   }
   const failed = [...latest.values()].some(Boolean);
   if (!notes.length && !reminders.length && !failed) return null;

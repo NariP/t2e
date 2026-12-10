@@ -1,3 +1,4 @@
+import { ignoreOptional } from "@/lib/error-text";
 import { Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
@@ -19,10 +20,7 @@ export function CopyIdButton({ id, label }: { id: string; label: string }) {
       title={done ? "복사했어요" : `${label} 복사 · ${id}`}
       onClick={(e) => {
         e.stopPropagation();
-        void navigator.clipboard
-          .writeText(id)
-          .then(() => setDone(true))
-          .catch(() => {});
+        ignoreOptional(navigator.clipboard.writeText(id).then(() => setDone(true)));
       }}
     >
       {done ? <Check size={12} /> : <Copy size={12} />}

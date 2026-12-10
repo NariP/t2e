@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "./ui/button";
@@ -61,7 +62,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         }
       })
       .catch((e) => {
-        if (alive) setError(String(e));
+        if (alive) setError(errorMessage(e, "산출물을 불러오지 못했어요."));
       });
     return () => {
       alive = false;
@@ -85,7 +86,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         }
       },
       (e) => {
-        if (seq === openSequence.current) setError(String(e));
+        if (seq === openSequence.current) setError(errorMessage(e, "산출물을 불러오지 못했어요."));
       },
       () => {
         if (seq === openSequence.current) setBusy(false);
@@ -111,7 +112,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         await show(p.id);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "산출물 작업을 마치지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -128,7 +129,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         setPending(null);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "산출물 작업을 마치지 못했어요."));
       },
       () => {
         setBusy(false);

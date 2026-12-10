@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { openCapture } from "@/lib/capture-records";
+import { errorMessage } from "@/lib/error-text";
 import {
   type JournalEntry as Entry,
   type JournalPeriod,
@@ -70,7 +71,7 @@ export function JournalPanel({
           }
         })
         .catch((e) => {
-          if (alive) setError(String(e));
+          if (alive) setError(errorMessage(e, "일지를 불러오지 못했어요."));
         });
     refresh();
     const unwatch = watchRecords("journal", refresh);
@@ -104,7 +105,7 @@ export function JournalPanel({
         setDeleting(null);
       },
       async (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "일지를 저장하지 못했어요."));
         setEntries(await readRecords<Entry[]>("journal", []));
       },
       () => {

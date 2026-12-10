@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
@@ -49,7 +50,7 @@ export function WeatherPanel() {
         }
       })
       .catch((e) => {
-        if (active) setError(String(e));
+        if (active) setError(errorMessage(e, "날씨를 불러오지 못했어요."));
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -69,7 +70,7 @@ export function WeatherPanel() {
         setData(await call<Weather>("weather_current", { allowPrompt: true }));
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "날씨 위치를 바꾸지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -86,7 +87,7 @@ export function WeatherPanel() {
         if (!value.results?.length) setError("일치하는 지역이 없어요. 영문 이름도 시도해 보세요.");
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "날씨 위치를 바꾸지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -108,7 +109,7 @@ export function WeatherPanel() {
         setPlaces([]);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "날씨 위치를 바꾸지 못했어요."));
       },
       () => {
         setBusy(false);

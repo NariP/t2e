@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-text";
 import { type FormEvent, useRef, useState } from "react";
 import {
   type Organization,
@@ -36,7 +37,7 @@ function Editor({ row, close }: { row: Organization | null; close: () => void })
         setError(
           cause instanceof Error && cause.message === "That organization name is already in use."
             ? "이미 사용 중인 조직 이름이에요."
-            : String(cause),
+            : errorMessage(cause, "조직을 저장하지 못했어요."),
         );
       },
       () => {

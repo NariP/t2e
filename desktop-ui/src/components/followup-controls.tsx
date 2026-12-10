@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { type Session, call } from "@/lib/workspace";
 import { ArrowUp, Pencil, RotateCw, Trash2 } from "lucide-react";
@@ -87,7 +88,7 @@ function FollowupMessage({
         return true;
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "대기 메시지를 바꾸지 못했어요."));
         return false;
       },
       () => {

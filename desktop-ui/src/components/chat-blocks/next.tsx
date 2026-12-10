@@ -1,6 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { refreshBots, scopeProjects, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
+import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
 import { call, remoteWorkspace } from "@/lib/workspace";
@@ -137,7 +138,7 @@ export function ChatNext({
         refreshBots();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "다음 행동을 실행하지 못했어요."));
       },
       () => {
         setBusy(false);

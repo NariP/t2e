@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { useDocumentEvent, useVisibleInterval, useWindowEvent } from "@/lib/use-event";
 import { call as invoke } from "@/lib/workspace";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
@@ -63,7 +64,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         setError("");
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."));
       },
     );
   }, [rpc]);
@@ -102,7 +103,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
           if (live()) setSession(rows[0] || null);
         })
         .catch((e) => {
-          if (live()) setError(String(e));
+          if (live()) setError(errorMessage(e, "시뮬레이터 화면을 불러오지 못했어요."));
         });
     },
     1500,
@@ -137,7 +138,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
           setFrameError("");
         },
         (e) => {
-          if (live) setFrameError(String(e));
+          if (live) setFrameError(errorMessage(e, "시뮬레이터 화면을 불러오지 못했어요."));
         },
       );
       if (live) timer = setTimeout(frame, 100);
@@ -153,7 +154,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
     if (!active || session?.owner !== "human") return;
     const timer = setInterval(() => {
       const s = current.current;
-      if (s) void rpc("heartbeat", { id: s.id, epoch: s.epoch }).catch(() => {});
+      if (s) ignoreOptional(rpc("heartbeat", { id: s.id, epoch: s.epoch }));
     }, 2000);
     return () => clearInterval(timer);
   }, [sid, active, session?.owner, rpc]);
@@ -167,11 +168,11 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
   useEffect(() => {
     if (!active || !sessionId) return;
     let live = true;
-    void rpc<DeviceAppearance | null>("request", { id: sessionId, action: "appearance" })
-      .then((v) => {
+    ignoreOptional(
+      rpc<DeviceAppearance | null>("request", { id: sessionId, action: "appearance" }).then((v) => {
         if (live) setAppearance(v);
-      })
-      .catch(() => {});
+      }),
+    );
     return () => {
       live = false;
     };
@@ -199,7 +200,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         setError("");
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -250,7 +251,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
             throw Error(r.error?.message || "입력 결과를 확인해 주세요.");
         })
         .catch((e) => {
-          setError(String(e));
+          setError(errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."));
         });
     },
     [rpc],

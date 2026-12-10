@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import type { Provider } from "@/lib/providers";
 import { useNow } from "@/lib/use-now";
 import { useOrgSessionRows, useWorkspaceProjects } from "@/lib/use-workspace";
@@ -86,7 +87,8 @@ export function RoutinesPanel({
   }
   const refreshNow = useEffectEvent(refresh);
   useEffect(() => {
-    if (nativeWorkspace) void refreshNow().catch((e) => setError(String(e)));
+    if (nativeWorkspace)
+      void refreshNow().catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")));
   }, []);
   const localTime = (iso: string) => {
     const d = new Date(iso);
@@ -103,7 +105,7 @@ export function RoutinesPanel({
         setDraft(null);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "루틴을 바꾸지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -423,7 +425,7 @@ export function RoutinesPanel({
                 onClick={() =>
                   void call("remove_routine", { id: r.id })
                     .then(refresh)
-                    .catch((e) => setError(String(e)))
+                    .catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")))
                 }
               >
                 삭제

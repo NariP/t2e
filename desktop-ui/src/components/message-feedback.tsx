@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage, optionalRead } from "@/lib/error-text";
 import catalog from "@/lib/feedback-catalog.json";
 import { call } from "@/lib/workspace";
 import {
@@ -65,13 +66,10 @@ export function MessageFeedback({
         return true;
       },
       async (e) => {
-        setError(String(e));
-        await attempt(
-          async () => {
-            onUpdate(await call<Feedback[]>("message_feedback", { sessionId }));
-          },
-          () => {},
-        );
+        setError(errorMessage(e, "평가를 저장하지 못했어요."));
+        await optionalRead(async () => {
+          onUpdate(await call<Feedback[]>("message_feedback", { sessionId }));
+        });
         return false;
       },
       () => {

@@ -2,6 +2,7 @@ import { AddonsManager } from "@/features/addons/AddonsManager";
 import { attemptSync } from "@/lib/attempt";
 import { useBots } from "@/lib/bots";
 import { useDebug } from "@/lib/debug";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { setHide, useHide } from "@/lib/hide-mode";
 import { ORGS, SHARED } from "@/lib/orgs";
 import { PROVIDERS, providerName } from "@/lib/providers";
@@ -115,7 +116,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
     if (nativeWorkspace && !remoteWorkspace)
       void call<{ enabled: boolean }>("desktop_pet_state")
         .then((v) => setPet(v.enabled))
-        .catch((e) => setPetError(String(e)));
+        .catch((e) => setPetError(errorMessage(e, "설정을 바꾸지 못했어요.")));
   }, []);
   const [tab, setTab] = useState(() => takeRequestedTab() || initialTab);
   const [theme, setTheme] = useState(readStored("my-agent.theme") || "light");
@@ -156,9 +157,9 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
       gemini: savedModelSelection("gemini"),
     });
     if (nativeWorkspace && !remoteWorkspace)
-      void call<{ enabled: boolean }>("desktop_pet_state")
-        .then((v) => setPet(v.enabled))
-        .catch(() => {});
+      ignoreOptional(
+        call<{ enabled: boolean }>("desktop_pet_state").then((v) => setPet(v.enabled)),
+      );
   });
   const [debug, setDebug] = useDebug();
   function update(key: string, value: string) {
@@ -263,7 +264,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
                   onClick={() =>
                     void call<{ enabled: boolean }>("desktop_pet_set", { enabled: !pet })
                       .then((v) => setPet(v.enabled))
-                      .catch((e) => setPetError(String(e)))
+                      .catch((e) => setPetError(errorMessage(e, "설정을 바꾸지 못했어요.")))
                   }
                 >
                   {pet ? "끄기" : "켜기"}
@@ -381,7 +382,7 @@ export function SettingsConfirmation({
               onDone();
             },
             (e) => {
-              setError(String(e));
+              setError(errorMessage(e, "설정을 바꾸지 못했어요."));
             },
           );
         }}

@@ -7,6 +7,7 @@ import {
   saveDiffMode,
   useCodeTarget,
 } from "@/lib/code-view";
+import { errorMessage } from "@/lib/error-text";
 import { RefreshCw } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { Button } from "../ui/button";
@@ -67,7 +68,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
       .catch((e) => {
         if (live) {
           setChanges({ base: null, files: [] });
-          setError(String(e));
+          setError(errorMessage(e, "파일을 저장하지 못했어요."));
         }
       });
     return () => {
@@ -82,7 +83,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
         if (live) setFiles(v.files);
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "파일을 불러오지 못했어요."));
       });
     return () => {
       live = false;
@@ -109,7 +110,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
         if (live) setPair(v);
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "파일을 불러오지 못했어요."));
       });
     return () => {
       live = false;

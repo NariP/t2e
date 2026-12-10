@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ignoreOptional } from "./error-text.ts";
 import { type Memory, call } from "./workspace";
 const none: Memory[] = [];
 export function useProjectMemories(
@@ -11,11 +12,11 @@ export function useProjectMemories(
   useEffect(() => {
     if (!enabled || !projectId) return;
     let live = true;
-    void call<Memory[]>("project_memories", { projectId })
-      .then((rows) => {
+    ignoreOptional(
+      call<Memory[]>("project_memories", { projectId }).then((rows) => {
         if (live) setState({ projectId, rows });
-      })
-      .catch(() => {});
+      }),
+    );
     return () => {
       live = false;
     };

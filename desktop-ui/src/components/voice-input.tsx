@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import {
   type SpeechDriver,
   type SpeechEvent,
@@ -122,11 +123,7 @@ export function VoiceInput({
         if (run.current === pending) {
           run.current = null;
           setState("error");
-          setError(
-            error instanceof Error
-              ? error.message
-              : "음성 입력을 시작하지 못했어요. 다시 시도해 주세요.",
-          );
+          setError(errorMessage(error, "음성 입력을 시작하지 못했어요. 다시 시도해 주세요."));
           current.current.onActiveChange(false);
         }
       },

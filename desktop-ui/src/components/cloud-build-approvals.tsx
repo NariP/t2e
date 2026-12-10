@@ -1,4 +1,5 @@
-import { attempt, attemptSync } from "@/lib/attempt";
+import { attempt } from "@/lib/attempt";
+import { errorMessage, optionalSync } from "@/lib/error-text";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Check, RefreshCw, ShieldCheck, TriangleAlert, X } from "lucide-react";
@@ -63,19 +64,16 @@ type Outcome = {
 const stamp = (value: string) => new Date(value).toLocaleString("ko-KR");
 function ConsoleLink({ build }: { build: Build }) {
   let href: string | undefined;
-  attemptSync(
-    () => {
-      const u = new URL(build.url);
-      if (
-        u.protocol === "https:" &&
-        u.hostname === "console.cloud.google.com" &&
-        !u.username &&
-        !u.password
-      )
-        href = u.href;
-    },
-    () => {},
-  );
+  optionalSync(() => {
+    const u = new URL(build.url);
+    if (
+      u.protocol === "https:" &&
+      u.hostname === "console.cloud.google.com" &&
+      !u.username &&
+      !u.password
+    )
+      href = u.href;
+  });
   return href ? (
     <a href={href} target="_blank" rel="noopener noreferrer">
       콘솔·변경 내용
@@ -175,7 +173,7 @@ export function CloudBuildApprovals({
             project,
           }),
         (e) => {
-          throw new Error(String(e));
+          throw new Error(errorMessage(e, "Cloud Build 지역 목록을 불러오지 못했어요."));
         },
       ),
     [org, accountId, project],
@@ -200,7 +198,7 @@ export function CloudBuildApprovals({
       },
       (e) => {
         if (gen === version.current) {
-          setError(String(e));
+          setError(errorMessage(e, "Cloud Build 승인을 처리하지 못했어요."));
           setQueue(null);
         }
       },
@@ -243,7 +241,7 @@ export function CloudBuildApprovals({
         if (live) setRegions(regionOptions(r.options));
       })
       .catch((e) => {
-        if (live) setRegionError(String(e));
+        if (live) setRegionError(errorMessage(e, "Cloud Build 정보를 불러오지 못했어요."));
       })
       .finally(() => {
         if (live) setRegionLoading(false);
@@ -281,7 +279,8 @@ export function CloudBuildApprovals({
         if (gen === version.current) setPrepared(value);
       },
       (e) => {
-        if (gen === version.current) setError(String(e));
+        if (gen === version.current)
+          setError(errorMessage(e, "Cloud Build 정보를 불러오지 못했어요."));
       },
       () => {
         preparing.current = false;
@@ -311,9 +310,9 @@ export function CloudBuildApprovals({
       async (e) => {
         if (gen === version.current) {
           setPrepared(null);
-          setError(String(e));
+          setError(errorMessage(e, "Cloud Build 승인을 처리하지 못했어요."));
           await load();
-          setError(String(e));
+          setError(errorMessage(e, "Cloud Build 승인을 처리하지 못했어요."));
         }
       },
       () => {
@@ -375,7 +374,9 @@ export function CloudBuildApprovals({
                     .then((r) => {
                       if (r) setRegions(regionOptions(r.options));
                     })
-                    .catch((e) => setRegionError(String(e)))
+                    .catch((e) =>
+                      setRegionError(errorMessage(e, "Cloud Build 승인을 처리하지 못했어요.")),
+                    )
                     .finally(() => setRegionLoading(false));
                 }}
               >

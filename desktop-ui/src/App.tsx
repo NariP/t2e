@@ -33,6 +33,7 @@ import {
 } from "@/features/addons/model";
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
+import { errorMessage } from "@/lib/error-text";
 import { hidesOrg, setHide, useHide } from "@/lib/hide-mode";
 import {
   ALL,
@@ -244,7 +245,7 @@ export default function App() {
         setReport(await readUsage());
       },
       (e) => {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorMessage(e, "사용량을 불러오지 못했어요."));
       },
       () => {
         fetching.current = false;

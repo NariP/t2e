@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-text";
 import { useEffect, useState } from "react";
 import { GoogleAccount } from "../features/artifacts/GoogleAccount";
 import { TelegramAccount } from "../features/artifacts/TelegramAccount";
@@ -31,7 +32,7 @@ export function ConnectorAccount({
         if (live) setItem(rows.find((row) => row.bundle.manifest.provider === service));
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "커넥터 계정을 불러오지 못했어요."));
       })
       .finally(() => {
         if (live) setBusy(false);
@@ -61,7 +62,7 @@ export function ConnectorAccount({
           ),
         );
       },
-      (e) => setError(String(e)),
+      (e) => setError(errorMessage(e, "커넥터 계정을 바꾸지 못했어요.")),
       () => setBusy(false),
     );
   }

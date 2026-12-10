@@ -1,4 +1,5 @@
 import { type StoreApi, createStore } from "zustand/vanilla";
+import { errorMessage } from "./error-text.ts";
 import { mark } from "./jank-probe.ts";
 export type Polled<T> = { data: T; error: string };
 export type PollStore<T> = StoreApi<Polled<T>> & {
@@ -42,7 +43,7 @@ export function createPollStore<T>(
         }
       })
       .catch((e) => {
-        const error = String(e);
+        const error = errorMessage(e, "최신 내용을 불러오지 못했어요.");
         const now = store.getState();
         if (error !== now.error) publish({ ...now, error });
       })

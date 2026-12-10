@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  ERROR_BUDGET,
   THEME_FILE,
   classScope,
+  errorBudgetProblems,
   inspectClasses,
   inspectColors,
   inspectDesktopUi,
@@ -11,6 +13,7 @@ import {
   inspectSource,
   stylesheetClasses,
   tailwindClasses,
+  tallyErrors,
   themeBlocks,
 } from "../../scripts/desktop-ui-guards.mjs";
 
@@ -242,6 +245,82 @@ test("moved parts lay out forms, lists and labelled fields with classes", () => 
     (p) => `${p.line}:${p.message.split(" ")[0]}`,
   );
   assert.deepEqual(found, ["3:<form>", "4:<Label>"]);
+});
+
+test("a toast raised while handling a failure is an error toast", () => {
+  const broken = `
+    import { notify } from "@/components/ui/toast";
+    import { attempt } from "@/lib/attempt";
+    async function save() {
+      try { await run(); } catch (err) { notify("저장하지 못했어요"); }
+      run().catch(() => notify("실패", { id: "x" }));
+      run().then(() => {}, () => notify("실패"));
+      await attempt(run, () => { notify("실패", { kind: "done" }); });
+    }`;
+  const found = messages("components/panel.tsx", broken).filter((m) => /error toast/.test(m));
+  assert.equal(found.length, 4, found.join(" | "));
+  const safe = `
+    import { notify, notifyFailure } from "./ui/toast";
+    async function save() {
+      try { await run(); notify("저장했어요."); } catch (err) { notify("실패", { kind: "error", id: "save" }); }
+      run().then(() => notify("저장했어요.")).catch((err) => notifyFailure("save", err));
+    }
+    export function Form() {
+      const [notice, notify] = useState("");
+      run().catch(() => notify("실패"));
+    }`;
+  assert.deepEqual(
+    messages("components/panel.tsx", safe).filter((m) => /error toast/.test(m)),
+    [],
+  );
+});
+
+test("raw error renderings and silent swallows are counted where they are written", () => {
+  const code = `
+    import { attempt } from "@/lib/attempt";
+    async function load() {
+      run().catch((e) => setError(String(e)));
+      run().catch((err) => setError(err.message));
+      run().catch((error) => setError((error as Error).message));
+      run().catch((reason) => setError(\`실패: \${reason}\`));
+      try { await run(); } catch (cause) { show(cause.toString()); }
+      run().catch(() => {});
+      run().catch(() => undefined);
+      run().catch(() => null);
+      run().then(ok, () => {});
+      await attempt(run, () => {});
+      try { await run(); } catch {}
+    }`;
+  const tally = tallyErrors("components/panel.tsx", code);
+  assert.equal(tally.raw.length, 5, JSON.stringify(tally.raw));
+  assert.equal(tally.silent.length, 6, JSON.stringify(tally.silent));
+  const safe = `
+    import { errorText, ignoreOptional, optionalRead } from "@/lib/error-text";
+    async function load() {
+      run().catch((e) => setError(errorText(e, "목록을 불러오지 못했어요.")));
+      ignoreOptional(save());
+      const saved = await optionalRead(read(), null);
+      try { await run(); } catch (e) { notifyFailure("load", e); }
+      const text = String(count);
+      const label = item.message;
+    }`;
+  assert.deepEqual(tallyErrors("components/panel.tsx", safe), { raw: [], silent: [] });
+  assert.deepEqual(tallyErrors("lib/error-text.ts", code), { raw: [], silent: [] });
+});
+
+test("raw error renderings and silent swallows only go down from their stored budget", () => {
+  const at = (n) => Array.from({ length: n }, (_, i) => ({ file: "x.tsx", line: i + 1 }));
+  assert.deepEqual(
+    errorBudgetProblems({ raw: at(ERROR_BUDGET.raw), silent: at(ERROR_BUDGET.silent) }),
+    [],
+  );
+  const over = errorBudgetProblems({
+    raw: at(ERROR_BUDGET.raw + 1),
+    silent: at(ERROR_BUDGET.silent + 1),
+  }).map((p) => p.message);
+  assert.equal(over.length, 2, over.join(" | "));
+  assert.match(over[0], /raw error/);
+  assert.match(over[1], /silent/);
 });
 
 test("the desktop UI has no guard problems", async () => {

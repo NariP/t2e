@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { ALL, tagLabel } from "@/lib/orgs";
 import { PROVIDERS, providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
@@ -123,7 +124,7 @@ export function VaultPanel({
           }
         })
         .catch((e) => {
-          if (counter.current === version) setError(String(e));
+          if (counter.current === version) setError(errorMessage(e, "금고를 불러오지 못했어요."));
         });
     }
     loadedVersion.current = version;
@@ -139,7 +140,7 @@ export function VaultPanel({
         if (generation.current === version) setAccounts(items);
       })
       .catch((e) => {
-        if (generation.current === version) setError(String(e));
+        if (generation.current === version) setError(errorMessage(e, "금고를 불러오지 못했어요."));
       });
   });
   async function action(fn: () => Promise<void>) {
@@ -151,7 +152,7 @@ export function VaultPanel({
         await fn();
       },
       (e) => {
-        if (version === generation.current) setError(String(e));
+        if (version === generation.current) setError(errorMessage(e, "금고를 불러오지 못했어요."));
       },
       () => {
         if (version === generation.current) setBusy(false);
@@ -179,7 +180,10 @@ export function VaultPanel({
               delete next[account.id];
               return next;
             });
-            setAccountErrors((old) => ({ ...old, [account.id]: String(e) }));
+            setAccountErrors((old) => ({
+              ...old,
+              [account.id]: errorMessage(e, "금고 작업을 마치지 못했어요."),
+            }));
           }
         },
       );
@@ -268,7 +272,7 @@ export function VaultPanel({
           onConnected={() =>
             void call<Account[]>("vault_accounts", { org })
               .then(setAccounts)
-              .catch((e) => setError(String(e)))
+              .catch((e) => setError(errorMessage(e, "금고 작업을 마치지 못했어요.")))
           }
         />
       )}

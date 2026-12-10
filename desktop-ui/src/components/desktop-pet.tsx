@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useVisibleInterval } from "@/lib/use-event";
 import { call } from "@/lib/workspace";
@@ -48,7 +49,7 @@ export function DesktopPet() {
   const first = asks[0];
   const open = (sessionId?: string) =>
     void call("desktop_pet_open", { sessionId: sessionId ?? null }).catch((e) =>
-      setError(String(e)),
+      setError(errorMessage(e, "데스크톱 펫을 움직이지 못했어요.")),
     );
   return (
     <div className="desktop-pet">
@@ -58,7 +59,11 @@ export function DesktopPet() {
         </Pressable>
         <Pressable
           aria-label="티투이 펫 닫기"
-          onClick={() => void call("desktop_pet_close").catch((e) => setError(String(e)))}
+          onClick={() =>
+            void call("desktop_pet_close").catch((e) =>
+              setError(errorMessage(e, "데스크톱 펫을 움직이지 못했어요.")),
+            )
+          }
         >
           ×
         </Pressable>
@@ -81,7 +86,10 @@ export function DesktopPet() {
         className="pet-drag"
         aria-label="티투이를 드래그해서 이동"
         onPointerDown={(e) => {
-          if (e.button === 0) void call("desktop_pet_drag").catch((e) => setError(String(e)));
+          if (e.button === 0)
+            void call("desktop_pet_drag").catch((e) =>
+              setError(errorMessage(e, "데스크톱 펫을 움직이지 못했어요.")),
+            );
         }}
       >
         <img

@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { PERSONAL, orgName, tagLabel } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -59,7 +60,7 @@ export function BrowserAutofill({
         if (live) applyPreviewNow(v);
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "저장된 로그인을 불러오지 못했어요."));
       })
       .finally(() => {
         if (live) setBusy(false);
@@ -78,7 +79,7 @@ export function BrowserAutofill({
         setEditing(false);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "로그인 정보를 입력하지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -102,7 +103,10 @@ export function BrowserAutofill({
       },
       (e) => {
         setError(
-          `${String(e)} 자동으로 다시 입력하지 않아요. 웹페이지를 확인한 뒤 다시 열어 주세요.`,
+          errorMessage(
+            e,
+            "로그인 정보를 입력하지 못했어요. 자동으로 다시 입력하지 않으니 웹페이지를 확인한 뒤 다시 열어 주세요.",
+          ),
         );
         setPreview(null);
       },

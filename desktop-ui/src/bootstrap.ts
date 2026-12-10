@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-text";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PERSONAL, setOrganizations } from "./lib/orgs";
 
@@ -47,5 +48,6 @@ async function mount() {
 }
 void mount().catch((error) => {
   const root = document.getElementById("root");
-  if (root) root.textContent = `티투이를 열 수 없어요. ${String(error)}`;
+  if (root)
+    root.textContent = errorMessage(error, "티투이를 열 수 없어요. 앱을 다시 실행해 주세요.");
 });

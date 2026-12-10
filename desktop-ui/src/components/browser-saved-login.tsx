@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
@@ -30,7 +31,7 @@ export function BrowserSavedLogin({
         }
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, "저장된 로그인을 불러오지 못했어요."));
       })
       .finally(() => {
         if (live) setBusy(false);
@@ -49,7 +50,7 @@ export function BrowserSavedLogin({
         setDone(true);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "로그인 정보를 저장하지 못했어요."));
         setPreview(null);
       },
       () => {

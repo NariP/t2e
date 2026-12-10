@@ -1,5 +1,6 @@
 import { attempt, attemptSync } from "@/lib/attempt";
 import type { ApiSpec } from "@/lib/connector-spec";
+import { errorMessage } from "@/lib/error-text";
 import { withKeys } from "@/lib/keys";
 import { useState } from "react";
 import { Button } from "./ui/button";
@@ -121,7 +122,7 @@ export function GenerationInputs({
                     add(rows);
                   },
                   (err) => {
-                    setError(String(err));
+                    setError(errorMessage(err, "입력 파일을 불러오지 못했어요."));
                   },
                 )
               }

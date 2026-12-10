@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { validateDiagram } from "@/lib/chat-blocks";
+import { errorMessage, optionalRead } from "@/lib/error-text";
 import DOMPurify from "dompurify";
 import { useEffect, useState } from "react";
 
@@ -26,74 +27,72 @@ export default function ChatDiagram({ source }: { source: string }) {
   useEffect(() => {
     let alive = true;
     const timer = setTimeout(() => {
-      queue = queue
-        .catch(() => {})
-        .then(async () => {
-          if (!alive) return;
-          let host: HTMLDivElement | undefined;
-          return await attempt(
-            async () => {
-              const diagram = validateDiagram(source);
-              const css = getComputedStyle(document.documentElement);
-              const color = (name: string) => css.getPropertyValue(name).trim();
-              const colors = {
-                primaryColor: color("--status-info-surface"),
-                primaryTextColor: color("--foreground"),
-                primaryBorderColor: color("--border"),
-                lineColor: color("--muted-foreground"),
-                background: color("--background"),
-                secondaryColor: color("--status-success-surface"),
-                tertiaryColor: color("--status-warning-surface"),
-              };
-              const key = JSON.stringify([source, colors]);
-              let uri = cache.get(key);
-              if (!uri) {
-                const mermaid = await loadMermaid();
-                if (!alive) return;
-                mermaid.initialize({
-                  startOnLoad: false,
-                  securityLevel: "strict",
-                  theme: "base",
-                  themeVariables: colors,
-                  htmlLabels: false,
-                  flowchart: { htmlLabels: false },
-                  maxTextSize: 20000,
-                  maxEdges: 200,
-                  suppressErrorRendering: true,
-                });
-                host = document.createElement("div");
-                host.className = "chat-diagram-measure";
-                document.body.append(host);
-                const rendered = await mermaid.render(nextId(), diagram, host);
-                const svg = DOMPurify.sanitize(rendered.svg, {
-                  USE_PROFILES: { svg: true, svgFilters: true },
-                  FORBID_TAGS: ["foreignObject", "script", "a", "image"],
-                  FORBID_ATTR: ["href", "xlink:href"],
-                });
-                uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-                cache.set(key, uri);
-                if (cache.size > 30) {
-                  const [oldest] = cache.keys();
-                  if (oldest !== undefined) cache.delete(oldest);
-                }
+      queue = optionalRead(queue).then(async () => {
+        if (!alive) return;
+        let host: HTMLDivElement | undefined;
+        return await attempt(
+          async () => {
+            const diagram = validateDiagram(source);
+            const css = getComputedStyle(document.documentElement);
+            const color = (name: string) => css.getPropertyValue(name).trim();
+            const colors = {
+              primaryColor: color("--status-info-surface"),
+              primaryTextColor: color("--foreground"),
+              primaryBorderColor: color("--border"),
+              lineColor: color("--muted-foreground"),
+              background: color("--background"),
+              secondaryColor: color("--status-success-surface"),
+              tertiaryColor: color("--status-warning-surface"),
+            };
+            const key = JSON.stringify([source, colors]);
+            let uri = cache.get(key);
+            if (!uri) {
+              const mermaid = await loadMermaid();
+              if (!alive) return;
+              mermaid.initialize({
+                startOnLoad: false,
+                securityLevel: "strict",
+                theme: "base",
+                themeVariables: colors,
+                htmlLabels: false,
+                flowchart: { htmlLabels: false },
+                maxTextSize: 20000,
+                maxEdges: 200,
+                suppressErrorRendering: true,
+              });
+              host = document.createElement("div");
+              host.className = "chat-diagram-measure";
+              document.body.append(host);
+              const rendered = await mermaid.render(nextId(), diagram, host);
+              const svg = DOMPurify.sanitize(rendered.svg, {
+                USE_PROFILES: { svg: true, svgFilters: true },
+                FORBID_TAGS: ["foreignObject", "script", "a", "image"],
+                FORBID_ATTR: ["href", "xlink:href"],
+              });
+              uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+              cache.set(key, uri);
+              if (cache.size > 30) {
+                const [oldest] = cache.keys();
+                if (oldest !== undefined) cache.delete(oldest);
               }
-              if (alive) setResult({ source, uri });
-            },
-            (e) => {
-              if (alive)
-                setResult({
-                  source,
-                  error:
-                    e instanceof Error && e.message.startsWith("도식")
-                      ? e.message
-                      : "도식을 아직 표시할 수 없어요. 작성이 끝나면 형식을 확인해 주세요.",
-                });
-            },
-            () => {
-              host?.remove();
-            },
-          );
-        });
+            }
+            if (alive) setResult({ source, uri });
+          },
+          (e) => {
+            if (alive)
+              setResult({
+                source,
+                error: errorMessage(
+                  e,
+                  "도식을 아직 표시할 수 없어요. 작성이 끝나면 형식을 확인해 주세요.",
+                ),
+              });
+          },
+          () => {
+            host?.remove();
+          },
+        );
+      });
     }, 400);
     return () => {
       alive = false;

@@ -1,7 +1,8 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { attemptSync } from "@/lib/attempt";
+import { optionalSync } from "@/lib/error-text";
 import { useState } from "react";
 import {
   type BindingContext,
@@ -21,13 +22,22 @@ export function ConnectorKeySettings(ref: BindingContext) {
   const [opened, open] = useState(false);
   const [service, selectService] = useState("");
   const [keyId, selectKey] = useState("");
-  const [notice, notify] = useState("");
+  const [failure, fail] = useState<unknown>(null);
   if (!directory)
-    return <output className="text-[13px] text-muted-foreground">{error ?? ""}</output>;
-  const origin = attemptSync(
-    () => connectorOrigin(ref.origin),
-    () => null,
-  );
+    return (
+      <ErrorLine
+        error={error}
+        failed={{
+          ko: "조직 설정을 불러오지 못했어요.",
+          en: "Couldn't load the organization settings.",
+        }}
+      />
+    );
+  const failed = {
+    ko: "커넥터 자격 연결을 바꾸지 못했어요.",
+    en: "Couldn't change the connector credentials.",
+  };
+  const origin = optionalSync(() => connectorOrigin(ref.origin), null);
   if (origin === null) return null;
   const eligible = directory.accounts.filter(
     (a) => !a.archived && !a.needsReconnect && a.scope.includes(ref.organization),
@@ -50,9 +60,10 @@ export function ConnectorKeySettings(ref: BindingContext) {
       className="flex flex-col items-start gap-3"
       onSubmit={(e) => {
         e.preventDefault();
+        fail(null);
         void updateDirectory((s) => bindConnector(s, ref, service, keyId || undefined))
           .then(() => open(false))
-          .catch((err) => notify(String(err)));
+          .catch(fail);
       }}
     >
       <p className="text-[13px] leading-relaxed text-muted-foreground">
@@ -93,20 +104,22 @@ export function ConnectorKeySettings(ref: BindingContext) {
       </Button>
       {saved && (
         <Button
+          type="button"
           variant="outline"
-          onClick={() =>
+          onClick={() => {
+            fail(null);
             void updateDirectory((s) => forgetBinding(s, ref))
               .then(() => open(false))
-              .catch((err) => notify(String(err)))
-          }
+              .catch(fail);
+          }}
         >
           {t("Disconnect credentials", "자격 연결 해제")}
         </Button>
       )}
-      <Button variant="ghost" onClick={() => open(false)}>
+      <Button type="button" variant="ghost" onClick={() => open(false)}>
         {t("Cancel", "취소")}
       </Button>
-      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
+      <ErrorLine error={failure} failed={failed} />
     </form>
   );
 }

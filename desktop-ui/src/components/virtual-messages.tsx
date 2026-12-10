@@ -5,6 +5,7 @@ import {
   clearCaptureSource,
   useCaptureRecords,
 } from "@/lib/capture-records";
+import { ignoreOptional } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
 import type { Notice } from "@/lib/inbox-store";
 import {
@@ -218,11 +219,11 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     let disposed = false;
     setFeedback([]);
     const load = () => {
-      void poll<Feedback[]>("message_feedback", { sessionId: session.id })
-        .then((rows) => {
+      ignoreOptional(
+        poll<Feedback[]>("message_feedback", { sessionId: session.id }).then((rows) => {
           if (!disposed) setFeedback(rows);
-        })
-        .catch(() => {});
+        }),
+      );
     };
     load();
     reloadFeedback.current = load;

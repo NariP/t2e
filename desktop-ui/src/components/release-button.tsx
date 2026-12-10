@@ -1,6 +1,7 @@
 import { readProfileSection } from "@/features/bridge/profile";
 import { type Language, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { remoteWorkspace } from "@/lib/workspace";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -18,18 +19,17 @@ export function ReleaseButton() {
   useEffect(() => {
     if (!isTauri() || remoteWorkspace) return;
     let live = true;
-    readProfileSection<{ language?: Language | null }>("onboarding").then(
-      (state) => {
+    ignoreOptional(
+      readProfileSection<{ language?: Language | null }>("onboarding").then((state) => {
         if (live && state?.language) setLanguage(state.language);
-      },
-      () => {},
+      }),
     );
     invoke<string | null>("release_status").then(
       (next) => {
         if (live) setVersion(next);
       },
       (cause) => {
-        if (live) setError(String(cause));
+        if (live) setError(errorMessage(cause, "업데이트 정보를 불러오지 못했어요."));
       },
     );
     return () => {
@@ -47,7 +47,7 @@ export function ReleaseButton() {
         setVersion(null);
       },
       async (cause) => {
-        setError(String(cause));
+        setError(errorMessage(cause, "업데이트를 시작하지 못했어요."));
       },
       async () => {
         pending.current = false;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { type MediaItem, mediaMime } from "./creative-media";
+import { errorMessage } from "./error-text.ts";
 import { call, remoteWorkspace } from "./workspace";
 export function useMediaSource(item: MediaItem | undefined) {
   const [result, setResult] = useState<{ id: string; url?: string; error?: string } | null>(null);
@@ -45,7 +46,8 @@ export function useMediaSource(item: MediaItem | undefined) {
         else if (owned) URL.revokeObjectURL(owned);
       })
       .catch((e) => {
-        if (live) setResult({ id: item.id, error: String(e) });
+        if (live)
+          setResult({ id: item.id, error: errorMessage(e, "미리보기를 불러오지 못했어요.") });
       });
     return () => {
       live = false;

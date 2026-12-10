@@ -7,6 +7,7 @@ import {
   refreshCapture,
   useCaptureRecords,
 } from "@/lib/capture-records";
+import { errorMessage } from "@/lib/error-text";
 import {
   type JournalEntry,
   type JournalPeriod,
@@ -266,7 +267,7 @@ function EntryEditor({
         await refreshCapture();
       },
       async (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "캡처를 저장하지 못했어요."));
         await refreshCapture();
       },
       () => {
@@ -494,7 +495,7 @@ function ReminderEditor({
         setMessage("알림 설정을 저장했어요.");
       },
       (e) => {
-        setMessage(String(e));
+        setMessage(errorMessage(e, "캡처를 저장하지 못했어요."));
       },
       () => {
         setBusy(false);

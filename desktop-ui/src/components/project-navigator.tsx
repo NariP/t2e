@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { perWorkspace, sameRows, useBots, useSyncedProjects, useWorkspaceSelect } from "@/lib/bots";
+import { errorMessage } from "@/lib/error-text";
 import { type OrganizationTag, PERSONAL, visibleIn } from "@/lib/orgs";
 import { projectGroups } from "@/lib/project-navigation";
 import { signals } from "@/lib/signals";
@@ -82,7 +83,7 @@ export function ProjectNavigator({
         setRemoving(null);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
       },
       () => {
         setRemovingBusy(false);
@@ -136,7 +137,7 @@ export function ProjectNavigator({
         await workspaceStore.refresh();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
       },
       () => {
         setDeleting(false);
@@ -156,7 +157,7 @@ export function ProjectNavigator({
         await workspaceStore.refresh();
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
       },
     );
   }
@@ -171,7 +172,7 @@ export function ProjectNavigator({
         onOpenProject(p.id, path.split("/").pop() || "프로젝트");
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
       },
     );
   }

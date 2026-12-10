@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { optionalSync } from "./error-text.ts";
 const useValues = create<Record<string, string | null>>(() => ({}));
 function raw(key: string): string | null {
   try {
@@ -12,10 +13,9 @@ export function readStored(key: string): string | null {
   return kept !== undefined ? kept : raw(key);
 }
 export function writeStored(key: string, value: string | null) {
-  try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {}
+  optionalSync(() =>
+    value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value),
+  );
   useValues.setState({ [key]: value });
 }
 export function readStoredJson<T>(key: string, fallback: T): T {
@@ -56,8 +56,7 @@ export function readSession(key: string): string | null {
   }
 }
 export function writeSession(key: string, value: string | null) {
-  try {
-    if (value === null) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, value);
-  } catch {}
+  optionalSync(() =>
+    value === null ? sessionStorage.removeItem(key) : sessionStorage.setItem(key, value),
+  );
 }

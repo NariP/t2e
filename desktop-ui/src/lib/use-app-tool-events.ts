@@ -1,6 +1,7 @@
 import type { PanelId } from "@/components/workbench";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { type MediaItem, mediaReference } from "./creative-media";
+import { optionalSync } from "./error-text.ts";
 import { type Preference, applyPreferences } from "./settings";
 import { signals } from "./signals";
 import { readSession, readStored, writeSession, writeStored } from "./stored";
@@ -42,7 +43,7 @@ function applyToolEvent(
   detail: string,
   { session, historical, firstObservation, active, open, showMedia }: ToolEventContext,
 ) {
-  try {
+  optionalSync(() => {
     const event = JSON.parse(detail);
     if (event.event !== "t2e-tool" || !event.result || typeof event.id !== "string") return;
     const key = `t2e.tool-event.${event.id}`;
@@ -78,7 +79,7 @@ function applyToolEvent(
       if (media && showMedia) showMedia(media);
       else open(event.result.panel, event.result.targetOrg);
     }
-  } catch {}
+  });
 }
 export function useAppToolEvents(
   session: Session | undefined,

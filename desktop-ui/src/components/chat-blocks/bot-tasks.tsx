@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { type BotRow, refreshBots, sessionIndex, useBotView } from "@/lib/bots";
+import { errorMessage } from "@/lib/error-text";
 import type { Plan } from "@/lib/plan-view";
 import { taskRows } from "@/lib/task-list";
 import { showTaskPanel } from "@/lib/task-panel";
@@ -82,7 +83,7 @@ export function ChatBotTasks({ id }: { id: string }) {
                           refreshBots();
                         },
                         (e) => {
-                          setError(String(e));
+                          setError(errorMessage(e, "맡긴 일을 바꾸지 못했어요."));
                         },
                       );
                     }}

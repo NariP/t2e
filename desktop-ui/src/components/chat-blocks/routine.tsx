@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
 import { Clock3, Pause, Play, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -60,7 +61,8 @@ export function ChatRoutine({
         if (version === request.current) setItem(data);
       },
       (e) => {
-        if (version === request.current) setError(String(e));
+        if (version === request.current)
+          setError(errorMessage(e, "루틴 카드를 불러오지 못했어요."));
       },
       () => {
         if (version === request.current) {
@@ -104,7 +106,9 @@ export function ChatRoutine({
       },
       (e) => {
         if (version === request.current) {
-          setError(`${String(e)} 변경을 다시 누르기 전에 새로고침해 주세요.`);
+          setError(
+            errorMessage(e, "루틴을 바꾸지 못했어요. 변경을 다시 누르기 전에 새로고침해 주세요."),
+          );
           setItem(undefined);
         }
       },

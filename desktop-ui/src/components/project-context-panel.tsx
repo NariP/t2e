@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { useWorkspacePart } from "@/lib/bots";
+import { errorMessage } from "@/lib/error-text";
 import { useProjectMemories } from "@/lib/project-memories";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { type Memory, call } from "@/lib/workspace";
@@ -42,7 +43,7 @@ export function ProjectContextPanel({
           if (live) setDiff(v);
         })
         .catch((e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "프로젝트 기억을 불러오지 못했어요."));
         });
     }
     return () => {
@@ -68,7 +69,7 @@ export function ProjectContextPanel({
         setVersion((v) => v + 1);
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "프로젝트 기억을 저장하지 못했어요."));
       },
       () => {
         setBusy(false);

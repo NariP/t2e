@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
 import { isShared } from "@/lib/orgs";
 import { mutateRecord, readRecords, watchRecords } from "@/lib/records";
 import { withSharedRecords } from "@/lib/shared-records";
@@ -178,7 +179,7 @@ function YoutubePanelBody({
           setReady(true);
         })
         .catch((e) => {
-          if (live) setError(String(e));
+          if (live) setError(errorMessage(e, "유튜브 목록을 불러오지 못했어요."));
         });
     refresh();
     const unwatch = [
@@ -208,7 +209,7 @@ function YoutubePanelBody({
         return true;
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
         return false;
       },
       () => {
@@ -235,7 +236,7 @@ function YoutubePanelBody({
         return id;
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
         return undefined;
       },
     );
@@ -315,7 +316,7 @@ function YoutubePanelBody({
         (e) => {
           if (live && Date.now() >= deadline) {
             setLoading(false);
-            setError(String(e));
+            setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
           }
         },
         () => {
@@ -365,7 +366,7 @@ function YoutubePanelBody({
         setError("");
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
       },
     );
   }
@@ -448,7 +449,7 @@ function YoutubePanelBody({
           if (attempts >= 25) {
             setPlayRequest(null);
             advancing.current = false;
-            setError(String(e));
+            setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
           }
         },
         () => {
@@ -476,23 +477,18 @@ function YoutubePanelBody({
     const refresh = async () => {
       if (inflight) return;
       inflight = true;
-      await attempt(
-        async () => {
-          const v = await call<Playback>("youtube_control", {
-            org: space,
-            tab: playTabId,
-            action: "state",
-          });
-          if (live) {
-            setPlayer(v);
-            advanceIfEnded(v);
-          }
-        },
-        () => {},
-        () => {
-          inflight = false;
-        },
-      );
+      await optionalRead(async () => {
+        const v = await call<Playback>("youtube_control", {
+          org: space,
+          tab: playTabId,
+          action: "state",
+        });
+        if (live) {
+          setPlayer(v);
+          advanceIfEnded(v);
+        }
+      });
+      inflight = false;
     };
     void refresh();
     const timer = setInterval(() => void refresh(), active ? 1500 : 3000);
@@ -506,12 +502,14 @@ function YoutubePanelBody({
   // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     if (!playTabId || !nativeWorkspace) return;
-    void call("youtube_control", {
-      org: space,
-      tab: playTabId,
-      action: "video_view",
-      value: embedded ? 1 : 0,
-    }).catch(() => {});
+    ignoreOptional(
+      call("youtube_control", {
+        org: space,
+        tab: playTabId,
+        action: "video_view",
+        value: embedded ? 1 : 0,
+      }),
+    );
   }, [embedded, space, playTabId, playingVideo]);
   const displayedPlayer: Playback = {
     ...player,
@@ -606,7 +604,7 @@ function YoutubePanelBody({
         }
       },
       (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
       },
     );
   }
