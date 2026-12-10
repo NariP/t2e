@@ -278,14 +278,6 @@
   },
   {
     "suite": "node",
-    "file": "tests/inbox/rules.test.mjs",
-    "name": "chat saves explicit subject and channel rules but asks for an ambiguous channel",
-    "ids": [
-      "F05-09"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/kit/chrome.test.mjs",
     "name": "AC-56 pins unchanged upstream files and rejects one altered byte",
     "ids": [
@@ -2068,6 +2060,38 @@
     "name": "F07-06 the browser screen pairs a Chrome profile to the chosen organization and disconnects only that pairing",
     "ids": [
       "F07-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-steps.test.mjs",
+    "name": "F07-02 a t2e-browser-request block shows the proposed address and step, and review opens that address in the conversation organization's browser tab",
+    "ids": [
+      "F07-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-steps.test.mjs",
+    "name": "F07-02 after review the step runs on that tab only when the user presses run, and the chosen result goes into the conversation draft",
+    "ids": [
+      "F07-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-steps.test.mjs",
+    "name": "F07-02 a step the open page does not offer is refused in plain words and nothing else runs",
+    "ids": [
+      "F07-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-steps.test.mjs",
+    "name": "F07-02 the conversation's paired Chrome group opens the proposed page and its shared result goes into the draft",
+    "ids": [
+      "F07-02"
     ]
   },
   {

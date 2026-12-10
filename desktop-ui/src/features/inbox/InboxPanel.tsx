@@ -14,7 +14,6 @@ import { selectConnectorKey } from "../organizations/connector-keys";
 import type { Account } from "../organizations/policy";
 import { useDirectory } from "../organizations/store";
 import { Collector } from "./Collector";
-import type { Rule } from "./rules";
 
 type Language = "en" | "ko";
 type Source = { partialSearch?: boolean; id: string; name: string; service: string; place: string };
@@ -33,6 +32,11 @@ type Notice = {
   replyState: string | null;
 };
 type Reply = { ticket: string; source: string; target: string; body: string };
+type Rule = {
+  field: "subject" | "sender" | "place" | "body";
+  term: string;
+  label: "hide" | "normal" | "important" | "reply";
+};
 type RuleRow = Rule & { id: number };
 const action = <T,>(request: Record<string, unknown>) => invoke<T>("inbox_action", { request });
 export function Sources({

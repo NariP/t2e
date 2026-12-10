@@ -1,5 +1,6 @@
 import { ChatAddonBlock } from "@/features/addons/ChatAddonBlock";
 import { ChromeImport } from "@/features/browser/ChromeImport";
+import { BrowserRequestCard } from "@/features/browser/RequestCard";
 import { attemptSync } from "@/lib/attempt";
 import {
   blockLanguage,
@@ -102,6 +103,16 @@ function Block({
       if (language === "t2e-chrome-import")
         return canExecute ? (
           <ChromeImport org={botOwner(projectId)} ko={displayLanguage() === "ko"} />
+        ) : null;
+      if (language === "t2e-browser-request")
+        return canExecute ? (
+          <BrowserRequestCard
+            source={source}
+            org={botOwner(projectId)}
+            ko={displayLanguage() === "ko"}
+            projectId={projectId}
+            sessionId={sessionId}
+          />
         ) : null;
       if (language === "mermaid")
         return (
@@ -319,6 +330,7 @@ export function ChatMarkdown({
               "t2e-pr-stack",
               "t2e-addon",
               "t2e-chrome-import",
+              "t2e-browser-request",
             ].includes(language)
           )
             return (

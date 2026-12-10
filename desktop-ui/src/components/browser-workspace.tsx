@@ -1,4 +1,5 @@
 import { ChromeImport } from "@/features/browser/ChromeImport";
+import { publishBrowserTabs } from "@/features/browser/open-tabs";
 import { attempt, attemptSync } from "@/lib/attempt";
 import {
   type BrowserLoginState,
@@ -46,6 +47,9 @@ type Update = { org: string; id: string; url?: string; title?: string };
 type Popup = { org: string; url: string };
 const blank = (): BrowserTab => ({ id: crypto.randomUUID(), url: "", title: "새 탭" });
 let visibleOwner: symbol | null = null;
+const setVisibleOwner = (next: symbol | null) => {
+  visibleOwner = next;
+};
 let queue: Promise<unknown> = Promise.resolve();
 function command(args: Record<string, unknown>, current: () => boolean = () => true) {
   const result = optionalRead(queue).then(() =>
@@ -55,6 +59,7 @@ function command(args: Record<string, unknown>, current: () => boolean = () => t
   return result;
 }
 onKeptDrop<Record<string, BrowserTab[]>>("browser-tabs", (spaces) => {
+  for (const space of Object.keys(spaces)) publishBrowserTabs(space, null);
   if (nativeWorkspace)
     for (const [space, tabs] of Object.entries(spaces))
       for (const tab of tabs)
@@ -165,6 +170,13 @@ export function BrowserWorkspace({
   useEffect(() => {
     if (selectedId !== undefined) onSelection?.({ id: selectedId, url: selectedUrl || "" });
   }, [selectedId, selectedUrl, onSelection]);
+  useEffect(() => {
+    if (org !== "all")
+      publishBrowserTabs(org, {
+        tabs: tabs.map((tab) => ({ id: tab.id, url: tab.url })),
+        selected: selectedId,
+      });
+  }, [org, tabs, selectedId]);
   const openTab = (space: string, url = "", id?: string) => {
     const next = {
       ...blank(),
@@ -234,7 +246,7 @@ export function BrowserWorkspace({
     let live = true;
     const me = owner.current;
     const url = urlNow();
-    if (active && !suspended) visibleOwner = me;
+    if (active && !suspended) setVisibleOwner(me);
     let previous = "";
     const sync = () => {
       if (visibleOwner !== me) return;
@@ -282,7 +294,7 @@ export function BrowserWorkspace({
       window.removeEventListener("resize", sync);
       window.removeEventListener("scroll", sync, true);
       if (visibleOwner === me) {
-        visibleOwner = null;
+        setVisibleOwner(null);
         ignoreOptional(command({ action: "hide", org }));
       }
     };

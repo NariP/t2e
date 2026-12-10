@@ -53,7 +53,7 @@ const RAW_FIELDS = {
   button: "Use Button, MenuButton, Item or Pressable from components/ui.",
 };
 
-export const ERROR_BUDGET = { raw: 44, silent: 12 };
+export const ERROR_BUDGET = { raw: 32, silent: 6 };
 const ERROR_HOME = "lib/error-text.ts";
 const ERROR_NAME = /^(?:e|err|error|reason|cause|ex|exception|failure)$/u;
 const SETTLE = new Set(["attempt", "attemptSync"]);

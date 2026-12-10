@@ -1,9 +1,10 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
-import { Procedure } from "./Procedure.tsx";
+import { Procedure } from "./Procedure";
 type Review = {
   state?: string;
   title: string;
@@ -84,7 +85,12 @@ export function PageActions({
       },
       async (cause) => {
         set(null);
-        fail(String(cause));
+        fail(
+          errorMessage(
+            cause,
+            ko ? "이 탭에서 동작을 마치지 못했어요." : "Could not finish this action in the tab.",
+          ),
+        );
       },
       async () => {
         block(false);
@@ -104,7 +110,7 @@ export function PageActions({
         set(null);
       },
       async (cause) => {
-        fail(String(cause));
+        fail(errorMessage(cause, ko ? "링크로 이동하지 못했어요." : "Could not open the link."));
       },
       async () => {
         block(false);

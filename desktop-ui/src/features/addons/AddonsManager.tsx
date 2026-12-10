@@ -16,7 +16,6 @@ import { addonPanelId, builtinOf, useInstalledAddons } from "./model";
 const panelBuiltins: string[] = [
   "youtube",
   "simulator",
-  "weather",
   "deployments",
   "create",
   "polish",

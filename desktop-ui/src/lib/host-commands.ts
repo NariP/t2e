@@ -330,15 +330,6 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       return invoke("inbox_action", {
         request: { kind: "removeSource", organization: args.org, id: args.id },
       });
-    case "open_billing_chrome": {
-      const rows =
-        await invoke<{ id: string; api?: { billingConsole?: { url: string } } }[]>(
-          "connector_catalog",
-        );
-      const url = rows.find((r) => r.id === args.service)?.api?.billingConsole?.url;
-      if (!url) throw Error("등록된 공식 결제 페이지가 없어요.");
-      return invoke("chrome_open_url", { organizationId: args.org, url });
-    }
     case "figma_connection_status":
     case "login_figma": {
       if (command === "login_figma") {

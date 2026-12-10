@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
@@ -27,7 +28,10 @@ export function Procedure({
     show("");
     await attempt(
       work,
-      async (e) => show(String(e)),
+      async (e) =>
+        show(
+          errorMessage(e, t("Could not finish the skill step.", "스킬 작업을 마치지 못했어요.")),
+        ),
       async () => block(false),
     );
   }

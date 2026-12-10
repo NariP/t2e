@@ -1,4 +1,9 @@
-import type { ConversationContext } from "./LiveReply";
+type ConversationContext = {
+  used: number | null;
+  window: number | null;
+  input: number | null;
+  cached: number | null;
+};
 export type Message = {
   id: number;
   role: "user" | "assistant" | "error" | "system";

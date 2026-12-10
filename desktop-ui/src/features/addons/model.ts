@@ -14,8 +14,6 @@ import simulatorManifest from "../../../../addons/simulator/artifact.json";
 import simulatorPanel from "../../../../addons/simulator/panels/devices.json";
 import editorManifest from "../../../../addons/text-editor/artifact.json";
 import editorPanel from "../../../../addons/text-editor/panels/edit.json";
-import weatherManifest from "../../../../addons/weather-panel/artifact.json";
-import weatherPanel from "../../../../addons/weather-panel/panels/weather.json";
 import youtubeManifest from "../../../../addons/youtube-player/artifact.json";
 import youtubePanel from "../../../../addons/youtube-player/panels/player.json";
 import type { Artifact } from "../artifacts/author";
@@ -25,7 +23,6 @@ import { reviewedAddon } from "../artifacts/reviewed";
 export type BuiltinPanel =
   | "youtube"
   | "simulator"
-  | "weather"
   | "deployments"
   | "create"
   | "polish"
@@ -40,7 +37,6 @@ const builtins: [BuiltinPanel, (item: Artifact) => boolean][] = [
   ["native", reviewedAddon(nativeManifest, { "panels/native.json": nativePanel })],
   ["youtube", reviewedAddon(youtubeManifest, { "panels/player.json": youtubePanel })],
   ["simulator", reviewedAddon(simulatorManifest, { "panels/devices.json": simulatorPanel })],
-  ["weather", reviewedAddon(weatherManifest, { "panels/weather.json": weatherPanel })],
   [
     "deployments",
     reviewedAddon(deploymentsManifest, { "panels/deployments.json": deploymentsPanel }),

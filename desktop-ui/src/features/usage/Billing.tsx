@@ -5,14 +5,10 @@ import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
-import manifest from "../../../../addons/billing-console/artifact.json";
-import panel from "../../../../addons/billing-console/panels/balance.json";
-import { reviewedAddon } from "../artifacts/reviewed";
 import { attempt } from "../attempt";
 import { readProfileSection } from "../bridge/profile";
-import { currentBrowserTab } from "../browser/Panel";
+import { currentBrowserTab } from "../browser/open-tabs";
 import type { ChromeProfile, GuideState } from "../onboarding/model";
-export const isBilling = reviewedAddon(manifest, { "panels/balance.json": panel });
 type Amount = { service: string; value: string; unit: string };
 export function ReadConsole({
   org,

@@ -11,7 +11,6 @@ import { library } from "../artifacts/client";
 import { attempt } from "../attempt";
 import type { Language } from "../onboarding/model";
 import { useDirectory } from "../organizations/store";
-import { Tokens } from "./Tokens";
 
 type Source = {
   connector: string;
@@ -274,31 +273,5 @@ export function Balances({ org, language }: { org: string; language: Language })
         )}
       </CardContent>
     </Card>
-  );
-}
-export function UsagePanel({ language }: { language: Language }) {
-  const { directory } = useDirectory();
-  const [chosen, setChosen] = useState("");
-  const org =
-    directory?.organizations.find((o) => o.id === (chosen || directory.current))?.id || "";
-  const ko = language === "ko";
-  return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-base font-semibold">{ko ? "사용량" : "Usage"}</h2>
-      <Tokens language={language} />
-      <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
-        {ko ? "사용량 조직" : "Usage organization"}
-        <Select
-          label={ko ? "사용량 조직" : "Usage organization"}
-          value={org}
-          onValueChange={setChosen}
-          options={[
-            { value: "", label: ko ? "조직 선택" : "Choose organization" },
-            ...(directory?.organizations.map((o) => ({ value: o.id, label: o.name })) ?? []),
-          ]}
-        />
-      </Label>
-      {org && <Balances key={org} org={org} language={language} />}
-    </section>
   );
 }

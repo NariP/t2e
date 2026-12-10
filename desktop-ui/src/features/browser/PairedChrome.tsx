@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
@@ -41,7 +42,8 @@ export function PairedChrome({
             : "Chrome tab opened. Review this page's actions in the extension popup.",
         );
       },
-      async (e) => show(String(e)),
+      async (e) =>
+        show(errorMessage(e, ko ? "Chrome 탭을 열지 못했어요." : "Could not open the Chrome tab.")),
       async () => setBusy(false),
     );
   }
