@@ -42,6 +42,12 @@ type Page = {
   cursor: { message: number; edit: number };
   more: boolean;
   messages: { id: number; role: string; text: string }[];
+  context?: {
+    used: number | null;
+    window: number | null;
+    cached: number | null;
+    input: number | null;
+  } | null;
 };
 type Message = Session["messages"][number];
 type History = {
@@ -165,7 +171,16 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
       : {}),
   }));
   const activities = reported.map((row) => ({ text: row.text, detail: row.detail }));
+  const meter = firstPage.context;
+  const usage = meter
+    ? {
+        context: { usedTokens: meter.used, windowTokens: meter.window },
+        cache_read_input_tokens: meter.cached,
+        input_tokens: meter.input,
+      }
+    : null;
   const controlVersion = JSON.stringify([
+    usage,
     followUps,
     approvals,
     reported.at(-1)?.id ?? 0,
@@ -206,7 +221,7 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
   history.controls = controlVersion;
   return {
     id,
-    metadata: { ...metadata, followUps, approvals, activities },
+    metadata: { ...metadata, followUps, approvals, activities, usage },
     reset: !prior,
     messageCount: history.messages.length,
     messages: [...changes].map(([index, message]) => ({ index, message })),

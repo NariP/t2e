@@ -15,11 +15,15 @@ export function ProjectContextPanel({
   const [org = "", , projectId] = scope.split(":");
   const { allProjects: projects } = useWorkspaceProjects(org);
   const memoryRevision = useWorkspacePart((data) => data.memoryRevision);
-  const memories = useProjectMemories(projectId, memoryRevision, kind === "memory");
   const project = projects.find((p) => p.id === projectId);
   const [diff, setDiff] = useState<Diff | null>(null);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
+  const memories = useProjectMemories(
+    projectId,
+    (memoryRevision ?? 0) + version,
+    kind === "memory",
+  );
   const [draft, setDraft] = useState<Partial<Memory> | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,6 +65,7 @@ export function ProjectContextPanel({
           });
         setDraft(null);
         setDeleting(null);
+        setVersion((v) => v + 1);
       },
       (e) => {
         setError(String(e));

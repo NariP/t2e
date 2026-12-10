@@ -163,7 +163,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
               : command === "prioritize_followup"
                 ? "first"
                 : "retry";
-      return mutate({
+      const result = await mutate({
         kind: "queueControl",
         thread: args.sessionId,
         id: Number(args.messageId),
@@ -171,6 +171,9 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         text: args.prompt ?? "",
         expected: args.expected,
       });
+      if (op !== "hold" && op !== "delete")
+        void invoke("workspace_drain", { id: args.sessionId }).catch(() => undefined);
+      return result;
     }
     case "submit_followup":
       return queueConversation(args);
@@ -197,12 +200,14 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     }
     case "answer_work": {
       const answers = Object.values((args.answers ?? {}) as Record<string, string[]>).flat();
-      return mutate({
+      const result = await mutate({
         kind: "answerDecision",
         thread: args.sessionId,
         id: args.approvalId,
         answer: args.allow ? answers.join("\n") || "approve" : "deny",
       });
+      void invoke("workspace_drain", { id: args.sessionId }).catch(() => undefined);
+      return result;
     }
     case "local_vault_status":
     case "local_vault_action":

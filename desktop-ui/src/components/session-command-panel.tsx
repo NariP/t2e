@@ -213,6 +213,8 @@ function SessionCommand({
           setMessage("이름을 변경했어요.");
         } else if (command === "compact") {
           await call("start_work", {
+            clientMessageId: crypto.randomUUID(),
+            permissionMode: session.permissionMode,
             projectId: session.projectId,
             sessionId: session.id,
             provider: session.provider,
@@ -258,7 +260,7 @@ function SessionCommand({
       {nativeWorkspace && !rows.length && (
         <p>아직 선택할 대화가 없어요. 프로젝트에서 대화를 시작한 뒤 사용해 주세요.</p>
       )}
-      {session && command !== "rename" && command !== "status" && !session.remoteId && (
+      {session && command !== "rename" && command !== "status" && !session.runId && (
         <p>실행기에서 한 번 이상 진행한 대화가 필요해요.</p>
       )}
       {running && command === "compact" && <p>진행 중인 작업이 끝나면 실행할 수 있어요.</p>}
@@ -308,7 +310,7 @@ function SessionCommand({
             선택한 대화의 실행기에 컨텍스트 압축을 요청합니다. 대화가 짧으면 압축되지 않을 수
             있어요.
           </p>
-          <Button disabled={!session?.remoteId || !!running || busy} onClick={() => void action()}>
+          <Button disabled={!session?.runId || !!running || busy} onClick={() => void action()}>
             대화 압축
           </Button>
         </>

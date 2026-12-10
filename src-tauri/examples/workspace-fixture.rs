@@ -1,3 +1,5 @@
+#[path = "support/conversation_fixture.rs"]
+mod conversation_fixture;
 #[path = "support/deploy_fixture.rs"]
 mod deploy_fixture;
 #[path = "support/github_fixture.rs"]
@@ -350,7 +352,20 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
     let app = mock_builder()
         .manage(ProfileRoot::open(path.to_owned()).map_err(|e| e.to_string())?)
         .manage(t2e::storage::Maintenance::default())
+        .manage(t2e::renderer::replies::Replies::default())
         .invoke_handler(tauri::generate_handler![
+            t2e::renderer::replies::reply_snapshot,
+            t2e::organizations::renderer_git::session_git,
+            t2e::storage::media_host::archived_preview,
+            t2e::storage::media_host::archived_clean,
+            t2e::workspace::cancel::stop_work,
+            t2e::organizations::renderer_git::code_view,
+            t2e::storage::media_host::media_begin,
+            t2e::storage::media_host::media_append,
+            t2e::storage::media_host::media_finish,
+            t2e::storage::media_host::media_abort,
+            t2e::storage::media_host::media_selection,
+            t2e::storage::media_host::media_list,
             t2e::usage::catalog::model_catalog,
             t2e::usage::usage_tokens,
             t2e::usage::renderer_report::get_usage,
@@ -451,6 +466,7 @@ fn main() -> Result<(), String> {
         .is_some_and(|v| v["enabled"] == true);
     let git_cards = t2e::organizations::git_actions::Cards::default();
     let processes = t2e::organizations::process::Processes::default();
+    let held = conversation_fixture::Held::default();
     for line in std::io::stdin().lock().lines() {
         let reply = (|| {
             let request: Request = serde_json::from_str(&line.map_err(|e| e.to_string())?)
@@ -722,13 +738,17 @@ fn main() -> Result<(), String> {
                     &mut db,
                     serde_json::from_value(component).map_err(|e| e.to_string())?,
                 ),
+                "workspace_drain" if held.holds(args["id"].as_str().unwrap_or("")) => Ok(Value::Null),
                 "workspace_drain" => {
                     let id = args["id"].as_str().ok_or("Missing thread")?;
                     model::followups::recover(&db, id)?;
                     model::followups::drain(
                         &mut db,
                         id,
-                        |db, turn, _| model::turn(db, turn, |_| Ok("Local runner response".into())),
+                        |db, turn, opts| model::turn_with_options(db, turn, &opts, |ctx| {
+                            conversation_fixture::record(&root.0, &turn.id, &turn.text, &ctx, &opts);
+                            conversation_fixture::reply(&root.0, &turn.text).map(|_| "Local runner response".into())
+                        }),
                         || {},
                     )?;
                     Ok(Value::Null)
@@ -766,10 +786,20 @@ fn main() -> Result<(), String> {
                     Ok(json!({"tools":called}))
                 }
                 "workspace_run" => {
-                    let turn = serde_json::from_value(component).map_err(|e| e.to_string())?;
-                    let opts = serde_json::from_value(args["options"].clone())
+                    let turn:model::Turn = serde_json::from_value(component).map_err(|e| e.to_string())?;
+                    let opts:t2e::workspace::Options = serde_json::from_value(args["options"].clone())
                         .map_err(|e| e.to_string())?;
+                    if turn.text.starts_with("Fixture long run") {
+                        return held.start(&root.0, turn, opts).map(|_| Value::Null);
+                    }
                     let result=model::turn_with_options(&mut db, &turn, &opts, |ctx| {
+                        conversation_fixture::record(&root.0, &turn.id, &turn.text, &ctx, &opts);
+                        if let Some(reply) = conversation_fixture::scripted(&root.0, &turn.text) {
+                            return Ok(reply);
+                        }
+                        if turn.text.contains("Fixture fails") {
+                            return conversation_fixture::reply(&root.0, &turn.text);
+                        }
                         if !args["tools"].is_null() {
                             let (_,shown)=runner_tools(&root.0,&turn.id,&opts,&args["tools"])?;
                             return Ok(format!("Local runner response{shown}"));
@@ -797,7 +827,7 @@ fn main() -> Result<(), String> {
                         };
                         Ok(format!("```t2e-decision\n{card}\n```"))
                     });
-                    model::fallback::continue_if_needed(&mut db,&turn,result,|db,next,options|model::turn_with_options(db,next,&options,|_|Ok("Alternate runner finished".into())))?;
+                    model::fallback::continue_if_needed(&mut db,&turn,result,|db,next,options|model::turn_with_options(db,next,&options,|ctx|{conversation_fixture::record(&root.0,&next.id,&next.text,&ctx,&options);Ok("Alternate runner finished".into())}))?;
                     Ok(Value::Null)
                 }
                 "read_profile_section" => Ok(root
@@ -812,7 +842,11 @@ fn main() -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
                     Ok(Value::Null)
                 }
-                "onboarding_connect" | "storage_notice" | "browser_control" => Ok(Value::Null),
+                "browser_control" => {
+                    conversation_fixture::note(&root.0, "browser_control", args);
+                    Ok(Value::Null)
+                }
+                "onboarding_connect" | "storage_notice" => Ok(Value::Null),
                 "fixture_extension_pair" => {
                     let mut stream =
                         std::os::unix::net::UnixStream::connect(t2e_chrome_host::socket(&root.0)?)
@@ -826,9 +860,9 @@ fn main() -> Result<(), String> {
                 "fixture_quit_mid_run" => quit_mid_run(&root.0, &db, args),
                 "fixture_bundled_addons" => t2e::simulator::install(&root.0).map(|_| Value::Null),
                 "simulator_control" => bundled_simulator(&root.0),
-                "media_selection" => Ok(json!([])),
-                "media_list" => Ok(json!([])),
-                command => forward(&real, command, args),
+                "media_selection" | "media_list" => forward(&real, &request.command, args).or_else(|_| Ok(json!([]))),
+                command => conversation_fixture::boundary(&root.0, command, args)
+                    .unwrap_or_else(|| forward(&real, command, args)),
             }
         })();
         let envelope = match reply {

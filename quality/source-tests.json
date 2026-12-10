@@ -1371,6 +1371,119 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/conversation-attachments.test.mjs",
+    "name": "files chosen, a pasted image and a dropped file wait under the composer, a removed one is left out, and only the next message carries them to the runner",
+    "ids": [
+      "F01-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-commands.test.mjs",
+    "name": "/rename, /compact and /resume rename the conversation, compact its history through the runner and reopen it to continue",
+    "ids": [
+      "F01-10"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-details.test.mjs",
+    "name": "a reply is rated, given a note and copied, and the rating stays after reopening",
+    "ids": [
+      "F01-19"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-details.test.mjs",
+    "name": "project memory opened from the conversation is added, edited and deleted there, and the saved notes reach the next run",
+    "ids": [
+      "F01-14"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-details.test.mjs",
+    "name": "text typed but not sent stays in each conversation when the user leaves the screen and comes back",
+    "ids": [
+      "F01-24"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-details.test.mjs",
+    "name": "the composer shows the remaining context and cache hit rate the runner reported for this conversation",
+    "ids": [
+      "F01-13"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-fallback.test.mjs",
+    "name": "when Claude hits its subscription limit the same request continues on Codex in the same conversation and the conversation says so",
+    "ids": [
+      "F01-18"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-links.test.mjs",
+    "name": "a link in a reply opens in the organization's Chrome, ⌘-click opens it in the built-in browser, and src/app.ts:3 opens the file in the code view",
+    "ids": [
+      "F01-23"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-list.test.mjs",
+    "name": "conversations are listed under their project, found by search, archived, restored, and only archived ones are deleted",
+    "ids": [
+      "F01-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-projects.test.mjs",
+    "name": "a folder connected with an organization tag is listed under that organization; removing it keeps the folder and its conversations and reconnecting the folder brings them back",
+    "ids": [
+      "F01-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-projects.test.mjs",
+    "name": "with an organization selected, adding a project opens the folder picker at once and tags the folder with that organization",
+    "ids": [
+      "F01-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-queue.test.mjs",
+    "name": "messages sent during a run wait in order and can be edited, sent first, held, retried and deleted before the conversation sends them",
+    "ids": [
+      "F01-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-review.test.mjs",
+    "name": "/review runs a read-only first review and a cross check by the other runner on the current changes and records both in a review conversation",
+    "ids": [
+      "F01-17"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-runs.test.mjs",
+    "name": "a request goes out with the chosen runner, model and effort on Enter, Shift+Enter keeps writing, and each permission mode reaches the runner and stays with the conversation",
+    "ids": [
+      "F01-02",
+      "F01-04"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/settings-chat.test.mjs",
     "name": "chat reports every user setting, changes each one, and the settings screen and a reopened app show the saved values",
     "ids": [
