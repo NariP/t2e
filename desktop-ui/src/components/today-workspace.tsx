@@ -81,23 +81,31 @@ const briefing = perWorkspace((data) => {
       ...waiting,
       ...running,
       ...scope.sessions.filter((s) => !["running", "waiting"].includes(s.status)),
-    ]
-      .slice(0, 5)
-      .map((s) => ({
-        id: s.id,
-        projectId: s.projectId,
-        provider: s.provider,
-        status: s.status,
-        title: s.title,
-        project: scope.projects.find((p) => p.id === s.projectId)?.name,
-        label: sessionStatusLabel(s),
-        last: s.activities.at(-1)?.text,
-      })),
+    ].map((s) => ({
+      id: s.id,
+      projectId: s.projectId,
+      provider: s.provider,
+      status: s.status,
+      title: s.title,
+      project: scope.projects.find((p) => p.id === s.projectId)?.name,
+      label: sessionStatusLabel(s),
+      last: s.activities.at(-1)?.text,
+    })),
   };
 });
 type Briefing = ReturnType<typeof briefing>;
-const useBriefing = () =>
-  useWorkspaceSelect(
+type Overview = {
+  projects: number;
+  waiting: number;
+  running: number;
+  cards: { thread: string; state: string }[];
+};
+const activityKey = perWorkspace((data) =>
+  data.sessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.archived}`).join("|"),
+);
+const stateLabels: Record<string, string> = { waiting: "확인 필요", running: "실행 중" };
+const useBriefing = () => {
+  const local = useWorkspaceSelect(
     briefing,
     (a: Briefing, b: Briefing) =>
       a.projects === b.projects &&
@@ -105,6 +113,39 @@ const useBriefing = () =>
       a.running === b.running &&
       sameRows(a.cards, b.cards),
   );
+  const key = useWorkspaceSelect(activityKey, Object.is);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the overview is read again whenever a conversation changes
+  useEffect(() => {
+    if (!nativeWorkspace || remoteWorkspace) return;
+    let live = true;
+    call<Overview>("today_overview", { organization: null })
+      .then((value) => {
+        if (live) setOverview(value);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  if (!overview) return { ...local, cards: local.cards.slice(0, 5) };
+  const state = new Map(overview.cards.map((c) => [c.thread, c.state]));
+  const rank = (id: string) => ["waiting", "running"].indexOf(state.get(id) ?? "") + 1 || 3;
+  return {
+    projects: overview.projects,
+    waiting: overview.waiting,
+    running: overview.running,
+    cards: local.cards
+      .map((c) => {
+        const known = state.get(c.id) ?? "";
+        return stateLabels[known]
+          ? { ...c, status: known as typeof c.status, label: stateLabels[known] }
+          : c;
+      })
+      .sort((x, y) => rank(x.id) - rank(y.id))
+      .slice(0, 5),
+  };
+};
 function TodayWelcome({ onVault }: { onVault: () => void }) {
   const { projects, waiting, running } = useBriefing();
   return (
@@ -342,7 +383,7 @@ export function TodayWorkspace({
       async () => {
         const attachments = draft.files.map(({ name, dataUrl }) => ({ name, dataUrl }));
         if (!history && !draft.files.length && text.includes("@") && activeBots.length) {
-          const council = await call<{ council: boolean }>("today_council", {
+          const council = await call<{ council: boolean; sessionId?: string }>("today_council", {
             prompt: text,
             clientMessageId,
             org: assistantProject?.org || org,
@@ -351,7 +392,10 @@ export function TodayWorkspace({
             model: settings[engine].model,
           });
           if (council.council) {
-            submission.accepted(clientMessageId);
+            const meeting =
+              council.sessionId && council.sessionId !== assistantId ? council.sessionId : "";
+            submission.accepted(clientMessageId, meeting ? `today:${meeting}` : undefined);
+            if (meeting) setHistoryId(meeting);
             void workspaceStore.refresh();
             return;
           }

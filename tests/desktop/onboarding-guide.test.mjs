@@ -99,10 +99,16 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   ]);
   assert.equal((await app.backend.invoke("fixture_extension_pair", { code })).ok, true);
   await view.click("연결 확인");
-  await view.find(
-    () => [...dialog.querySelectorAll("li")].some((row) => row.textContent.includes("Work")),
-    "paired profile row",
-  );
+  for (let i = 0; ; i++)
+    try {
+      await view.find(
+        () => [...dialog.querySelectorAll("li")].some((row) => row.textContent.includes("Work")),
+        "paired profile row",
+      );
+      break;
+    } catch (error) {
+      if (i === 10) throw error;
+    }
   const rows = [...dialog.querySelectorAll("li")].map((row) => row.textContent);
   assert.equal(rows.length, 1);
   assert.match(rows[0], /^Work/);

@@ -57,7 +57,8 @@ export function noticeCardDisplay(notice: Notice) {
       action: null,
       summaryState: "skipped" as const,
     };
-  if (notice.summary?.status === "ready")
+  if (!notice.summary) return { ...display, action: null, summaryState: "source" as const };
+  if (notice.summary.status === "ready")
     return {
       ...display,
       title: notice.summary.request,
@@ -69,11 +70,11 @@ export function noticeCardDisplay(notice: Notice) {
     ...display,
     title: "",
     body:
-      notice.summary?.status === "failed"
+      notice.summary.status === "failed"
         ? "AI 요약을 불러오지 못했어요. 원문에서 확인해 주세요."
         : "AI 요약을 준비하고 있어요.",
     action: null,
-    summaryState: notice.summary?.status === "failed" ? ("failed" as const) : ("pending" as const),
+    summaryState: notice.summary.status === "failed" ? ("failed" as const) : ("pending" as const),
   };
 }
 

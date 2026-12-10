@@ -55,6 +55,23 @@ test("failed and old snapshots are not represented as current schedules, and suc
     calendarAgenda({ sources: [source], items: [] }, "all", "2026-11-16").events.length,
     0,
   );
+  const manual = calendarAgenda(
+    { sources: [{ ...source, lastChecked: null }], items: [event] },
+    "all",
+    "2026-11-16",
+  );
+  assert.equal(manual.events.length, 1);
+  assert.equal(manual.unavailable.length, 0);
+  const later = { ...event, id: "later", timestamp: "2026-11-16T15:00:00+09:00" };
+  const early = { ...event, id: "early", timestamp: "2026-11-16T08:00:00+09:00" };
+  assert.deepEqual(
+    calendarAgenda(
+      { sources: [source], items: [later, event, early] },
+      "all",
+      "2026-11-16",
+    ).events.map((n) => n.id),
+    ["early", "meeting", "later"],
+  );
 });
 test("Seoul midnight and overlapping multi-day events use snapshot date rather than event start day", () => {
   assert.equal(seoulDay("2026-11-15T15:00:00Z"), "2026-11-16");

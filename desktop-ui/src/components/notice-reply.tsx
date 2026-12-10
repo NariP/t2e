@@ -1,5 +1,5 @@
 import { attempt } from "@/lib/attempt";
-import type { Notice } from "@/lib/inbox-store";
+import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
 import { call } from "@/lib/workspace";
 import { Check, ExternalLink, MessageSquareReply, Send } from "lucide-react";
@@ -26,6 +26,10 @@ export function NoticeReply({ notice }: { notice: Notice }) {
   const [body, setBody] = useState("");
   const display = noticeCardDisplay(notice);
   if (!["slack", "notion", "figma"].includes(notice.service)) return null;
+  function close() {
+    setOpen(false);
+    if (draft?.status === "sent") void refreshInbox();
+  }
   function begin() {
     setError("");
     setOpen(true);
@@ -81,7 +85,9 @@ export function NoticeReply({ notice }: { notice: Notice }) {
       <Dialog
         open={open}
         onOpenChange={(value) => {
-          if (!busy) setOpen(value);
+          if (busy) return;
+          if (value) setOpen(true);
+          else close();
         }}
       >
         <DialogContent className="notice-todo-dialog notice-reply-dialog">
@@ -130,7 +136,7 @@ export function NoticeReply({ notice }: { notice: Notice }) {
           )}
           {error && <p role="alert">{error}</p>}
           <div className="notice-todo-actions">
-            <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+            <Button variant="outline" disabled={busy} onClick={close}>
               {draft?.status === "sent" ? "닫기" : "취소"}
             </Button>
             {(!draft || draft.status === "draft") && (

@@ -92,7 +92,7 @@ export async function nativeInbox(): Promise<InboxState> {
         timestamp: "",
         read: !row.unread,
         archived: row.archived ?? false,
-        important: row.bucket !== "hide",
+        important: row.bucket === "reply" || row.bucket === "important",
         reason: row.bucket,
         classification: { label: "important", rule: true, score: row.score, confidence: 1 },
         context: { sender: row.sender, location: row.place, kind: src.service, mentionedYou: null },

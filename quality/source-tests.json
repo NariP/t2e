@@ -1400,5 +1400,152 @@
     "ids": [
       "F15-04"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/inbox.test.mjs",
+    "name": "vault accounts become Slack, Notion, Figma and Gmail notice sources whose collected notices fill the inbox",
+    "ids": [
+      "F05-01",
+      "F05-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/inbox.test.mjs",
+    "name": "the inbox screen lists every source together, filters by service, importance and search, and keeps read state",
+    "ids": [
+      "F05-02",
+      "F05-12"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/inbox.test.mjs",
+    "name": "Slack collection brings mentions, direct messages, replies in my threads, my name and one entry per channel discussion",
+    "ids": [
+      "F05-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/inbox.test.mjs",
+    "name": "a Slack reply and Notion and Figma comments go out once per notice after review, and later drafts never send again",
+    "ids": [
+      "F05-10"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/inbox.test.mjs",
+    "name": "today's calendar snapshot shows on Today once across connections even after it is read, and a connection that cannot sync is listed apart",
+    "ids": [
+      "F05-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/inbox.test.mjs",
+    "name": "a Telegram account signed in from the connectors page becomes a notice source that collects unread messages from the chosen channel",
+    "ids": [
+      "F05-06"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "inbox::tests::calendar_agenda_deduplicates_across_visible_sources_and_keeps_the_original_event_time",
+    "ids": [
+      "F05-05"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "inbox::tests::approved_replies_send_once_and_cancel_sends_nothing",
+    "ids": [
+      "F05-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "inbox::tests::a_notification_is_answered_once_even_when_the_wording_changes",
+    "ids": [
+      "F05-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "inbox::tests::stale_recipient_cannot_send_and_timed_out_delivery_is_never_retried",
+    "ids": [
+      "F05-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "inbox::tests::telegram_groups_unread_server_errors_per_day_and_separates_accounts_and_peers",
+    "ids": [
+      "F05-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/today.test.mjs",
+    "name": "Today greets with confirmation and running counts across every organization and keeps one conversation",
+    "ids": [
+      "F02-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/today.test.mjs",
+    "name": "an @mention in Today calls only the named bots to a meeting and shows both rounds with a summary",
+    "ids": [
+      "F02-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/today.test.mjs",
+    "name": "Today starts project work from its project entry and hands a request to a project conversation",
+    "ids": [
+      "F02-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/today.test.mjs",
+    "name": "saved request drafts are listed in My work, open from quick search and move to a project without being sent",
+    "ids": [
+      "F02-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/journal-memory.test.mjs",
+    "name": "the agent searches only its own project memory, asks before remembering, and saves memory and completed todos the screens then show",
+    "ids": [
+      "F06-01",
+      "F06-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/journal-memory.test.mjs",
+    "name": "the journal keeps todos and notes by date, tag and project, moves a todo through its states to done with completion proof, and shows day, week and month ranges",
+    "ids": [
+      "F06-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::tests::a_task_is_handed_to_a_project_once_and_can_be_withdrawn_before_it_runs",
+    "ids": [
+      "F02-05"
+    ]
   }
 ]

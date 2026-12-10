@@ -10,7 +10,11 @@ const n = {
   timestamp: "2026-11-16T10:00:00Z",
 };
 test("cards never masquerade source excerpts as generated summaries", () => {
-  const pending = noticeCardDisplay(n);
+  const source = noticeCardDisplay(n);
+  assert.equal(source.title, n.title);
+  assert.equal(source.body, n.body);
+  assert.equal(source.summaryState, "source");
+  const pending = noticeCardDisplay({ ...n, summary: { status: "pending" } });
   assert.equal(pending.title, "");
   assert.equal(pending.summaryState, "pending");
   assert.ok(!pending.body.includes(n.body));

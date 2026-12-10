@@ -10,6 +10,7 @@ export type { NotificationSource, InboxState } from "@/lib/inbox-store";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { Bell, RefreshCw, Settings2 } from "lucide-react";
 import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import "./notifications.css";
 const names: Record<string, string> = {
@@ -17,6 +18,7 @@ const names: Record<string, string> = {
   gmail: "Gmail",
   notion: "Notion",
   figma: "Figma",
+  telegram: "Telegram",
   "google-calendar": "캘린더",
 };
 const lowPriorityMail = (n: Notice) =>
@@ -30,6 +32,7 @@ export function NotificationInbox({
   const { state, error, refresh } = useInbox(org);
   const [service, setService] = useState("all");
   const [filter, setFilter] = useState("unread");
+  const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [settings, setSettings] = useState(false);
@@ -60,7 +63,12 @@ export function NotificationInbox({
       (service === "all" || n.service === service) &&
       (filter === "archived" ? n.archived : !n.archived) &&
       (filter !== "unread" || !n.read) &&
-      (filter !== "important" || n.important),
+      (filter !== "important" || n.important) &&
+      (!search.trim() ||
+        [n.title, n.body, n.context?.sender, n.context?.location]
+          .join(" ")
+          .toLowerCase()
+          .includes(search.trim().toLowerCase())),
   );
   return (
     <section className="notification-inbox tool-pane">
@@ -113,6 +121,12 @@ export function NotificationInbox({
             { value: "all", label: "전체 알림" },
             { value: "archived", label: "보관함" },
           ]}
+        />
+        <Input
+          aria-label="알림 검색"
+          placeholder="알림 검색"
+          value={search}
+          onChange={(e) => setSearch(e.currentTarget.value)}
         />
         <span>{rows.length}개</span>
       </div>

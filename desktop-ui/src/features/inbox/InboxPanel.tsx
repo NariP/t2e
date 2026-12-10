@@ -92,6 +92,8 @@ export function Sources({
     setReply(m.actions?.find((a) => a.id === "reply" && a.operation === "create")?.id ?? "");
     setName(m.name);
     setAccount("");
+    setTarget("");
+    setPlace("");
   }
   async function save() {
     if (!item) return;

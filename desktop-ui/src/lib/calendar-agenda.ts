@@ -17,7 +17,7 @@ export function calendarAgenda(state: InboxState, tag = "all", today = seoulDay(
   );
   const current = new Set(
     sources
-      .filter((s) => !s.error && !!s.lastChecked && seoulDay(s.lastChecked) === today)
+      .filter((s) => !s.error && (!s.lastChecked || seoulDay(s.lastChecked) === today))
       .map((s) => s.id),
   );
   const seen = new Set<string>();

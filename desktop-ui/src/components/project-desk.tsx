@@ -96,9 +96,7 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
       ?.querySelector<HTMLElement>(`[data-desk-pane="${tab.focused}"]`)
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [desk.active, tab.focused]);
-  function openProject(id: string, name: string) {
-    setDesk((d) => layout.openProject(d, projectGroups(projects).groupId(id), name));
-  }
+  const unplaced = useRef<WorkSeed | null>(null);
   function add(request?: WorkSeed) {
     const old = deskRef.current;
     if (request?.sessionId) {
@@ -118,11 +116,20 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
         projects.find((p) => p.id === (request?.projectId || current.projectId))?.name ||
         current.projectName,
     });
-    if (!pane.projectId) return;
+    if (!pane.projectId) {
+      if (request?.prompt || request?.attachments?.length) unplaced.current = request;
+      return;
+    }
     const draft = `t2e.draft:${pane.projectId || ""}:${pane.sessionId || `new-${pane.id}`}`;
     if (request?.prompt) writeStored(draft, request.prompt);
     if (request?.attachments?.length) setAttachmentDraft(draft, request.attachments);
     setDesk((d) => layout.addTab(d, pane));
+  }
+  function openProject(id: string, name: string) {
+    const request = unplaced.current;
+    unplaced.current = null;
+    if (request) add({ ...request, projectId: id, sessionId: undefined });
+    else setDesk((d) => layout.openProject(d, projectGroups(projects).groupId(id), name));
   }
   const consumed = useRef(Number(readStored(`t2e.project-desk.v2:${org}:last-seed`)) || 0);
   const onSeed = useEffectEvent((next: WorkSeed) => {
