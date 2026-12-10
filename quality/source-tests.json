@@ -2069,5 +2069,233 @@
     "ids": [
       "F07-06"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/creative-conversation-media.test.mjs",
+    "name": "pictures, a video and audio in a conversation answer open full-window in screen order, zoom up to 8x and back to fit, move left and right, and Keep in panel shows the item in the work panel",
+    "ids": [
+      "F09-05",
+      "F15-08",
+      "N-10"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/creative-generation.test.mjs",
+    "name": "an image request with a saved MiniMax key and a reference file is reviewed, sent once after approval, and the result is copied into the conversation and the studio list",
+    "ids": [
+      "F09-01",
+      "F09-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/creative-generation.test.mjs",
+    "name": "video options and a music request reach their providers and both results are kept locally",
+    "ids": [
+      "F09-01",
+      "F09-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/creative-polish.test.mjs",
+    "name": "the polish panel sends the original with the chosen Gemini account and the humanizer option, shows only the edited text",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/desktop-pet.test.mjs",
+    "name": "the desktop pet turns on from settings, shows running work, drags its window and shows a bubble for each conversation waiting for confirmation",
+    "ids": [
+      "F14-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/desktop-pet.test.mjs",
+    "name": "clicking the pet bubble opens the waiting conversation, hidden organizations are not mentioned, and no macOS notification is used",
+    "ids": [
+      "F15-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/hide-mode.test.mjs",
+    "name": "hiding chosen organizations from Settings > General removes their projects and conversations everywhere without a visible indicator, work keeps landing while hidden, and Cmd+Shift+H brings them back",
+    "ids": [
+      "F15-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/hide-mode.test.mjs",
+    "name": "a bot chosen in Settings > General disappears from the bots screen while hiding is on and the other bots stay",
+    "ids": [
+      "F15-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/mac-power.test.mjs",
+    "name": "the keep-awake control sends Mac only, screen too and one-hour choices to the host and shows the mode the host reports",
+    "ids": [
+      "F14-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/mac-power.test.mjs",
+    "name": "system status reads memory, disk and battery from the host and shows them on the Mac status card",
+    "ids": [
+      "F14-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/mac-power.test.mjs",
+    "name": "a daily wake window set from chat is saved for the power schedule and shown in the keep-awake control, also after reopening",
+    "ids": [
+      "N-12"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/org-tag-filter.test.mjs",
+    "name": "each screen keeps its own organization filter and a work panel opened from All picks its account tag separately",
+    "ids": [
+      "F15-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/remote-preview.test.mjs",
+    "name": "Show on phone for a chosen project file publishes a time-limited snapshot of that file and shows its link",
+    "ids": [
+      "F11-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/remote-preview.test.mjs",
+    "name": "Show on phone while remote access is off says what to do in plain words and creates no link",
+    "ids": [
+      "F11-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/routines-background.test.mjs",
+    "name": "an agent's background_run starts the project's package.json script by name outside the conversation, runs at most two at once, and each finish shows in the same conversation",
+    "ids": [
+      "F04-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/routines-card.test.mjs",
+    "name": "a routine card in a conversation shows the saved schedule and state and pauses and resumes the routine through the host after confirming",
+    "ids": [
+      "F04-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/routines-card.test.mjs",
+    "name": "a routine card shows the latest run result after refresh and refuses a toggle whose state changed elsewhere",
+    "ids": [
+      "F04-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/simulator.test.mjs",
+    "name": "the simulator panel connects a chosen device, shows its screen, sends typed text and home to it, and hands control to the agent and back",
+    "ids": [
+      "F11-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/simulator.test.mjs",
+    "name": "when the agent channel cannot be prepared the handoff fails in plain words and the user keeps controlling the device",
+    "ids": [
+      "F11-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/usage.test.mjs",
+    "name": "the usage page shows the last seven days of Claude Code and Codex tokens from local logs, split into what T2E ran and what was used directly, with the API price conversion",
+    "ids": [
+      "F10-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/usage.test.mjs",
+    "name": "each subscription card asks the logged-in CLI for its limits and shows the remaining share and reset time, and refresh asks again",
+    "ids": [
+      "F10-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/usage.test.mjs",
+    "name": "a service balance can be recorded by hand, then linked to a read connector and read from it, and the link can be removed",
+    "ids": [
+      "F10-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/usage.test.mjs",
+    "name": "billing console reading appears only with the billing add-on, names only the services its pages declare, and saves the amount the paired Chrome sends",
+    "ids": [
+      "F10-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/voice-input.test.mjs",
+    "name": "pressing the mic asks the Mac to listen, the spoken words land in the composer after finishing, and nothing is sent until the user sends",
+    "ids": [
+      "F12-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/voice-input.test.mjs",
+    "name": "cancelling dictation stops the Mac listener and leaves the composer unchanged",
+    "ids": [
+      "F12-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/weather.test.mjs",
+    "name": "the weather panel finds a place by name and shows its current weather and three-day forecast from the chosen coordinates",
+    "ids": [
+      "F15-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/weather.test.mjs",
+    "name": "Use current Mac location asks the host for the location with permission and shows that place's weather, and a denied location shows a plain error",
+    "ids": [
+      "F15-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/workbench-panels.test.mjs",
+    "name": "panels open as tabs beside each conversation, each conversation keeps its own tabs and unsent panel drafts, and a panel's account follows the conversation's organization",
+    "ids": [
+      "F15-06"
+    ]
   }
 ]

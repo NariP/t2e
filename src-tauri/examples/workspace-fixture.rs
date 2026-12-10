@@ -174,7 +174,7 @@ fn connector_double(
         }
         Some("api.open-meteo.com") => {
             return Ok(
-                json!({"current":{"time":"2026-12-09T12:00","temperature_2m":15,"apparent_temperature":14,"wind_speed_10m":7},"current_units":{"temperature_2m":"°C","wind_speed_10m":"km/h"}}),
+                json!({"current":{"time":"2026-12-09T12:00","temperature_2m":15,"apparent_temperature":14,"wind_speed_10m":7,"weather_code":1},"current_units":{"temperature_2m":"°C","wind_speed_10m":"km/h"},"daily":{"time":["2026-12-09","2026-12-10","2026-12-11"],"temperature_2m_max":[16,12,9],"temperature_2m_min":[8,5,2],"precipitation_probability_max":[10,40,70]}}),
             );
         }
         Some("slack.com") if root.0.join("slack-search.json").is_file() => {
@@ -224,6 +224,9 @@ fn connector_double(
                 json!({"results":[{"id":"notion-comment","discussion_id":"5a515894-92ed-47d8-9328-0366cebee5a3","rich_text":[{"plain_text":"Page review"}]}],"has_more":false})
             })
         }
+        Some(host @ ("api.minimax.io" | "api.mureka.ai" | "generativelanguage.googleapis.com")) => {
+            return creative_double(root, action, host, account.as_deref())
+        }
         Some("api.figma.com") => {
             return Ok(if action.method == "POST" {
                 json!({"id":"new-reply"})
@@ -260,6 +263,9 @@ fn connector_double(
             json!({"items":[{"id":"notice-1","title":"Sample notice","body":"A new synthetic notice","sender":"Sample sender"}]}),
         );
     }
+    if action.url.host_str() == Some("balance.example.invalid") {
+        return Ok(json!({"account":{"balance":42.5}}));
+    }
     if action
         .url
         .host_str()
@@ -268,6 +274,55 @@ fn connector_double(
         return Ok(json!({"result":"Fixture response"}));
     }
     Err("Unexpected mock connector target".into())
+}
+fn creative_double(
+    root: &ProfileRoot,
+    action: &t2e::artifacts::HttpAction,
+    host: &str,
+    account: Option<&str>,
+) -> Result<Value, String> {
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.0.join("fixture-generation-calls.jsonl"))
+        .map_err(|e| e.to_string())?;
+    writeln!(log,"{}",json!({"method":action.method,"host":host,"path":action.url.path(),"body":action.body,"account":account})).map_err(|e|e.to_string())?;
+    Ok(match (host, action.method, action.url.path()) {
+        ("api.mureka.ai", "GET", "/v1/account/billing") => json!({"balance":1234}),
+        ("api.mureka.ai", "POST", "/v1/song/easy-generate") => json!({"id":1234}),
+        ("api.mureka.ai", "GET", "/v1/song/query/1234") => {
+            json!({"status":"succeeded","choices":[{"url":"https://fixture.example/audio.wav"}]})
+        }
+        ("api.minimax.io", "GET", "/v1/models") => json!({"data":[]}),
+        ("api.minimax.io", "POST", "/v1/image_generation") => {
+            json!({"base_resp":{"status_code":0},"data":{"image_urls":["https://fixture.example/slide.png"]}})
+        }
+        ("api.minimax.io", "POST", "/v2/video_generation") => json!({"task_id":"v1"}),
+        ("api.minimax.io", "GET", "/v2/query/video_generation/v1") => {
+            json!({"task":{"status":"success","content":{"url":"https://fixture.example/clip.mp4"}}})
+        }
+        ("generativelanguage.googleapis.com", "POST", _) => {
+            json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"internal fixture part"},{"text":"수요일 오후에 글을 살펴봅니다."}]}}],"usageMetadata":{"totalTokenCount":53}})
+        }
+        _ => return Err("Unexpected generation request".into()),
+    })
+}
+fn creative_download(url: &str) -> Result<std::fs::File, String> {
+    let data: &[u8] = match url {
+        "https://fixture.example/slide.png" => {
+            include_bytes!("../../tests/creative/fixtures/slide.png")
+        }
+        "https://fixture.example/audio.wav" => {
+            include_bytes!("../../tests/creative/fixtures/audio.wav")
+        }
+        "https://fixture.example/clip.mp4" => {
+            include_bytes!("../../tests/creative/fixtures/clip.mp4")
+        }
+        _ => return Err("Unexpected result URL".into()),
+    };
+    let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+    file.write_all(data).map_err(|e| e.to_string())?;
+    Ok(file)
 }
 fn resume_quit_runs(root: &Path, db: &mut rusqlite::Connection) -> Result<(), String> {
     let failing = root.join("fixture-resume-fail");
@@ -385,6 +440,10 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::migration::migration_cancel,
             t2e::youtube::youtube_library,
             t2e::storage::creative::creative_index,
+            t2e::storage::creative::creative_action,
+            t2e::storage::renderer_files::attachment_image,
+            t2e::storage::renderer_files::attachment_media,
+            t2e::storage::renderer_files::artifact_preview,
             t2e::storage::project_host::output_chunk,
             t2e::renderer::deployment::commands::deployment_dashboard,
             t2e::renderer::deployment::commands::cloud_build_regions,
@@ -402,6 +461,11 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::renderer::catalog::validate_connectors,
             t2e::renderer::catalog::import_connectors,
             t2e::renderer::catalog::add_connector,
+            t2e::storage::renderer_files::project_artifacts,
+            t2e::storage::sleep_settings,
+            t2e::storage::sleep_save,
+            t2e::storage::sleep_manual,
+            t2e::storage::system_status,
             update_fixture::release_status,
             update_fixture::release_install
         ])
@@ -912,6 +976,13 @@ fn main() -> Result<(), String> {
                     t2e_chrome_host::read_frame(&mut stream)
                 }
                 "fixture_quit_mid_run" => quit_mid_run(&root.0, &db, args),
+                "fixture_creative_tick" => t2e::storage::creative::tick_with(
+                    &root,
+                    args["now"].as_i64().ok_or("Synthetic time required")?,
+                    |call| t2e::artifacts::run_with_transport(&root, call, |a| connector_double(&root, a)),
+                    creative_download,
+                )
+                .map(|n| json!(n)),
                 "fixture_bundled_addons" => t2e::simulator::install(&root.0).map(|_| Value::Null),
                 "simulator_control" => bundled_simulator(&root.0),
                 "media_selection" | "media_list" => forward(&real, &request.command, args).or_else(|_| Ok(json!([]))),

@@ -55,7 +55,7 @@ function HideSettings() {
             <span>가릴 조직</span>
             <div>
               {[
-                ...ORGS.map((o) => ({ id: o.id, label: o.personal ? o.label : o.id })),
+                ...ORGS.map((o) => ({ id: o.id, label: o.label })),
                 { id: SHARED, label: "공용" },
               ].map(({ id, label }) => (
                 <Checkbox

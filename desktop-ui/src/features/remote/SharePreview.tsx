@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
@@ -22,7 +23,12 @@ export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: 
         if (result) setLink(result);
       },
       async (cause) => {
-        setNotice(String(cause));
+        setNotice(
+          errorMessage(cause, {
+            ko: "스냅숏 링크를 만들지 못했어요. 원격 연결이 켜져 있는지 확인하고 다시 시도해 주세요.",
+            en: "Couldn't create the snapshot link. Check that remote access is on and try again.",
+          }),
+        );
       },
       async () => {
         setBusy(false);
@@ -39,7 +45,12 @@ export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: 
         setNotice("");
       },
       async (cause) => {
-        setNotice(String(cause));
+        setNotice(
+          errorMessage(cause, {
+            ko: "공유를 취소하지 못했어요. 다시 시도해 주세요.",
+            en: "Couldn't revoke the preview. Try again.",
+          }),
+        );
       },
       async () => {
         setBusy(false);

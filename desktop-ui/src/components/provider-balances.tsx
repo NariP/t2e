@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { builtinOf, useInstalledAddons } from "../features/addons/model";
 import { useDirectory } from "../features/organizations/store";
 import { ReadConsole } from "../features/usage/Billing";
 import { Balances } from "../features/usage/Panel";
@@ -8,6 +9,8 @@ export function ProviderBalances({
   active = true,
 }: { org: string; openConsole: (url: string, org: string) => void; active?: boolean }) {
   const { directory, error } = useDirectory();
+  const billing = useInstalledAddons().items.find((item) => builtinOf(item) === "usage");
+  const services = [...new Set((billing?.bundle.manifest.pages ?? []).map((p) => p.service))];
   const [chosen, choose] = useState("");
   const visible = directory?.organizations ?? [];
   const selected =
@@ -31,7 +34,7 @@ export function ProviderBalances({
       {selected && (
         <div key={selected} className="flex flex-col gap-3">
           <Balances org={selected} language="ko" />
-          <ReadConsole org={selected} ko />
+          {billing && services.length > 0 && <ReadConsole org={selected} ko services={services} />}
         </div>
       )}
     </section>

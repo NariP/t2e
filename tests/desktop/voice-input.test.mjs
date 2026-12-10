@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import test from "node:test";
+import { ui } from "./addon-helpers.mjs";
+import { openApp } from "./app.mjs";
+
+const organizations = {
+  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
+  current: "personal",
+  accounts: [],
+  defaults: [],
+};
+const sending = ["start_assistant", "today_dialogue", "workspace_run", "submit_followup"];
+
+async function dictation(t) {
+  const speech = [];
+  const app = await openApp(t, {
+    language: "ko",
+    sections: { organizations },
+    commands: {
+      speech_input_start: (args) => {
+        speech.push(["speech_input_start", { ...args }]);
+        return null;
+      },
+      speech_input_stop: (args) => {
+        speech.push(["speech_input_stop", { ...args }]);
+        return null;
+      },
+    },
+  });
+  const view = app.view;
+  Object.defineProperty(view.doc.defaultView, "crypto", { configurable: true, value: webcrypto });
+  view.doc.documentElement.lang = "ko";
+  const h = ui(view);
+  await view.click("오늘");
+  const composer = await view.find(
+    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
+    "composer",
+  );
+  const sent = () => app.backend.calls.filter((c) => sending.includes(c.command));
+  return { app, view, h, composer, speech, sent };
+}
+
+test("pressing the mic asks the Mac to listen, the spoken words land in the composer after finishing, and nothing is sent until the user sends", async (t) => {
+  const { view, h, composer, speech, sent } = await dictation(t);
+  h.type(composer, "Draft line");
+  const before = sent().length;
+  await view.click("마이크로 입력");
+  await view.find(() => speech.length === 1, "speech start");
+  const [command, args] = speech[0];
+  assert.equal(command, "speech_input_start");
+  assert.deepEqual(Object.keys(args).sort(), ["id", "language"]);
+  assert.equal(args.language, "ko");
+  assert.match(args.id, /^[0-9a-f-]{36}$/);
+  view.emit("t2e:speech", { id: args.id, state: "listening", text: "check the sample" });
+  await view.find(
+    () =>
+      view.doc.querySelector('fieldset[aria-label="음성 입력"] output')?.textContent ===
+      "check the sample",
+    "live transcript",
+  );
+  view.emit("t2e:speech", { id: crypto.randomUUID(), state: "done", text: "someone else" });
+  await view.click("음성 입력 완료");
+  await view.find(() => speech.length === 2, "speech stop");
+  assert.deepEqual(speech[1], ["speech_input_stop", { id: args.id, cancel: false }]);
+  view.emit("t2e:speech", { id: args.id, state: "done", text: "check the sample report" });
+  await view.find(() => composer.value === "Draft line check the sample report", "dictated text");
+  await view.find(() => view.doc.querySelector('button[aria-label="마이크로 입력"]'), "mic again");
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(sent().length, before, "dictation alone never sends");
+  assert.equal(composer.value, "Draft line check the sample report");
+});
+
+test("cancelling dictation stops the Mac listener and leaves the composer unchanged", async (t) => {
+  const { view, composer, speech, sent } = await dictation(t);
+  await view.click("마이크로 입력");
+  await view.find(() => speech.length === 1, "speech start");
+  const { id } = speech[0][1];
+  view.emit("t2e:speech", { id, state: "listening", text: "discard this" });
+  await view.click("음성 입력 취소");
+  await view.find(() => speech.length === 2, "speech cancel");
+  assert.deepEqual(speech[1], ["speech_input_stop", { id, cancel: true }]);
+  view.emit("t2e:speech", { id, state: "done", text: "discard this" });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(composer.value, "");
+  assert.equal(sent().length, 0);
+});

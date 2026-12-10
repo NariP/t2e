@@ -2,7 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import polish from "../../../integrations/gemini-polish/artifact.json";
 import forecast from "../../../integrations/weather-forecast/artifact.json";
 import places from "../../../integrations/weather-places/artifact.json";
+import type { Manifest } from "../features/artifacts/author";
+import { library } from "../features/artifacts/client";
 import { type InstalledBundle, reviewedAddon } from "../features/artifacts/reviewed";
+import { bindConnector } from "../features/organizations/connector-policy";
+import { readDirectory, updateDirectory } from "../features/organizations/store";
+import { displayLanguage } from "./error-text";
 import { ORGS, PERSONAL, currentOrg } from "./orgs";
 
 type Installed = InstalledBundle & { id: string; revision: string };
@@ -11,6 +16,29 @@ const services = {
   places: reviewedAddon(places, {}),
   polish: reviewedAddon(polish, {}),
 };
+const installPolish = (org: string) =>
+  library.install(
+    {
+      origin: `local:gemini-text/${org}`,
+      commit: null,
+      bundle: { manifest: polish as Manifest, files: {} },
+    },
+    { organization: org },
+  );
+async function bindPolish(connectorId: string, org: string, account: unknown) {
+  const dir = await readDirectory();
+  const service = dir.accounts.find((a) => a.id === account)?.service;
+  if (
+    !service ||
+    dir.connectorBindings?.some(
+      (b) => b.connectorId === connectorId && b.organization === org && b.service === service,
+    )
+  )
+    return;
+  await updateDirectory((s) =>
+    bindConnector(s, { connectorId, organization: org, origin: polish.baseUrl }, service),
+  );
+}
 export async function serviceCommand(command: string, args: Record<string, unknown>) {
   const org = args.org ?? (currentOrg === "all" ? PERSONAL : currentOrg);
   if (!ORGS.some((row) => row.id === org)) throw Error("사용할 조직을 선택해 주세요.");
@@ -18,7 +46,10 @@ export async function serviceCommand(command: string, args: Record<string, unkno
   const action =
     command === "polish_text" ? "polish" : command === "weather_places" ? "places" : "forecast";
   const rows = await invoke<Installed[]>("artifact_library", { request: { op: "list", context } });
-  const item = rows.find(services[action]);
+  const item =
+    rows.find(services[action]) ??
+    (action === "polish" ? await installPolish(String(org)) : undefined);
+  if (action === "polish" && item) await bindPolish(item.id, String(org), args.accountId);
   if (!item)
     throw Error(
       action === "polish"
@@ -49,7 +80,7 @@ export async function serviceCommand(command: string, args: Record<string, unkno
   if (action === "places")
     return run({
       query: args.query,
-      language: document.documentElement.lang === "en" ? "en" : "ko",
+      language: displayLanguage(),
     });
   const fix =
     command === "weather_current"

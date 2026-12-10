@@ -10,7 +10,6 @@ type RoutineCard = {
   targetSession?: string | null;
   id: string;
   name: string;
-  location: "Mac";
   enabled: boolean;
   schedule?: string;
   nextRun?: string;
@@ -22,6 +21,7 @@ type RoutineCard = {
 };
 const labels: Record<string, string> = {
   success: "완료",
+  succeeded: "완료",
   completed: "완료",
   failed: "실패",
   failure: "실패",
@@ -30,6 +30,9 @@ const labels: Record<string, string> = {
   queued: "대기 중",
   sleeping: "기다리는 중",
   stopped: "중단",
+  cancelled: "취소",
+  uncertain: "확인 필요",
+  ready: "대기 중",
 };
 const date = (value: string) =>
   new Date(value).toLocaleString("ko-KR", {
@@ -148,10 +151,6 @@ export function ChatRoutine({
               <dd>{item.targetSession ? `기존 대화 · ${item.targetSession}` : "새 대화"}</dd>
             </div>
             <div>
-              <dt>실행 위치</dt>
-              <dd>Mac · 티투이가 켜져 있을 때 실행</dd>
-            </div>
-            <div>
               <dt>예약</dt>
               <dd>
                 {item.schedule ||
@@ -166,7 +165,7 @@ export function ChatRoutine({
                 {status ? (
                   <StatusBadge
                     tone={
-                      ["success", "completed"].includes(status)
+                      ["success", "succeeded", "completed"].includes(status)
                         ? "success"
                         : ["failed", "failure"].includes(status)
                           ? "error"

@@ -49,6 +49,7 @@ export type Manifest = {
   panels?: { id: string; title: string; entry: string }[];
   headers?: { id: string; title: string; panel: string; placement?: "button" | "menu" }[];
   scripts?: string[];
+  pages?: { service: string; host: string; paths: string[] }[];
 };
 export type Bundle = { manifest: Manifest; files: Record<string, Document> };
 export type ArtifactContext = { organization: string; project?: string };

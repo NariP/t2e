@@ -117,23 +117,31 @@ export function usePersistentPreferences() {
   const on = nativeWorkspace && !remoteWorkspace;
   const alive = useRef(false);
   const loading = useRef(true);
-  const save = () => {
-    if (loading.current) return;
+  const applying = useRef(false);
+  const pending = useRef(false);
+  const edits = useRef(0);
+  const persist = () => {
     const items = Object.keys(keys).flatMap((key) => {
       const value = readStored(key);
       return value === null ? [] : [{ key, value }];
     });
     void call("update_preferences", { items }).catch(console.error);
   };
+  const save = () => {
+    if (loading.current) return;
+    edits.current++;
+    persist();
+  };
   const load = async () => {
     await attempt(
       async () => {
+        const seen = edits.current;
         const map = await call<Record<string, string> | null>("read_app_data", {
           key: "preferences",
         });
-        if (alive.current && map) {
+        if (alive.current && map && edits.current === seen) {
           loading.current = true;
-          applyPreferences(Object.entries(map).map(([key, value]) => ({ key, value, label: key })));
+          applyStored(applying, map);
         }
         if (alive.current) await followProfile();
       },
@@ -142,6 +150,10 @@ export function usePersistentPreferences() {
       },
       () => {
         loading.current = false;
+        if (pending.current) {
+          pending.current = false;
+          save();
+        }
       },
     );
   };
@@ -158,7 +170,10 @@ export function usePersistentPreferences() {
   signals.language.useOn(setDisplayLanguage);
   useWindowEvent("focus", () => void load(), { on });
   const changed = useEffectEvent(() => {
-    if (!loading.current) save();
+    if (applying.current) return;
+    if (!loading.current) return save();
+    edits.current++;
+    pending.current = true;
   });
   const finished = useEffectEvent(() => void load());
   useEffect(() => {
@@ -184,7 +199,16 @@ function settledKey(data: Workspace) {
     .map((s) => `${s.id}\u0001${s.runId ?? ""}\u0001${s.updatedAt}`)
     .join("\0");
 }
+function applyStored(applying: { current: boolean }, map: Record<string, string>) {
+  applying.current = true;
+  try {
+    applyPreferences(Object.entries(map).map(([key, value]) => ({ key, value, label: key })));
+  } finally {
+    applying.current = false;
+  }
+}
 async function followProfile() {
+  const shown = await optionalRead(call<{ enabled: boolean }>("desktop_pet_state"), null);
   const [guide, pet] = await Promise.all([
     readProfileSection<{ language?: string }>("onboarding"),
     readProfileSection<{ enabled?: boolean }>("desktop-pet"),
@@ -194,7 +218,6 @@ async function followProfile() {
     signals.language.send(guide.language);
   }
   const wanted = pet?.enabled === true;
-  const shown = await optionalRead(call<{ enabled: boolean }>("desktop_pet_state"), null);
   if (shown && shown.enabled !== wanted) {
     await call("desktop_pet_set", { enabled: wanted });
     signals.settingsChange.send();

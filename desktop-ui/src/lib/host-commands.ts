@@ -440,7 +440,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     case "start_assistant":
       return startConversation(true, args);
     case "desktop_pet_set":
-      return invoke("pet_set", { enabled: args.enabled });
+      return { enabled: await invoke<boolean>("pet_set", { enabled: args.enabled }) };
     case "desktop_pet_open":
       return invoke("pet_open", { thread: args.sessionId });
     case "desktop_pet_motion":

@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import type { Artifact } from "../artifacts/author";
@@ -38,6 +39,7 @@ export function Balances({ org, language }: { org: string; language: Language })
   const [account, setAccount] = useState("");
   const [busy, work] = useState(false);
   const [error, report] = useState("");
+  const loadFailed = t("Could not load balances.", "잔액을 불러오지 못했어요.");
   useEffect(() => {
     let active = true;
     void call(org, { kind: "list" })
@@ -45,12 +47,12 @@ export function Balances({ org, language }: { org: string; language: Language })
         if (active) setRows(v);
       })
       .catch((e) => {
-        if (active) report(String(e));
+        if (active) report(errorMessage(e, loadFailed));
       });
     return () => {
       active = false;
     };
-  }, [org]);
+  }, [org, loadFailed]);
   async function edit(data: Record<string, unknown>) {
     if (busy) return;
     work(true);
@@ -61,7 +63,7 @@ export function Balances({ org, language }: { org: string; language: Language })
         setLink("");
       },
       async (e) => {
-        report(String(e));
+        report(errorMessage(e, t("Could not update the balance.", "잔액을 바꾸지 못했어요.")));
       },
       async () => {
         work(false);
@@ -87,7 +89,7 @@ export function Balances({ org, language }: { org: string; language: Language })
         setPointer(row.binding?.pointer ?? "/balance");
       },
       async (e) => {
-        report(String(e));
+        report(errorMessage(e, t("Could not update the balance.", "잔액을 바꾸지 못했어요.")));
       },
       async () => {
         work(false);

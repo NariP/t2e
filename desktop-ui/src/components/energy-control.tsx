@@ -7,7 +7,15 @@ import { useState } from "react";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 type Mode = "off" | "mac" | "display";
-type PowerView = { manual: Mode; active: Mode; localJobs: number; error: string | null };
+type PowerView = {
+  settings: { duringWork: boolean; window: { start: number; end: number } | null };
+  manual: Mode;
+  active: Mode;
+  localJobs: number;
+  error: string | null;
+};
+const clock = (minute: number) =>
+  `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 const names: Record<Mode, string> = {
   off: "잠자기 방지 꺼짐",
   mac: "Mac만 깨워두는 중",
@@ -65,6 +73,22 @@ export function EnergyControl() {
       </output>
       {state && state.localJobs > 0 && (
         <p className="energy-detail">실행 중인 작업 {state.localJobs}개 · 끝날 때까지 깨워 둬요</p>
+      )}
+      {state && (
+        <dl className="energy-detail" aria-label="자동 잠자기 방지">
+          <div>
+            <dt>작업 중</dt>
+            <dd>{state.settings.duringWork ? "켜짐" : "꺼짐"}</dd>
+          </div>
+          <div>
+            <dt>매일</dt>
+            <dd>
+              {state.settings.window
+                ? `${clock(state.settings.window.start)}~${clock(state.settings.window.end)}`
+                : "꺼짐"}
+            </dd>
+          </div>
+        </dl>
       )}
       <div className="energy-modes">
         {choices.map((c) => (
