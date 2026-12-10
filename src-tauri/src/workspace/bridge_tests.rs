@@ -143,17 +143,34 @@ fn the_next_turn_resumes_the_runner_session_without_resending_history() {
 printf '%s' "$start" > "$OUT/start"
 printf '%s\n' '{"type":"session","id":"remote-7"}' '{"type":"message","id":"a","text":"ok"}' '{"type":"done","status":"completed"}'
 "#;
-    let agent = agent("risky");
+    let first = agent("risky");
+    let mut sent = vec![];
     for _ in 0..2 {
         run(
             fake(out.path(), script),
-            &request(&fixture, &agent, RunnerId::Codex),
+            &request(&fixture, &first, RunnerId::Codex),
             |_, _| {},
         )
         .unwrap();
+        let start: Value =
+            serde_json::from_str(&fs::read_to_string(out.path().join("start")).unwrap()).unwrap();
+        sent.push(start["contextUpdate"].clone());
     }
+    assert_eq!(sent, vec![json!("Workspace memory:\nnone"), Value::Null]);
+    let mut changed = agent("risky");
+    changed.memory = "Workspace memory:\nShip on Thursdays".into();
+    run(
+        fake(out.path(), script),
+        &request(&fixture, &changed, RunnerId::Codex),
+        |_, _| {},
+    )
+    .unwrap();
     let start: Value =
         serde_json::from_str(&fs::read_to_string(out.path().join("start")).unwrap()).unwrap();
+    assert_eq!(
+        start["contextUpdate"],
+        "Workspace memory:\nShip on Thursdays"
+    );
     assert_eq!(start["resume"], "remote-7");
     assert_eq!(start["conversationHistory"], Value::Null);
     assert_eq!(start["permissionMode"], "guarded");

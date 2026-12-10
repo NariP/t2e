@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL);
+pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,digest TEXT NOT NULL);CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);";
 const LINE_CAP: u64 = 8 * 1024 * 1024;
 const REPLY_CAP: usize = 100_000;
@@ -138,7 +138,33 @@ pub struct Request<'a> {
     pub notify: &'a dyn Fn(super::tools::Effect),
 }
 
-fn start(request: &Request, resume: Option<&str>) -> Value {
+fn fresh_memory(
+    db: &Connection,
+    request: &Request,
+    resuming: bool,
+) -> Result<Option<String>, String> {
+    use sha2::{Digest, Sha256};
+    let memory = &request.agent.memory;
+    let digest = format!("{:x}", Sha256::digest(memory.as_bytes()));
+    let runner = name(request.runner);
+    let unchanged: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM thread_context WHERE thread=? AND runner=? AND digest=?)",
+            params![request.thread, runner, digest],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if resuming && unchanged {
+        return Ok(None);
+    }
+    db.execute(
+        "INSERT INTO thread_context(thread,runner,digest) VALUES(?1,?2,?3) ON CONFLICT(thread) DO UPDATE SET runner=?2,digest=?3",
+        params![request.thread, runner, digest],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(Some(memory.clone()))
+}
+fn start(request: &Request, resume: Option<&str>, memory: Option<&str>) -> Value {
     let agent = request.agent;
     let path = |id: RunnerId| id.executable().ok();
     json!({
@@ -150,7 +176,7 @@ fn start(request: &Request, resume: Option<&str>) -> Value {
         "prompt":agent.message,
         "context":agent.preface,
         "actions":super::tools::offered(),
-        "contextUpdate":agent.memory,
+        "contextUpdate":memory,
         "conversationHistory":if resume.is_some() || agent.history.is_empty() { Value::Null } else { json!(agent.history) },
         "resume":resume,
         "model":if request.model.is_empty() { Value::Null } else { json!(request.model) },
@@ -436,7 +462,11 @@ pub fn run(
         child.0.stdin.take().ok_or("Runner input unavailable.")?,
     ));
     let output = child.0.stdout.take().ok_or("Runner output unavailable.")?;
-    send(&input, &start(request, resume.as_deref()))?;
+    let memory = fresh_memory(&db, request, resume.is_some())?;
+    send(
+        &input,
+        &start(request, resume.as_deref(), memory.as_deref()),
+    )?;
     live()
         .lock()
         .map_err(|_| "Runner state unavailable")?
