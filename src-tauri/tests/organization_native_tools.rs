@@ -1,10 +1,7 @@
 use serde_json::{json, Value};
-use t2e::{
-    artifacts,
-    native_controls::{self, handle, Action},
-};
+use t2e::native_controls::{handle, Action};
 #[test]
-fn reviewed_native_window_control_is_one_use_bound_to_selected_process_and_addon() {
+fn reviewed_native_window_control_works_for_any_app_without_an_addon_and_is_one_use() {
     let d = tempfile::tempdir().unwrap();
     let action = |v: Value| serde_json::from_value::<Action>(v).unwrap();
     let mut calls = 0;
@@ -20,9 +17,15 @@ fn reviewed_native_window_control_is_one_use_bound_to_selected_process_and_addon
         }
         _ => panic!("unexpected app call"),
     };
-    let cmd = || action(json!({"op":"inspect","bundle":"com.apple.calculator"}));
-    assert!(handle(d.path(), cmd(), &mut host).is_err());
-    artifacts::handle(d.path(),json!({"op":"install","origin":"local:fixture-native","context":null,"bundle":native_controls::bundle()})).unwrap();
+    for bad in ["", "not a bundle", "../escape", "a"] {
+        assert!(handle(
+            d.path(),
+            action(json!({"op":"inspect","bundle":bad})),
+            &mut host
+        )
+        .is_err());
+    }
+    let cmd = || action(json!({"op":"inspect","bundle":"org.example.Calculator"}));
     let s = handle(d.path(), cmd(), &mut host).unwrap();
     assert_eq!(s["window"], "Calculator");
     let t = s["ticket"].as_str().unwrap();

@@ -4,7 +4,11 @@ import Foundation
 
 private enum ControlError: Error { case message(String) }
 private func reject(_ s:String) -> ControlError { .message(s) }
-private let supported = ["com.apple.calculator","com.apple.clock","com.apple.Music","com.apple.reminders","com.apple.TextEdit","com.apple.freeform","com.apple.Preview"]
+private func controllable(_ app:NSRunningApplication)->Bool {
+    app.activationPolicy == .regular && !app.isTerminated && app.bundleIdentifier != nil
+        && app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        && app.bundleIdentifier != Bundle.main.bundleIdentifier
+}
 private typealias Fields = [String:Any]
 private func attribute(_ element:AXUIElement,_ name:String)->CFTypeRef? {
     var value:CFTypeRef?
@@ -43,10 +47,9 @@ private func execute(_ data:Fields)throws -> Fields{
     let op=data["op"] as? String ?? ""
     let trusted=AXIsProcessTrusted()
     if op=="permission" {let key=kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String;return ["trusted":AXIsProcessTrustedWithOptions([key:true] as CFDictionary)]}
-    if op=="apps" {return ["trusted":trusted,"apps":NSWorkspace.shared.runningApplications.compactMap { app -> Fields? in guard let id=app.bundleIdentifier,supported.contains(id),!app.isTerminated else{return nil};return ["id":id,"name":app.localizedName ?? id] }]}
+    if op=="apps" {return ["trusted":trusted,"apps":NSWorkspace.shared.runningApplications.compactMap { app -> Fields? in guard controllable(app),let id=app.bundleIdentifier else{return nil};return ["id":id,"name":app.localizedName ?? id] }]}
     let bundle=data["bundle"] as? String ?? ""
-    guard supported.contains(bundle) else{throw reject("Unsupported native app.")}
-    let apps=NSRunningApplication.runningApplications(withBundleIdentifier:bundle).filter{!$0.isTerminated}
+    let apps=NSRunningApplication.runningApplications(withBundleIdentifier:bundle).filter(controllable)
     guard trusted else {throw reject("Allow t2e in System Settings → Privacy & Security → Accessibility.")}
     guard apps.count==1,let app=apps.first else {throw reject("Open the selected app and its window.")}
     let tree=AXUIElementCreateApplication(app.processIdentifier);AXUIElementSetMessagingTimeout(tree,0.35)

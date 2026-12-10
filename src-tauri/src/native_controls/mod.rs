@@ -7,17 +7,6 @@ type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-pub fn bundle() -> Value {
-    let manifest: Value = serde_json::from_str(include_str!(
-        "../../../addons/native-controls/artifact.json"
-    ))
-    .expect("native app controls manifest");
-    let doc: Value = serde_json::from_str(include_str!(
-        "../../../addons/native-controls/panels/native.json"
-    ))
-    .expect("native app controls panel");
-    json!({"manifest":manifest,"files":{"panels/native.json":doc}})
-}
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
@@ -32,24 +21,21 @@ pub enum Action {
         confirmed: bool,
     },
 }
-fn supported(id: &str) -> bool {
-    matches!(
-        id,
-        "com.apple.calculator"
-            | "com.apple.clock"
-            | "com.apple.Music"
-            | "com.apple.reminders"
-            | "com.apple.TextEdit"
-            | "com.apple.freeform"
-            | "com.apple.Preview"
-    )
+fn bundle_id(id: &str) -> bool {
+    (3..=255).contains(&id.len())
+        && id.contains('.')
+        && !id.starts_with('.')
+        && !id.ends_with('.')
+        && !id.contains("..")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 pub fn handle(
     root: &Path,
     action: Action,
     mut host: impl FnMut(&Value) -> Result<Value>,
 ) -> Result<Value> {
-    crate::artifacts::require_installed(root, &bundle(), "Mac app controls")?;
     if matches!(action, Action::Apps | Action::Permission) {
         return host(&json!({"op":if matches!(action,Action::Apps){"apps"}else{"permission"}}));
     }
@@ -57,8 +43,8 @@ pub fn handle(
     db.execute_batch("CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,bundle TEXT NOT NULL,snapshot TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM reviews WHERE expires<unixepoch()").map_err(err)?;
     match action {
         Action::Inspect { bundle } => {
-            if !supported(&bundle) {
-                return Err("Select a supported Mac app.".into());
+            if !bundle_id(&bundle) {
+                return Err("Select a running Mac app.".into());
             }
             let mut s = host(&json!({"op":"inspect","bundle":bundle}))?;
             if s["pid"].as_i64().is_none()
