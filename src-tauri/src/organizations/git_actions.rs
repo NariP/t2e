@@ -1,6 +1,6 @@
 use super::{
     clone,
-    project_git::{command, line, run_directory},
+    project_git::{command, command_as, line, run_directory},
 };
 use crate::{profile::ProfileRoot, workspace::model};
 use serde::{Deserialize, Serialize};
@@ -399,6 +399,11 @@ impl Cards {
                 8192,
             )?;
         }
+        let bound = clone::bound_profile(&ProfileRoot(root.to_owned()), &loc.org, &loc.source)
+            .ok()
+            .flatten();
+        let who = bound.as_ref().map(|b| b.identity());
+        let command = |cwd: &Path, args: &[&str], limit| command_as(cwd, args, limit, who);
         let outcome = match op {
             Operation::Push | Operation::Pull => match remote_transfer(&loc, &plan, send)? {
                 Some(sha) => command(cwd, &["rebase", &sha], 1024 * 1024),

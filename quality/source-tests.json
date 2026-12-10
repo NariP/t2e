@@ -1825,5 +1825,89 @@
       "AC-03",
       "F03-01"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-compose.test.mjs",
+    "name": "Compose recipes linked on the cloud server with link-compose are listed only for their organization in the deployment dashboard, and an unregistered name is refused",
+    "ids": [
+      "F13-11"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-deployments.test.mjs",
+    "name": "the deployment dashboard reads Cloud Run, jobs and VMs for a GCP project and approves a waiting Cloud Build only after the confirmation dialog",
+    "ids": [
+      "F13-07",
+      "F13-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-deployments.test.mjs",
+    "name": "the dashboard shows Vercel deployments and Oracle VMs, and the Oracle release runs a pipeline and approves a manual stage only after each confirmation",
+    "ids": [
+      "F13-07",
+      "F13-08"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-deployments.test.mjs",
+    "name": "GitHub Actions lists a repository's workflows and waiting deployments, approves an environment and dispatches a workflow only after each confirmation",
+    "ids": [
+      "F13-10"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-git-cards.test.mjs",
+    "name": "Git action cards review then apply rebase, amend, reset, push, pull, continue and abort on the real repository, sign rewritten commits with the organization profile and push only with its credential",
+    "ids": [
+      "F13-02",
+      "F08-17"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-git-cards.test.mjs",
+    "name": "a Git card in a reply asks before push and reset, sends only the confirmed operation and opens the changed files in the code view",
+    "ids": [
+      "F13-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-performance.test.mjs",
+    "name": "turning on the stall meter in settings records a frozen screen and typing delay to the profile, keeps the choice after a restart and stops recording when turned off",
+    "ids": [
+      "F13-12"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-pr-stack.test.mjs",
+    "name": "the pull request stack shows each PR as a card, restacks the branch onto the merged parent's base, pushes with lease and updates the PR base through the GitHub connector",
+    "ids": [
+      "F13-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-servers.test.mjs",
+    "name": "a dev server the conversation started keeps running after the answer and a restart, shows its port only in that conversation, and stops and clears from the conversation",
+    "ids": [
+      "F13-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-terminal.test.mjs",
+    "name": "the project terminal runs a shell in the project folder where commits carry the organization Git profile and only that repository host gets the profile credential",
+    "ids": [
+      "F13-01",
+      "F08-17"
+    ]
   }
 ]

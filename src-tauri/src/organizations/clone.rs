@@ -185,10 +185,18 @@ pub(super) fn bound_header(
     path: &Path,
     url: &Url,
 ) -> Result<Option<Zeroizing<String>>, String> {
-    bound_key(root, org, path, url, |id| {
+    bound_header_with(root, org, path, url, |id| {
         super::vault::read_secret(&root.0, &super::vault::Keychain, id)
     })
-    .map(|key| key.map(|k| http_header(&k)))
+}
+pub fn bound_header_with(
+    root: &crate::profile::ProfileRoot,
+    org: &str,
+    path: &Path,
+    url: &Url,
+    secret: impl FnOnce(&str) -> Result<Zeroizing<Vec<u8>>, String>,
+) -> Result<Option<Zeroizing<String>>, String> {
+    bound_key(root, org, path, url, secret).map(|key| key.map(|k| http_header(&k)))
 }
 pub fn clone_with(
     root: &Path,

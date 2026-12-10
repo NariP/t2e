@@ -1,3 +1,7 @@
+use crate::organizations::{
+    git_routing::{self, Routing},
+    vault::{self, WrappingKey},
+};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde_json::{json, Value};
 use std::{
@@ -24,6 +28,7 @@ struct Terminal {
     pid: u32,
     project: String,
     provider: String,
+    _routing: Option<Routing>,
 }
 #[derive(Default)]
 pub struct Terminals {
@@ -35,6 +40,7 @@ impl Terminals {
         cmd: CommandBuilder,
         project: String,
         provider: String,
+        routing: Option<Routing>,
     ) -> Result<String, String> {
         let mut items = self.items.lock().map_err(|_| "터미널 상태 오류")?;
         if items.len() >= 20 {
@@ -68,6 +74,7 @@ impl Terminals {
             pid: child.process_id().unwrap_or(0),
             project,
             provider,
+            _routing: routing,
         });
         let output = terminal.clone();
         std::thread::spawn(move || {
@@ -185,6 +192,30 @@ impl Terminals {
         }
         Ok(())
     }
+    pub fn open_shell(
+        &self,
+        root: &std::path::Path,
+        project: &str,
+        shell: &std::path::Path,
+        args: &[&str],
+        provider: &impl WrappingKey,
+    ) -> Result<String, String> {
+        let mut cmd = command(root, project, shell)?;
+        cmd.args(args);
+        let routing = git_routing::prepare_project(
+            root,
+            project,
+            &|id| vault::read_secret(root, provider, id),
+            &|name| std::env::var_os(name),
+        )?;
+        for (name, value) in routing.iter().flat_map(Routing::variables) {
+            match value {
+                Some(value) => cmd.env(name, value),
+                None => cmd.env_remove(name),
+            }
+        }
+        self.spawn(cmd, project.into(), "shell".into(), routing)
+    }
     pub fn shutdown(&self) {
         let ids = self
             .items
@@ -197,18 +228,19 @@ impl Terminals {
     }
 }
 
-fn command(
-    root: &crate::profile::ProfileRoot,
-    project: &str,
-    exe: &std::path::Path,
-) -> Result<CommandBuilder, String> {
+fn personal() -> Result<(), String> {
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("격리된 프로필에서 개인 터미널은 비활성화됩니다.".into());
     }
+    Ok(())
+}
+fn command(
+    root: &std::path::Path,
+    project: &str,
+    exe: &std::path::Path,
+) -> Result<CommandBuilder, String> {
     let mut cmd = CommandBuilder::new(exe);
-    cmd.cwd(crate::storage::project_host::project_folder(
-        &root.0, project,
-    )?);
+    cmd.cwd(crate::storage::project_host::project_folder(root, project)?);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     for key in [
@@ -238,9 +270,14 @@ pub fn terminal_start(
     {
         return Err("이 화면에서는 프로젝트 작업용 셸을 열 수 있어요.".into());
     }
-    let mut cmd = command(&root, &project_id, std::path::Path::new("/bin/zsh"))?;
-    cmd.arg("-l");
-    terminals.spawn(cmd, project_id, provider)
+    personal()?;
+    terminals.open_shell(
+        &root.0,
+        &project_id,
+        std::path::Path::new("/bin/zsh"),
+        &["-l"],
+        &vault::Keychain,
+    )
 }
 #[tauri::command(async)]
 pub fn mcp_login(
@@ -256,13 +293,14 @@ pub fn mcp_login(
     {
         return Err("MCP 서버 이름을 확인해 주세요.".into());
     }
+    personal()?;
     let mut cmd = command(
-        &root,
+        &root.0,
         &project_id,
         &crate::onboarding::find_program("claude", &[])?,
     )?;
     cmd.args(["mcp", "login", &server]);
-    terminals.spawn(cmd, project_id, format!("claude-mcp:{server}"))
+    terminals.spawn(cmd, project_id, format!("claude-mcp:{server}"), None)
 }
 #[tauri::command(async)]
 pub fn terminal_list(

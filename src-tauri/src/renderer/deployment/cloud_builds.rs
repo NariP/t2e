@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    io::Read,
     sync::{Mutex, OnceLock},
     time::Duration,
 };
@@ -137,29 +136,29 @@ impl Google {
         let mut url = reqwest::Url::parse(&format!("https://{host}{path}"))
             .map_err(|_| "Google 경로 오류")?;
         url.query_pairs_mut().extend_pairs(params.iter().copied());
-        let request = if let Some(body) = body {
-            self.client.post(url).json(&body)
-        } else {
-            self.client.get(url)
-        };
-        let response = request
-            .bearer_auth(self.token.as_str())
-            .send()
-            .map_err(|_| {
+        let reply = super::http::send(
+            &self.client,
+            &super::http::Request {
+                method: if body.is_some() { "POST" } else { "GET" },
+                url: url.as_str(),
+                bearer: self.token.as_str(),
+                body: body.as_ref(),
+            },
+            &[],
+            2_000_000,
+        )
+        .map_err(|failure| match failure {
+            super::http::Failure::Send => {
                 "Google 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 상태를 조회해 주세요."
-            })?;
-        let status = response.status().as_u16();
+            }
+            super::http::Failure::Read => "Google 응답 읽기 실패",
+            super::http::Failure::TooLarge => "Google 응답 크기 초과",
+        })?;
+        let status = reply.status;
         if !(200..300).contains(&status) {
             return Err(match status{401=>"Google 로그인이 만료됐어요. 계정·금고에서 다시 연결해 주세요.".into(),403=>"Google 권한 또는 Cloud Build API 활성 상태를 확인해 주세요. 승인에는 cloudbuild.builds.approve 권한이 필요해요.".into(),404=>"빌드 또는 프로젝트·리전을 찾지 못했어요.".into(),409=>"빌드 상태가 변경됐어요. 상태를 다시 조회해 주세요.".into(),429=>"Google 요청 한도에 도달했어요.".into(),_=>format!("Google 요청 실패 (HTTP {status}). 콘솔에서 결과를 확인해 주세요.")});
         }
-        let mut bytes = Vec::new();
-        response
-            .take(2_000_001)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "Google 응답 읽기 실패")?;
-        if bytes.len() > 2_000_000 {
-            return Err("Google 응답 크기 초과".into());
-        }
+        let bytes = reply.body;
         let mut value: Value =
             serde_json::from_slice(&bytes).map_err(|_| "Google 응답 형식 오류")?;
         fn strip(v: &mut Value) {

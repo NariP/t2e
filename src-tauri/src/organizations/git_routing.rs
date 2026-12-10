@@ -220,10 +220,58 @@ pub fn prepare(root: &Path, thread: &str, secret: Secret, base: Base) -> Result<
     let Ok(loc) = location(root, thread) else {
         return Ok(None);
     };
-    let bound = match clone::bound_profile(&ProfileRoot(root.to_owned()), &loc.org, &loc.source) {
+    route(
+        root,
+        &loc.org,
+        &loc.source,
+        &loc.cwd,
+        Some(thread),
+        secret,
+        base,
+    )
+}
+
+pub fn prepare_project(
+    root: &Path,
+    project: &str,
+    secret: Secret,
+    base: Base,
+) -> Result<Option<Routing>> {
+    let db = model::database(root)?;
+    let Ok((path, org)) = db.query_row(
+        "SELECT path,org FROM spaces WHERE id=?1 AND kind='project' AND connected=1",
+        [project],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    ) else {
+        return Ok(None);
+    };
+    let Ok(source) = PathBuf::from(&path).canonicalize() else {
+        return Ok(None);
+    };
+    let Ok(cwd) = project_git::line(&source, &["rev-parse", "--show-toplevel"])
+        .map(PathBuf::from)
+        .and_then(|top| top.canonicalize().map_err(err))
+    else {
+        return Ok(None);
+    };
+    route(root, &org, &source, &cwd, None, secret, base)
+}
+
+fn route(
+    root: &Path,
+    org: &str,
+    source: &Path,
+    cwd: &Path,
+    thread: Option<&str>,
+    secret: Secret,
+    base: Base,
+) -> Result<Option<Routing>> {
+    let bound = match clone::bound_profile(&ProfileRoot(root.to_owned()), org, source) {
         Ok(Some(bound)) => Ok(bound),
         Ok(None) => {
-            notify(root, thread)?;
+            if let Some(thread) = thread {
+                notify(root, thread)?;
+            }
             return Ok(None);
         }
         Err(reason) => Err(reason),
@@ -248,13 +296,13 @@ pub fn prepare(root: &Path, thread: &str, secret: Secret, base: Base) -> Result<
     if bound.as_ref().is_ok_and(|b| !b.linked()) {
         return Ok(Some(identity_only));
     }
-    let checked: Vec<Remote> = remotes(&loc.cwd)
+    let checked: Vec<Remote> = remotes(cwd)
         .into_iter()
         .map(|raw| {
             let verdict = bound
                 .as_ref()
                 .map_err(Clone::clone)
-                .and_then(|bound| check(bound, &loc.org, &raw, secret));
+                .and_then(|bound| check(bound, org, &raw, secret));
             Remote { raw, verdict }
         })
         .collect();

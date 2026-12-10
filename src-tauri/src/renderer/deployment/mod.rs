@@ -5,5 +5,6 @@ pub mod commands;
 mod connectors;
 mod deployments;
 mod github_actions;
+pub mod http;
 mod local_data;
 mod vault;

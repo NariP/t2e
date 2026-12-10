@@ -3,11 +3,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { type Completed, PullStack } from "./PullStack";
 import type { Language } from "./language";
+const failed = { ko: "Git 작업을 마치지 못했어요.", en: "The Git action did not finish." };
 
 export type GitState = {
   head: string;
@@ -77,7 +79,7 @@ function Operations({ thread, language }: { thread: string; language: Language }
         if (mounted) update(s);
       })
       .catch((e) => {
-        if (mounted) setError(String(e));
+        if (mounted) setError(errorMessage(e, failed));
       });
     return () => {
       mounted = false;
@@ -94,7 +96,7 @@ function Operations({ thread, language }: { thread: string; language: Language }
         await action();
       },
       async (e) => {
-        setError(String(e));
+        setError(errorMessage(e, failed));
       },
       async () => {
         locked.current = false;

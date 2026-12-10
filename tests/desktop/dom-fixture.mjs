@@ -132,7 +132,13 @@ export function mountDesktop(code, profile, { events = false, path = "/", visibl
   w.Element.prototype.scrollIntoView ??= () => {};
   w.Element.prototype.scrollTo ??= () => {};
   w.scrollTo = () => {};
-  w.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  w.matchMedia ??= () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  });
   new Script(code).runInContext(dom.getInternalVMContext());
   const doc = w.document;
   const find = (fn, name) => until(fn, name, doc);

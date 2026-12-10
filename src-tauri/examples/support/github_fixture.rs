@@ -10,6 +10,24 @@ pub fn transfer(root: &Path, r: RemoteTransfer) -> Result<(), String> {
     {
         return Err("Unexpected mock remote.".into());
     }
+    if let Ok(expected) = fs::read_to_string(root.join("fixture-git-header.txt")) {
+        let header = t2e::organizations::clone::bound_header_with(
+            &t2e::profile::ProfileRoot(root.to_owned()),
+            r.org,
+            r.source,
+            &r.url,
+            |id| {
+                t2e::organizations::vault::read_secret(
+                    root,
+                    &crate::organization_fixture::TestKey,
+                    id,
+                )
+            },
+        )?;
+        if header.as_deref().map(String::as_str) != Some(expected.trim()) {
+            return Err("Mock remote rejected the credential.".into());
+        }
+    }
     let remote = root.join("fixture-remote.git");
     if !remote
         .canonicalize()

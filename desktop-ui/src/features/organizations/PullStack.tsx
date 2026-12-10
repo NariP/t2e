@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
@@ -10,6 +11,10 @@ import { ConnectorKeySettings } from "./ConnectorKeySettings";
 import type { GitState } from "./GitCards";
 import { selectConnectorKey } from "./connector-keys";
 import { type Pull, planStack, pullConnector, repositoryFromOrigin } from "./pr-stack";
+const failed = {
+  ko: "PR 스택 작업을 마치지 못했어요.",
+  en: "The pull request stack action did not finish.",
+};
 
 export interface Completed {
   operation: string;
@@ -65,7 +70,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
         choose(matches.length === 1 ? (matches[0]?.id ?? "") : "");
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(errorMessage(e, failed));
       });
     return () => {
       live = false;
@@ -81,7 +86,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
         await f();
       },
       async (e) => {
-        setError(String(e));
+        setError(errorMessage(e, failed));
       },
       async () => {
         setBusy(false);

@@ -80,38 +80,11 @@ export async function connectorResources(args: Args) {
 }
 
 export async function sessionServers(args: Args) {
-  const thread = args.sessionId;
-  if (args.action !== "list") {
-    if (
-      !["dev", "start"].includes(String(args.id)) ||
-      !["stop", "remove"].includes(String(args.action))
-    )
-      throw Error("개발 서버를 다시 선택해 주세요.");
-    return invoke("project_process", { thread, action: { op: args.action, slot: args.id } });
-  }
-  const state = await invoke<{
-    sessions: {
-      slot: string;
-      running: boolean;
-      exitCode: number | null;
-      cwd: string;
-      output: string;
-    }[];
-    recipes: Record<string, string>;
-  }>("project_process", { thread, action: { op: "status" } });
-  return state.sessions
-    .filter((s) => s.slot !== "terminal")
-    .map((s) => ({
-      id: s.slot,
-      label: state.recipes[s.slot] || s.slot,
-      cwd: s.cwd,
-      status: s.running ? "running" : s.exitCode ? "failed" : "stopped",
-      ports: [
-        ...new Set(
-          [...s.output.matchAll(/https?:\/\/(?:localhost|127\.0\.0\.1):(\d{1,5})\b/g)]
-            .map((m) => Number(m[1]))
-            .filter((p) => p > 0 && p <= 65535),
-        ),
-      ],
-    }));
+  if (!["list", "stop", "remove"].includes(String(args.action)))
+    throw Error("개발 서버를 다시 선택해 주세요.");
+  return invoke("dev_servers", {
+    thread: String(args.sessionId),
+    action: String(args.action),
+    id: args.action === "list" ? null : String(args.id),
+  });
 }

@@ -196,6 +196,7 @@ fn main() {
                 organizations::renderer_git::code_view,
                 organizations::project_git::project_git,
                 organizations::process::project_process,
+                t2e::workspace::dev_servers::dev_servers,
                 organizations::background::project_background,
                 organizations::git_actions::project_git_action,
                 organizations::github_cli::project_github_account,

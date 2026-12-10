@@ -51,7 +51,19 @@ fn git_process(cwd: &Path) -> Command {
     cmd
 }
 pub(super) fn command(cwd: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>> {
+    command_as(cwd, args, limit, None)
+}
+pub(super) fn command_as(
+    cwd: &Path,
+    args: &[&str],
+    limit: usize,
+    committer: Option<(&str, &str)>,
+) -> Result<Vec<u8>> {
     let mut cmd = git_process(cwd);
+    if let Some((name, email)) = committer {
+        cmd.env("GIT_COMMITTER_NAME", name)
+            .env("GIT_COMMITTER_EMAIL", email);
+    }
     if matches!(
         args.first(),
         Some(&"worktree" | &"diff" | &"status" | &"rebase" | &"reset" | &"commit")

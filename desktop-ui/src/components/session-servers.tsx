@@ -50,7 +50,7 @@ export function SessionServers({
           }
         },
         (e) => {
-          if (live) setError(errorMessage(e, "대화의 MCP 서버를 불러오지 못했어요."));
+          if (live) setError(errorMessage(e, "대화의 개발 서버를 불러오지 못했어요."));
         },
         () => {
           if (live) timer = setTimeout(poll, 6000);
@@ -72,7 +72,7 @@ export function SessionServers({
         setServers(await call("session_servers", { sessionId, action: "list", id: null }));
       },
       (e) => {
-        setError(errorMessage(e, "대화의 MCP 서버를 바꾸지 못했어요."));
+        setError(errorMessage(e, "대화의 개발 서버를 바꾸지 못했어요."));
       },
       () => {
         setBusy(null);

@@ -386,6 +386,18 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::youtube::youtube_library,
             t2e::storage::creative::creative_index,
             t2e::storage::project_host::output_chunk,
+            t2e::renderer::deployment::commands::deployment_dashboard,
+            t2e::renderer::deployment::commands::cloud_build_regions,
+            t2e::renderer::deployment::commands::cloud_build_list,
+            t2e::renderer::deployment::commands::cloud_build_prepare,
+            t2e::renderer::deployment::commands::cloud_build_commit,
+            t2e::renderer::deployment::commands::cloud_release_list,
+            t2e::renderer::deployment::commands::cloud_release_prepare,
+            t2e::renderer::deployment::commands::cloud_release_commit,
+            t2e::renderer::deployment::commands::github_actions_list,
+            t2e::renderer::deployment::commands::github_actions_schema,
+            t2e::renderer::deployment::commands::github_actions_prepare,
+            t2e::renderer::deployment::commands::github_actions_commit,
             update_fixture::release_status,
             update_fixture::release_install
         ])
@@ -455,6 +467,10 @@ fn main() -> Result<(), String> {
     let mut db = model::database(&root.0)?;
     resume_quit_runs(&root.0, &mut db)?;
     let (_app, real) = forwarder(&root.0)?;
+    let http_root = root.0.clone();
+    t2e::renderer::deployment::http::use_transport(Box::new(move |r| {
+        deploy_fixture::transport(&http_root, r)
+    }))?;
     let telegram = t2e::artifacts::telegram::Logins::default();
     let mut mcp = mcp_fixture::Mcp::default();
     let mut env_preview = None;
@@ -467,6 +483,7 @@ fn main() -> Result<(), String> {
     let git_cards = t2e::organizations::git_actions::Cards::default();
     let processes = t2e::organizations::process::Processes::default();
     let held = conversation_fixture::Held::default();
+    let terminals = t2e::renderer::terminals::Terminals::default();
     for line in std::io::stdin().lock().lines() {
         let reply = (|| {
             let request: Request = serde_json::from_str(&line.map_err(|e| e.to_string())?)
@@ -582,6 +599,24 @@ fn main() -> Result<(), String> {
                     args["thread"].as_str().ok_or("Thread required")?,
                     serde_json::from_value(args["action"].clone()).map_err(|e| e.to_string())?,
                     |r|github_fixture::transfer(&root.0,r),
+                ),
+                "terminal_start" => {
+                    if args["provider"] != "shell" || !args["sessionId"].is_null() || args["permission"] != "ask" || args["remoteControl"] == true {
+                        return Err("Unexpected fixture terminal request".into());
+                    }
+                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey).map(Value::String)
+                }
+                "terminal_list" => terminals.list(args["projectId"].as_str().ok_or("Project required")?),
+                "terminal_read" => terminals.read(args["id"].as_str().ok_or("Terminal required")?, args["since"].as_u64().ok_or("Offset required")?),
+                "terminal_write" => terminals.write(args["id"].as_str().ok_or("Terminal required")?, args["text"].as_str().ok_or("Text required")?).map(|_| Value::Null),
+                "terminal_resize" => terminals.resize(args["id"].as_str().ok_or("Terminal required")?, args["cols"].as_u64().ok_or("Columns required")? as u16, args["rows"].as_u64().ok_or("Rows required")? as u16).map(|_| Value::Null),
+                "terminal_close" => terminals.close(args["id"].as_str().ok_or("Terminal required")?).map(|_| Value::Null),
+                "dev_servers" => t2e::workspace::dev_servers::manage(
+                    &root.0,
+                    &std::env::current_dir().map_err(|e| e.to_string())?.join(".out/agent-bridge/dev-servers.mjs"),
+                    args["thread"].as_str().ok_or("Thread required")?,
+                    args["action"].as_str().ok_or("Action required")?,
+                    args["id"].as_str(),
                 ),
                 "project_git" => processes.git(
                     &root.0,

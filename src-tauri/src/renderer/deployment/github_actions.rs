@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    io::Read,
     sync::{Mutex, OnceLock},
     time::Duration,
 };
@@ -116,13 +115,27 @@ impl GitHub {
             return Err("GitHub 경로 오류".into());
         }
         let url = format!("https://api.github.com{path}");
-        let request = if let Some(v) = body {
-            self.client.post(url).json(v)
-        } else {
-            self.client.get(url)
-        };
-        let response=request.bearer_auth(self.token.as_str()).header("User-Agent","T2E").header("Accept","application/vnd.github+json").header("X-GitHub-Api-Version","2026-03-10").send().map_err(|_|"GitHub 응답을 확인하지 못했어요. 전송 후에는 다시 보내지 말고 실행 목록을 확인해 주세요.")?;
-        let status = response.status().as_u16();
+        let reply = super::http::send(
+            &self.client,
+            &super::http::Request {
+                method: if body.is_some() { "POST" } else { "GET" },
+                url: &url,
+                bearer: self.token.as_str(),
+                body,
+            },
+            &[
+                ("User-Agent", "T2E"),
+                ("Accept", "application/vnd.github+json"),
+                ("X-GitHub-Api-Version", "2026-03-10"),
+            ],
+            3_000_000,
+        )
+        .map_err(|failure| match failure {
+            super::http::Failure::Send => "GitHub 응답을 확인하지 못했어요. 전송 후에는 다시 보내지 말고 실행 목록을 확인해 주세요.",
+            super::http::Failure::Read => "GitHub 응답 읽기 실패",
+            super::http::Failure::TooLarge => "GitHub 응답 크기 초과",
+        })?;
+        let status = reply.status;
         if !(200..300).contains(&status) {
             return Err(match status {
                 401 => "GitHub 로그인을 다시 연결해 주세요.".into(),
@@ -137,15 +150,7 @@ impl GitHub {
         if status == 204 {
             return Ok(Value::Null);
         }
-        let mut bytes = Vec::new();
-        response
-            .take(3_000_001)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "GitHub 응답 읽기 실패")?;
-        if bytes.len() > 3_000_000 {
-            return Err("GitHub 응답 크기 초과".into());
-        }
-        serde_json::from_slice(&bytes).map_err(|_| "GitHub 응답 형식 오류".into())
+        serde_json::from_slice(&reply.body).map_err(|_| "GitHub 응답 형식 오류".into())
     }
 }
 impl Api for GitHub {

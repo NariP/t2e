@@ -60,8 +60,8 @@ pub async fn cloud_build_list(
 }
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
-pub async fn cloud_build_prepare(
-    window: tauri::Webview,
+pub async fn cloud_build_prepare<R: tauri::Runtime>(
+    window: tauri::Webview<R>,
     root: tauri::State<'_, ProfileRoot>,
     org: String,
     account_id: String,
@@ -93,8 +93,8 @@ pub async fn cloud_build_prepare(
     .map_err(|_| "승인 확인창 준비 실패")?
 }
 #[tauri::command]
-pub async fn cloud_build_commit(
-    window: tauri::Webview,
+pub async fn cloud_build_commit<R: tauri::Runtime>(
+    window: tauri::Webview<R>,
     root: tauri::State<'_, ProfileRoot>,
     org: String,
     account_id: String,
@@ -126,8 +126,8 @@ pub async fn cloud_release_list(
     .map_err(|_| "배포 조회 실패")?
 }
 #[tauri::command]
-pub async fn cloud_release_prepare(
-    window: tauri::Webview,
+pub async fn cloud_release_prepare<R: tauri::Runtime>(
+    window: tauri::Webview<R>,
     root: tauri::State<'_, ProfileRoot>,
     org: String,
     account_id: String,
@@ -145,8 +145,8 @@ pub async fn cloud_release_prepare(
     .map_err(|_| "확인창 준비 실패")?
 }
 #[tauri::command]
-pub async fn cloud_release_commit(
-    window: tauri::Webview,
+pub async fn cloud_release_commit<R: tauri::Runtime>(
+    window: tauri::Webview<R>,
     root: tauri::State<'_, ProfileRoot>,
     org: String,
     account_id: String,
@@ -192,8 +192,8 @@ pub async fn github_actions_schema(
     .map_err(|_| "워크플로 조회 실패")?
 }
 #[tauri::command]
-pub async fn github_actions_prepare(
-    window: tauri::Webview,
+pub async fn github_actions_prepare<R: tauri::Runtime>(
+    window: tauri::Webview<R>,
     root: tauri::State<'_, ProfileRoot>,
     org: String,
     account_id: String,
@@ -211,8 +211,8 @@ pub async fn github_actions_prepare(
     .map_err(|_| "확인창 준비 실패")?
 }
 #[tauri::command]
-pub async fn github_actions_commit(
-    window: tauri::Webview,
+pub async fn github_actions_commit<R: tauri::Runtime>(
+    window: tauri::Webview<R>,
     root: tauri::State<'_, ProfileRoot>,
     org: String,
     account_id: String,

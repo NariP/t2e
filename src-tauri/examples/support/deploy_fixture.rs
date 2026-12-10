@@ -87,3 +87,50 @@ pub fn handle(root: &Path, r: &HttpAction) -> Result<Value, String> {
         _ => Err(format!("Unrecognized fixture deployment request {op:?}")),
     }
 }
+
+pub fn transport(
+    root: &Path,
+    r: &t2e::renderer::deployment::http::Request,
+) -> Result<t2e::renderer::deployment::http::Reply, String> {
+    let entry = json!({"method":r.method,"url":r.url,"bearer":r.bearer,"body":r.body});
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("fixture-http-calls.jsonl"))
+        .map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut log, format!("{entry}\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<Value> = serde_json::from_slice(
+        &fs::read(root.join("fixture-http.json")).map_err(|_| "No fixture HTTP table")?,
+    )
+    .map_err(|e| e.to_string())?;
+    let seen = fs::read_to_string(root.join("fixture-http-calls.jsonl")).unwrap_or_default();
+    let row = rows
+        .iter()
+        .rev()
+        .filter(|row| {
+            row["after"].as_str().is_none_or(|after| {
+                seen.lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .any(|call| call["method"] == "POST" && call["url"] == after)
+            })
+        })
+        .find(|row| {
+            row["method"] == r.method
+                && row["url"].as_str().is_some_and(|u| {
+                    u.strip_suffix('*')
+                        .map_or(u == r.url, |prefix| r.url.starts_with(prefix))
+                })
+        })
+        .ok_or_else(|| format!("Unexpected fixture HTTP request {} {}", r.method, r.url))?;
+    if row["bearer"].as_str().is_some_and(|b| b != r.bearer) {
+        return Ok(t2e::renderer::deployment::http::Reply {
+            status: 401,
+            body: vec![],
+        });
+    }
+    Ok(t2e::renderer::deployment::http::Reply {
+        status: row["status"].as_u64().unwrap_or(200) as u16,
+        body: serde_json::to_vec(&row["body"]).map_err(|e| e.to_string())?,
+    })
+}

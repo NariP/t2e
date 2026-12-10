@@ -13,6 +13,7 @@ use tauri::State;
 pub const USAGE_LIMIT: &str = "Subscription usage limit reached.";
 pub(crate) mod bridge;
 mod codex_stream;
+pub mod dev_servers;
 pub mod model;
 #[path = "workspace/review.rs"]
 pub mod review;
