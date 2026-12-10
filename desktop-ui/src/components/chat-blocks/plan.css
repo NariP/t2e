@@ -33,7 +33,7 @@
   background: color-mix(in srgb, var(--foreground) 8%, transparent);
 }
 .plan-bar::-webkit-progress-value {
-  background: var(--status-success, #287054);
+  background: var(--status-success);
   transition: width .3s;
 }
 .plan-steps {
@@ -109,6 +109,6 @@
   margin-left: 4px;
 }
 .plan-branch-warn {
-  color: var(--status-warning-text, #b7791f);
+  color: var(--status-warning-strong);
   padding-left: 14px;
 }

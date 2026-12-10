@@ -148,20 +148,20 @@
   gap: 4px;
 }
 .agent-ui-callout.info {
-  border-color: color-mix(in srgb, #3b82f6 35%, var(--border));
-  background: color-mix(in srgb, #3b82f6 8%, var(--card));
+  border-color: color-mix(in srgb, var(--signal-info) 35%, var(--border));
+  background: color-mix(in srgb, var(--signal-info) 8%, var(--card));
 }
 .agent-ui-callout.success {
-  border-color: color-mix(in srgb, #16a34a 35%, var(--border));
-  background: color-mix(in srgb, #16a34a 8%, var(--card));
+  border-color: color-mix(in srgb, var(--signal-success) 35%, var(--border));
+  background: color-mix(in srgb, var(--signal-success) 8%, var(--card));
 }
 .agent-ui-callout.warning {
-  border-color: color-mix(in srgb, #d97706 40%, var(--border));
-  background: color-mix(in srgb, #d97706 9%, var(--card));
+  border-color: color-mix(in srgb, var(--signal-warning) 40%, var(--border));
+  background: color-mix(in srgb, var(--signal-warning) 9%, var(--card));
 }
 .agent-ui-callout.error {
-  border-color: color-mix(in srgb, #dc2626 40%, var(--border));
-  background: color-mix(in srgb, #dc2626 8%, var(--card));
+  border-color: color-mix(in srgb, var(--signal-error) 40%, var(--border));
+  background: color-mix(in srgb, var(--signal-error) 8%, var(--card));
 }
 .agent-ui-code {
   margin: 0;
@@ -247,16 +247,16 @@
   background: var(--muted-foreground);
 }
 .agent-ui-dot.success {
-  background: #16a34a;
+  background: var(--signal-success);
 }
 .agent-ui-dot.info {
-  background: #3b82f6;
+  background: var(--signal-info);
 }
 .agent-ui-dot.warning {
-  background: #d97706;
+  background: var(--signal-warning);
 }
 .agent-ui-dot.error {
-  background: #dc2626;
+  background: var(--signal-error);
 }
 .agent-ui-progress {
   display: flex;
@@ -319,9 +319,9 @@
   color: var(--muted-foreground);
 }
 .agent-ui-steps li.done .agent-ui-step-mark {
-  background: #16a34a;
-  border-color: #16a34a;
-  color: #fff;
+  background: var(--signal-success);
+  border-color: var(--signal-success);
+  color: var(--signal-foreground);
 }
 .agent-ui-steps li.current .agent-ui-step-mark {
   border-color: var(--foreground);
@@ -329,9 +329,9 @@
   font-weight: 700;
 }
 .agent-ui-steps li.failed .agent-ui-step-mark {
-  background: #dc2626;
-  border-color: #dc2626;
-  color: #fff;
+  background: var(--signal-error);
+  border-color: var(--signal-error);
+  color: var(--signal-foreground);
 }
 .agent-ui-steps li.todo strong {
   color: var(--muted-foreground);

@@ -9,14 +9,14 @@
   border-radius: 50%;
   background: var(--card);
   color: var(--foreground);
-  box-shadow: 0 1px 4px #0000001f;
+  box-shadow: 0 1px 4px var(--shadow-floating);
   pointer-events: auto;
   cursor: pointer;
 }
 .latest-message-button:hover,
 .latest-message-button:active {
   background: var(--secondary);
-  color: var(--interactive-accent);
+  color: var(--brand);
 }
 .latest-message-button:focus-visible {
   outline: 2px solid var(--ring);

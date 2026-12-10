@@ -31,7 +31,7 @@
   border-radius: 50%;
   background: var(--background);
   border: 1.5px solid var(--primary);
-  box-shadow: 0 1px 2px #0002;
+  box-shadow: 0 1px 2px var(--shadow-control);
 }
 :root .ui-slider-thumb:focus-visible,
 :root .ui-radio-box:focus-visible {
@@ -63,14 +63,14 @@
   background: var(--card);
 }
 .ui-radio-box[data-state="checked"] {
-  border-color: var(--interactive-accent);
+  border-color: var(--brand);
 }
 .ui-radio-dot {
   display: block;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--interactive-accent);
+  background: var(--brand);
 }
 .ui-calendar {
   width: 232px;
@@ -78,7 +78,7 @@
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--card);
-  box-shadow: 0 6px 20px #0002;
+  box-shadow: 0 6px 20px var(--shadow-control);
   z-index: 60;
 }
 .ui-calendar-head {

@@ -1,10 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
 import { updateDirectory, useDirectory } from "../organizations/store";
-import { Button } from "../ui/button";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 
 import { AccountMapping } from "./AccountMapping";
 import { type ImportReport, ImportSummary } from "./ImportSummary";
@@ -140,22 +140,18 @@ export function Migration({ korean: ko }: { korean: boolean }) {
             <Label key={source}>
               {source}
               <Select
+                label={source}
                 value={target}
                 disabled={directoryAccepted}
-                onChange={(e) => {
-                  setMapped({ ...mapped, [source]: e.target.value });
+                onValueChange={(next) => {
+                  setMapped({ ...mapped, [source]: next });
                   setOverrides({});
                 }}
-              >
-                <option value="">
-                  {ko ? "대상 조직 선택" : "Choose destination organization"}
-                </option>
-                {options.map((org) => (
-                  <option value={org.id} key={org.id}>
-                    {org.name}
-                  </option>
-                ))}
-              </Select>
+                options={[
+                  { value: "", label: ko ? "대상 조직 선택" : "Choose destination organization" },
+                  ...options.map((org) => ({ value: org.id, label: org.name })),
+                ]}
+              />
             </Label>
           ))}
           {!directoryAccepted && (

@@ -3,6 +3,7 @@ import {
   type Organization,
   addOrganization,
   changeOrganization,
+  organizationColors,
 } from "../features/organizations/policy";
 import { updateDirectory, useDirectory } from "../features/organizations/store";
 import { attempt } from "../lib/attempt";
@@ -12,7 +13,7 @@ import { Input } from "./ui/input";
 
 function Editor({ row, close }: { row: Organization | null; close: () => void }) {
   const [name, setName] = useState(row?.name ?? "");
-  const [color, setColor] = useState(row?.color ?? "#487b69");
+  const [color, setColor] = useState(row?.color ?? organizationColors[0]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);

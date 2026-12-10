@@ -1,12 +1,13 @@
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
 import { bindConnector } from "../organizations/connector-policy";
 import { saveAccount } from "../organizations/policy";
 import { updateDirectory } from "../organizations/store";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
 import type { Artifact } from "./author";
 type Ticket = {
   id: string;
@@ -106,29 +107,21 @@ export function TelegramAccount({ item, organization }: { item: Artifact; organi
         <>
           {ticket.stage === "consent" ? (
             <>
-              <Label>
-                <Input
-                  type="checkbox"
-                  checked={direct}
-                  onChange={(e) => setDirect(e.target.checked)}
-                />{" "}
+              <Checkbox checked={direct} onChange={setDirect}>
                 Include direct messages and mentions
-              </Label>
+              </Checkbox>
               {ticket.choices.map((c) => (
-                <Label key={c.peer}>
-                  <Input
-                    type="checkbox"
-                    checked={selected.includes(c.peer)}
-                    onChange={(e) =>
-                      setSelected(
-                        e.target.checked
-                          ? [...selected, c.peer]
-                          : selected.filter((p) => p !== c.peer),
-                      )
-                    }
-                  />{" "}
+                <Checkbox
+                  key={c.peer}
+                  checked={selected.includes(c.peer)}
+                  onChange={(checked) =>
+                    setSelected(
+                      checked ? [...selected, c.peer] : selected.filter((p) => p !== c.peer),
+                    )
+                  }
+                >
                   {c.title}
-                </Label>
+                </Checkbox>
               ))}
               <Button
                 disabled={busy || (!direct && !selected.length)}

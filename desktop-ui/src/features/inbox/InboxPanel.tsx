@@ -1,3 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input, Textarea } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { signals } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
@@ -6,12 +13,6 @@ import { attempt } from "../attempt";
 import { selectConnectorKey } from "../organizations/connector-keys";
 import type { Account } from "../organizations/policy";
 import { useDirectory } from "../organizations/store";
-import { Button } from "../ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
-import { Textarea } from "../ui/textarea";
 import { Collector } from "./Collector";
 import type { Rule } from "./rules";
 
@@ -147,14 +148,15 @@ export function Sources({
       <CardContent>
         <Label>
           {t("Connector", "커넥터")}
-          <Select value={id} onChange={(e) => pick(e.currentTarget.value)}>
-            <option value="">{t("Select a connector", "커넥터 선택")}</option>
-            {items.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.bundle.manifest.name}
-              </option>
-            ))}
-          </Select>
+          <Select
+            label={t("Connector", "커넥터")}
+            value={id}
+            onValueChange={pick}
+            options={[
+              { value: "", label: t("Select a connector", "커넥터 선택") },
+              ...items.map((v) => ({ value: v.id, label: v.bundle.manifest.name })),
+            ]}
+          />
         </Label>
         {!items.length && (
           <Button
@@ -174,59 +176,61 @@ export function Sources({
             </Label>
             <Label>
               {t("Service", "서비스")}
-              <Select value={service} onChange={(e) => setService(e.currentTarget.value)}>
-                {["generic", "gmail", "calendar", "slack", "notion", "figma", "telegram"].map(
-                  (k) => (
-                    <option key={k}>{k}</option>
-                  ),
-                )}
-              </Select>
+              <Select
+                label={t("Service", "서비스")}
+                value={service}
+                onValueChange={setService}
+                options={[
+                  "generic",
+                  "gmail",
+                  "calendar",
+                  "slack",
+                  "notion",
+                  "figma",
+                  "telegram",
+                ].map((k) => ({ value: k, label: k }))}
+              />
             </Label>
             <Label>
               {t("Read action", "조회 동작")}
               <Select
+                label={t("Read action", "조회 동작")}
                 disabled={service === "calendar"}
                 value={read}
-                onChange={(e) => setRead(e.currentTarget.value)}
-              >
-                {actions
+                onValueChange={setRead}
+                options={actions
                   .filter((a) => a.operation === "read")
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.title}
-                    </option>
-                  ))}
-              </Select>
+                  .map((a) => ({ value: a.id, label: a.title }))}
+              />
             </Label>
             <Label>
               {t("Reply action", "답장 동작")}
               <Select
+                label={t("Reply action", "답장 동작")}
                 disabled={service === "calendar"}
                 value={reply}
-                onChange={(e) => setReply(e.currentTarget.value)}
-              >
-                <option value="">{t("Read only", "읽기 전용")}</option>
-                {actions
-                  .filter((a) => a.operation === "create")
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.title}
-                    </option>
-                  ))}
-              </Select>
+                onValueChange={setReply}
+                options={[
+                  { value: "", label: t("Read only", "읽기 전용") },
+                  ...actions
+                    .filter((a) => a.operation === "create")
+                    .map((a) => ({ value: a.id, label: a.title })),
+                ]}
+              />
             </Label>
             <Label>
               {t("Account", "계정")}
-              <Select value={account} onChange={(e) => setAccount(e.currentTarget.value)}>
-                <option value="">{t("Use connector binding", "커넥터에 연결한 계정")}</option>
-                {accounts
-                  .filter((v) => !v.archived && !v.needsReconnect && v.scope.includes(org))
-                  .map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-              </Select>
+              <Select
+                label={t("Account", "계정")}
+                value={account}
+                onValueChange={setAccount}
+                options={[
+                  { value: "", label: t("Use connector binding", "커넥터에 연결한 계정") },
+                  ...accounts
+                    .filter((v) => !v.archived && !v.needsReconnect && v.scope.includes(org))
+                    .map((v) => ({ value: v.id, label: v.label })),
+                ]}
+              />
             </Label>
             <Label>
               {t("Channel, page or file ID", "채널·페이지·파일 ID")}
@@ -313,7 +317,7 @@ function OrganizationInbox({
     await attempt(
       async () => {
         await fn();
-        window.dispatchEvent(new CustomEvent("t2e:notice-change", { detail: org }));
+        signals.noticeChange.send(org);
         const handle = ++generation.current;
         const items = await currentRead.current();
         if (handle === generation.current) apply(items);
@@ -333,7 +337,7 @@ function OrganizationInbox({
     ["important", t("Important", "중요")],
     ["normal", t("For information", "알아둘 것")],
     ["hide", t("Hidden by rule", "규칙으로 숨김")],
-  ];
+  ] as const;
   async function cancel() {
     if (draft) {
       await local("cancelReply", { ticket: draft.ticket });
@@ -411,11 +415,15 @@ function OrganizationInbox({
           <CardContent>
             <Label>
               {t("Match field", "조건 필드")}
-              <Select value={field} onChange={(e) => setField(e.currentTarget.value)}>
-                {["subject", "sender", "place", "body"].map((f) => (
-                  <option key={f}>{f}</option>
-                ))}
-              </Select>
+              <Select
+                label={t("Match field", "조건 필드")}
+                value={field}
+                onValueChange={setField}
+                options={["subject", "sender", "place", "body"].map((f) => ({
+                  value: f,
+                  label: f,
+                }))}
+              />
             </Label>
             <Label>
               {t("Match text", "조건 문자열")}
@@ -423,13 +431,12 @@ function OrganizationInbox({
             </Label>
             <Label>
               {t("Classification", "분류")}
-              <Select value={label} onChange={(e) => setLabel(e.currentTarget.value)}>
-                {groups.map(([key, value]) => (
-                  <option key={key} value={key}>
-                    {value}
-                  </option>
-                ))}
-              </Select>
+              <Select
+                label={t("Classification", "분류")}
+                value={label}
+                onValueChange={setLabel}
+                options={groups.map(([key, value]) => ({ value: key, label: value }))}
+              />
             </Label>
             <Button
               disabled={!term.trim() || busy}
@@ -487,28 +494,24 @@ function OrganizationInbox({
           }}
         />
       </Label>
-      <Label>
-        <Input
-          type="checkbox"
-          checked={unread}
-          onChange={(e) => {
-            setOffset(0);
-            setUnread(e.currentTarget.checked);
-          }}
-        />
+      <Checkbox
+        checked={unread}
+        onChange={(checked) => {
+          setOffset(0);
+          setUnread(checked);
+        }}
+      >
         {t("Unread only", "읽지 않은 알림만")}
-      </Label>
-      <Label>
-        <Input
-          type="checkbox"
-          checked={hidden}
-          onChange={(e) => {
-            setOffset(0);
-            setHidden(e.currentTarget.checked);
-          }}
-        />
+      </Checkbox>
+      <Checkbox
+        checked={hidden}
+        onChange={(checked) => {
+          setOffset(0);
+          setHidden(checked);
+        }}
+      >
         {t("Include hidden", "숨긴 알림 포함")}
-      </Label>
+      </Checkbox>
       {error && <p role="alert">{error}</p>}
       {!notices.length && <p>{t("No matching notifications.", "조건에 맞는 알림이 없어요.")}</p>}
       {groups.map(([key, title]) => {
@@ -666,14 +669,15 @@ export default function InboxPanel({ language = "en" }: { language?: Language })
         <div className="tool-controls">
           <Label>
             {language === "ko" ? "알림 조직" : "Inbox organization"}
-            <Select value={org} onChange={(e) => setChosen(e.currentTarget.value)}>
-              <option value="">{language === "ko" ? "조직 선택" : "Select an organization"}</option>
-              {directory?.organizations.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </Select>
+            <Select
+              label={language === "ko" ? "알림 조직" : "Inbox organization"}
+              value={org}
+              onValueChange={setChosen}
+              options={[
+                { value: "", label: language === "ko" ? "조직 선택" : "Select an organization" },
+                ...(directory?.organizations.map((v) => ({ value: v.id, label: v.name })) ?? []),
+              ]}
+            />
           </Label>
         </div>
       </div>

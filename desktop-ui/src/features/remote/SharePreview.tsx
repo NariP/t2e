@@ -1,7 +1,8 @@
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
 type Link = { id: string; url: string; minutes: number };
 export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: boolean }) {
   const [minutes, setMinutes] = useState("15");
@@ -49,7 +50,7 @@ export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: 
     <div>
       <label>
         {ko ? "링크 유효 시간(분)" : "Link lifetime (minutes)"}
-        <input
+        <Input
           type="number"
           min={1}
           max={60}

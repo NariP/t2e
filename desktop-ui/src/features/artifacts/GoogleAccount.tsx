@@ -1,13 +1,13 @@
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { bindConnector } from "../organizations/connector-policy";
 import { saveAccount } from "../organizations/policy";
 import { updateDirectory } from "../organizations/store";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 import type { Artifact } from "./author";
 
 type Receipt = {
@@ -124,10 +124,15 @@ export function GoogleAccount({
       {!isMail && (
         <Label>
           Calendar permissions{" "}
-          <Select value={service} onChange={(e) => setService(e.target.value)}>
-            <option value="calendarRead">Read events</option>
-            <option value="calendarEdit">Read and edit events</option>
-          </Select>
+          <Select
+            label="Calendar permissions"
+            value={service}
+            onValueChange={setService}
+            options={[
+              { value: "calendarRead", label: "Read events" },
+              { value: "calendarEdit", label: "Read and edit events" },
+            ]}
+          />
         </Label>
       )}
       <Button disabled={!label.trim() || !!session} onClick={() => void signIn()}>

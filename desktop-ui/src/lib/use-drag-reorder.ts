@@ -134,7 +134,7 @@ export function useDragReorder(ids: string[], onCommit: (next: string[]) => void
           transition: "none",
           zIndex: 2,
           position: "relative",
-          boxShadow: "0 6px 18px rgba(0,0,0,.12)",
+          boxShadow: "0 6px 18px var(--shadow-drag)",
           borderRadius: 10,
           background: "var(--background)",
           cursor: "grabbing",

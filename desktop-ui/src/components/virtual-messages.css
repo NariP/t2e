@@ -74,7 +74,7 @@
   color: var(--foreground);
 }
 .inquiry-progress-row.is-cancelled {
-  color: var(--status-error-text, var(--muted-foreground));
+  color: var(--muted-foreground);
 }
 .project-workspace .inquiry-progress {
   width: 100%;

@@ -1,7 +1,14 @@
 import type { ConnectorBinding } from "./connector-policy.ts";
 import type { GitSettings } from "./git-policy.ts";
 export const personalId = "personal";
-const colors = ["#487b69", "#5971a7", "#ad714c", "#816299", "#a2556d", "#498597"] as const;
+export const organizationColors = [
+  "#487b69",
+  "#5971a7",
+  "#ad714c",
+  "#816299",
+  "#a2556d",
+  "#498597",
+] as const;
 
 export interface Organization {
   id: string;
@@ -44,7 +51,7 @@ export interface Directory {
 
 export function emptyDirectory(): Directory {
   return {
-    organizations: [{ id: personalId, name: "Personal", color: colors[0] }],
+    organizations: [{ id: personalId, name: "Personal", color: organizationColors[0] }],
     current: null,
     accounts: [],
     defaults: [],
@@ -74,7 +81,7 @@ export function addOrganization(s: Directory, id: string, name: string): Directo
     s,
     id,
     name,
-    colors[s.organizations.length % colors.length] ?? colors[0],
+    organizationColors[s.organizations.length % organizationColors.length] ?? organizationColors[0],
   );
   return { ...s, organizations: [...s.organizations, row] };
 }

@@ -1,11 +1,12 @@
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { signals } from "@/lib/signals";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { useDirectory } from "../organizations/store";
-import { Button } from "../ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 import { Migration } from "./Migration";
 import { guide } from "./bridge";
 import {
@@ -39,10 +40,10 @@ function useGuideState() {
       );
     };
     refresh();
-    window.addEventListener("t2e:guide", refresh);
+    const off = signals.guideChange.on(refresh);
     return () => {
       active = false;
-      window.removeEventListener("t2e:guide", refresh);
+      off();
     };
   }, []);
   return { state, error };
@@ -266,14 +267,15 @@ function ScopedChrome({
       {!directory.current && directory.organizations.length > 1 && (
         <Label>
           {ko ? "조직" : "Organization"}{" "}
-          <Select value={current} onChange={(e) => setSelection(e.target.value)}>
-            <option value="">{ko ? "조직 선택" : "Choose an organization"}</option>
-            {directory.organizations.map((org) => (
-              <option key={org.id} value={org.id}>
-                {org.name}
-              </option>
-            ))}
-          </Select>
+          <Select
+            label={ko ? "조직" : "Organization"}
+            value={current}
+            onValueChange={setSelection}
+            options={[
+              { value: "", label: ko ? "조직 선택" : "Choose an organization" },
+              ...directory.organizations.map((org) => ({ value: org.id, label: org.name })),
+            ]}
+          />
         </Label>
       )}
       {current && (
@@ -343,7 +345,7 @@ export function Onboarding({
   const language = async (value: Language) => {
     await guide.language(value);
     setChooseLanguage(false);
-    window.dispatchEvent(new CustomEvent("t2e:language", { detail: value }));
+    signals.language.send(value);
   };
   const finish = async () => {
     await guide.finish();

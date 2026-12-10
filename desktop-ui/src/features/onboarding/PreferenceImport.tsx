@@ -1,11 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useState } from "react";
 import { attempt } from "../attempt";
 import { defaults } from "../organizations/preferences";
 import { updatePreferences, usePreferences } from "../organizations/preferences-store";
 import { preferenceValue, setPreferenceValue } from "../organizations/settings-catalog";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
 
 export function PreferenceImport({ values, ko }: { values: Record<string, string>; ko: boolean }) {
   const { value: current } = usePreferences();
@@ -58,15 +57,14 @@ export function PreferenceImport({ values, ko }: { values: Record<string, string
     <fieldset>
       <legend>{ko ? "백업의 설정" : "Backup preferences"}</legend>
       {rows.map((r) => (
-        <Label key={r.key}>
-          <Input
-            type="checkbox"
-            checked={r.checked}
-            disabled={busy}
-            onChange={(e) => choose({ ...included, [r.key]: e.target.checked })}
-          />
+        <Checkbox
+          key={r.key}
+          checked={r.checked}
+          disabled={busy}
+          onChange={(checked) => choose({ ...included, [r.key]: checked })}
+        >
           {r.key} · {r.previous} → {r.value}
-        </Label>
+        </Checkbox>
       ))}
       <Button variant="outline" disabled={busy || !rows.some((r) => r.checked)} onClick={save}>
         {ko ? "선택한 설정 적용" : "Apply selected preferences"}

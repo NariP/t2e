@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
-  MOVED_PARTS_BUDGET,
-  guardVerdict,
+  THEME_FILE,
+  inspectColors,
   inspectDesktopUi,
   inspectSource,
+  themeBlocks,
 } from "../../scripts/desktop-ui-guards.mjs";
 
 const messages = (file, code) => inspectSource(file, code).map((p) => p.message);
+const colors = (file, code) => inspectColors(file, code).map((p) => p.message);
 
 test("components keep try, raw effects, browser storage and raw fields out of render code", () => {
   const broken = `
@@ -53,16 +56,133 @@ test("the shared homes and safe forms pass", () => {
   assert.deepEqual(messages("components/ui/button.tsx", "export const B=()=> <button/>"), []);
 });
 
-test("the desktop UI has no guard problems beyond the known findings in moved t2e parts", async () => {
-  assert.deepEqual(guardVerdict(await inspectDesktopUi()).failing, []);
+test("stylesheets outside the theme file take every color from a theme token", () => {
+  const css = `
+    .a { color: #fff; }
+    .b { background: #aabbccdd; border-color: #abcd; }
+    .c { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1); }
+    .d { color: hsl(10 20% 30%); fill: oklch(0.5 0.1 20); }
+    .e { color: white; border: 1px solid black; }
+    .f { --local: red; }
+    .g { stroke: lab(50 10 10); background: lch(50 10 10); outline-color: oklab(0.5 0 0); }`;
+  const found = colors("panel.css", css);
+  for (const literal of [
+    "#fff",
+    "#aabbccdd",
+    "#abcd",
+    "rgba(",
+    "hsl(",
+    "oklch(",
+    "white",
+    "black",
+    "red",
+    "lab(",
+    "lch(",
+    "oklab(",
+  ])
+    assert.ok(
+      found.some((m) => m.includes(`${literal}`)),
+      `missing ${literal}: ${found.join(" | ")}`,
+    );
+  const safe = `
+    a:hover, #main, .x:not(:disabled) { color: var(--foreground); }
+    .a { background: color-mix(in srgb, var(--primary) 20%, transparent); white-space: nowrap; }
+    .b { color: currentColor; border-color: inherit; fill: none; }
+    .c { box-shadow: 0 1px 2px var(--shadow-soft); }`;
+  assert.deepEqual(colors("panel.css", safe), []);
+  assert.deepEqual(colors(THEME_FILE, ":root { --background: #ffffff; }"), []);
 });
 
-test("moved t2e parts may keep their known guard findings but never add one, while the original screens allow none", () => {
-  const moved = (n) =>
-    Array.from({ length: n }, (_, i) => ({ file: "features/a.tsx", line: i, message: "m" }));
-  const original = { file: "components/b.tsx", line: 1, message: "m" };
-  assert.deepEqual(guardVerdict(moved(MOVED_PARTS_BUDGET)).failing, []);
-  assert.equal(guardVerdict(moved(MOVED_PARTS_BUDGET)).known, MOVED_PARTS_BUDGET);
-  assert.equal(guardVerdict(moved(MOVED_PARTS_BUDGET + 1)).failing.length, MOVED_PARTS_BUDGET + 1);
-  assert.deepEqual(guardVerdict([original]).failing, [original]);
+test("scripts take every color from a theme token, including Tailwind classes", () => {
+  const code = `
+    const a = "#202025";
+    const b = { boxShadow: "0 6px 18px rgba(0,0,0,.12)" };
+    ctx.fillStyle = "white";
+    const c = { color: "black" };
+    export const P = () => <div className="bg-red-500 text-white px-2" />;
+    export const Q = () => <div className="hover:bg-[#123456]" />;
+    export const R = () => <svg><path fill="#0a0b0c" /></svg>;`;
+  const found = colors("components/panel.tsx", code);
+  for (const literal of [
+    "#202025",
+    "rgba(",
+    "white",
+    "black",
+    "bg-red-500",
+    "text-white",
+    "bg-[#123456]",
+    "#0a0b0c",
+  ])
+    assert.ok(
+      found.some((m) => m.includes(literal)),
+      `missing ${literal}: ${found.join(" | ")}`,
+    );
+  const safe = `
+    const tone = { id: "pink", label: "pink" };
+    const s = { background: "var(--avatar-pink)", color: "transparent" };
+    const link = "see #section-two";
+    export const P = () => <div className="bg-primary text-muted-foreground border-border bg-[var(--card)] text-[13px]" />;`;
+  assert.deepEqual(colors("components/panel.tsx", safe), []);
+});
+
+test("every theme block in the theme file sets the same token names and Tailwind maps the shared ones", async () => {
+  const theme = await readFile(`desktop-ui/src/${THEME_FILE}`, "utf8");
+  const blocks = themeBlocks(theme);
+  assert.ok(blocks.has(":root") && blocks.has(".dark"), [...blocks.keys()].join(", "));
+  const names = [...blocks.get(":root")].sort();
+  for (const [selector, tokens] of blocks) assert.deepEqual([...tokens].sort(), names, selector);
+  for (const name of [
+    "background",
+    "foreground",
+    "card",
+    "card-foreground",
+    "popover",
+    "popover-foreground",
+    "primary",
+    "primary-foreground",
+    "secondary",
+    "secondary-foreground",
+    "muted",
+    "muted-foreground",
+    "accent",
+    "accent-foreground",
+    "destructive",
+    "destructive-foreground",
+    "border",
+    "input",
+    "ring",
+    "chart-1",
+    "chart-2",
+    "chart-3",
+    "chart-4",
+    "chart-5",
+    "sidebar",
+    "sidebar-foreground",
+    "sidebar-primary",
+    "sidebar-primary-foreground",
+    "sidebar-accent",
+    "sidebar-accent-foreground",
+    "sidebar-border",
+    "sidebar-ring",
+    "brand",
+    "brand-foreground",
+  ])
+    assert.ok(names.includes(`--${name}`), `missing --${name}`);
+  for (const tone of ["success", "warning", "info", "error", "neutral"])
+    for (const suffix of ["", "-surface", "-fill"])
+      assert.ok(names.includes(`--status-${tone}${suffix}`), `missing --status-${tone}${suffix}`);
+  for (const name of names)
+    assert.doesNotMatch(name, /^--(green|mint|pink|red|blue|white|black)(-|$)/u, name);
+  const index = await readFile("desktop-ui/src/index.css", "utf8");
+  for (const name of names.filter((n) => !n.startsWith("--shadow-")))
+    if (
+      /^--(?:background|foreground|card|popover|primary|secondary|muted|accent|destructive|border|input|ring|chart-\d|sidebar|brand|status-)/u.test(
+        name,
+      )
+    )
+      assert.match(index, new RegExp(`--color-${name.slice(2)}: var\\(${name}\\);`, "u"), name);
+});
+
+test("the desktop UI has no guard problems", async () => {
+  assert.deepEqual(await inspectDesktopUi(), []);
 });

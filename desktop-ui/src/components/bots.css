@@ -23,7 +23,7 @@
   padding: 0 5px;
   border-radius: 9px;
   background: var(--status-warning-fill);
-  color: var(--status-on-fill);
+  color: var(--status-fill-foreground);
   font-size: 11px;
   line-height: 18px;
   text-align: center;
@@ -383,7 +383,7 @@
 .bot-settings input[type="checkbox"],
 .bot-settings input[type="radio"],
 .bot-project-picks input {
-  accent-color: var(--interactive-accent);
+  accent-color: var(--brand);
   margin: 0;
 }
 .bot-project-picks {
@@ -561,7 +561,7 @@
   padding: 1px 6px;
   border-radius: 5px;
   background: var(--status-info-fill);
-  color: var(--status-on-fill);
+  color: var(--status-fill-foreground);
   font-size: 11px;
 }
 .suggestion-card :is(p, output:not([data-inline], [data-block])) {
@@ -616,7 +616,7 @@
 }
 .rail-bot:hover,
 .rail-bot.selected {
-  background: var(--sidebar-accent, rgba(127, 127, 140, 0.14));
+  background: var(--sidebar-hover);
 }
 .rail-bot-dot {
   position: absolute;
@@ -625,8 +625,8 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #e5484d;
-  box-shadow: 0 0 0 2px var(--sidebar, #fff);
+  background: var(--unread);
+  box-shadow: 0 0 0 2px var(--sidebar);
 }
 .rail-bot-count {
   display: inline-flex;
@@ -640,7 +640,7 @@
   font-weight: 600;
   line-height: 1;
   background: var(--status-error-fill);
-  color: var(--status-on-fill);
+  color: var(--status-fill-foreground);
   font-variant-numeric: tabular-nums;
   position: absolute;
   top: 2px;
@@ -1204,7 +1204,7 @@
   padding: 0 5px;
   border-radius: 5px;
   background: var(--status-error-fill);
-  color: var(--status-on-fill);
+  color: var(--status-fill-foreground);
   font-size: 10px;
   font-weight: 600;
 }
@@ -1233,7 +1233,7 @@
   color: var(--foreground);
 }
 .bot-notice-chip.is-proposed {
-  border-color: var(--interactive-accent);
+  border-color: var(--brand);
 }
 .bot-notice-chip:focus-visible {
   outline: 2px solid var(--ring);
@@ -1261,7 +1261,7 @@
   padding: 0 7px;
   border-radius: 5px;
   background: var(--status-neutral-fill);
-  color: var(--status-on-fill);
+  color: var(--status-fill-foreground);
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
@@ -1275,7 +1275,7 @@
 }
 .bot-pane-heading > .bot-pane-badge.is-alert {
   background: var(--status-error-fill);
-  color: var(--status-on-fill);
+  color: var(--status-fill-foreground);
   font-weight: 600;
 }
 .bot-pane-heading > .bot-pane-badge[data-tone="info"] {
@@ -1465,15 +1465,11 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: #ffe3ee;
-  color: #c2416f;
+  background: var(--chip);
+  color: var(--chip-foreground);
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-}
-.dark .rail-bot-more-chip {
-  background: #4a2433;
-  color: #ffb3cc;
 }
 .bot-board-running {
   margin: 0 0 6px;
@@ -1515,7 +1511,7 @@
   color: var(--muted-foreground);
 }
 .bot-task-context.is-heavy {
-  color: var(--status-warning-text, #b7791f);
+  color: var(--status-warning-strong);
   font-weight: 600;
 }
 

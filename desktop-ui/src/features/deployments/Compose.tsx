@@ -1,10 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { useText } from "../organizations/language";
-import { Button } from "../ui/button";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 type Location = { id: string; name: string };
 type Receipt = {
   state: "preview" | "none" | "queued" | "running" | "failed" | "complete";
@@ -110,21 +110,16 @@ export function Compose({
             <Label>
               {t("Deployment worker", "배포 워커")}
               <Select
+                label={t("Deployment worker", "배포 워커")}
                 disabled={busy}
                 value={location}
-                onChange={(e) => {
-                  const next = e.target.value;
+                onValueChange={(next) => {
                   choose(next);
                   setReply(null);
                   void run(() => loadRecipes(next));
                 }}
-              >
-                {hosts.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </Select>
+                options={hosts.map((row) => ({ value: row.id, label: row.name }))}
+              />
             </Label>
             {recipes && !recipes.length ? (
               <p>
@@ -140,19 +135,15 @@ export function Compose({
                   <Label>
                     {t("Server recipe", "서버 레시피")}
                     <Select
+                      label={t("Server recipe", "서버 레시피")}
                       disabled={busy}
                       value={recipe}
-                      onChange={(e) => {
-                        setRecipe(e.target.value);
+                      onValueChange={(next) => {
+                        setRecipe(next);
                         setReply(null);
                       }}
-                    >
-                      {recipes.map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </Select>
+                      options={recipes.map((name) => ({ value: name, label: name }))}
+                    />
                   </Label>
                   <Button disabled={busy} onClick={() => void action("composePreview")}>
                     {t("Preview Compose deployment", "Compose 배포 미리보기")}

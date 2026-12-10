@@ -16,11 +16,11 @@
   z-index: 100;
   max-width: min(320px, calc(100vw - 24px));
   padding: 8px;
-  background: var(--popover, var(--background));
+  background: var(--background);
   color: var(--foreground);
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: var(--workspace-shadow);
+  box-shadow: var(--shadow-canvas);
 }
 .message-feedback-options {
   display: flex;

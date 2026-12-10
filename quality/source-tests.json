@@ -960,7 +960,31 @@
   {
     "suite": "node",
     "file": "tests/factory/desktop-ui-guards.test.mjs",
-    "name": "the desktop UI has no guard problems beyond the known findings in moved t2e parts",
+    "name": "stylesheets outside the theme file take every color from a theme token",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "scripts take every color from a theme token, including Tailwind classes",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "every theme block in the theme file sets the same token names and Tailwind maps the shared ones",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "the desktop UI has no guard problems",
     "ids": [
       "static-checks"
     ]
@@ -985,14 +1009,6 @@
     "suite": "node",
     "file": "tests/factory/architecture.test.mjs",
     "name": "comment check outside the strict source tree keeps only lint suppressions with a reason, type references and licence lines",
-    "ids": [
-      "static-checks"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/factory/desktop-ui-guards.test.mjs",
-    "name": "moved t2e parts may keep their known guard findings but never add one, while the original screens allow none",
     "ids": [
       "static-checks"
     ]

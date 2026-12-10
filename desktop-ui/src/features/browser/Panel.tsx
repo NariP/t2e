@@ -1,10 +1,14 @@
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { signals } from "@/lib/signals";
+import { useWindowEvent } from "@/lib/use-event";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { useDirectory } from "../organizations/store";
 import { SharePreview } from "../remote/SharePreview";
-import { Button } from "../ui/button";
 import { ChromeImport } from "./ChromeImport";
 import { ContactForm } from "./ContactForm";
 import { ConversationChrome } from "./ConversationChrome";
@@ -68,7 +72,7 @@ function takeLinkTarget() {
 export function openBrowserLink(org: string, url: string, step?: BrowserStep) {
   linkTarget = newTab(org, url, step);
   window.location.hash = "browser";
-  window.dispatchEvent(new Event("t2e:browser-open"));
+  signals.browserOpen.send();
 }
 function viewportBounds(node: HTMLElement): Bounds | null {
   const rect = node.getBoundingClientRect();
@@ -86,6 +90,9 @@ function OrganizationTabs({ org, ko }: { org: string; ko: boolean }) {
   );
   const [error, setError] = useState("");
   const surface = useRef<HTMLDivElement>(null);
+  const relayout = useRef(() => {});
+  useWindowEvent("resize", () => relayout.current(), { on: !!selected });
+  useWindowEvent("scroll", () => relayout.current(), { on: !!selected, capture: true });
   const tab = tabs.find((t) => t.id === selected);
   const currentUrl = useRef(tab?.url ?? "");
   useLayoutEffect(() => {
@@ -131,14 +138,12 @@ function OrganizationTabs({ org, ko }: { org: string; ko: boolean }) {
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
     observer?.observe(node);
     if (node.parentElement) observer?.observe(node.parentElement);
-    window.addEventListener("resize", resize);
-    window.addEventListener("scroll", resize, true);
+    relayout.current = resize;
     return () => {
       active = false;
+      relayout.current = () => {};
       observer?.disconnect();
       window.cancelAnimationFrame(frame);
-      window.removeEventListener("resize", resize);
-      window.removeEventListener("scroll", resize, true);
       void control({ kind: "hide" }).catch(() => {});
     };
   }, [org, selected]);
@@ -217,7 +222,7 @@ function OrganizationTabs({ org, ko }: { org: string; ko: boolean }) {
       >
         <label>
           {ko ? "웹 주소" : "Website address"}
-          <input
+          <Input
             type="url"
             placeholder="https://"
             value={address}
@@ -289,17 +294,15 @@ export default function BrowserPanel({ language }: { language: "en" | "ko" }) {
   const { directory, error } = useDirectory();
   const [choice, setChoice] = useState(linkTarget?.org ?? "");
   const [opened, setOpened] = useState(linkTarget?.id ?? "");
-  useEffect(() => {
-    const consume = () => {
-      const next = takeLinkTarget();
-      if (!next) return;
-      setChoice(next.org);
-      setOpened(next.id);
-    };
-    consume();
-    window.addEventListener("t2e:browser-open", consume);
-    return () => window.removeEventListener("t2e:browser-open", consume);
-  }, []);
+  const consume = () => {
+    const next = takeLinkTarget();
+    if (!next) return;
+    setChoice(next.org);
+    setOpened(next.id);
+  };
+  signals.browserOpen.useOn(consume);
+  const consumeOnMount = useEffectEvent(consume);
+  useEffect(() => consumeOnMount(), []);
   const ko = language === "ko";
   if (error) return <p role="alert">{error}</p>;
   if (!directory) return null;
@@ -312,13 +315,12 @@ export default function BrowserPanel({ language }: { language: "en" | "ko" }) {
       <h2>{ko ? "내장 브라우저" : "Built-in browser"}</h2>
       <label>
         {ko ? "브라우저 조직" : "Browser organization"}
-        <select value={org} onChange={(e) => setChoice(e.target.value)}>
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name}
-            </option>
-          ))}
-        </select>
+        <Select
+          label={ko ? "브라우저 조직" : "Browser organization"}
+          value={org}
+          onValueChange={setChoice}
+          options={options.map((o) => ({ value: o.id, label: o.name }))}
+        />
       </label>
       {org && <OrganizationTabs key={org + opened} org={org} ko={ko} />}
     </section>

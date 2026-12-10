@@ -1,9 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
 import { useText } from "./language";
 import { saveAccount } from "./policy";
 import { updateDirectory } from "./store";
@@ -82,20 +83,15 @@ export function EnvImport({
               : t("Choose key names to import", "가져올 키 이름")}
           </legend>
           {preview.entries.map((row) => (
-            <Label key={row.id}>
-              <Input
-                type="checkbox"
-                checked={selected.includes(row.id)}
-                onChange={(e) =>
-                  select(
-                    e.target.checked
-                      ? [...selected, row.id]
-                      : selected.filter((id) => id !== row.id),
-                  )
-                }
-              />
+            <Checkbox
+              key={row.id}
+              checked={selected.includes(row.id)}
+              onChange={(checked) =>
+                select(checked ? [...selected, row.id] : selected.filter((id) => id !== row.id))
+              }
+            >
               {row.name}
-            </Label>
+            </Checkbox>
           ))}
           {format === "api-key" && (
             <Label>

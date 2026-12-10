@@ -1,13 +1,13 @@
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useJobUpdates } from "../jobs/useJobUpdates";
 import { usePreferences } from "../organizations/preferences-store";
 import { useDirectory } from "../organizations/store";
 import { type Asset, Gallery, Preview } from "../storage/WorkspaceMedia";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 import { Generation } from "./Generation";
 export type Item = Asset & { category: "project" | "generated" | "attachment" };
 export type Library = {
@@ -173,14 +173,15 @@ export function CreativeStudio() {
     <>
       <Label>
         {ko ? "소재 조직" : "Studio organization"}
-        <Select value={org ?? ""} onChange={(e) => choose(e.currentTarget.value)}>
-          <option value="">{ko ? "조직 선택" : "Select an organization"}</option>
-          {directory?.organizations.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name}
-            </option>
-          ))}
-        </Select>
+        <Select
+          label={ko ? "소재 조직" : "Studio organization"}
+          value={org ?? ""}
+          onValueChange={choose}
+          options={[
+            { value: "", label: ko ? "조직 선택" : "Select an organization" },
+            ...(directory?.organizations.map((o) => ({ value: o.id, label: o.name })) ?? []),
+          ]}
+        />
       </Label>
       {org && (
         <Studio key={JSON.stringify([org, hidden?.enabled && hidden.bots])} org={org} ko={ko} />

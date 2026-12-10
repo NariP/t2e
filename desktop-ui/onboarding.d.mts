@@ -1,5 +1,5 @@
 import type { ComponentProps, ComponentType } from "react";
-import type { Button } from "./src/features/ui/button";
+import type { Button } from "./src/components/ui/button";
 type GuideProps = {
   embedded: boolean;
   language: "en" | "ko";

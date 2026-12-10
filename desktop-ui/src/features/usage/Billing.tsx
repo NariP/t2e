@@ -1,3 +1,6 @@
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import manifest from "../../../../addons/billing-console/artifact.json";
@@ -8,9 +11,6 @@ import { readProfileSection } from "../bridge/profile";
 import { currentBrowserTab } from "../browser/Panel";
 import type { ChromeProfile, GuideState } from "../onboarding/model";
 import { useDirectory } from "../organizations/store";
-import { Button } from "../ui/button";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 export const isBilling = reviewedAddon(manifest, { "panels/balance.json": panel });
 type Amount = { service: string; value: string; unit: string };
 export function ReadConsole({ org, ko }: { org: string; ko: boolean }) {
@@ -96,21 +96,19 @@ export function ReadConsole({ org, ko }: { org: string; ko: boolean }) {
       <Label>
         {t("Paired Chrome profile", "연결된 Chrome 프로필")}
         <Select
+          label={t("Paired Chrome profile", "연결된 Chrome 프로필")}
           value={profile}
-          onChange={(e) => {
-            choose(e.target.value);
+          onValueChange={(next) => {
+            choose(next);
             arm(false);
             setHint("");
             setResult(null);
           }}
-        >
-          <option value="">{t("Choose profile", "프로필 선택")}</option>
-          {profiles.map((p) => (
-            <option value={p.id} key={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
+          options={[
+            { value: "", label: t("Choose profile", "프로필 선택") },
+            ...profiles.map((p) => ({ value: p.id, label: p.name })),
+          ]}
+        />
       </Label>
       <Button disabled={busy || !profile} onClick={() => void read("prepareChrome")}>
         {t("Request Chrome selection", "Chrome 선택 금액 요청")}
@@ -160,14 +158,15 @@ export function BillingPanel() {
     <section>
       <Label>
         {ko ? "결제 조직" : "Billing organization"}
-        <Select value={org} onChange={(e) => setPick(e.target.value)}>
-          <option value="">{ko ? "조직 선택" : "Choose organization"}</option>
-          {directory?.organizations.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name}
-            </option>
-          ))}
-        </Select>
+        <Select
+          label={ko ? "결제 조직" : "Billing organization"}
+          value={org}
+          onValueChange={setPick}
+          options={[
+            { value: "", label: ko ? "조직 선택" : "Choose organization" },
+            ...(directory?.organizations.map((o) => ({ value: o.id, label: o.name })) ?? []),
+          ]}
+        />
       </Label>
       {org && <ReadConsole key={org} org={org} ko={ko} />}
     </section>

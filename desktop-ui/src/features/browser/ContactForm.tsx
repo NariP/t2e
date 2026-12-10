@@ -1,7 +1,9 @@
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
 const keys = {
   name: ["Name", "이름"],
   organization: ["Company", "회사"],
@@ -81,7 +83,7 @@ export function ContactForm({ org, tab, ko }: { org: string; tab?: string; ko: b
           {(Object.keys(keys) as Key[]).map((key) => (
             <label key={key}>
               {keys[key][ko ? 1 : 0]}
-              <input
+              <Input
                 value={profile[key] ?? ""}
                 maxLength={160}
                 onChange={(e) => setProfile({ ...profile, [key]: e.target.value })}
@@ -107,19 +109,17 @@ export function ContactForm({ org, tab, ko }: { org: string; tab?: string; ko: b
             </p>
           )}
           {review.fields.map((row) => (
-            <label key={row.ref}>
-              <input
-                type="checkbox"
-                value={row.ref}
-                checked={selected.includes(row.ref)}
-                onChange={(e) =>
-                  setSelected((ids) =>
-                    e.target.checked ? [...ids, row.ref] : ids.filter((i) => i !== row.ref),
-                  )
-                }
-              />
+            <Checkbox
+              key={row.ref}
+              checked={selected.includes(row.ref)}
+              onChange={(checked) =>
+                setSelected((ids) =>
+                  checked ? [...ids, row.ref] : ids.filter((i) => i !== row.ref),
+                )
+              }
+            >
               {keys[row.key][ko ? 1 : 0]} · {row.value}
-            </label>
+            </Checkbox>
           ))}
           <Button
             disabled={busy || selected.length === 0}

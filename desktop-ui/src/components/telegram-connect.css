@@ -56,7 +56,7 @@
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--muted);
+  background: var(--muted-foreground);
 }
 .telegram-connect-error {
   color: var(--destructive);

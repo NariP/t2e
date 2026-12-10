@@ -1,6 +1,6 @@
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import type { LegacyAccount, OrgProposal, Scope } from "./mapping";
 
 export function AccountMapping({
@@ -34,33 +34,30 @@ export function AccountMapping({
             <Label>
               {ko ? "소속 조직" : "Owner"}
               <Select
+                label={ko ? "소속 조직" : "Owner"}
                 value={current.owner}
-                onChange={(e) => change(account.id, { ...current, owner: e.target.value })}
-              >
-                <option value="">{ko ? "조직 선택" : "Choose an organization"}</option>
-                {organizations.map((org) => (
-                  <option key={org.id} value={org.id}>
-                    {org.name}
-                  </option>
-                ))}
-              </Select>
+                onValueChange={(owner) => change(account.id, { ...current, owner })}
+                options={[
+                  { value: "", label: ko ? "조직 선택" : "Choose an organization" },
+                  ...organizations.map((org) => ({ value: org.id, label: org.name })),
+                ]}
+              />
             </Label>
             {organizations.map((org) => (
-              <Label key={org.id}>
-                <Input
-                  type="checkbox"
-                  checked={current.scope.includes(org.id)}
-                  onChange={(e) =>
-                    change(account.id, {
-                      ...current,
-                      scope: e.target.checked
-                        ? [...current.scope, org.id]
-                        : current.scope.filter((id) => id !== org.id),
-                    })
-                  }
-                />
+              <Checkbox
+                key={org.id}
+                checked={current.scope.includes(org.id)}
+                onChange={(checked) =>
+                  change(account.id, {
+                    ...current,
+                    scope: checked
+                      ? [...current.scope, org.id]
+                      : current.scope.filter((id) => id !== org.id),
+                  })
+                }
+              >
                 {org.name}
-              </Label>
+              </Checkbox>
             ))}
           </fieldset>
         );

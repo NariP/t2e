@@ -42,9 +42,9 @@ html.pet-window #root {
 }
 .pet-toolbar button,
 .pet-caption {
-  border: 1px solid #ead5df;
-  background: #fff9fc;
-  color: #713f57;
+  border: 1px solid var(--pet-border);
+  background: var(--pet);
+  color: var(--pet-foreground);
   border-radius: 12px;
   font-size: 12px;
   padding: 3px 8px;
@@ -55,7 +55,7 @@ html.pet-window #root {
 }
 .desktop-pet [role="alert"] {
   font-size: 10px;
-  color: #9e254d;
+  color: var(--pet-alert);
 }
 
 .pet-bubble,
@@ -71,10 +71,10 @@ html.pet-window #root {
   justify-content: center;
   gap: 1px;
   padding: 5px 10px;
-  border: 1px solid #ead5df;
+  border: 1px solid var(--pet-border);
   border-radius: 12px;
-  background: #fff9fc;
-  color: #713f57;
+  background: var(--pet);
+  color: var(--pet-foreground);
   font-size: 12px;
   line-height: 1.3;
   text-align: center;
@@ -89,9 +89,9 @@ html.pet-window #root {
   height: 8px;
   margin-left: -4px;
   transform: rotate(45deg);
-  background: #fff9fc;
-  border-right: 1px solid #ead5df;
-  border-bottom: 1px solid #ead5df;
+  background: var(--pet);
+  border-right: 1px solid var(--pet-border);
+  border-bottom: 1px solid var(--pet-border);
 }
 .pet-bubble b {
   font-weight: 600;

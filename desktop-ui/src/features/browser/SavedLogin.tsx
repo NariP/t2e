@@ -1,9 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useId, useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 import { PairedChrome } from "./PairedChrome";
 type Review = { origin: string; accounts: { id: string; label: string }[]; ticket?: string };
 export function SavedLogin({
@@ -67,14 +68,16 @@ export function SavedLogin({
           {review.accounts.length > 0 && (
             <>
               <Label htmlFor={labels}>{t("Saved account", "저장된 계정")}</Label>
-              <Select id={labels} value={selected} onChange={(e) => select(e.target.value)}>
-                <option value="">{t("Select an account", "계정 선택")}</option>
-                {review.accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.label}
-                  </option>
-                ))}
-              </Select>
+              <Select
+                id={labels}
+                label={t("Saved account", "저장된 계정")}
+                value={selected}
+                onValueChange={select}
+                options={[
+                  { value: "", label: t("Select an account", "계정 선택") },
+                  ...review.accounts.map((a) => ({ value: a.id, label: a.label })),
+                ]}
+              />
               {review.ticket ? (
                 <Button
                   disabled={!selected || busy}
@@ -133,15 +136,15 @@ export function SavedLogin({
             >
               <label>
                 {t("Account label", "계정 이름")}
-                <input name="label" required maxLength={100} />
+                <Input name="label" required maxLength={100} />
               </label>
               <label>
                 {t("Site username", "사이트 사용자 이름")}
-                <input name="username" autoComplete="off" required maxLength={512} />
+                <Input name="username" autoComplete="off" required maxLength={512} />
               </label>
               <label>
                 {t("Site password", "사이트 비밀번호")}
-                <input
+                <Input
                   name="password"
                   type="password"
                   autoComplete="new-password"

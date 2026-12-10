@@ -1,3 +1,4 @@
+import { signals } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import type { Artifact, ArtifactContext, Bundle } from "./author";
 export type Catalog = {
@@ -16,7 +17,7 @@ export type Context = ArtifactContext | null;
 export type SourcePreview = { origin: string; commit: string | null; bundle: Bundle };
 export function artifactRequest<T>(request: Record<string, unknown>) {
   return invoke<T>("artifact_library", { request }).then((value) => {
-    if (request.op === "install") window.dispatchEvent(new Event("t2e:addons"));
+    if (request.op === "install") signals.addonsChange.send();
     return value;
   });
 }

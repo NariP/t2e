@@ -13,6 +13,9 @@ export function Select({
   disabled,
   compact = false,
   iconOnly = false,
+  id,
+  name,
+  required,
 }: {
   value: string;
   onValueChange: (value: string) => void;
@@ -22,16 +25,22 @@ export function Select({
   disabled?: boolean;
   compact?: boolean;
   iconOnly?: boolean;
+  id?: string;
+  name?: string;
+  required?: boolean;
 }) {
   const selected = options.find((option) => option.value === value);
   return (
     <SelectPrimitive.Root
-      value={value || emptyValue}
+      value={value || (required ? "" : emptyValue)}
       disabled={disabled}
+      name={name}
+      required={required}
       onOpenChange={onOpenChange}
       onValueChange={(next) => onValueChange(next === emptyValue ? "" : next)}
     >
       <SelectPrimitive.Trigger
+        id={id}
         aria-label={iconOnly ? `${label}: ${selected?.label || ""}` : label}
         title={iconOnly ? selected?.label : undefined}
         className={`select-trigger${compact ? " select-compact" : ""}${iconOnly ? " select-icon-only" : ""}`}

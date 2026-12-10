@@ -1,8 +1,8 @@
+import { Button } from "@/components/ui/button";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { attempt } from "../attempt";
 import type { Language } from "../onboarding/model";
-import { Button } from "../ui/button";
 
 type Status = { enabled: boolean; lastAttempt: number | null; failed: number };
 export function Collector({ org, language }: { org: string; language: Language }) {

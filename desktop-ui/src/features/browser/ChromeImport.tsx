@@ -1,10 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
 import { useDirectory } from "../organizations/store";
-import { Button } from "../ui/button";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 
 type Profile = { id: string; label: string };
 type Listing = { profiles: Profile[]; remembered: string | null };
@@ -77,20 +77,18 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
           <Label>
             {t("Chrome profile", "크롬 프로필")}
             <Select
+              label={t("Chrome profile", "크롬 프로필")}
               value={selected}
               disabled={busy}
-              onChange={(e) => {
-                select(e.target.value);
+              onValueChange={(next) => {
+                select(next);
                 show(null);
               }}
-            >
-              <option value="">{t("Select a profile", "프로필 선택")}</option>
-              {listing.profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </Select>
+              options={[
+                { value: "", label: t("Select a profile", "프로필 선택") },
+                ...listing.profiles.map((p) => ({ value: p.id, label: p.label })),
+              ]}
+            />
           </Label>
           <p>
             {t("Saves into", "저장할 곳")} · {name}

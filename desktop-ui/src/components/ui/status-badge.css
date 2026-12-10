@@ -13,7 +13,7 @@
   line-height: 1.5;
   white-space: nowrap;
   background: var(--status-neutral-fill);
-  color: var(--status-on-fill);
+  color: var(--status-fill-foreground);
 }
 .status-badge[data-tone="success"] {
   background: var(--status-success-fill);
@@ -28,6 +28,6 @@
   background: var(--status-error-fill);
 }
 .status-badge[data-tone="review"] {
-  background: color-mix(in srgb, #6b4fbb 88%, var(--status-info-fill));
-  color: #fff;
+  background: color-mix(in srgb, var(--status-review) 88%, var(--status-info-fill));
+  color: var(--status-review-foreground);
 }

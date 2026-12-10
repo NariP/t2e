@@ -13,7 +13,7 @@
   font-weight: 600;
   line-height: 1;
   background: var(--status-error-fill);
-  color: var(--status-on-fill);
+  color: var(--status-fill-foreground);
   font-variant-numeric: tabular-nums;
 }
 .nav-item > .important-notice-badge {
@@ -35,7 +35,7 @@
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--card);
-  box-shadow: var(--workspace-shadow);
+  box-shadow: var(--shadow-canvas);
   color: var(--foreground);
   overflow-wrap: anywhere;
 }
@@ -71,7 +71,7 @@
   border-radius: 5px;
   font-size: 12px;
   background: var(--status-info-fill);
-  color: var(--status-on-fill);
+  color: var(--status-fill-foreground);
 }
 .notice-chat-card .notice-location {
   font-size: 13px;
@@ -143,7 +143,7 @@
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--card);
-  box-shadow: var(--workspace-shadow);
+  box-shadow: var(--shadow-canvas);
   overflow-wrap: anywhere;
 }
 .notice-platform-heading {
@@ -231,5 +231,5 @@
 }
 .notice-learned {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }

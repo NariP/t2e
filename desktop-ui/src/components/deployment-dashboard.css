@@ -96,7 +96,7 @@
 .deployment-check input {
   width: 14px;
   height: 14px;
-  accent-color: var(--interactive-accent);
+  accent-color: var(--brand);
 }
 .deployment-accounts {
   display: grid;

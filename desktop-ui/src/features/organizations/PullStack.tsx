@@ -1,11 +1,11 @@
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 import { ConnectorKeySettings } from "./ConnectorKeySettings";
 import type { GitState } from "./GitCards";
 import { selectConnectorKey } from "./connector-keys";
@@ -140,20 +140,21 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
         <Label>
           {ko ? "GitHub 연결" : "GitHub connection"}
           <Select
+            label={ko ? "GitHub 연결" : "GitHub connection"}
             value={id}
-            onChange={(e) => {
-              choose(e.target.value);
+            onValueChange={(next) => {
+              choose(next);
               setRows([]);
               setLoaded(false);
             }}
-          >
-            <option value="">{ko ? "선택" : "Choose"}</option>
-            {options.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.bundle.manifest.name} · {a.id.slice(0, 8)}
-              </option>
-            ))}
-          </Select>
+            options={[
+              { value: "", label: ko ? "선택" : "Choose" },
+              ...options.map((a) => ({
+                value: a.id,
+                label: `${a.bundle.manifest.name} · ${a.id.slice(0, 8)}`,
+              })),
+            ]}
+          />
         </Label>
       )}
       {item && (

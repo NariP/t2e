@@ -1,7 +1,9 @@
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
 import type { Project } from "../workspace/api";
 import { documentFor, readDocument, record } from "./procedure-document.mjs";
 type Skill = { name: string; scope: string; folder: string; enabled: boolean };
@@ -65,42 +67,36 @@ export function Procedure({
         <>
           <label>
             {t("Skill project", "스킬 프로젝트")}
-            <select
+            <Select
+              label={t("Skill project", "스킬 프로젝트")}
               value={project}
-              onChange={(e) => {
-                const id = e.target.value;
+              onValueChange={(id) => {
                 choose(id);
                 void run(() => options(id, runner));
               }}
-            >
-              <option value="">{t("Choose project", "프로젝트 선택")}</option>
-              {projects.map((p) => (
-                <option value={p.id} key={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: t("Choose project", "프로젝트 선택") },
+                ...projects.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+            />
           </label>
           <label>
             {t("Skill runner", "스킬 실행기")}
-            <select
+            <Select
+              label={t("Skill runner", "스킬 실행기")}
               value={runner}
-              onChange={(e) => {
-                const ai = e.target.value;
+              onValueChange={(ai) => {
                 setRunner(ai);
                 void run(() => options(project, ai));
               }}
-            >
-              {["codex", "claude", "gemini"].map((a) => (
-                <option key={a}>{a}</option>
-              ))}
-            </select>
+              options={["codex", "claude", "gemini"].map((a) => ({ value: a, label: a }))}
+            />
           </label>
           {project && (
             <>
               <label>
                 {t("Browser skill name", "브라우저 스킬 이름")}
-                <input maxLength={48} value={slug} onChange={(e) => name(e.target.value)} />
+                <Input maxLength={48} value={slug} onChange={(e) => name(e.target.value)} />
               </label>
               <Button
                 disabled={busy || !steps.length || !/^[a-z0-9-]{1,48}$/.test(slug)}

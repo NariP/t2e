@@ -1,6 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
+import { themeColor } from "@/lib/theme-color";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -41,7 +42,7 @@ export function OriginalTerminal({
     const terminal = new Terminal({
       fontSize: 13,
       convertEol: true,
-      theme: { background: "#202025" },
+      theme: { background: themeColor("terminal") },
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);

@@ -13,7 +13,7 @@
 }
 .workspace-media aside {
   max-width: 38rem;
-  border: 1px solid var(--border, #b0b6bb);
+  border: 1px solid var(--border);
   padding: .8rem;
   overflow: auto;
 }
@@ -37,8 +37,8 @@
   margin: 0;
   padding: 1rem;
   border: 0;
-  background: #171918;
-  color: #fafaf7;
+  background: var(--gallery);
+  color: var(--gallery-foreground);
 }
 .asset-gallery[open] {
   display: flex;
@@ -46,7 +46,7 @@
   gap: .8rem;
 }
 .asset-gallery::backdrop {
-  background: #171918;
+  background: var(--gallery);
 }
 .asset-stage {
   flex: 1;
@@ -81,7 +81,7 @@
   gap: .5rem;
   flex-wrap: wrap;
   padding: .4rem;
-  border-bottom: 1px solid var(--border, #aaa4);
+  border-bottom: 1px solid var(--border);
 }
 .project-results li > div {
   flex: 1;

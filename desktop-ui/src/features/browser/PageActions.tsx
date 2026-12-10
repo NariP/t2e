@@ -1,7 +1,8 @@
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
 import { Procedure } from "./Procedure.tsx";
 type Review = {
   state?: string;
@@ -197,7 +198,7 @@ export function PageActions({
           {review.search && (
             <label>
               {ko ? "빈 검색창에 채울 내용" : "Text for empty search field"}
-              <input value={search} maxLength={256} onChange={(e) => edit(e.target.value)} />
+              <Input value={search} maxLength={256} onChange={(e) => edit(e.target.value)} />
               <Button
                 disabled={busy || !search}
                 onClick={() => run({ kind: "search", started: review.started, text: search })}

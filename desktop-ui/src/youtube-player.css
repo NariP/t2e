@@ -6,7 +6,7 @@
   padding: 20px;
 }
 .youtube-panel > .tool-pane > :is(p, output:not([data-inline], [data-block])) {
-  color: var(--muted);
+  color: var(--muted-foreground);
   font-size: 12px;
 }
 .youtube-browser-visible {
@@ -36,7 +36,7 @@
   min-width: 0;
 }
 .youtube-transport button[aria-pressed="true"] {
-  color: var(--green);
+  color: var(--brand);
   background: var(--secondary);
 }
 @media (max-width: 420px) {
@@ -47,7 +47,7 @@
 
 .youtube-transport button:disabled {
   opacity: 1;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .youtube-transport button svg {
   width: 20px;
@@ -70,7 +70,7 @@
   border-radius: 8px;
 }
 .topbar-right .youtube-header-trigger[data-playing="true"] {
-  color: var(--green);
+  color: var(--brand);
   background: var(--secondary);
 }
 .youtube-mini-popover {
@@ -108,7 +108,7 @@
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 18px;
-  box-shadow: 0 5px 18px #22152512;
+  box-shadow: 0 5px 18px var(--shadow-player);
 }
 .youtube-artwork {
   position: absolute;
@@ -120,14 +120,14 @@
   overflow: hidden;
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--green) 22%, var(--card)),
-    color-mix(in srgb, var(--green) 8%, var(--card))
+    color-mix(in srgb, var(--brand) 22%, var(--card)),
+    color-mix(in srgb, var(--brand) 8%, var(--card))
   );
-  color: var(--green);
+  color: var(--brand);
   width: 160px;
   height: 160px;
   border-radius: 50%;
-  box-shadow: 0 4px 14px #22152524;
+  box-shadow: 0 4px 14px var(--shadow-player-strong);
 }
 .youtube-mini-popover .youtube-player {
   margin: 0;
@@ -211,15 +211,15 @@
   padding: 0;
   margin: 0;
   border: 0;
-  accent-color: var(--green);
+  accent-color: var(--brand);
 }
 .youtube-mini-empty {
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--green) 12%, var(--card)),
+    color-mix(in srgb, var(--brand) 12%, var(--card)),
     var(--card)
   );
-  box-shadow: 0 6px 24px #22152512;
+  box-shadow: 0 6px 24px var(--shadow-player);
   padding: 24px;
   border: 1px solid var(--border);
   border-radius: 24px;
@@ -312,7 +312,7 @@ button.youtube-playlist-row:hover {
 }
 .youtube-playlist-row :is(small, [data-inline="small"]),
 .youtube-empty {
-  color: var(--muted);
+  color: var(--muted-foreground);
   font-size: 12px;
 }
 .youtube-form {
@@ -333,7 +333,7 @@ button.youtube-playlist-row:hover {
 }
 .youtube-add-account summary {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .youtube-delete-confirm {
   font-size: 12px;
@@ -361,8 +361,8 @@ button.youtube-playlist-row:hover {
 
 .youtube-player .youtube-play {
   border-radius: 50%;
-  background: radial-gradient(circle, var(--green) 14px, transparent 14.5px);
-  color: white;
+  background: radial-gradient(circle, var(--brand) 14px, transparent 14.5px);
+  color: var(--brand-foreground);
 }
 
 .youtube-panel .youtube-search {
@@ -566,7 +566,7 @@ button.youtube-playlist-row:hover {
 }
 
 .youtube-result-row[data-current="true"] {
-  background: color-mix(in srgb, var(--interactive-accent) 12%, var(--card));
+  background: color-mix(in srgb, var(--brand) 12%, var(--card));
   border-radius: 8px;
 }
 .youtube-current-track {
@@ -578,5 +578,5 @@ button.youtube-playlist-row:hover {
   color: var(--foreground);
 }
 .youtube-current-track svg {
-  color: var(--interactive-accent);
+  color: var(--brand);
 }

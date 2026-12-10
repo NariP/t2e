@@ -3,17 +3,17 @@
   max-width: min(240px, calc(100vw - 24px));
   padding: 7px 10px;
   border-radius: 8px;
-  background: #29252b;
-  color: #fff;
+  background: var(--tooltip);
+  color: var(--tooltip-foreground);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
   overflow-wrap: anywhere;
-  box-shadow: 0 3px 12px #2118231f;
+  box-shadow: 0 3px 12px var(--shadow-tooltip);
   animation: sidebar-tooltip-in 100ms ease-out;
 }
 .sidebar-tooltip-arrow {
-  fill: #29252b;
+  fill: var(--tooltip);
 }
 @keyframes sidebar-tooltip-in {
   from {

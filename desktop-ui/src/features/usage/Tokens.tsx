@@ -1,11 +1,11 @@
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
 import { type Language, type RunnerId, runnerChoices } from "../onboarding/model";
-import { Button } from "../ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 type Usage = {
   since: number;
   through: number;
@@ -60,18 +60,14 @@ export function Tokens({ language }: { language: Language }) {
         <Label>
           {t("Subscription runner", "구독 실행기")}
           <Select
+            label={t("Subscription runner", "구독 실행기")}
             value={quotaRunner}
-            onChange={(e) => {
-              const choice = runnerChoices.find((c) => c.id === e.target.value);
+            onValueChange={(next) => {
+              const choice = runnerChoices.find((c) => c.id === next);
               if (choice) setQuotaRunner(choice.id);
             }}
-          >
-            {runnerChoices.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
+            options={runnerChoices.map((c) => ({ value: c.id, label: c.name }))}
+          />
         </Label>
         <Button disabled={busy} onClick={() => void load(false, quotaRunner)}>
           {t("Refresh subscription limits", "구독 한도 새로고침")}

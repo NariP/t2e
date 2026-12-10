@@ -43,7 +43,7 @@
 .simulator-device {
   position: relative;
   flex-shrink: 0;
-  filter: drop-shadow(0 5px 9px rgb(0 0 0 / 14%));
+  filter: drop-shadow(0 5px 9px var(--shadow-device));
 }
 .simulator-device-exterior {
   position: absolute;

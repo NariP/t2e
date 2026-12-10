@@ -1,3 +1,8 @@
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import type { Artifact } from "../artifacts/author";
@@ -5,11 +10,6 @@ import { library } from "../artifacts/client";
 import { attempt } from "../attempt";
 import type { Language } from "../onboarding/model";
 import { useDirectory } from "../organizations/store";
-import { Button } from "../ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 import { Tokens } from "./Tokens";
 
 type Source = {
@@ -188,53 +188,54 @@ export function Balances({ org, language }: { org: string; language: Language })
               {t("Balance connector", "잔액 커넥터")}
               <Select
                 required
+                label={t("Balance connector", "잔액 커넥터")}
                 value={id}
-                onChange={(e) => {
-                  setId(e.target.value);
+                onValueChange={(next) => {
+                  setId(next);
                   setAction("");
                   setAccount("");
                 }}
-              >
-                <option value="">{t("Choose connector", "커넥터 선택")}</option>
-                {items.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.bundle.manifest.name}
-                  </option>
-                ))}
-              </Select>
+                options={[
+                  { value: "", label: t("Choose connector", "커넥터 선택") },
+                  ...items.map((i) => ({ value: i.id, label: i.bundle.manifest.name })),
+                ]}
+              />
             </Label>
             <Label>
               {t("Read action", "조회 동작")}
-              <Select required value={action} onChange={(e) => setAction(e.target.value)}>
-                <option value="">{t("Choose action", "동작 선택")}</option>
-                {item?.bundle.manifest.actions
-                  ?.filter((a) => a.operation === "read")
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.title}
-                    </option>
-                  ))}
-              </Select>
+              <Select
+                required
+                label={t("Read action", "조회 동작")}
+                value={action}
+                onValueChange={setAction}
+                options={[
+                  { value: "", label: t("Choose action", "동작 선택") },
+                  ...(item?.bundle.manifest.actions
+                    ?.filter((a) => a.operation === "read")
+                    .map((a) => ({ value: a.id, label: a.title })) ?? []),
+                ]}
+              />
             </Label>
             {item?.bundle.manifest.requiresAuth && (
               <Label>
                 {t("Account", "계정")}
-                <Select value={account} onChange={(e) => setAccount(e.target.value)}>
-                  <option value="">{t("Organization default", "조직 기본값")}</option>
-                  {directory?.accounts
-                    .filter(
-                      (a) =>
-                        !a.archived &&
-                        !a.needsReconnect &&
-                        a.scope.includes(org) &&
-                        a.service === id,
-                    )
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.label}
-                      </option>
-                    ))}
-                </Select>
+                <Select
+                  label={t("Account", "계정")}
+                  value={account}
+                  onValueChange={setAccount}
+                  options={[
+                    { value: "", label: t("Organization default", "조직 기본값") },
+                    ...(directory?.accounts
+                      .filter(
+                        (a) =>
+                          !a.archived &&
+                          !a.needsReconnect &&
+                          a.scope.includes(org) &&
+                          a.service === id,
+                      )
+                      .map((a) => ({ value: a.id, label: a.label })) ?? []),
+                  ]}
+                />
               </Label>
             )}
             <Label>
@@ -266,14 +267,15 @@ export function UsagePanel({ language }: { language: Language }) {
       <Tokens language={language} />
       <Label>
         {ko ? "사용량 조직" : "Usage organization"}
-        <Select value={org} onChange={(e) => setChosen(e.target.value)}>
-          <option value="">{ko ? "조직 선택" : "Choose organization"}</option>
-          {directory?.organizations.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.name}
-            </option>
-          ))}
-        </Select>
+        <Select
+          label={ko ? "사용량 조직" : "Usage organization"}
+          value={org}
+          onValueChange={setChosen}
+          options={[
+            { value: "", label: ko ? "조직 선택" : "Choose organization" },
+            ...(directory?.organizations.map((o) => ({ value: o.id, label: o.name })) ?? []),
+          ]}
+        />
       </Label>
       {org && <Balances key={org} org={org} language={language} />}
     </section>

@@ -1,3 +1,8 @@
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input, Textarea } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import byte from "../../../../integrations/byteplus-video/artifact.json";
@@ -12,11 +17,6 @@ import { ConnectorKeySettings } from "../organizations/ConnectorKeySettings";
 import { selectConnectorKey } from "../organizations/connector-keys";
 import { useDirectory } from "../organizations/store";
 import type { Asset } from "../storage/WorkspaceMedia";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
-import { Textarea } from "../ui/textarea";
 import type { Library } from "./Studio";
 
 const stock = [mini, seed, byte, music];
@@ -126,16 +126,12 @@ export function Generation({ org, ko, threads }: Props) {
           <Label>
             {t("Generation service", "생성 서비스")}
             <Select
+              label={t("Generation service", "생성 서비스")}
               value={item.id}
               disabled={!!draft}
-              onChange={(e) => choose(e.currentTarget.value)}
-            >
-              {sources.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.bundle.manifest.name}
-                </option>
-              ))}
-            </Select>
+              onValueChange={choose}
+              options={sources.map((r) => ({ value: r.id, label: r.bundle.manifest.name }))}
+            />
           </Label>
           <ConnectorKeySettings
             key={item.id}
@@ -185,16 +181,12 @@ export function Generation({ org, ko, threads }: Props) {
           <Label>
             {t("Result conversation", "결과를 받을 대화")}
             <Select
+              label={t("Result conversation", "결과를 받을 대화")}
               value={conversation?.id ?? ""}
               disabled={!!draft}
-              onChange={(e) => selectThread(e.currentTarget.value)}
-            >
-              {threads.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.space} · {r.title}
-                </option>
-              ))}
-            </Select>
+              onValueChange={selectThread}
+              options={threads.map((r) => ({ value: r.id, label: `${r.space} · ${r.title}` }))}
+            />
           </Label>
           {conversation && !draft && (
             <Composer
@@ -389,18 +381,15 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
       <Label>
         {t("Media type", "생성 유형")}
         <Select
+          label={t("Media type", "생성 유형")}
           value={kind}
-          onChange={(e) => {
-            const k = e.currentTarget.value;
+          onValueChange={(k) => {
             select(k);
             changeModel(defaultModel(k));
             setRefs([]);
           }}
-        >
-          {kinds.map((v) => (
-            <option key={v}>{v}</option>
-          ))}
-        </Select>
+          options={kinds.map((v) => ({ value: v, label: v }))}
+        />
       </Label>
       <Label>
         {t("Model", "모델")}
@@ -423,11 +412,12 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
       {kind !== "audio" && (
         <Label>
           {t("Aspect ratio", "화면 비율")}
-          <Select value={ratio} onChange={(e) => setRatio(e.currentTarget.value)}>
-            {["1:1", "16:9", "9:16", "4:3", "3:4"].map((v) => (
-              <option key={v}>{v}</option>
-            ))}
-          </Select>
+          <Select
+            label={t("Aspect ratio", "화면 비율")}
+            value={ratio}
+            onValueChange={setRatio}
+            options={["1:1", "16:9", "9:16", "4:3", "3:4"].map((v) => ({ value: v, label: v }))}
+          />
         </Label>
       )}
       {kind === "video" && (
@@ -444,11 +434,12 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
           </Label>
           <Label>
             {t("Resolution", "해상도")}
-            <Select value={resolution} onChange={(e) => setResolution(e.currentTarget.value)}>
-              {resolutions.map((v) => (
-                <option key={v}>{v}</option>
-              ))}
-            </Select>
+            <Select
+              label={t("Resolution", "해상도")}
+              value={resolution}
+              onValueChange={setResolution}
+              options={resolutions.map((v) => ({ value: v, label: v }))}
+            />
           </Label>
         </>
       )}
@@ -460,19 +451,16 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
             ),
           )
           .map((file) => (
-            <Label key={file.digest + file.name}>
-              <input
-                type="checkbox"
-                checked={refs.includes(file)}
-                disabled={!refs.includes(file) && refs.length >= (kind === "image" ? 1 : 3)}
-                onChange={(e) =>
-                  setRefs(
-                    e.currentTarget.checked ? [...refs, file] : refs.filter((v) => v !== file),
-                  )
-                }
-              />
+            <Checkbox
+              key={file.digest + file.name}
+              checked={refs.includes(file)}
+              disabled={!refs.includes(file) && refs.length >= (kind === "image" ? 1 : 3)}
+              onChange={(checked) =>
+                setRefs(checked ? [...refs, file] : refs.filter((v) => v !== file))
+              }
+            >
               {t("Reference", "참조")} · {file.name}
-            </Label>
+            </Checkbox>
           ))}
       <Label>
         {t("Schedule generation", "생성 예약")}

@@ -1,6 +1,6 @@
+import { Button } from "@/components/ui/button";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { Button } from "../ui/button";
 
 export type ImportReport = {
   counts: Record<string, number>;

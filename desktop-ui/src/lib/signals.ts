@@ -47,6 +47,9 @@ export const signals = {
   compactionEnd: signal<unknown>("t2e:compaction:end"),
   closeActiveTab: signal("t2e:close-active-tab"),
   openGuide: signal("t2e:open-guide"),
+  browserOpen: signal("t2e:browser-open"),
+  addonsChange: signal("t2e:addons"),
+  noticeChange: signal<string>("t2e:notice-change"),
   guideChange: signal("t2e:guide"),
   language: signal<"en" | "ko">("t2e:language"),
 };

@@ -1,9 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
 import { guide } from "../onboarding/bridge";
 import type { ChromeProfile } from "../onboarding/model";
-import { Button } from "../ui/button";
 
 export function PairedChrome({
   org,
@@ -53,14 +54,15 @@ export function PairedChrome({
         <>
           <label>
             {ko ? "Chrome 프로필" : "Chrome profile"}
-            <select value={chosen} onChange={(e) => choose(e.target.value)}>
-              <option value="">{ko ? "프로필 선택" : "Choose profile"}</option>
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <Select
+              label={ko ? "Chrome 프로필" : "Chrome profile"}
+              value={chosen}
+              onValueChange={choose}
+              options={[
+                { value: "", label: ko ? "프로필 선택" : "Choose profile" },
+                ...profiles.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+            />
           </label>
           <Button disabled={busy || !chosen} onClick={() => void open(chosen)}>
             {ko ? "선택한 프로필에서 열기" : "Open in selected profile"}

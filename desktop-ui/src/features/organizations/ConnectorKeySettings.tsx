@@ -1,7 +1,8 @@
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { attemptSync } from "@/lib/attempt";
 import { useState } from "react";
-import { Button } from "../ui/button";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 import {
   type BindingContext,
   bindConnector,
@@ -22,12 +23,11 @@ export function ConnectorKeySettings(ref: BindingContext) {
   const [keyId, selectKey] = useState("");
   const [notice, notify] = useState("");
   if (!directory) return <output>{error ?? ""}</output>;
-  let origin: string;
-  try {
-    origin = connectorOrigin(ref.origin);
-  } catch {
-    return null;
-  }
+  const origin = attemptSync(
+    () => connectorOrigin(ref.origin),
+    () => null,
+  );
+  if (origin === null) return null;
   const eligible = directory.accounts.filter(
     (a) => !a.archived && !a.needsReconnect && a.scope.includes(ref.organization),
   );
@@ -60,34 +60,31 @@ export function ConnectorKeySettings(ref: BindingContext) {
         {t("Allow service credentials for this origin", "이 주소에 사용할 서비스")}{" "}
         <Select
           required
+          label={t("Allow service credentials for this origin", "이 주소에 사용할 서비스")}
           value={service}
-          onChange={(e) => {
-            selectService(e.target.value);
+          onValueChange={(next) => {
+            selectService(next);
             selectKey("");
           }}
-        >
-          <option value="" disabled>
-            {t("Choose service", "서비스 선택")}
-          </option>
-          {[...new Set(eligible.map((a) => a.service))].map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </Select>
+          options={[
+            { value: "", label: t("Choose service", "서비스 선택"), disabled: true },
+            ...[...new Set(eligible.map((a) => a.service))].map((s) => ({ value: s, label: s })),
+          ]}
+        />
       </Label>
       <Label>
         {t("Account for this connector", "커넥터 전용 계정")}{" "}
-        <Select value={keyId} onChange={(e) => selectKey(e.target.value)}>
-          <option value="">{t("Use organization default", "조직 기본값 사용")}</option>
-          {eligible
-            .filter((a) => a.service === service)
-            .map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label} · {a.id.slice(0, 8)}
-              </option>
-            ))}
-        </Select>
+        <Select
+          label={t("Account for this connector", "커넥터 전용 계정")}
+          value={keyId}
+          onValueChange={selectKey}
+          options={[
+            { value: "", label: t("Use organization default", "조직 기본값 사용") },
+            ...eligible
+              .filter((a) => a.service === service)
+              .map((a) => ({ value: a.id, label: `${a.label} · ${a.id.slice(0, 8)}` })),
+          ]}
+        />
       </Label>
       <Button type="submit" disabled={!service}>
         {t("Save credential binding", "자격 연결 저장")}

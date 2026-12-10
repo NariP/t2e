@@ -1,10 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { Input, Textarea } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useInterval } from "@/lib/use-event";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Textarea } from "../ui/textarea";
 import type { Project } from "./api";
 type Step = {
   kind: "user" | "decision" | "work" | "design" | "review";
@@ -47,26 +47,25 @@ export function BotFlows({
   const [error, setError] = useState("");
   const lock = useRef(false);
   const generation = useRef(0);
+  const reload = () => {
+    const seq = ++generation.current;
+    invoke<Snapshot>("bot_flow", { thread, action: { op: "list" } }).then(
+      (value) => {
+        if (seq === generation.current) setSnapshot(value);
+      },
+      (e) => {
+        if (seq === generation.current) setError(String(e));
+      },
+    );
+  };
+  const read = useEffectEvent((_thread: string, _busy: boolean) => reload());
   useEffect(() => {
-    let live = true;
-    const read = () => {
-      const seq = ++generation.current;
-      invoke<Snapshot>("bot_flow", { thread, action: { op: "list" } }).then(
-        (value) => {
-          if (live && seq === generation.current) setSnapshot(value);
-        },
-        (e) => {
-          if (live && seq === generation.current) setError(String(e));
-        },
-      );
-    };
-    read();
-    const timer = busy ? setInterval(read, 1000) : undefined;
+    read(thread, busy);
     return () => {
-      live = false;
-      clearInterval(timer);
+      generation.current++;
     };
   }, [thread, busy]);
+  useInterval(reload, 1000, busy);
   async function act(action: () => Record<string, unknown>) {
     if (readOnly || lock.current) return;
     lock.current = true;

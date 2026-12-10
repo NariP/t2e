@@ -1,3 +1,4 @@
+import { signals } from "@/lib/signals";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { readProfileSection, writeProfileSection } from "../bridge/profile";
 import {
@@ -20,7 +21,7 @@ export const guide = createGuide({
   read: () => readProfileSection<GuideState>("onboarding"),
   async write(next) {
     await writeProfileSection("onboarding", next);
-    window.dispatchEvent(new CustomEvent("t2e:guide"));
+    signals.guideChange.send();
   },
   login: (runner) => native<void>("onboarding_connect", { runner }),
   candidates: () => native<ChromeProfile[]>("onboarding_candidates"),

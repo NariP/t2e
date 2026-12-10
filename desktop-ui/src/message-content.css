@@ -13,7 +13,7 @@
 .work-message > strong {
   font-size: 12px;
   display: block;
-  color: var(--muted);
+  color: var(--muted-foreground);
   margin-bottom: 10px;
 }
 .markdown {

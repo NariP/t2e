@@ -7,14 +7,11 @@
   gap: 18px;
   flex-wrap: wrap;
   margin-bottom: 18px;
-  color: var(--muted);
+  color: var(--muted-foreground);
   font-size: 13px;
 }
 .engine-status .ready {
-  color: #266943;
-}
-.dark .engine-status .ready {
-  color: #97d6ab;
+  color: var(--ready);
 }
 .workspace-notice,
 .workspace-error {
@@ -26,15 +23,11 @@
   line-height: 1.6;
 }
 .workspace-error {
-  color: #a32d40;
-  background: #fff2f4;
-  border-color: #edc5cc;
+  color: var(--error-panel);
+  background: var(--error-panel-surface);
+  border-color: var(--error-panel-border);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.dark .workspace-error {
-  background: #45222a;
-  color: #ffb7c6;
 }
 .work-layout {
   display: flex;
@@ -53,7 +46,7 @@
   gap: 6px;
   min-width: 0;
   font-size: 13px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .workspace-picker select {
   color: var(--foreground);
@@ -92,13 +85,13 @@
 }
 .work-project-heading :is(p, output:not([data-inline], [data-block])) {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-foreground);
   margin: 6px 0 0;
   overflow-wrap: anywhere;
 }
 .running-link {
   border: 0;
-  background: var(--mint);
+  background: var(--brand-muted);
   padding: 6px 8px;
   border-radius: 6px;
   display: flex;
@@ -121,7 +114,7 @@
 }
 .chat-start :is(p, output:not([data-inline], [data-block])),
 .work-empty :is(p, output:not([data-inline], [data-block])) {
-  color: var(--muted);
+  color: var(--muted-foreground);
   line-height: 1.7;
   font-size: 14px;
 }
@@ -133,12 +126,12 @@
 }
 .work-empty svg {
   margin: 0 auto 18px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .work-activities,
 .work-context {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-foreground);
   margin: 0;
   line-height: 1.6;
 }
@@ -159,11 +152,11 @@
 .work-state {
   font-size: 12px;
   margin: 18px 0;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .work-state.running,
 .work-state.waiting {
-  color: #a1466d;
+  color: var(--work-active);
 }
 .work-compose {
   border-top: 1px solid var(--border);
@@ -197,7 +190,7 @@
 }
 .work-compose > :is(div, [data-block="div"]) > :is(span, [data-inline="span"]) {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .work-compose
   > :is(div, [data-block="div"]):not(.compact-composebar):not(.slash-menu):not(
@@ -210,7 +203,7 @@
   background: none;
   border: 0;
   text-decoration: underline;
-  color: var(--muted);
+  color: var(--muted-foreground);
   font-size: 12px;
   margin-top: 12px;
 }
@@ -229,7 +222,7 @@
 .work-diff :is(p, output:not([data-inline], [data-block])),
 .memory-heading :is(p, output:not([data-inline], [data-block])) {
   font-size: 13px;
-  color: var(--muted);
+  color: var(--muted-foreground);
   line-height: 1.6;
 }
 .work-memory article {
@@ -246,7 +239,7 @@
 }
 .work-memory time {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--muted-foreground);
   margin-left: auto;
 }
 .memory-kind {
@@ -295,7 +288,7 @@
   width: 100%;
 }
 .approval-card {
-  border: 1px solid #dba9bd;
+  border: 1px solid var(--approval-border);
   background: var(--card);
   border-radius: 9px;
   padding: 16px;
@@ -326,7 +319,7 @@
   font-size: 13px;
 }
 .answer-options button.selected {
-  background: var(--mint);
+  background: var(--brand-muted);
 }
 @media (max-width: 1000px) {
   .work-project-heading,
@@ -377,7 +370,7 @@
   flex-direction: column;
   gap: 5px;
   font-size: 13px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .model-settings .model-setting:first-child {
   flex: 1;
@@ -407,7 +400,7 @@
 }
 .model-settings > :is(span, [data-inline="span"]) {
   font-size: 13px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 
 .work-compose .model-settings {
@@ -526,8 +519,8 @@
 }
 
 .chat-avatar {
-  background: #f7e8ef;
-  border: 1px solid #efd9e4;
+  background: var(--brand-subtle);
+  border: 1px solid var(--brand-subtle-border);
   border-radius: 9px;
   padding: 2px;
 }

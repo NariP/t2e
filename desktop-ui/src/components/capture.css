@@ -35,7 +35,7 @@
 }
 .capture-receipt:hover,
 .capture-list-card:hover {
-  border-color: var(--interactive-accent);
+  border-color: var(--brand);
 }
 .capture-receipt:focus-visible,
 .capture-list-card:focus-visible {
@@ -182,7 +182,7 @@
   min-height: 100px;
 }
 .capture-editor input[type="checkbox"] {
-  accent-color: var(--interactive-accent);
+  accent-color: var(--brand);
   width: 16px;
   height: 16px;
   flex-shrink: 0;

@@ -1,9 +1,8 @@
+import { Button } from "@/components/ui/button";
+import { FileButton } from "@/components/ui/file-button";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
 import { formatBytes } from "./chat";
 import "./media.css";
 
@@ -323,20 +322,12 @@ export function WorkspaceMedia({
   }, [save]);
   return (
     <div ref={anchor} className="workspace-media">
-      <Label>
-        {t("Attach files", "파일 첨부")}
-        <Input
-          data-shortcut="attach"
-          type="file"
-          multiple
-          disabled={busy || disabled}
-          onChange={(e) => {
-            const files = Array.from(e.currentTarget.files ?? []);
-            e.currentTarget.value = "";
-            void save(files);
-          }}
-        />
-      </Label>
+      <FileButton
+        multiple
+        disabled={busy || disabled}
+        label={t("Attach files", "파일 첨부")}
+        onFiles={(files) => void save(files)}
+      />
       {busy && <output>{t("Saving attachments…", "첨부 저장 중…")}</output>}
       {error && <p role="alert">{error}</p>}
       {drafts.length > 0 && (

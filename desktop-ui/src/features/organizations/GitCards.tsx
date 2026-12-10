@@ -1,11 +1,11 @@
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
-import { Card, CardContent } from "../ui/card";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
-import { Select } from "../ui/select";
 import { type Completed, PullStack } from "./PullStack";
 import type { Language } from "./language";
 
@@ -150,14 +150,17 @@ function Operations({ thread, language }: { thread: string; language: Language }
               <>
                 <Label>
                   {ko ? "기준 브랜치" : "Base branch"}
-                  <Select value={target} onChange={(e) => setTarget(e.target.value)}>
-                    <option value="">{ko ? "브랜치 선택" : "Choose branch"}</option>
-                    {state.branches
-                      .filter((b) => b !== state.branch)
-                      .map((b) => (
-                        <option key={b}>{b}</option>
-                      ))}
-                  </Select>
+                  <Select
+                    label={ko ? "기준 브랜치" : "Base branch"}
+                    value={target}
+                    onValueChange={setTarget}
+                    options={[
+                      { value: "", label: ko ? "브랜치 선택" : "Choose branch" },
+                      ...state.branches
+                        .filter((b) => b !== state.branch)
+                        .map((b) => ({ value: b, label: b })),
+                    ]}
+                  />
                 </Label>
                 <Label>
                   {ko ? "커밋 메시지" : "Commit message"}

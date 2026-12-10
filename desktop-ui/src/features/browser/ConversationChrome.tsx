@@ -1,7 +1,8 @@
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
-import { Button } from "../ui/button";
 import { PairedChrome } from "./PairedChrome";
 type Thread = { id: string; title: string; name: string };
 export function ConversationChrome({ org, url, ko }: { org: string; url: string; ko: boolean }) {
@@ -40,14 +41,15 @@ export function ConversationChrome({ org, url, ko }: { org: string; url: string;
         <>
           <label>
             {ko ? "그룹에 연결할 대화" : "Conversation for tab group"}
-            <select value={target} onChange={(e) => choose(e.target.value)}>
-              <option value="">{ko ? "대화 선택" : "Select conversation"}</option>
-              {threads.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} · {t.title}
-                </option>
-              ))}
-            </select>
+            <Select
+              label={ko ? "그룹에 연결할 대화" : "Conversation for tab group"}
+              value={target}
+              onValueChange={choose}
+              options={[
+                { value: "", label: ko ? "대화 선택" : "Select conversation" },
+                ...threads.map((t) => ({ value: t.id, label: `${t.name} · ${t.title}` })),
+              ]}
+            />
           </label>
           {target && (
             <PairedChrome

@@ -29,7 +29,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 8px;
-  color: var(--muted);
+  color: var(--muted-foreground);
   border: 0;
   background: none;
   font-size: 13px;
@@ -75,7 +75,7 @@
 }
 .browser-profile {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-foreground);
   padding: 0 6px;
 }
 .browser-host {
@@ -91,7 +91,7 @@
   gap: 16px;
   padding: 24px;
   text-align: center;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .browser-start h2 {
   color: var(--foreground);
@@ -109,7 +109,7 @@
 .browser-error {
   padding: 8px 16px;
   font-size: 14px;
-  color: #b43f48;
+  color: var(--error-browser);
 }
 @media (max-width: 700px) {
   .browser-toolbar {
@@ -161,10 +161,10 @@
   background: var(--secondary);
 }
 .browser-session-help {
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .browser-session-error {
-  color: #b43f48;
+  color: var(--error-browser);
 }
 .browser-session-result {
   padding: 12px;
@@ -234,7 +234,7 @@
 }
 .browser-autofill-fields input {
   margin-top: 4px;
-  accent-color: var(--interactive-accent);
+  accent-color: var(--brand);
 }
 .browser-autofill-fields label > :is(span, [data-inline="span"]) {
   display: grid;

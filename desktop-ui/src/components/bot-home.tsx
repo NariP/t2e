@@ -46,19 +46,10 @@ const moodTone: Record<string, string> = {
   think: "info",
   done: "success",
 };
-const SCOPE_HUES = [
-  "#c97a9a",
-  "#6f9bd1",
-  "#d39a5c",
-  "#6fb08a",
-  "#9a82cf",
-  "#c9b356",
-  "#5fb0b8",
-  "#d77f6f",
-];
+const SCOPE_HUES = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `var(--scope-${n})`);
 function scopeHue(bot: BotRow) {
   const scope = bot.scope ?? { kind: "projects" as const, ids: [bot.projectId] };
-  if (scope.kind === "all") return "#9a8f9a";
+  if (scope.kind === "all") return "var(--scope-all)";
   const key = scope.kind === "orgs" ? (scope.orgs[0] ?? "") : [...scope.ids].sort().join(",");
   let h = 0;
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
