@@ -7,7 +7,7 @@ use core::*;
 pub(crate) fn prepare_overview(db: &rusqlite::Connection) -> Result<()> {
     init(db)
 }
-pub(crate) use core::decision_denied;
+pub(crate) use core::{decision_denied, WaitFor};
 pub use core::{with_options, with_slot};
 #[cfg(test)]
 use policy::{Active, Policy};
@@ -120,6 +120,22 @@ pub async fn jobs_control(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+pub(crate) fn park_conversation(
+    root: &Path,
+    thread: &str,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    options: &crate::workspace::Options,
+) -> Result<()> {
+    let mut db = database(root)?;
+    init(&db)?;
+    park(&mut db, thread, target, minutes, options, now())?;
+    notify_wakes(root);
+    Ok(())
+}
+pub(crate) fn clock() -> i64 {
+    now()
 }
 static ROOTS: OnceLock<Mutex<HashMap<PathBuf, SyncSender<()>>>> = OnceLock::new();
 pub(crate) fn notify_wakes(root: &Path) {

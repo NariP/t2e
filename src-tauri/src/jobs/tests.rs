@@ -519,3 +519,50 @@ fn watching_a_completed_delegated_job_delivers_once_and_preserves_organization_s
     assert_eq!(wake(&mut db, now()).unwrap(), 1);
     assert_eq!(wake(&mut db, now()).unwrap(), 0);
 }
+
+#[test]
+fn an_agent_parks_its_conversation_once_and_resumes_on_the_same_runner() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    init(&db).unwrap();
+    let thread = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Deploy watch".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":Gemini,"model":"","effort":null})).unwrap();
+    park(
+        &mut db,
+        &thread,
+        &WaitFor::Timer { at: 1300 },
+        Some(5),
+        &options,
+        1000,
+    )
+    .unwrap();
+    park(
+        &mut db,
+        &thread,
+        &WaitFor::Timer { at: 1600 },
+        Some(10),
+        &options,
+        1000,
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, 1301).unwrap(), 0);
+    assert_eq!(wake(&mut db, 1601).unwrap(), 1);
+    let queued = crate::workspace::model::followups::list(&db, &thread).unwrap();
+    assert_eq!(queued.as_array().unwrap().len(), 1);
+    assert!(queued[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Scheduled time reached"));
+    assert_eq!(resume::dispatchable(&mut db, 2000).unwrap(), vec![thread]);
+}

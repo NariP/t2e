@@ -473,12 +473,22 @@ pub(super) fn register_watch(
     minutes: Option<i64>,
     time: i64,
 ) -> Result<()> {
-    let id = uuid::Uuid::new_v4().to_string();
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    org(&tx, &thread)?;
-    let record = Selected { db: &tx, id: &id };
+    watch(&tx, thread, target, minutes, time)?;
+    tx.commit().map_err(err)
+}
+fn watch(
+    tx: &Connection,
+    thread: String,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    time: i64,
+) -> Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    org(tx, &thread)?;
+    let record = Selected { db: tx, id: &id };
     let watch = kit::enqueue(
         &record,
         Job {
@@ -497,8 +507,49 @@ pub(super) fn register_watch(
             notified: false,
         },
     )?;
-    set_wait(&tx, &watch, target, minutes, time)?;
-    tx.commit().map_err(err)
+    set_wait(tx, &watch, target, minutes, time)?;
+    Ok(id)
+}
+pub(super) fn park(
+    db: &mut Connection,
+    thread: &str,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    options: &crate::workspace::Options,
+    time: i64,
+) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let mut earlier = tx
+        .prepare("SELECT j.id FROM run_jobs j JOIN wait_resumes w ON w.job=j.id WHERE j.thread=? AND w.followup IS NULL AND j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting'")
+        .map_err(err)?;
+    let replaced = earlier
+        .query_map([thread], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(earlier);
+    let id = watch(&tx, thread.to_owned(), target, minutes, time)?;
+    for old in replaced {
+        let job = load(&tx, &old)?;
+        kit::finish(
+            &Selected { db: &tx, id: &old },
+            &job,
+            State::Cancelled,
+            json!({"cancelled":true}),
+            0,
+        )?;
+        tx.execute(
+            "UPDATE run_jobs SET subject=NULL,result=NULL WHERE id=?",
+            [&old],
+        )
+        .map_err(err)?;
+    }
+    super::resume::remember(&tx, &id, options)?;
+    tx.commit().map_err(err)?;
+    CHANGED.1.notify_all();
+    Ok(())
 }
 #[cfg(test)]
 pub(super) fn wait_for(
