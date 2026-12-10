@@ -42,7 +42,7 @@ fn main() {
                 std::env::var_os("T2E_PROFILE_ROOT").map(PathBuf::from),
                 dev::isolated(),
             )?;
-            let root = ProfileRoot::open(path)?;
+            let root = ProfileRoot::start(path)?;
             t2e::simulator::install(&root.0).map_err(std::io::Error::other)?;
             let store = root.webview_id();
             if !dev::isolated() {

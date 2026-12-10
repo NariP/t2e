@@ -1,4 +1,5 @@
 use super::{
+    git_routing::{self, Routing},
     project_git,
     terminal_keys::{self, Selection},
     vault::{self, WrappingKey},
@@ -69,6 +70,7 @@ struct Process {
     output: Arc<Mutex<VecDeque<u8>>>,
     cwd: PathBuf,
     ended: Option<u32>,
+    _git: Option<Routing>,
 }
 impl Process {
     fn record(&mut self, slot: Slot) -> Result<Value> {
@@ -174,6 +176,7 @@ fn spawn(
     slot: Slot,
     script: Option<&str>,
     keys: Vec<(String, Zeroizing<Vec<u8>>)>,
+    route: impl FnOnce(git_routing::Base) -> Result<Option<Routing>>,
 ) -> Result<Process> {
     let home = root.join("process-home");
     fs::create_dir_all(&home).map_err(err)?;
@@ -195,7 +198,8 @@ fn spawn(
     cmd.env("NPM_CONFIG_OFFLINE", "true");
     cmd.env("npm_lifecycle_event", slot.name());
     cmd.env("npm_package_json", cwd.join("package.json"));
-    cmd.env("PATH", std::env::join_paths(path).map_err(err)?);
+    let path = std::env::join_paths(path).map_err(err)?;
+    cmd.env("PATH", &path);
     cmd.env("HOME", &home);
     cmd.env("TERM", "dumb");
     cmd.env("LANG", "en_US.UTF-8");
@@ -209,7 +213,26 @@ fn spawn(
             std::str::from_utf8(value).map_err(|_| "Invalid terminal key")?,
         );
     }
-    let mut mask = terminal_keys::Mask::new(keys.into_iter().map(|(_, v)| v).collect());
+    let git = if slot == Slot::Terminal {
+        route(&|name| match name {
+            "HOME" => Some(home.clone().into_os_string()),
+            "PATH" => Some(path.clone()),
+            _ => None,
+        })?
+    } else {
+        None
+    };
+    let mut masks: Vec<_> = keys.into_iter().map(|(_, v)| v).collect();
+    if let Some(routing) = &git {
+        for (name, value) in routing.variables() {
+            match value {
+                Some(value) => cmd.env(name, value),
+                None => cmd.env_remove(name),
+            }
+        }
+        masks.extend(routing.masks());
+    }
+    let mut mask = terminal_keys::Mask::new(masks);
     cmd.cwd(cwd);
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -232,6 +255,7 @@ fn spawn(
         output,
         cwd: cwd.to_owned(),
         ended: None,
+        _git: git,
     };
     thread::Builder::new()
         .name("t2e-project-output".into())
@@ -384,6 +408,14 @@ impl Processes {
                         slot,
                         expected.as_deref(),
                         terminal_keys::resolve(root, &org, &keys, provider)?,
+                        |base| {
+                            git_routing::prepare(
+                                root,
+                                thread,
+                                &|id| vault::read_secret(root, provider, id),
+                                base,
+                            )
+                        },
                     )?,
                 );
                 Ok(Value::Null)

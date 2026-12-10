@@ -1,5 +1,4 @@
 
-import {gitAccountHook} from './git-account-routing.ts';
 import {questionHook} from './claude-questions.ts';
 import {managedServerHook} from './dev-servers.ts';
 import {existsSync} from 'node:fs';
@@ -19,6 +18,7 @@ import type { EffortLevel, HookCallback, SDKUserMessage } from "@anthropic-ai/cl
 import {execFileSync} from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type {EngineMessage, RunHost} from './run-host.ts';
+import type {RunConfig} from './types.ts';
 interface ClaudeInput {
   type: 'user';
   uuid: string;
@@ -30,6 +30,7 @@ const sdkHook = (fn: (event: any, id?: unknown, options?: {signal?: AbortSignal}
   (input, id, options) => fn(input, id, options) as ReturnType<HookCallback>;
 const bundledHelper=fileURLToPath(new URL('./dev-servers.mjs',import.meta.url));
 const devServerHelper=existsSync(bundledHelper)?bundledHelper:fileURLToPath(new URL('./dev-servers.ts',import.meta.url));
+export const claudeBashHooks=(config: RunConfig)=>[managedServerHook(config,devServerHelper),taggedBrowserHook(config)];
 
 export async function runClaude(host: RunHost) {
   const {emit,appTool,steerAck,finish,ask,fullContext,cleanEnv,runAbort}=host;
@@ -155,7 +156,7 @@ export async function runClaude(host: RunHost) {
       settingSources: config.botChat ? [] : ["user", "project", "local"],
       ...(config.resume ? { resume: config.resume } : {}),
       includePartialMessages: true,
-      hooks: {PreToolUse:[{matcher:"Bash",hooks:[sdkHook(managedServerHook(config,devServerHelper)),sdkHook(taggedBrowserHook(config)),sdkHook(gitAccountHook(config))]},...(!config.readOnly&&config.permissionMode==='bypass'&&!config.botChat?[{matcher:'AskUserQuestion',timeout:86400,hooks:[sdkHook(questionHook(ask,runAbort.signal))]}]:[])]},
+      hooks: {PreToolUse:[{matcher:"Bash",hooks:claudeBashHooks(config).map(hook=>sdkHook(hook))},...(!config.readOnly&&config.permissionMode==='bypass'&&!config.botChat?[{matcher:'AskUserQuestion',timeout:86400,hooks:[sdkHook(questionHook(ask,runAbort.signal))]}]:[])]},
       systemPrompt: {
         type: "preset",
         preset: "claude_code",

@@ -100,13 +100,36 @@ fn http_header(key: &[u8]) -> Zeroizing<String> {
     STANDARD.encode_string(&credentials, &mut header);
     header
 }
-pub(super) fn bound_key(
+pub(super) struct BoundProfile {
+    settings: Settings,
+    profile: usize,
+}
+impl BoundProfile {
+    pub(super) fn identity(&self) -> (&str, &str) {
+        let profile = &self.settings.git.profiles[self.profile];
+        (&profile.name, &profile.email)
+    }
+    pub(super) fn linked(&self) -> bool {
+        self.settings.git.profiles[self.profile].account.is_some()
+    }
+    pub(super) fn key(
+        &self,
+        org: &str,
+        url: &Url,
+        secret: impl FnOnce(&str) -> Result<Zeroizing<Vec<u8>>, String>,
+    ) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        self.settings.git.profiles[self.profile]
+            .account
+            .as_deref()
+            .map(|id| credential(&self.settings, org, id, url, secret))
+            .transpose()
+    }
+}
+pub(super) fn bound_profile(
     root: &crate::profile::ProfileRoot,
     org: &str,
     path: &Path,
-    url: &Url,
-    secret: impl FnOnce(&str) -> Result<Zeroizing<Vec<u8>>, String>,
-) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+) -> Result<Option<BoundProfile>, String> {
     let Some(raw) = root.read("organizations").map_err(|e| e.to_string())? else {
         return Ok(None);
     };
@@ -140,13 +163,21 @@ pub(super) fn bound_key(
         .git
         .profiles
         .iter()
-        .find(|p| p.org == org && binding["profile"] == p.id)
+        .position(|p| p.org == org && binding["profile"] == p.id)
         .ok_or("The selected Git profile is unavailable.")?;
-    profile
-        .account
-        .as_deref()
-        .map(|id| credential(&settings, org, id, url, secret))
-        .transpose()
+    Ok(Some(BoundProfile { settings, profile }))
+}
+pub(super) fn bound_key(
+    root: &crate::profile::ProfileRoot,
+    org: &str,
+    path: &Path,
+    url: &Url,
+    secret: impl FnOnce(&str) -> Result<Zeroizing<Vec<u8>>, String>,
+) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    match bound_profile(root, org, path)? {
+        Some(bound) => bound.key(org, url, secret),
+        None => Ok(None),
+    }
 }
 pub(super) fn bound_header(
     root: &crate::profile::ProfileRoot,

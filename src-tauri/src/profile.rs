@@ -24,6 +24,12 @@ impl ProfileRoot {
         Ok(Self(root))
     }
 
+    pub fn start(path: PathBuf) -> io::Result<Self> {
+        let root = Self::open(path)?;
+        crate::organizations::git_routing::clear_stale(&root.0)?;
+        Ok(root)
+    }
+
     fn section(&self, name: &str) -> io::Result<PathBuf> {
         if name.is_empty()
             || name.len() > 80

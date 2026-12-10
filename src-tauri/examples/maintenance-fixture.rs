@@ -129,7 +129,7 @@ fn main() -> Result<(), String> {
         return Err("Missing fixture marker".into());
     }
     std::env::set_var("T2E_PROFILE_ROOT", &path);
-    let root = ProfileRoot::open(path).map_err(|e| e.to_string())?;
+    let root = ProfileRoot::start(path).map_err(|e| e.to_string())?;
     t2e::simulator::install(&root.0)?;
     let maintenance = storage::Maintenance::default();
     maintenance.restore_power(&root.0);

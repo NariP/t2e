@@ -233,7 +233,7 @@ fn main() -> Result<(), String> {
             .nth(1)
             .ok_or("An empty fixture directory is required.")?,
     );
-    let root = ProfileRoot::open(path).map_err(|e| e.to_string())?;
+    let root = ProfileRoot::start(path).map_err(|e| e.to_string())?;
     if !root.0.join("fixture-marker").is_file() {
         return Err("Missing fixture marker".into());
     }

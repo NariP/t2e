@@ -65,6 +65,20 @@ pub fn command(bundle: &Path, root: &Path) -> Result<Command, String> {
     Ok(cmd)
 }
 
+pub fn route_git(
+    cmd: &mut Command,
+    root: &Path,
+    thread: &str,
+    secret: crate::organizations::git_routing::Secret,
+    base: crate::organizations::git_routing::Base,
+) -> Result<Option<crate::organizations::git_routing::Routing>, String> {
+    let routing = crate::organizations::git_routing::prepare(root, thread, secret, base)?;
+    if let Some(routing) = &routing {
+        routing.apply(cmd);
+    }
+    Ok(routing)
+}
+
 fn organizations(root: &Path) -> Value {
     let stored = std::fs::File::open(root.join("settings/organizations.json"))
         .ok()

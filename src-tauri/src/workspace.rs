@@ -213,8 +213,22 @@ fn execute_agent(
     };
     let attachments =
         crate::storage::runner_files::stage(root, &turn.id, &options.attachments, stage.path())?;
+    let mut cmd = bridge::command(&bundle, root)?;
+    let _git = bridge::route_git(
+        &mut cmd,
+        root,
+        &turn.id,
+        &|id| {
+            crate::organizations::vault::read_secret(
+                root,
+                &crate::organizations::vault::Keychain,
+                id,
+            )
+        },
+        &|name| std::env::var_os(name),
+    )?;
     let finished = bridge::run(
-        bridge::command(&bundle, root)?,
+        cmd,
         &bridge::Request {
             root,
             thread: &turn.id,
