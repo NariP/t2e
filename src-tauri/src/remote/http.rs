@@ -160,11 +160,19 @@ async fn release(
     };
     let secret = token.clone();
     match tokio::task::spawn_blocking(move || {
-        super::deploy::resolve(&c.root, &secret, decision.id, decision.approve)
+        let outcome = super::deploy::resolve(&c.root, &secret, decision.id, decision.approve);
+        if outcome.is_err() {
+            let mut db = database(&c.root)?;
+            store::access(&mut db, &secret, store::Command::Threads, store::unix_now())?;
+        }
+        outcome
     })
     .await
     {
         Ok(Ok(data)) => session(data, &token),
+        Ok(Err(error)) if error == "Device disconnected" => {
+            deny(StatusCode::UNAUTHORIZED, "Device disconnected")
+        }
         _ => deny(
             StatusCode::FORBIDDEN,
             "This device cannot confirm this ticket. Refresh deployment approvals.",

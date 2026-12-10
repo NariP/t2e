@@ -417,6 +417,16 @@ async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
             _ => assert!(std::str::from_utf8(&payload).unwrap().contains("installUi")),
         }
     }
+    let unknown = router
+        .clone()
+        .oneshot(post(
+            "/api/deployments/resolve",
+            json!({"id":"7f3c2f0e-6f0b-4a53-9d55-3b0a6f1f6a11","approve":true}),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), StatusCode::FORBIDDEN);
     revoke(
         &mut db,
         devices(&model::database(root.path()).unwrap()).unwrap()[0]["id"]
@@ -425,6 +435,7 @@ async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
     )
     .unwrap();
     let denied = router
+        .clone()
         .oneshot(post(
             "/api/command",
             json!({"kind":"read","id":allowed}),
@@ -433,6 +444,12 @@ async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
         .await
         .unwrap();
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    let ticket = json!({"id":"7f3c2f0e-6f0b-4a53-9d55-3b0a6f1f6a11","approve":true});
+    let forgotten = router
+        .oneshot(post("/api/deployments/resolve", ticket, &cookie))
+        .await
+        .unwrap();
+    assert_eq!(forgotten.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[test]
