@@ -221,3 +221,22 @@ fn a_task_a_bot_handed_off_works_with_that_bot_s_role_and_memory() {
         Some(("b".to_owned(), "one".to_owned()))
     );
 }
+#[test]
+fn a_bot_chat_is_told_how_proactive_the_bot_should_be() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one');INSERT INTO threads(id,space,title)VALUES('chat','b','Plan');INSERT INTO bot_config(bot,definition,revision) VALUES('b','{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[],\"runner\":null}',1);").unwrap();
+    let rule = |db: &Connection| crate::today::bots::prompt(db, "chat").unwrap();
+    assert!(rule(&db).contains("Proactivity: suggest"));
+    for (mode, expected) in [
+        ("quiet", "Proactivity: quiet"),
+        ("auto", "Proactivity: on its own"),
+    ] {
+        db.execute(
+            "INSERT INTO bot_renderer_settings(bot,meta,paused) VALUES('b',?,0) ON CONFLICT(bot) DO UPDATE SET meta=excluded.meta",
+            [json!({"autonomy":mode}).to_string()],
+        )
+        .unwrap();
+        assert!(rule(&db).contains(expected), "{mode}");
+    }
+}

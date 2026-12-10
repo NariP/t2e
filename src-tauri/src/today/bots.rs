@@ -479,7 +479,24 @@ pub fn prompt(db: &Connection, thread: &str) -> Result<String> {
         };
     };
     let d = definition(db, &org, &id)?;
-    Ok(format!("Bot role and allowed project scope (user-approved): {}. Use read-only and built-in T2E actions. Everything you ask of T2E goes through T2E tools; T2E never acts on code blocks in your answer. Read your definition, memory, allowed projects and tasks with bots. Edit memory lines with bot_remember. Propose a change to your own responsibility, skills, scope or runner with bot_suggest_change; the user must approve it. For ordered multi-step work call flow_propose and put its returned show block in your answer; the user approves the draft before any step runs. Split a large job with bot_plan before bot_run. Never approve a proposal on behalf of the user.",json!(d)))
+    let base = format!("Bot role and allowed project scope (user-approved): {}. Use read-only and built-in T2E actions. Everything you ask of T2E goes through T2E tools; T2E never acts on code blocks in your answer. Read your definition, memory, allowed projects and tasks with bots. Edit memory lines with bot_remember. Propose a change to your own responsibility, skills, scope or runner with bot_suggest_change; the user must approve it. For ordered multi-step work call flow_propose and put its returned show block in your answer; the user approves the draft before any step runs. Split a large job with bot_plan before bot_run. Never approve a proposal on behalf of the user.",json!(d));
+    Ok(format!("{base}\n{}", autonomy_rule(db, &id)?))
+}
+fn autonomy_rule(db: &Connection, bot: &str) -> Result<&'static str> {
+    let mode: Option<String> = db
+        .query_row(
+            "SELECT json_extract(meta,'$.autonomy') FROM bot_renderer_settings WHERE bot=?",
+            [bot],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?
+        .flatten();
+    Ok(match mode.as_deref() {
+        Some("auto") => "Proactivity: on its own. Within your responsibility and scope, after a report hand off the next task yourself with bot_run, with no limit on how many. When choices diverge, go with your recommendation and say later what you chose and why. Stop and ask only before risky work (deleting, hard-to-undo changes, spending money, sending things out), and ask once when design is done before moving to implementation.",
+        Some("quiet") => "Proactivity: quiet. Do only what the user asked. Summarize reports and do not propose new work.",
+        _ => "Proactivity: suggest. Hand off at once, with bot_run, what the user asked in this message. After a bot report, propose the next task the user did not ask for instead of starting it.",
+    })
 }
 pub(crate) fn task_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
     db.query_row("SELECT s.id,s.org FROM tasks k JOIN threads p ON p.id=k.parent JOIN spaces s ON s.id=p.space WHERE k.child=? AND s.kind='bot' LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)
