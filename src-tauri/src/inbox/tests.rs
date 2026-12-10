@@ -565,3 +565,23 @@ fn desktop_notice_actions_keep_organization_edited_todo_and_pause() {
         false
     );
 }
+
+#[test]
+fn a_read_notice_comes_back_unread_only_when_its_content_changes() {
+    let (_dir, mut db) = profile();
+    let org = "personal";
+    let src = source(&mut db, org);
+    ingest(&mut db, org, &src, &sample(7)).unwrap();
+    let id = notices(&mut db, org)[0]["id"].clone();
+    db.execute("UPDATE notices SET unread=0", []).unwrap();
+    ingest(&mut db, org, &src, &sample(7)).unwrap();
+    assert_eq!(notices(&mut db, org)[0]["unread"], false);
+    let mut grown = sample(7);
+    grown["messages"][0]["text"] = json!("Question 7? Error repeated 12 times");
+    ingest(&mut db, org, &src, &grown).unwrap();
+    let row = notices(&mut db, org)
+        .into_iter()
+        .find(|n| n["id"] == id)
+        .unwrap();
+    assert_eq!(row["unread"], true);
+}

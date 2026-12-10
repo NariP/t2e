@@ -270,7 +270,7 @@ pub fn ingest_on(
     }
     let mut n = 0;
     for e in events {
-        n+=tx.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,external) DO UPDATE SET sender=excluded.sender,title=excluded.title,body=excluded.body,place=excluded.place,reply_target=excluded.reply_target,attention=excluded.attention,important=excluded.important",params![id,e.id,e.sender,e.title,e.body,e.place,e.target,e.attention,e.important]).map_err(error)?;
+        n+=tx.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,external) DO UPDATE SET unread=CASE WHEN notices.body!=excluded.body OR notices.title!=excluded.title THEN 1 ELSE notices.unread END,sender=excluded.sender,title=excluded.title,body=excluded.body,place=excluded.place,reply_target=excluded.reply_target,attention=excluded.attention,important=excluded.important",params![id,e.id,e.sender,e.title,e.body,e.place,e.target,e.attention,e.important]).map_err(error)?;
         if let Some(day) = &snapshot {
             tx.execute("INSERT OR REPLACE INTO inbox_calendar_snapshot(notice,day,starts) SELECT id,?1,?4 FROM notices WHERE source=?2 AND external=?3",params![day,id,e.id,e.starts]).map_err(error)?;
         }
