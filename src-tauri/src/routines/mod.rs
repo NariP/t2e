@@ -123,6 +123,73 @@ fn opening(root: &Path) -> bool {
         .lock()
         .is_ok_and(|mut seen| seen.insert(root.to_owned()))
 }
+fn summarize_in_background(app: &AppHandle, root: &Path) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let (app, root) = (app.clone(), root.to_owned());
+    std::thread::spawn(move || {
+        if let Ok(mut db) = database(&root) {
+            let _ =
+                crate::today::summarize_reports(&mut db, |packet| summarize(&app, &root, packet));
+        }
+        BUSY.store(false, Ordering::Release);
+    });
+}
+fn summarize(app: &AppHandle, root: &Path, packet: &str) -> Option<String> {
+    let data: Value = serde_json::from_str(packet).ok()?;
+    let thread = data["thread"].as_str()?.to_owned();
+    let db = database(root).ok()?;
+    let runner = db
+        .query_row(
+            "SELECT json_extract(definition,'$.runner') FROM bot_config WHERE bot=?",
+            [data["id"].as_str()?],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .map(Value::from)
+        .or_else(|| {
+            ProfileRoot(root.to_owned())
+                .read("onboarding")
+                .ok()
+                .flatten()
+                .and_then(|v| v.get("runner").cloned())
+        })?;
+    let options: workspace::Options =
+        serde_json::from_value(serde_json::json!({"runner":runner,"model":"","effort":null}))
+            .ok()?;
+    let options = options.with_tier(root, "light");
+    let instruction = if data["language"] == "ko" {
+        crate::today::DAILY_KO
+    } else {
+        crate::today::DAILY_EN
+    };
+    let turn = crate::workspace::model::Turn {
+        id: thread,
+        request: uuid::Uuid::new_v4().to_string(),
+        text: "Daily bot report".into(),
+    };
+    let mut output = None;
+    crate::jobs::with_slot(root, &turn, options.runner, false, || {
+        output = Some(workspace::execute(
+            root,
+            crate::workspace::model::RunContext {
+                prompt: format!("{instruction}\n\n{packet}"),
+                cwd: None,
+                agent: None,
+            },
+            options.clone(),
+            app,
+            &turn,
+        )?);
+        Ok(())
+    })
+    .ok()?;
+    output
+}
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -135,6 +202,9 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     let suggestions = crate::today::scan_proposals(&mut db, now())?;
     let before = db.total_changes();
     let reports = crate::today::report_tick(&mut db, now())?;
+    if !crate::today::pending_reports(&db)?.is_empty() {
+        summarize_in_background(app, root);
+    }
     let reminders = crate::workspace::model::reminders::tick(&mut db, now())?;
     if db.total_changes() > before {
         let _ = app.emit("t2e:jobs", ());

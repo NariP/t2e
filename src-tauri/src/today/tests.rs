@@ -65,6 +65,46 @@ fn reports_deliver_three_lines_once_at_bots_time_to_its_organization_today() {
 }
 
 #[test]
+fn a_daily_report_is_summarized_by_the_model_and_keeps_the_list_when_that_fails() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    install(&db).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','org'),('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('bot-thread','a','Bot'),('job-one','p','Job'),('job-two','p','Job')").unwrap();
+    let at = Local
+        .with_ymd_and_hms(2026, 12, 9, 18, 0, 0)
+        .single()
+        .unwrap()
+        .timestamp();
+    db.execute("INSERT INTO tasks(request,parent,child,prompt,state,finished) VALUES('r1','bot-thread','job-one','Finish report','archived',?)",[at-4000]).unwrap();
+    db.execute("INSERT INTO tasks(request,parent,child,prompt,state,finished) VALUES('r2','bot-thread','job-two','Draft notes','failed',?)",[at-40]).unwrap();
+    set_report(&db, "org", "a", "18:00", true, "en").unwrap();
+    report_tick(&mut db, at).unwrap();
+    let body = |db: &Connection| -> String {
+        db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread WHERE t.space='today:org'",[],|r|r.get(0)).unwrap()
+    };
+    let listed = body(&db);
+    assert!(listed.lines().next().unwrap().contains("Finish report"));
+    assert!(listed.lines().nth(1).unwrap().contains("Draft notes"));
+    let mut seen = vec![];
+    summarize_reports(&mut db, |packet| {
+        seen.push(packet.to_owned());
+        None
+    })
+    .unwrap();
+    assert_eq!(body(&db), listed);
+    summarize_reports(&mut db, |packet| {
+        assert!(packet.contains("Finish report") && packet.contains("Draft notes"));
+        Some("Shipped the report; notes are blocked.".into())
+    })
+    .unwrap();
+    let summary = body(&db);
+    assert!(summary.contains("Alpha"));
+    assert!(summary.contains("Shipped the report; notes are blocked."));
+    summarize_reports(&mut db, |_| panic!("a report is summarized once")).unwrap();
+    assert_eq!(seen.len(), 1);
+}
+
+#[test]
 fn meeting_responds_in_mention_order_with_second_round_and_replay_is_free() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();

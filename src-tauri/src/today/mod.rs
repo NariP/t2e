@@ -4,8 +4,8 @@ pub use bots::autonomy::dispatch as dispatch_bot_task;
 pub(crate) mod proposals;
 pub use proposals::tick as scan_proposals;
 mod reports;
-pub use reports::report_tick;
 use reports::set_report;
+pub use reports::{pending_reports, report_tick, summarize_reports, DAILY_EN, DAILY_KO};
 #[cfg(test)]
 mod tests;
 use crate::{onboarding::RunnerId, profile::ProfileRoot, workspace::model::database};
