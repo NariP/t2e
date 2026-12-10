@@ -423,7 +423,7 @@ fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
         calls+=1;assert_eq!(call.account.as_deref(),Some("account-b"));
         assert_eq!(call.method,"GET");
         if call.url.path().ends_with("/messages"){
-            assert!(call.url.query_pairs().any(|(k,v)|k=="q" && v=="is:unread is:important"));
+            assert!(call.url.query_pairs().any(|(k,v)|k=="q" && v.starts_with("in:inbox after:") && v.ends_with("is:important")));
             return Ok(json!({"messages":[{"id":"m1","threadId":"t1"}],"nextPageToken":"n"}));
         }
         assert!(call.url.path().ends_with("/messages/m1"));
@@ -670,4 +670,38 @@ fn script_stops_on_failure_and_rejects_stale_review_and_out_of_scope_targets() {
         ))
         .is_err()
     );
+}
+
+#[test]
+fn gmail_reads_today_s_inbox_without_promotions_or_social() {
+    let base = super::execution::HttpAction {
+        mixpanel: false,
+        oracle_cli: false,
+        public_no_credentials: false,
+        url: url::Url::parse("https://www.googleapis.com").unwrap(),
+        organization: "work".into(),
+        connector_id: Uuid::new_v4().to_string(),
+        account: Some("account-b".into()),
+        requires_auth: true,
+        method: "GET",
+        body: None,
+        etag: None,
+    };
+    let mut query = String::new();
+    let mut size = String::new();
+    super::gmail::run(&base, "unread", &json!({}), &mut |call| {
+        for (k, v) in call.url.query_pairs() {
+            match k.as_ref() {
+                "q" => query = v.into_owned(),
+                "maxResults" => size = v.into_owned(),
+                _ => {}
+            }
+        }
+        Ok(json!({"messages":[]}))
+    })
+    .unwrap();
+    assert!(query.starts_with("in:inbox after:"), "{query}");
+    assert!(query.contains("-category:promotions") && query.contains("-category:social"));
+    assert!(!query.contains("is:unread"));
+    assert_eq!(size, "100");
 }

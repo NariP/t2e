@@ -9,9 +9,16 @@ pub fn run(
     args: &Value,
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
+    let since = chrono::Local::now()
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .and_then(|midnight| midnight.and_local_timezone(chrono::Local).earliest())
+        .map(|t| t.timestamp())
+        .ok_or("Local midnight is unavailable")?;
+    let inbox = format!("in:inbox after:{since} -category:promotions -category:social");
     let query = match action {
-        "unread" => "is:unread",
-        "important" => "is:unread is:important",
+        "unread" => inbox,
+        "important" => format!("{inbox} is:important"),
         _ => return Err("Unknown Gmail action".into()),
     };
     let mut request = base.clone();
@@ -23,8 +30,8 @@ pub fn run(
     request
         .url
         .query_pairs_mut()
-        .append_pair("maxResults", "25")
-        .append_pair("q", query);
+        .append_pair("maxResults", "100")
+        .append_pair("q", &query);
     if let Some(token) = args["pageToken"]
         .as_str()
         .filter(|t| !t.is_empty() && t.len() < 4096)
@@ -42,7 +49,7 @@ pub fn run(
         Value::Null => &[],
         _ => return Err("Gmail returned an invalid message list".into()),
     };
-    if messages.len() > 25 {
+    if messages.len() > 100 {
         return Err("Gmail exceeded the requested page size".into());
     }
     for item in messages {
