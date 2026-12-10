@@ -38,3 +38,14 @@ test("dedicated tools and their instructions appear only when offered", () => {
   offer(undefined);
   assert.ok(isAction("terminal"));
 });
+
+test("background tools describe what the app runs: a package.json script by name, stopped after two hours", () => {
+  offer(["background_run", "background_tasks", "background_stop"]);
+  const run = toolHelp("background_run").instructions;
+  assert.match(run, /package\.json script/);
+  assert.match(run, /two hours/);
+  assert.doesNotMatch(run, /shell command|timeoutMinutes/);
+  const tasks = toolHelp("background_tasks").instructions;
+  assert.match(tasks, /scripts/);
+  assert.doesNotMatch(tasks, /generate enqueues/);
+});
