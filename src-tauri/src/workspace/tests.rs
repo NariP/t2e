@@ -972,8 +972,8 @@ fn an_unpicked_model_comes_from_the_tier_table() {
     assert_eq!(built.model(), "gpt-build");
     assert_eq!(built.effort_name(), Some("high"));
     let lead = blank.clone().with_tier(home.path(), "lead");
-    assert_eq!(lead.model(), "");
-    assert_eq!(lead.effort_name(), Some("medium"));
+    assert_eq!(lead.model(), "gpt-6-sol");
+    assert_eq!(lead.effort_name(), Some("high"));
     let picked: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"codex","model":"gpt-picked","effort":"max"}))
             .unwrap();
@@ -984,7 +984,7 @@ fn an_unpicked_model_comes_from_the_tier_table() {
     );
     let empty = tempfile::tempdir().unwrap();
     let plain = blank.with_tier(empty.path(), "light");
-    assert_eq!((plain.model(), plain.effort_name()), ("", Some("low")));
+    assert_eq!((plain.model(), plain.effort_name()), ("gpt-6-luna", Some("low")));
     let claude: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let review = claude.clone().with_tier(empty.path(), "review");
