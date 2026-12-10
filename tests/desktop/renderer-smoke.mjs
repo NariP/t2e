@@ -120,6 +120,17 @@ try {
       assert.equal(await input.inputValue(), `리포트 확인\n\n${prefix}`);
     }
     assert.ok(await page.getByRole("button", { name: "T2E 홈" }).count(), route);
+    const hiddenIcons = await page.evaluate(() =>
+      [...document.querySelectorAll(".sidebar .nav-item")]
+        .filter((item) => item.getBoundingClientRect().width > 0)
+        .filter((item) => {
+          const icon = item.querySelector("svg");
+          const box = icon?.getBoundingClientRect();
+          return !box || box.width === 0 || box.height === 0;
+        })
+        .map((item) => item.getAttribute("aria-label") || item.textContent.trim()),
+    );
+    assert.deepEqual(hiddenIcons, [], `${route}: rail items without a visible icon`);
     assert.deepEqual(errors, [], route);
     console.log(`${route} OK`);
   }
