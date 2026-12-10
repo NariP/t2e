@@ -513,3 +513,48 @@ fn a_card_block_saved_by_an_earlier_version_still_resolves() {
     assert_eq!(card["name"], "Earlier bot");
     assert_eq!(card["status"], "proposed");
 }
+
+#[test]
+fn a_bot_proposed_from_all_of_today_can_belong_to_another_organization() {
+    let f = fixture();
+    let latest = |db: &Connection| -> (i64, String) {
+        db.query_row(
+            "SELECT id,org FROM bot_proposals ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    call(
+        &f.db,
+        "today-t",
+        "bot_propose",
+        json!({"key":"studio","name":"Studio bot","responsibility":"Track the studio","reason":"Asked","messageIds":["13"],"org":"two"}),
+    );
+    assert_eq!(latest(&f.db).1, "two");
+    assert!(call(
+        &f.db,
+        "work",
+        "bot_propose",
+        json!({"key":"moved","name":"Moved","responsibility":"x","reason":"y","messageIds":["11"],"org":"two"})
+    )["error"]
+        .is_string());
+    call(
+        &f.db,
+        "today-t",
+        "bot_propose",
+        json!({"key":"plain","name":"Plain bot","responsibility":"Daily","reason":"Asked","messageIds":["13"]}),
+    );
+    let (id, org) = latest(&f.db);
+    assert_eq!(org, "personal");
+    let mut db = database(f._profile.path()).unwrap();
+    let card = control(
+        &mut db,
+        "personal",
+        serde_json::from_value(json!({"kind":"creationCard","space":"today","proposal":id,"approve":null,"organization":"one"})).unwrap(),
+        &[],
+    )
+    .unwrap();
+    assert!(card.is_object());
+    assert_eq!(latest(&db).1, "one");
+}

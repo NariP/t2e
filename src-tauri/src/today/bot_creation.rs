@@ -28,6 +28,40 @@ pub fn list(db: &Connection, org: Option<&str>, state: &str) -> Result<Vec<Value
     }).collect()
 }
 
+pub(super) fn relocate(db: &Connection, org: &str, proposal: i64, target: &str) -> Result<()> {
+    if !crate::artifacts::manifest::identifier(target) {
+        return Err("Choose an organization.".into());
+    }
+    let (raw, all): (String, bool) = db
+        .query_row(
+            "SELECT p.definition,s.id='today' AND s.org='' FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal=p.id JOIN threads t ON t.id=r.thread JOIN spaces s ON s.id=t.space WHERE p.id=? AND p.org=? AND p.state='pending'",
+            params![proposal, org],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "Only a pending proposal can change its organization.".to_owned())?;
+    if !all {
+        return Err("Only a bot proposed from all of Today can change its organization.".into());
+    }
+    let d: Definition = serde_json::from_str(&raw).map_err(err)?;
+    for project in &d.projects {
+        let inside: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND org=?)",
+                params![project, target],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if !inside {
+            return Err("The proposal names projects outside that organization.".into());
+        }
+    }
+    db.execute(
+        "UPDATE bot_proposals SET org=? WHERE id=? AND state='pending'",
+        params![target, proposal],
+    )
+    .map_err(err)?;
+    Ok(())
+}
 pub(super) fn card(
     db: &Connection,
     org: &str,

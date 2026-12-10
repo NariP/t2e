@@ -90,16 +90,32 @@ struct Propose {
     #[serde(default)]
     skills: Vec<String>,
     message_ids: Vec<Value>,
+    #[serde(default)]
+    org: Option<String>,
 }
 fn propose(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     let input: Propose = parse(args)?;
-    let (kind, org): (String, String) = db
+    let (kind, scoped, all): (String, String, bool) = db
         .query_row(
-            "SELECT s.kind,CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            "SELECT s.kind,s.org,s.id='today' AND s.org='' FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
             [thread],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(error)?;
+    let chosen = input
+        .org
+        .as_deref()
+        .map(str::trim)
+        .filter(|o| !o.is_empty());
+    let org = match (all, chosen) {
+        (true, Some(org)) if crate::artifacts::manifest::identifier(org) => org.to_owned(),
+        (true, Some(_)) => return Err("org must be an organization ID.".into()),
+        (true, None) => "personal".to_owned(),
+        (false, Some(org)) if org != scoped => {
+            return Err("this conversation can only propose bots for its own organization.".into())
+        }
+        (false, _) => scoped,
+    };
     if !matches!(kind.as_str(), "today" | "project") {
         return Err("a bot proposes changes to itself with bot_suggest_change.".into());
     }

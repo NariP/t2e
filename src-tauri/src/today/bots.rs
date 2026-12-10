@@ -47,6 +47,8 @@ pub enum Action {
         space: String,
         proposal: i64,
         approve: Option<bool>,
+        #[serde(default)]
+        organization: Option<String>,
     },
     DismissedCreations,
     OpenChat {
@@ -336,7 +338,14 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
             space,
             proposal,
             approve,
-        } => creation::card(&tx, org, &space, proposal, approve, hidden)?,
+            organization,
+        } => match organization.filter(|target| target != org) {
+            Some(target) => {
+                creation::relocate(&tx, org, proposal, &target)?;
+                creation::card(&tx, &target, &space, proposal, approve, hidden)?
+            }
+            None => creation::card(&tx, org, &space, proposal, approve, hidden)?,
+        },
         Action::DismissedCreations => json!(creation::list(&tx, Some(org), "dismissed")?),
         Action::Proposals { dismissed } => {
             let mut q=tx.prepare("SELECT id,bot,definition,state FROM bot_proposals WHERE org=?1 AND (state='pending' OR (?2 AND state='dismissed')) ORDER BY id").map_err(err)?;
