@@ -1,0 +1,84 @@
+use crate::onboarding::RunnerId;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+#[cfg(test)]
+#[path = "tiers_tests.rs"]
+mod tests;
+const ALIASES: [&str; 4] = ["default", "opus", "sonnet", "haiku"];
+const KEEP: Duration = Duration::from_secs(6 * 3600);
+const RETRY: Duration = Duration::from_secs(300);
+type Cached = Option<(Instant, Vec<(String, String)>)>;
+static CATALOG: Mutex<Cached> = Mutex::new(None);
+fn families(runner: RunnerId) -> bool {
+    runner == RunnerId::Claude
+}
+pub(super) fn resolve(
+    models: &[(String, String)],
+    runner: RunnerId,
+    family: &str,
+) -> Option<String> {
+    let family = family.trim().to_lowercase();
+    if family.is_empty() {
+        return None;
+    }
+    if !families(runner) || ALIASES.contains(&family.as_str()) {
+        return Some(family);
+    }
+    if models.iter().any(|(id, _)| *id == family) {
+        return Some(family);
+    }
+    let prefix = format!("claude-{family}-");
+    let named = format!("{family} ");
+    models
+        .iter()
+        .find(|(id, name)| id.starts_with(&prefix) || name.to_lowercase().starts_with(&named))
+        .map(|(id, _)| id.clone())
+}
+pub(super) fn pick(
+    models: &[(String, String)],
+    runner: RunnerId,
+    family: &str,
+    fallback: Option<&str>,
+) -> Option<String> {
+    resolve(models, runner, family).or_else(|| fallback.and_then(|f| resolve(models, runner, f)))
+}
+pub(super) fn needs_catalog(runner: RunnerId, family: &str, fallback: Option<&str>) -> bool {
+    let needs = |f: &str| {
+        let f = f.trim().to_lowercase();
+        !f.is_empty() && !ALIASES.contains(&f.as_str())
+    };
+    families(runner) && (needs(family) || fallback.is_some_and(needs))
+}
+pub(super) fn catalog(runner: RunnerId) -> Vec<(String, String)> {
+    if cfg!(test) || !families(runner) {
+        return vec![];
+    }
+    if let Ok(guard) = CATALOG.lock() {
+        if let Some((at, list)) = guard.as_ref() {
+            if at.elapsed() < if list.is_empty() { RETRY } else { KEEP } {
+                return list.clone();
+            }
+        }
+    }
+    let list: Vec<(String, String)> = runner
+        .executable()
+        .ok()
+        .and_then(|program| {
+            crate::usage::catalog::models(runner, std::process::Command::new(program)).ok()
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|m| {
+            Some((
+                m["id"].as_str()?.to_owned(),
+                m["name"].as_str().unwrap_or("").to_owned(),
+            ))
+        })
+        .collect();
+    if let Ok(mut guard) = CATALOG.lock() {
+        *guard = Some((Instant::now(), list.clone()));
+    }
+    list
+}

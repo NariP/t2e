@@ -513,7 +513,7 @@ fn a_handed_off_task_runs_on_the_tier_the_bot_chose() {
     crate::profile::ProfileRoot(f.profile.path().to_owned())
         .write(
             "preferences",
-            &json!({"tiers":{"design":{"claude":{"model":"claude-design","effort":"high"}},"build":{"claude":{"model":"claude-build","effort":"low"}}}}),
+            &json!({"tiers":{"design":{"claude":{"model":"opus","effort":"high"}},"build":{"claude":{"model":"sonnet","effort":"low"}}}}),
         )
         .unwrap();
     let models = std::cell::RefCell::new(vec![]);
@@ -536,7 +536,7 @@ fn a_handed_off_task_runs_on_the_tier_the_bot_chose() {
     }
     assert_eq!(
         *models.borrow(),
-        vec!["claude-design".to_owned(), "claude-build".to_owned()]
+        vec!["opus".to_owned(), "sonnet".to_owned()]
     );
     assert!(call(
         &f.db,

@@ -17,6 +17,7 @@ pub mod model;
 #[path = "workspace/review.rs"]
 pub mod review;
 mod stream;
+mod tiers;
 pub mod tools;
 use model::{database, Mutation, Query, RunContext, Turn};
 
@@ -163,15 +164,26 @@ impl Options {
         let cell = &preferences["tiers"][tier][&runner];
         let text =
             |value: &serde_json::Value| value.as_str().map(str::trim).unwrap_or("").to_owned();
-        let (model, effort) = if cell.is_object() {
-            (text(&cell["model"]), text(&cell["effort"]))
+        let (family, effort, fallback) = if cell.is_object() {
+            (
+                text(&cell["model"]),
+                text(&cell["effort"]),
+                text(&cell["fallback"]),
+            )
         } else {
             (
                 text(&preferences["models"][&runner]),
                 text(&preferences["efforts"][&runner]),
+                String::new(),
             )
         };
-        self.model = model;
+        let fallback = Some(fallback.as_str()).filter(|f| !f.is_empty());
+        let models = if tiers::needs_catalog(self.runner, &family, fallback) {
+            tiers::catalog(self.runner)
+        } else {
+            vec![]
+        };
+        self.model = tiers::pick(&models, self.runner, &family, fallback).unwrap_or_default();
         if self.effort.is_none() && !effort.is_empty() {
             self.effort = serde_json::from_value(serde_json::json!(effort)).ok();
         }
