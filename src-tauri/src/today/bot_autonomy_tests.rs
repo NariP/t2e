@@ -102,3 +102,38 @@ fn a_claimed_bot_task_is_settled_apart_from_the_step_that_claimed_it() {
         .unwrap();
     assert_eq!(shown, failure);
 }
+#[test]
+fn a_bot_task_that_fails_before_it_starts_gives_its_place_back() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',1);").unwrap();
+    let first =
+        model::delegation::create(&db, "parent", "p", "Design the release summary", "initial")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    model::delegation::report(&db, &first, "initial", "Design complete", "done").unwrap();
+    model::delegation::report(&db, &first, "initial", "Design complete", "done").unwrap();
+    let review = claim(&mut db).unwrap().unwrap();
+    let next = json!({"phase":"build","text":"Draft the release note locally","recommendation":"Use the revised introduction","risk":"read"});
+    provide(&db, &review.turn.id, &review.turn.request, &next).unwrap();
+    let gate = gates(&db, "one", "b").unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    approve(&db, "one", "b", &gate, true).unwrap();
+    let held = |db: &Connection| -> i64 {
+        db.query_row("SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent WHERE p.space='b' AND t.state='ready'",[],|r|r.get(0)).unwrap()
+    };
+    let start = begin(home.path(), &mut db, false).unwrap().unwrap();
+    assert_eq!(start.job.kind, "work");
+    assert_eq!(held(&db), 1);
+    conclude(
+        &db,
+        &start.job,
+        Err("Connect an AI before starting the next bot task.".into()),
+    )
+    .unwrap();
+    assert_eq!(held(&db), 0);
+}

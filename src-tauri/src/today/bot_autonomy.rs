@@ -271,6 +271,11 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
             params![job.turn.id, e],
         )
         .map_err(err)?;
+        db.execute(
+            "UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=? AND state='ready'",
+            [&job.turn.request],
+        )
+        .map_err(err)?;
     }
     Ok(())
 }

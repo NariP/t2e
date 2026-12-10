@@ -537,6 +537,7 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
             if config.reply_action.is_none() || target.is_empty() {
                 return Err("This source does not support replies".into());
             }
+            answered(&tx, id)?;
             let ticket = Uuid::new_v4().to_string();
             let stored = serde_json::to_string(&config).map_err(error)?;
             tx.execute(
@@ -568,6 +569,21 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
     tx.commit().map_err(error)?;
     Ok(result)
 }
+fn answered(db: &Connection, notice: i64) -> Result<()> {
+    let phase: Option<String> = db
+        .query_row(
+            "SELECT phase FROM inbox_replies WHERE notice=? AND phase!='draft' ORDER BY phase='sent' DESC LIMIT 1",
+            [notice],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    match phase.as_deref() {
+        None => Ok(()),
+        Some("sent") => Err("A reply to this notification was already sent.".into()),
+        Some(_) => Err("This reply was already attempted. Check its delivery status.".into()),
+    }
+}
 pub fn submit_reply(
     db: &mut Connection,
     org: &str,
@@ -578,6 +594,7 @@ pub fn submit_reply(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(error)?;
     let (id,body,saved,reviewed):(i64,String,String,String)=tx.query_row("SELECT notice,body,source_config,reviewed_target FROM inbox_replies WHERE ticket=? AND phase='draft'",[ticket],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?.ok_or("Reply was cancelled or already attempted")?;
+    answered(&tx, id)?;
     let (sid, _, _, target) = notice(&tx, org, id)?;
     let src = source(&tx, org, &sid)?;
     if target != reviewed || serde_json::to_string(&src).map_err(error)? != saved {

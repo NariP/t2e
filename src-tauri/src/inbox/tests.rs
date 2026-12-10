@@ -259,6 +259,48 @@ fn today_shows_only_unread_visible_titles_and_counts_by_bucket_with_a_per_bucket
 }
 
 #[test]
+fn a_notification_is_answered_once_even_when_the_wording_changes() {
+    let (_dir, mut db) = profile();
+    let org = "personal";
+    let src = source(&mut db, org);
+    ingest(&mut db, org, &src, &sample(1)).unwrap();
+    ingest(&mut db, org, &src, &sample(2)).unwrap();
+    let rows = notices(&mut db, org);
+    assert_eq!(rows.len(), 2);
+    let draft = |id: &Value, text: &str| json!({"kind":"draftReply","organization":org,"id":id,"text":text});
+    let sent = rows[0]["id"].clone();
+    let first = action(&mut db, draft(&sent, "First wording"));
+    let other = action(&mut db, draft(&sent, "Second wording"));
+    submit_reply(&mut db, org, first["ticket"].as_str().unwrap(), |_| {
+        Ok(json!({"ok":true}))
+    })
+    .unwrap();
+    assert!(
+        submit_reply(&mut db, org, other["ticket"].as_str().unwrap(), |_| panic!(
+            "second draft sent"
+        ))
+        .is_err()
+    );
+    assert!(dispatch(
+        &mut db,
+        serde_json::from_value(draft(&sent, "Third wording")).unwrap()
+    )
+    .is_err());
+    let lost = rows[1]["id"].clone();
+    let first = action(&mut db, draft(&lost, "First wording"));
+    assert!(
+        submit_reply(&mut db, org, first["ticket"].as_str().unwrap(), |_| Err(
+            "transport timed out".into()
+        ))
+        .is_err()
+    );
+    assert!(dispatch(
+        &mut db,
+        serde_json::from_value(draft(&lost, "Reworded")).unwrap()
+    )
+    .is_err());
+}
+#[test]
 fn stale_recipient_cannot_send_and_timed_out_delivery_is_never_retried() {
     let (_dir, mut db) = profile();
     let org = "personal";
