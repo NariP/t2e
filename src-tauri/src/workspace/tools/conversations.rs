@@ -1,0 +1,123 @@
+use super::{error, number, page, word, Context, Result, Scope, SUMMARY, TEXT_PAGE};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+pub(super) fn sessions(db: &Connection, scope: &Scope, args: &Value) -> Result<Value> {
+    let query = word(args, "query");
+    let archived = args["includeArchived"].as_bool().unwrap_or(false);
+    let offset = number(args, "offset", 0, i64::MAX);
+    let limit = number(args, "limit", 20, 40).max(1);
+    let filter = "t.space=?1 AND (?2 OR t.archived=0) AND (?3='' OR instr(lower(t.title),?3)>0)";
+    let total: i64 = db
+        .query_row(
+            &format!("SELECT count(*) FROM threads t WHERE {filter}"),
+            params![scope.space, archived, query],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT t.id,t.title,t.archived,
+ EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted'),
+ coalesce((SELECT substr(m.body,1,{SUMMARY}) FROM messages m WHERE m.thread=t.id AND m.role='assistant' ORDER BY m.id DESC LIMIT 1),''),
+ coalesce((SELECT max(m.id) FROM messages m WHERE m.thread=t.id),0) AS latest
+ FROM threads t WHERE {filter} ORDER BY latest DESC,t.rowid DESC LIMIT ?4 OFFSET ?5"
+        ))
+        .map_err(error)?;
+    let rows = stmt
+        .query_map(params![scope.space, archived, query, limit, offset], |r| {
+            let status = if r.get::<_, bool>(2)? {
+                "archived"
+            } else if r.get::<_, bool>(3)? {
+                "running"
+            } else {
+                "idle"
+            };
+            Ok(json!({
+                "id":r.get::<_,String>(0)?,
+                "title":r.get::<_,String>(1)?,
+                "projectName":scope.name,
+                "tag":scope.org,
+                "status":status,
+                "lastReply":r.get::<_,String>(4)?,
+            }))
+        })
+        .map_err(error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(error)?;
+    Ok(json!({"nextOffset":page(offset,rows.len(),total),"sessions":rows,"total":total}))
+}
+pub(super) fn history(db: &Connection, scope: &Scope, thread: &str, args: &Value) -> Result<Value> {
+    let target = args["sessionId"].as_str().unwrap_or(thread);
+    let inside: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=?)",
+            params![target, scope.space],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if !inside {
+        return Err("That conversation is outside this project.".into());
+    }
+    let limit = number(args, "limit", 10, 20).max(1);
+    let skip = number(args, "textOffset", 0, i64::MAX) as usize;
+    let total: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE thread=?",
+            [target],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let offset = if args["latest"].as_bool().unwrap_or(false) {
+        (total - limit).max(0)
+    } else {
+        number(args, "offset", 0, i64::MAX)
+    };
+    let mut stmt = db
+        .prepare("SELECT id,role,body FROM messages WHERE thread=? ORDER BY id LIMIT ? OFFSET ?")
+        .map_err(error)?;
+    let rows = stmt
+        .query_map(params![target, limit, offset], |r| {
+            let body: String = r.get(2)?;
+            let length = body.chars().count();
+            let text: String = body.chars().skip(skip).take(TEXT_PAGE).collect();
+            let next = skip + TEXT_PAGE;
+            Ok(json!({
+                "id":r.get::<_,i64>(0)?,
+                "role":r.get::<_,String>(1)?,
+                "text":text,
+                "nextTextOffset":if next < length { json!(next) } else { Value::Null },
+            }))
+        })
+        .map_err(error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(error)?;
+    Ok(
+        json!({"messages":rows,"nextOffset":page(offset,rows.len(),total),"sessionId":target,"total":total}),
+    )
+}
+pub(super) fn send_session(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let target = args["targetId"].as_str().unwrap_or("");
+    if target == ctx.thread {
+        return Err("A conversation cannot send an instruction to itself.".into());
+    }
+    let open: bool = ctx
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=? AND archived=0)",
+            params![target, scope.space],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if !open {
+        return Err("That conversation is not an open conversation of this project.".into());
+    }
+    let instruction = args["instruction"].as_str().unwrap_or("");
+    let queued =
+        crate::workspace::model::followups::add(ctx.db, target, instruction, ctx.options.clone())?;
+    (ctx.drain)(target);
+    Ok(json!({
+        "followUp":queued["id"],
+        "queued":true,
+        "sessionId":target,
+    }))
+}

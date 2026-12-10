@@ -75,7 +75,7 @@ fn fixture() -> Fixture {
     ] {
         db.execute(
             "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
-            params![id, role, body],
+            rusqlite::params![id, role, body],
         )
         .unwrap();
     }
