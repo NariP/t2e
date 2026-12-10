@@ -13,7 +13,7 @@ fn call_noting(
     thread: &str,
     action: &str,
     args: &Value,
-    drain: &dyn Fn(&str),
+    notify: &dyn Fn(Effect),
 ) -> Value {
     let root = db.path().map(std::path::PathBuf::from).unwrap();
     super::call(
@@ -22,7 +22,7 @@ fn call_noting(
             root: root.parent().unwrap(),
             thread,
             options: &options(),
-            drain,
+            notify,
         },
         action,
         args,
@@ -238,7 +238,11 @@ fn send_session_queues_an_instruction_for_a_conversation_of_the_same_project() {
         &f.thread,
         "send_session",
         &json!({"targetId":f.sibling,"instruction":"Summarise the open clauses"}),
-        &|id| started.borrow_mut().push(id.to_owned()),
+        &|effect| {
+            if let Effect::Drain(id) = effect {
+                started.borrow_mut().push(id.to_owned())
+            }
+        },
     );
     assert_eq!(sent["queued"], true);
     assert_eq!(*started.borrow(), vec![f.sibling.clone()]);
@@ -265,4 +269,41 @@ fn send_session_queues_an_instruction_for_a_conversation_of_the_same_project() {
         .as_array()
         .unwrap()
         .is_empty());
+}
+#[test]
+fn a_routine_is_saved_for_this_project_and_listed_back() {
+    let f = fixture();
+    let woke = std::cell::Cell::new(false);
+    let saved = call_noting(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":"","name":"Morning check","provider":"claude","prompt":"Check the build","nextRun":"2030-01-02T09:00:00+09:00","repeat":"daily","enabled":true}),
+        &|effect| woke.set(woke.get() || matches!(effect, Effect::Routines)),
+    );
+    let id = saved["id"].as_str().unwrap().to_owned();
+    assert!(woke.get());
+    let listed = call(&f.db, &f.thread, "routines", &json!({}));
+    let row = &listed["routines"][0];
+    assert_eq!(row["id"], json!(id));
+    assert_eq!(row["spec"]["name"], "Morning check");
+    assert_eq!(row["spec"]["trigger"]["repeat"], "daily");
+    assert_eq!(row["enabled"], true);
+    let renamed = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":id,"name":"Evening check","prompt":"Check the build","nextRun":"2030-01-02T18:00:00+09:00","repeat":"once","enabled":false,"targetSessionId":f.sibling}),
+    );
+    assert_eq!(renamed["id"], json!(id));
+    let listed = call(&f.db, &f.thread, "routines", &json!({}));
+    assert_eq!(listed["routines"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["routines"][0]["spec"]["thread"], json!(f.sibling));
+    for refused in [
+        json!({"id":"","name":"Bad time","prompt":"x","nextRun":"tomorrow","repeat":"daily","enabled":true}),
+        json!({"id":"","name":"Elsewhere","prompt":"x","nextRun":"2030-01-02T09:00:00Z","repeat":"daily","enabled":true,"targetSessionId":f.foreign}),
+        json!({"id":"","name":"Bad repeat","prompt":"x","nextRun":"2030-01-02T09:00:00Z","repeat":"hourly","enabled":true}),
+    ] {
+        assert!(call(&f.db, &f.thread, "routine_save", &refused)["error"].is_string());
+    }
 }

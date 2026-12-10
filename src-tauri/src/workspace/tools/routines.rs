@@ -1,0 +1,65 @@
+use super::{error, Context, Effect, Result, Scope};
+use crate::routines::{control, Action};
+use serde_json::{json, Value};
+pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
+    Ok(json!({"routines":control(ctx.root, &scope.org, Action::List)?}))
+}
+pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if !scope.project {
+        return Err("Routines are saved from a project conversation.".into());
+    }
+    let trigger = match args["afterRoutine"].as_str().filter(|id| !id.is_empty()) {
+        Some(parent) => json!({
+            "kind":"after",
+            "on":args["afterStatus"].as_str().unwrap_or("success"),
+            "parent":parent,
+        }),
+        None => {
+            let at = args["nextRun"]
+                .as_str()
+                .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+                .ok_or("nextRun must be an ISO 8601 time with an offset.")?
+                .timestamp();
+            json!({"at":at,"kind":"clock","repeat":args["repeat"].as_str().unwrap_or("once")})
+        }
+    };
+    let runner = match args["provider"].as_str() {
+        Some(name) => json!(name),
+        None => serde_json::to_value(ctx.options.runner).map_err(error)?,
+    };
+    let id = args["id"].as_str().filter(|id| !id.is_empty());
+    let action: Action = serde_json::from_value(json!({
+        "enabled":args["enabled"].as_bool().unwrap_or(true),
+        "id":id,
+        "kind":"save",
+        "spec":{
+            "artifactRef":null,
+            "name":args["name"].as_str().unwrap_or(""),
+            "options":{"effort":null,"model":"","runner":runner},
+            "project":scope.space,
+            "prompt":args["prompt"].as_str().unwrap_or(""),
+            "thread":args["targetSessionId"].as_str().filter(|id| !id.is_empty()),
+            "trigger":trigger,
+        },
+    }))
+    .map_err(|_| "The routine has a field t2e does not accept.".to_owned())?;
+    let before = control(ctx.root, &scope.org, Action::List)?;
+    let after = control(ctx.root, &scope.org, action)?;
+    (ctx.notify)(Effect::Routines);
+    let known = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["id"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let earlier = known(&before);
+    let saved = match id {
+        Some(id) => id.to_owned(),
+        None => known(&after)
+            .into_iter()
+            .find(|id| !earlier.contains(id))
+            .ok_or("The routine was not saved.")?,
+    };
+    Ok(json!({"id":saved,"saved":true}))
+}

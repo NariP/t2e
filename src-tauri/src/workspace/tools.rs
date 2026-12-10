@@ -2,12 +2,13 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 mod conversations;
 mod memory;
+mod routines;
 #[cfg(test)]
 #[path = "tools_tests.rs"]
 mod tests;
 mod waits;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 7] = [
+pub const AVAILABLE: [&str; 9] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -15,13 +16,19 @@ pub const AVAILABLE: [&str; 7] = [
     "memory_save",
     "wait_for",
     "send_session",
+    "routines",
+    "routine_save",
 ];
+pub enum Effect<'a> {
+    Drain(&'a str),
+    Routines,
+}
 pub struct Context<'a> {
     pub db: &'a Connection,
     pub root: &'a std::path::Path,
     pub thread: &'a str,
     pub options: &'a super::Options,
-    pub drain: &'a dyn Fn(&str),
+    pub notify: &'a dyn Fn(Effect),
 }
 pub(super) const TEXT_PAGE: usize = 4000;
 pub(super) const SUMMARY: usize = 200;
@@ -75,6 +82,8 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "memory_list" => memory::memory_list(db, &scope, args),
         "memory_save" => memory::memory_save(db, &scope, args),
         "wait_for" => waits::wait_for(ctx, args),
+        "routines" => routines::list(ctx, &scope),
+        "routine_save" => routines::save(ctx, &scope, args),
         "send_session" => conversations::send_session(ctx, &scope, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",

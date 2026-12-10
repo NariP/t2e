@@ -69,7 +69,7 @@ fn request<'a>(fixture: &'a Fixture, agent: &'a Agent, runner: RunnerId) -> Requ
         agent,
         attachments: vec![],
         options: &fixture.options,
-        drain: &|_| {},
+        notify: &|_| {},
     }
 }
 

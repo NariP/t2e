@@ -1,4 +1,4 @@
-use super::{error, number, page, word, Context, Result, Scope, SUMMARY, TEXT_PAGE};
+use super::{error, number, page, word, Context, Effect, Result, Scope, SUMMARY, TEXT_PAGE};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 pub(super) fn sessions(db: &Connection, scope: &Scope, args: &Value) -> Result<Value> {
@@ -114,7 +114,7 @@ pub(super) fn send_session(ctx: &Context, scope: &Scope, args: &Value) -> Result
     let instruction = args["instruction"].as_str().unwrap_or("");
     let queued =
         crate::workspace::model::followups::add(ctx.db, target, instruction, ctx.options.clone())?;
-    (ctx.drain)(target);
+    (ctx.notify)(Effect::Drain(target));
     Ok(json!({
         "followUp":queued["id"],
         "queued":true,

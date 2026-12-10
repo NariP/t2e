@@ -120,7 +120,7 @@ pub struct Request<'a> {
     pub agent: &'a Agent,
     pub attachments: Vec<Value>,
     pub options: &'a super::Options,
-    pub drain: &'a dyn Fn(&str),
+    pub notify: &'a dyn Fn(super::tools::Effect),
 }
 
 fn start(request: &Request, resume: Option<&str>) -> Value {
@@ -477,7 +477,7 @@ pub fn run(
                         root: request.root,
                         thread: request.thread,
                         options: request.options,
-                        drain: request.drain,
+                        notify: request.notify,
                     },
                     event["action"].as_str().unwrap_or(""),
                     &event["args"],
