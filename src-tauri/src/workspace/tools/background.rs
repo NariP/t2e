@@ -49,3 +49,10 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         "queued":true,
     }))
 }
+pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
+    let id = args["jobId"].as_str().unwrap_or("");
+    let action: Action = serde_json::from_value(json!({"id":id,"op":"stop"}))
+        .map_err(|_| "jobId must be the id background_run returned.".to_owned())?;
+    state(ctx, action)?;
+    Ok(json!({"jobId":id,"stopped":true}))
+}

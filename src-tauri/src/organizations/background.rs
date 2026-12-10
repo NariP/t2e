@@ -62,6 +62,41 @@ pub enum Action {
         recipe: String,
         expected: String,
     },
+    Stop {
+        id: Uuid,
+    },
+}
+const LIMIT_SECONDS: i64 = 2 * 60 * 60;
+fn kill_group(pid: Option<i32>) {
+    if let Some(group) = pid.and_then(rustix::process::Pid::from_raw) {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
+    }
+}
+fn stop(db: &mut Connection, thread: &str, id: &str) -> Result<()> {
+    let (state, pid): (String, Option<i32>) = db
+        .query_row(
+            "SELECT state,pid FROM background_commands WHERE id=? AND thread=?",
+            params![id, thread],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?
+        .ok_or("No such command in this conversation.")?;
+    match state.as_str() {
+        "queued" => {
+            db.execute(
+                "UPDATE background_commands SET state='cancelled' WHERE id=? AND state='queued'",
+                [id],
+            )
+            .map_err(err)?;
+        }
+        "starting" | "running" => {
+            kill_group(pid);
+            finish(db, id, "cancelled", None, "Stopped by request.")?;
+        }
+        _ => return Err("This command has already finished.".into()),
+    }
+    Ok(())
 }
 fn finish(
     db: &mut Connection,
@@ -91,6 +126,19 @@ fn recover(db: &mut Connection) -> Result<()> {
             .map_err(err)?;
         rows.collect::<rusqlite::Result<_>>().map_err(err)?
     };
+    let late: Vec<(String, Option<i32>)> = {
+        let mut s = db
+            .prepare("SELECT id,pid FROM background_commands WHERE state='running' AND started<unixepoch()-?")
+            .map_err(err)?;
+        let rows = s
+            .query_map([LIMIT_SECONDS], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)?
+    };
+    for (id, pid) in late {
+        kill_group(pid);
+        finish(db, &id, "failed", None, "Stopped after two hours.")?;
+    }
     for (id, pid) in active {
         if pid
             .and_then(rustix::process::Pid::from_raw)
@@ -164,6 +212,12 @@ fn handle_with(
     program: &Path,
     app: Option<&tauri::AppHandle>,
 ) -> Result<Value> {
+    if let Action::Stop { id } = &action {
+        let mut db = open(root)?;
+        stop(&mut db, thread, &id.to_string())?;
+        dispatch(root, program, app)?;
+        return Ok(serde_json::json!({"stopped":true}));
+    }
     let guard = if matches!(action, Action::Submit { .. }) {
         Some(super::project_git::lock_for_command(root, thread)?)
     } else {

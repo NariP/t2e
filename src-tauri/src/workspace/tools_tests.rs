@@ -546,3 +546,52 @@ fn a_handed_off_task_runs_on_the_tier_the_bot_chose() {
     )["error"]
         .is_string());
 }
+#[test]
+fn a_background_command_this_conversation_started_can_be_stopped() {
+    let f = fixture();
+    std::fs::write(
+        f._folders[0].path().join("package.json"),
+        r#"{"scripts":{"render":"node render.mjs"}}"#,
+    )
+    .unwrap();
+    call(&f.db, &f.thread, "background_tasks", &json!({}));
+    let mut sleeper = std::process::Command::new("/bin/sleep");
+    std::os::unix::process::CommandExt::process_group(&mut sleeper, 0);
+    let mut child = sleeper.arg("30").spawn().unwrap();
+    f.db.execute(
+        "INSERT INTO background_commands(id,thread,recipe,script,cwd,state,pid,started) VALUES('11111111-1111-4111-8111-111111111111',?,'render','node render.mjs','/tmp','running',?,unixepoch())",
+        rusqlite::params![f.thread, child.id()],
+    )
+    .unwrap();
+    f.db.execute(
+        "INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('22222222-2222-4222-8222-222222222222',?,'render','node render.mjs','/tmp','queued')",
+        [&f.thread],
+    )
+    .unwrap();
+    assert!(call(
+        &f.db,
+        &f.foreign,
+        "background_stop",
+        &json!({"jobId":"11111111-1111-4111-8111-111111111111"})
+    )["error"]
+        .is_string());
+    for id in [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+    ] {
+        assert_eq!(
+            call(&f.db, &f.thread, "background_stop", &json!({"jobId":id}))["stopped"],
+            true
+        );
+    }
+    let status = child.wait().unwrap();
+    assert!(!status.success());
+    let states: Vec<String> =
+        f.db.prepare("SELECT state FROM background_commands ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+    assert_eq!(states, vec!["cancelled", "cancelled"]);
+}

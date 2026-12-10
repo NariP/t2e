@@ -14,7 +14,7 @@ mod settings;
 mod tests;
 mod waits;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 28] = [
+pub const AVAILABLE: [&str; 29] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -33,6 +33,7 @@ pub const AVAILABLE: [&str; 28] = [
     "bot_stop",
     "background_tasks",
     "background_run",
+    "background_stop",
     "bot_propose",
     "bot_remember",
     "bot_suggest_change",
@@ -123,6 +124,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "journal_delete" => journal::delete(db, &scope, args),
         "background_tasks" => background::list(ctx),
         "background_run" => background::run(ctx, args),
+        "background_stop" => background::stop(ctx, args),
         "bots" => bots::list(db, &scope),
         "bot_run" => bot_calls::run_step(ctx, args),
         "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan"
