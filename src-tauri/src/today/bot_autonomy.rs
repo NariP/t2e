@@ -109,16 +109,27 @@ pub fn approve(db: &Connection, org: &str, bot: &str, id: &str, yes: bool) -> Re
 }
 pub struct Job {
     pub kind: String,
+    pub phase: String,
     pub turn: Turn,
     bot: String,
     org: String,
 }
+type Claimed = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+);
 pub fn claim(db: &mut Connection) -> Result<Option<Job>> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
-    let row:Option<(String,String,String,String,String,String,String)>=tx.query_row("SELECT a.id,a.bot,a.parent,a.project,a.text,a.kind,s.org FROM bot_auto a JOIN bot_config c ON c.bot=a.bot JOIN spaces s ON s.id=a.bot WHERE a.state='ready' AND c.autonomous=1 AND (a.kind='review' OR (SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent WHERE p.space=a.bot AND t.state='ready')<3) ORDER BY a.rowid LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(err)?;
-    let Some((id, bot, parent, project, text, kind, org)) = row else {
+    let row:Option<Claimed>=tx.query_row("SELECT a.id,a.bot,a.parent,a.project,a.text,a.kind,s.org,a.phase FROM bot_auto a JOIN bot_config c ON c.bot=a.bot JOIN spaces s ON s.id=a.bot WHERE a.state='ready' AND c.autonomous=1 AND (a.kind='review' OR (SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent WHERE p.space=a.bot AND t.state='ready')<3) ORDER BY a.rowid LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional().map_err(err)?;
+    let Some((id, bot, parent, project, text, kind, org, phase)) = row else {
         return Ok(None);
     };
     let target = if kind == "review" {
@@ -152,6 +163,7 @@ pub fn claim(db: &mut Connection) -> Result<Option<Job>> {
         bot,
         org,
         kind,
+        phase,
         turn: Turn {
             id: target,
             text,
@@ -240,7 +252,16 @@ pub fn begin(root: &Path, db: &mut Connection, first: bool) -> Result<Option<Sta
                     .and_then(|v| v.get("runner").cloned())
             })
             .ok_or("Connect an AI before starting the next bot task.")?;
-        serde_json::from_value(json!({"runner":runner,"model":"","effort":null})).map_err(err)
+        let tier = if job.kind == "review" {
+            "lead"
+        } else if ["design", "review", "build"].contains(&job.phase.as_str()) {
+            job.phase.as_str()
+        } else {
+            "build"
+        };
+        serde_json::from_value::<Options>(json!({"runner":runner,"model":"","effort":null}))
+            .map(|options| options.with_tier(root, tier))
+            .map_err(err)
     })();
     Ok(Some(Start { job, options }))
 }

@@ -23,6 +23,10 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     let request = args["requestId"].as_str().unwrap_or("");
     let project = args["projectId"].as_str().unwrap_or("");
     let prompt = args["prompt"].as_str().unwrap_or("");
+    let tier = args["tier"].as_str().unwrap_or("build");
+    if !["design", "review", "build"].contains(&tier) {
+        return Err("tier must be design, review or build.".into());
+    }
     let known: bool = ctx
         .db
         .query_row(
@@ -38,6 +42,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
             thread: child,
             request,
             text: prompt,
+            options: ctx.options.fresh().with_tier(ctx.root, tier),
         });
     }
     Ok(json!({

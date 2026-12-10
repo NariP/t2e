@@ -952,3 +952,37 @@ fn an_agent_run_is_not_told_to_use_blocks_that_tools_replace() {
     })
     .unwrap();
 }
+
+#[test]
+fn an_unpicked_model_comes_from_the_tier_table() {
+    let home = tempfile::tempdir().unwrap();
+    let root = crate::profile::ProfileRoot(home.path().to_owned());
+    root.write(
+        "preferences",
+        &json!({
+            "tiers":{"build":{"codex":{"model":"gpt-build","effort":"high"}}},
+            "models":{"codex":"gpt-default"},
+            "efforts":{"codex":"low"}
+        }),
+    )
+    .unwrap();
+    let blank: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let built = blank.clone().with_tier(home.path(), "build");
+    assert_eq!(built.model(), "gpt-build");
+    assert_eq!(built.effort_name(), Some("high"));
+    let lead = blank.clone().with_tier(home.path(), "lead");
+    assert_eq!(lead.model(), "gpt-default");
+    assert_eq!(lead.effort_name(), Some("low"));
+    let picked: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"codex","model":"gpt-picked","effort":"max"}))
+            .unwrap();
+    let kept = picked.with_tier(home.path(), "build");
+    assert_eq!(
+        (kept.model(), kept.effort_name()),
+        ("gpt-picked", Some("max"))
+    );
+    let empty = tempfile::tempdir().unwrap();
+    let plain = blank.with_tier(empty.path(), "light");
+    assert_eq!((plain.model(), plain.effort_name()), ("", None));
+}

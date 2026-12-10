@@ -296,6 +296,7 @@ pub async fn today_dialogue(
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
+    let options = options.with_tier(&path, "light");
     tauri::async_runtime::spawn_blocking(move || {
         let hidden = privacy(&path, &request.organization)?;
         let mut db = database(&path)?;

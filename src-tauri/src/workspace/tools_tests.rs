@@ -507,3 +507,42 @@ fn a_task_that_cannot_start_gives_its_place_back() {
         .unwrap();
     assert_eq!(shown, "The runner is not installed.");
 }
+#[test]
+fn a_handed_off_task_runs_on_the_tier_the_bot_chose() {
+    let f = fixture();
+    crate::profile::ProfileRoot(f.profile.path().to_owned())
+        .write(
+            "preferences",
+            &json!({"tiers":{"design":{"claude":{"model":"claude-design","effort":"high"}},"build":{"claude":{"model":"claude-build","effort":"low"}}}}),
+        )
+        .unwrap();
+    let models = std::cell::RefCell::new(vec![]);
+    let note = |effect: Effect| {
+        if let Effect::Start { options, .. } = effect {
+            models.borrow_mut().push(options.model().to_owned())
+        }
+    };
+    for (request, tier) in [
+        ("job-design", json!("design")),
+        ("job-default", Value::Null),
+    ] {
+        call_noting(
+            &f.db,
+            &f.thread,
+            "bot_run",
+            &json!({"requestId":request,"projectId":f.other,"title":"Notes","prompt":request,"tier":tier}),
+            &note,
+        );
+    }
+    assert_eq!(
+        *models.borrow(),
+        vec!["claude-design".to_owned(), "claude-build".to_owned()]
+    );
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "bot_run",
+        &json!({"requestId":"job-bad","projectId":f.other,"title":"Notes","prompt":"x","tier":"lead"})
+    )["error"]
+        .is_string());
+}

@@ -50,6 +50,7 @@ pub enum Effect<'a> {
         thread: &'a str,
         request: &'a str,
         text: &'a str,
+        options: super::Options,
     },
     Routines,
 }

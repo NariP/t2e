@@ -132,6 +132,52 @@ enum Effort {
     Max,
     Ultra,
 }
+impl Options {
+    #[cfg(test)]
+    pub(crate) fn model(&self) -> &str {
+        &self.model
+    }
+    #[cfg(test)]
+    pub(crate) fn effort_name(&self) -> Option<&'static str> {
+        self.effort.map(Effort::arg)
+    }
+    pub(crate) fn fresh(&self) -> Self {
+        Self {
+            attachments: vec![],
+            runner: self.runner,
+            model: String::new(),
+            effort: None,
+        }
+    }
+    pub(crate) fn with_tier(mut self, root: &Path, tier: &str) -> Self {
+        if !self.model.is_empty() {
+            return self;
+        }
+        let Ok(Some(preferences)) = ProfileRoot(root.to_owned()).read("preferences") else {
+            return self;
+        };
+        let runner = serde_json::to_value(self.runner)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let cell = &preferences["tiers"][tier][&runner];
+        let text =
+            |value: &serde_json::Value| value.as_str().map(str::trim).unwrap_or("").to_owned();
+        let (model, effort) = if cell.is_object() {
+            (text(&cell["model"]), text(&cell["effort"]))
+        } else {
+            (
+                text(&preferences["models"][&runner]),
+                text(&preferences["efforts"][&runner]),
+            )
+        };
+        self.model = model;
+        if self.effort.is_none() && !effort.is_empty() {
+            self.effort = serde_json::from_value(serde_json::json!(effort)).ok();
+        }
+        self
+    }
+}
 impl Effort {
     fn arg(self) -> &'static str {
         match self {
@@ -199,6 +245,13 @@ fn execute_agent(
     turn: &Turn,
     emit: impl FnMut(bool, &str),
 ) -> Result<String, String> {
+    let lead;
+    let options = if agent.bot {
+        lead = options.clone().with_tier(root, "lead");
+        &lead
+    } else {
+        options
+    };
     let plain = |e: std::io::Error| e.to_string();
     let bundle = bridge::bundle(app)?;
     let stage = tempfile::tempdir_in(root).map_err(plain)?;
@@ -257,13 +310,14 @@ fn execute_agent(
                         thread,
                         request,
                         text,
+                        options: task,
                     } => {
                         let turn = Turn {
                             id: thread.to_owned(),
                             request: request.to_owned(),
                             text: text.to_owned(),
                         };
-                        let (app, root, options) = (app.clone(), root.to_owned(), options.clone());
+                        let (app, root, options) = (app.clone(), root.to_owned(), task);
                         std::thread::spawn(move || {
                             if let Err(reason) = run_locally(&app, &root, &turn, options, true) {
                                 if let Ok(db) = database(&root) {
