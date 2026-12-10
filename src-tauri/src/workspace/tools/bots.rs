@@ -47,6 +47,8 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     }))
 }
 pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
-    delegation::cancel(ctx.db, ctx.thread, args["requestId"].as_str().unwrap_or(""))?;
-    Ok(json!({"cancelled":true}))
+    let child = args["sessionId"].as_str().unwrap_or("");
+    let dropped = delegation::stop(ctx.db, ctx.thread, child)?;
+    let _ = crate::workspace::cancel::stop_work(child.to_owned());
+    Ok(json!({"droppedQueued":dropped,"sessionId":child,"stopped":true}))
 }

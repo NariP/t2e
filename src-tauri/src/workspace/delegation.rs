@@ -93,6 +93,27 @@ pub fn abandon(db: &Connection, child: &str, key: &str, reason: &str) -> Result<
     }
     Ok(())
 }
+pub fn stop(db: &Connection, parent: &str, child: &str) -> Result<i64> {
+    let key: String = db
+        .query_row(
+            "SELECT request FROM tasks WHERE parent=? AND child=? AND state='ready'",
+            params![parent, child],
+            |r| r.get(0),
+        )
+        .map_err(|_| "No running task of this conversation has that sessionId.".to_owned())?;
+    let dropped = db
+        .execute(
+            "DELETE FROM followups WHERE thread=? AND state='ready'",
+            [child],
+        )
+        .map_err(error)?;
+    db.execute(
+        "UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE request=? AND state='ready'",
+        [&key],
+    )
+    .map_err(error)?;
+    Ok(dropped as i64)
+}
 pub fn cancel(db: &Connection, parent: &str, key: &str) -> Result<Value> {
     changed(db.execute("UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE parent=? AND request=? AND state='ready' AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)",params![parent,key]).map_err(error)?)
 }

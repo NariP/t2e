@@ -390,7 +390,12 @@ fn a_task_is_handed_to_a_project_once_and_can_be_withdrawn_before_it_runs() {
     );
     assert!(refused["error"].is_string());
     assert_eq!(
-        call(&f.db, &f.thread, "bot_stop", &json!({"requestId":"job-1"}))["cancelled"],
+        call(
+            &f.db,
+            &f.thread,
+            "bot_stop",
+            &json!({"id":"any","sessionId":child})
+        )["stopped"],
         true
     );
     let state: String =
@@ -436,6 +441,42 @@ fn only_declared_project_scripts_run_in_the_background() {
         &f.thread,
         "background_run",
         &json!({"command":"render","requestId":"not-a-uuid"})
+    )["error"]
+        .is_string());
+}
+#[test]
+fn bot_stop_ends_a_started_task_by_its_conversation_and_frees_its_place() {
+    let f = fixture();
+    let order = json!({"requestId":"job-run","projectId":f.other,"title":"Notes","prompt":"Draft the notes"});
+    let child = call(&f.db, &f.thread, "bot_run", &order)["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.db.execute(
+        "INSERT INTO deliveries(request,thread,text,state) VALUES('job-run',?,'Draft the notes','submitted')",
+        [&child],
+    )
+    .unwrap();
+    model::followups::add(&f.db, &child, "Also add a summary", options()).unwrap();
+    let stopped = call(
+        &f.db,
+        &f.thread,
+        "bot_stop",
+        &json!({"id":"any","sessionId":child}),
+    );
+    assert_eq!(stopped["stopped"], true);
+    assert_eq!(stopped["droppedQueued"], 1);
+    let state: String =
+        f.db.query_row("SELECT state FROM tasks WHERE request='job-run'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(state, "cancelled");
+    assert!(call(
+        &f.db,
+        &f.foreign,
+        "bot_stop",
+        &json!({"id":"any","sessionId":child})
     )["error"]
         .is_string());
 }
