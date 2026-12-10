@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { invoke } from "@tauri-apps/api/core";
@@ -25,17 +26,19 @@ export function EnvImport({
   const [selected, select] = useState<string[]>([]);
   const [service, setService] = useState("");
   const [notice, setNotice] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   async function run(work: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
     setNotice("");
+    setError(null);
     await attempt(
       async () => {
         await work();
       },
       async (e) => {
-        setNotice(String(e));
+        setError(e);
       },
       async () => {
         setBusy(false);
@@ -145,6 +148,13 @@ export function EnvImport({
         </fieldset>
       )}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
+      <ErrorLine
+        error={error}
+        failed={{
+          ko: "가져오지 못했어요. 파일 형식을 확인한 뒤 다시 골라 주세요.",
+          en: "Couldn't import. Check the file format and choose it again.",
+        }}
+      />
     </div>
   );
 }

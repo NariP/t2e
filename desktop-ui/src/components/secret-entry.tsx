@@ -1,5 +1,5 @@
 import { attempt } from "@/lib/attempt";
-import { ALL, ORGS, SHARED, isShared, tagLabel } from "@/lib/orgs";
+import { ALL, ORGS, PERSONAL, currentOrg, isShared, tagLabel } from "@/lib/orgs";
 import { GoogleConnect } from "./google-connect";
 import { Input } from "./ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
@@ -14,7 +14,9 @@ import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 
 export function SecretEntry({ org: contextOrg, active }: { org: string; active: boolean }) {
-  const [tag, setTag] = useState<string>(SHARED);
+  const [tag, setTag] = useState<string>(() =>
+    currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? PERSONAL),
+  );
   const org = contextOrg === "all" ? tag : contextOrg;
   const [catalog, setCatalog] = useState<Connector[]>([]);
   const [service, setService] = useState("");
@@ -84,10 +86,7 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
           value={tag}
           onValueChange={setTag}
           disabled={busy}
-          options={[SHARED, ...ORGS.map((o) => o.id)].map((value) => ({
-            value,
-            label: tagLabel(value),
-          }))}
+          options={ORGS.map((o) => ({ value: o.id, label: tagLabel(o.id) }))}
         />
       )}
       <Tabs defaultValue="manual" className="secret-entry-tabs" onValueChange={() => setSecret("")}>
@@ -228,7 +227,7 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
           )}
         </TabsContent>
         <TabsContent value="file">
-          <EnvImport org={org} />
+          <EnvImport org={org} onImported={() => signals.vaultChange.send()} />
         </TabsContent>
       </Tabs>
     </section>

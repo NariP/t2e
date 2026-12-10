@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -26,7 +27,7 @@ export function GoogleAccount({
   const isMail = item.bundle.manifest.provider === "googleGmail";
   const [service, setService] = useState(isMail ? "gmail" : "calendarRead");
   const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [session, setSession] = useState<string | null>(null);
   const [pending, setPending] = useState<Receipt[]>([]);
   const mounted = useRef(true);
@@ -38,7 +39,7 @@ export function GoogleAccount({
         if (current) setPending(values);
       },
       (e) => {
-        if (current) setError(String(e));
+        if (current) setError(e);
       },
     );
     return () => {
@@ -79,7 +80,7 @@ export function GoogleAccount({
   }
   async function signIn() {
     const id = crypto.randomUUID();
-    setError("");
+    setError(null);
     setNotice("");
     setSession(id);
     await attempt(
@@ -94,7 +95,7 @@ export function GoogleAccount({
         await finish(receipt);
       },
       async (e) => {
-        if (mounted.current) setError(String(e));
+        if (mounted.current) setError(e);
       },
       async () => {
         if (mounted.current) setSession(null);
@@ -110,12 +111,12 @@ export function GoogleAccount({
         variant="outline"
         disabled={!!session}
         onClick={() => {
-          setError("");
+          setError(null);
           void invoke<boolean>("google_import_client").then(
             (imported) => {
               if (imported) setNotice("Desktop OAuth client saved.");
             },
-            (e) => setError(String(e)),
+            (e) => setError(e),
           );
         }}
       >
@@ -144,27 +145,24 @@ export function GoogleAccount({
       {session && (
         <Button
           variant="ghost"
-          onClick={() =>
-            void invoke("google_cancel", { session }).catch((e) => setError(String(e)))
-          }
+          onClick={() => void invoke("google_cancel", { session }).catch((e) => setError(e))}
         >
           Cancel sign-in
         </Button>
       )}
       {pending.map((receipt) => (
-        <Button
-          key={receipt.id}
-          onClick={() => void finish(receipt).catch((e) => setError(String(e)))}
-        >
+        <Button key={receipt.id} onClick={() => void finish(receipt).catch((e) => setError(e))}>
           Finish connecting {receipt.label}
         </Button>
       ))}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine
+        error={error}
+        failed={{
+          ko: "Google 계정을 연결하지 못했어요. 잠시 후 다시 로그인해 주세요.",
+          en: "Couldn't connect the Google account. Sign in again in a moment.",
+        }}
+      />
     </section>
   );
 }

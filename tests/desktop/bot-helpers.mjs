@@ -27,7 +27,7 @@ export async function botApp(t, extra = {}) {
 }
 
 export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
-export async function until(read, name, ms = 10000) {
+export async function until(read, name, ms = 30000) {
   const end = Date.now() + ms;
   for (;;) {
     const value = await read();

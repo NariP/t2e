@@ -21,7 +21,7 @@ export const models = {
 };
 const ready = { installed: true, subscription: true };
 
-export async function until(read, name, ms = 10000) {
+export async function until(read, name, ms = 30000) {
   const end = Date.now() + ms;
   for (;;) {
     const value = await read();

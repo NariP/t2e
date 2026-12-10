@@ -398,6 +398,10 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::renderer::deployment::commands::github_actions_schema,
             t2e::renderer::deployment::commands::github_actions_prepare,
             t2e::renderer::deployment::commands::github_actions_commit,
+            t2e::renderer::catalog::connector_catalog,
+            t2e::renderer::catalog::validate_connectors,
+            t2e::renderer::catalog::import_connectors,
+            t2e::renderer::catalog::add_connector,
             update_fixture::release_status,
             update_fixture::release_install
         ])
@@ -864,7 +868,7 @@ fn main() -> Result<(), String> {
                         };
                         Ok(format!("```t2e-decision\n{card}\n```"))
                     });
-                    model::fallback::continue_if_needed(&mut db,&turn,result,|db,next,options|model::turn_with_options(db,next,&options,|ctx|{conversation_fixture::record(&root.0,&next.id,&next.text,&ctx,&options);Ok("Alternate runner finished".into())}))?;
+                    model::fallback::continue_if_needed(&mut db,&turn,result,|db,next,options|model::turn_with_options(db,next,&options,|ctx|{conversation_fixture::record(&root.0,&next.id,&next.text,&ctx,&options);if root.0.join("fixture-alternate-limited").is_file(){return Err(t2e::workspace::USAGE_LIMIT.into())}Ok("Alternate runner finished".into())}))?;
                     Ok(Value::Null)
                 }
                 "read_profile_section" => Ok(root
@@ -882,6 +886,19 @@ fn main() -> Result<(), String> {
                 "browser_control" => {
                     conversation_fixture::note(&root.0, "browser_control", args);
                     Ok(Value::Null)
+                }
+                "browser_chrome_import" => {
+                    conversation_fixture::note(&root.0, "browser_chrome_import", args);
+                    let doubles: Value = serde_json::from_slice(
+                        &std::fs::read(root.0.join("fixture-chrome-import.json"))
+                            .map_err(|_| "No synthetic Chrome folder")?,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    match &doubles[args["action"]["kind"].as_str().ok_or("Missing action")?] {
+                        Value::String(refusal) => Err(refusal.clone()),
+                        Value::Null => Err("Unexpected Chrome import action".into()),
+                        reply => Ok(reply.clone()),
+                    }
                 }
                 "onboarding_connect" | "storage_notice" => Ok(Value::Null),
                 "fixture_extension_pair" => {

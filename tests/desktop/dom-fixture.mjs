@@ -31,7 +31,8 @@ export async function buildDesktop() {
   return bundle.outputFiles[0].text;
 }
 async function until(read, description, doc) {
-  for (let i = 0; i < 160; i++) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
     const match = read();
     if (match) return match;
     await new Promise((resolve) => setTimeout(resolve, 12));

@@ -1,4 +1,5 @@
 import { ChatAddonBlock } from "@/features/addons/ChatAddonBlock";
+import { ChromeImport } from "@/features/browser/ChromeImport";
 import { attemptSync } from "@/lib/attempt";
 import {
   blockLanguage,
@@ -10,6 +11,8 @@ import {
 } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
 import { mediaReference } from "@/lib/creative-media";
+import { displayLanguage } from "@/lib/error-text";
+import { botOwner } from "@/lib/host-workspace";
 import { TAGS } from "@/lib/orgs";
 import {
   Children,
@@ -96,6 +99,10 @@ function Block({
           </Suspense>
         );
       if (language === "t2e-addon") return <ChatAddonBlock source={source} />;
+      if (language === "t2e-chrome-import")
+        return canExecute ? (
+          <ChromeImport org={botOwner(projectId)} ko={displayLanguage() === "ko"} />
+        ) : null;
       if (language === "mermaid")
         return (
           <Suspense fallback={<output>도식 준비 중…</output>}>
@@ -311,6 +318,7 @@ export function ChatMarkdown({
               "t2e-git",
               "t2e-pr-stack",
               "t2e-addon",
+              "t2e-chrome-import",
             ].includes(language)
           )
             return (

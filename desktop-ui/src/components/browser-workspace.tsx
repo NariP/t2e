@@ -1,10 +1,11 @@
+import { ChromeImport } from "@/features/browser/ChromeImport";
 import { attempt, attemptSync } from "@/lib/attempt";
 import {
   type BrowserLoginState,
   browserLoginOptions,
   browserTags,
 } from "@/lib/browser-login-options";
-import { errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
+import { displayLanguage, errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
 import { onKeptDrop, useKept } from "@/lib/kept-state";
 import { tagLabel } from "@/lib/orgs";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -570,6 +571,7 @@ export function BrowserWorkspace({
               로그인할 수 있어요.
             </DialogDescription>
           </DialogHeader>
+          <ChromeImport org={org} ko={displayLanguage() === "ko"} />
           <BrowserExtensionPanel tag={org} />
         </DialogContent>
       </Dialog>

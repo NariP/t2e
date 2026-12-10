@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
@@ -16,7 +17,7 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [selected, select] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, fail] = useState("");
+  const [error, fail] = useState<unknown>(null);
   const [folder, offerFolder] = useState(false);
   const [result, show] = useState<Imported | null>(null);
   const t = (en: string, kr: string) => (ko ? kr : en);
@@ -25,11 +26,11 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
   async function run(work: () => Promise<void>, onError?: () => void) {
     if (busy) return;
     setBusy(true);
-    fail("");
+    fail(null);
     await attempt(
       work,
       async (cause) => {
-        fail(String(cause));
+        fail(cause);
         onError?.();
       },
       async () => setBusy(false),
@@ -119,11 +120,13 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
         </fieldset>
       )}
       {result && <output className="text-[13px] text-muted-foreground">{summary(result)}</output>}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine
+        error={error}
+        failed={t(
+          "Couldn't bring in Chrome logins. Check Chrome and try again.",
+          "크롬 로그인을 가져오지 못했어요. Chrome을 확인한 뒤 다시 시도해 주세요.",
+        )}
+      />
       {folder && (
         <Button variant="outline" disabled={busy} onClick={() => load("chooseFolder")}>
           {t("Choose Chrome folder", "Chrome 폴더 선택")}

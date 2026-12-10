@@ -1451,14 +1451,6 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/conversation-fallback.test.mjs",
-    "name": "when Claude hits its subscription limit the same request continues on Codex in the same conversation and the conversation says so",
-    "ids": [
-      "F01-18"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/desktop/conversation-links.test.mjs",
     "name": "a link in a reply opens in the organization's Chrome, ⌘-click opens it in the built-in browser, and src/app.ts:3 opens the file in the code view",
     "ids": [
@@ -1908,6 +1900,174 @@
     "ids": [
       "F13-01",
       "F08-17"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-fallback.test.mjs",
+    "name": "when Claude hits its subscription limit the next installed runner picks up in the same conversation with the resume prompt, not the same request, and the conversation says so",
+    "ids": [
+      "F01-18"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-fallback.test.mjs",
+    "name": "when the runner that took over is also at its limit the conversation stops there and says so",
+    "ids": [
+      "F01-18"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/vault.test.mjs",
+    "name": "F08-02 the encrypted vault starts, locks and unlocks from the vault page through the host vault",
+    "ids": [
+      "F08-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/vault.test.mjs",
+    "name": "F08-01 a key saved in one organization is stored once in the vault, listed only where its scope allows, archived and restored",
+    "ids": [
+      "F08-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/vault.test.mjs",
+    "name": "F08-03 /key and asking to add a key open the secure key panel, the value reaches only the vault and never the conversation",
+    "ids": [
+      "F08-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/vault.test.mjs",
+    "name": "F08-03 in All the key panel offers only real organizations, starts on Personal and saves there",
+    "ids": [
+      "F08-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/vault.test.mjs",
+    "name": "F08-04 a .env preview shows only key names, and only the chosen key is stored and listed in the current organization",
+    "ids": [
+      "F08-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/vault.test.mjs",
+    "name": "F08-05 a browser password CSV is previewed by site and user, and the chosen login is stored as a password in the current organization",
+    "ids": [
+      "F08-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/vault.test.mjs",
+    "name": "F08-05 a CSV that cannot be read shows a plain failure next to the button and stores nothing",
+    "ids": [
+      "F08-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-07 a web tool added on the connectors page is saved by the host and stays in the list after restart",
+    "ids": [
+      "F08-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-08 a connector JSON file is validated before registration, an invalid file registers nothing, and a valid one is listed only for its organization",
+    "ids": [
+      "F08-08"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-09 a GitHub CLI account in the vault looks up repositories through its organization's resource connector",
+    "ids": [
+      "F08-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-12 the Figma account page checks each runner's Figma MCP sign-in and signs in only the chosen runner",
+    "ids": [
+      "F08-12"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-13 the MCP panel lists the runner's MCP servers with their sign-in state and asks the host to sign in the chosen server",
+    "ids": [
+      "F08-13"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-14 global skills are listed, edited, disabled and created through the runner's skill folder",
+    "ids": [
+      "F08-14"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-10 Gmail is connected from the account page: the organization's connector is added, sign-in goes to the host's Google flow and the account is saved and bound there",
+    "ids": [
+      "F08-10"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-chrome.test.mjs",
+    "name": "F07-01 each organization opens its own built-in browser tabs, and back, forward and reload act on that organization's tab",
+    "ids": [
+      "F07-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-chrome.test.mjs",
+    "name": "F07-05 the browser screen lists Chrome profiles, pre-selects the remembered one and imports only after the button into the chosen organization",
+    "ids": [
+      "F07-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-chrome.test.mjs",
+    "name": "F07-05 an unreadable Chrome folder shows a failure with a Chrome folder button that reads the list again",
+    "ids": [
+      "F07-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-chrome.test.mjs",
+    "name": "F07-05 a t2e-chrome-import block in a conversation shows the same picker for that conversation's organization and imports only on the button",
+    "ids": [
+      "F07-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-chrome.test.mjs",
+    "name": "F07-06 the browser screen pairs a Chrome profile to the chosen organization and disconnects only that pairing",
+    "ids": [
+      "F07-06"
     ]
   }
 ]

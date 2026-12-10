@@ -1,16 +1,23 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
+import { openConversation } from "./addon-helpers.mjs";
 import {
   ask,
   conversationApp,
   dom,
+  pause,
   problems,
   projectWith,
   runs,
   until,
 } from "./conversation-helpers.mjs";
 
-test("when Claude hits its subscription limit the same request continues on Codex in the same conversation and the conversation says so", async (t) => {
+const RESUME =
+  "이전 실행이 사용 한도로 중단돼 실행기를 바꿔 이어서 진행해요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 작업 기록을 확인해 남은 일을 이어서 해 주세요.";
+
+test("when Claude hits its subscription limit the next installed runner picks up in the same conversation with the resume prompt, not the same request, and the conversation says so", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
   const view = await app.restart();
@@ -35,7 +42,7 @@ test("when Claude hits its subscription limit the same request continues on Code
     calls.map((c) => [c.text, c.options.runner]),
     [
       ["Fixture exhausted subscription", "claude"],
-      ["Fixture exhausted subscription", "codex"],
+      [RESUME, "codex"],
     ],
   );
   assert.equal(calls[0].thread, calls[1].thread, "the same conversation continues");
@@ -49,4 +56,49 @@ test("when Claude hits its subscription limit the same request continues on Code
     "the composer follows the runner that continued",
   );
   assert.deepEqual(problems(app), []);
+});
+
+test("when the runner that took over is also at its limit the conversation stops there and says so", async (t) => {
+  const app = await conversationApp(t);
+  const { id: project } = await projectWith(app);
+  await writeFile(join(app.root, "fixture-alternate-limited"), "synthetic");
+  const view = await app.restart();
+  const ui = dom(view);
+  await ui.openProjects();
+  await ui.click("sample-app");
+  await ui.send("Fixture exhausted subscription");
+  const calls = await until(async () => {
+    const rows = await runs(app);
+    return rows.length === 2 ? rows : null;
+  }, "both runners called");
+  assert.deepEqual(
+    calls.map((c) => [c.text, c.options.runner]),
+    [
+      ["Fixture exhausted subscription", "claude"],
+      [RESUME, "codex"],
+    ],
+  );
+  await pause(300);
+  assert.equal((await runs(app)).length, 2, "no third runner is tried");
+  const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });
+  const feed = await ask(app, {
+    kind: "messageFeed",
+    id: thread.id,
+    cursor: null,
+    before: null,
+    oldest: null,
+  });
+  assert.deepEqual(
+    feed.messages.map((m) => [m.role, m.text]),
+    [
+      ["user", "Fixture exhausted subscription"],
+      ["system", "Subscription limit reached. Continuing this conversation with Codex."],
+      ["error", "Subscription usage limit reached."],
+    ],
+  );
+  const reopened = await app.restart();
+  await openConversation(reopened, "Fixture exhausted subscription");
+  const again = dom(reopened);
+  await again.shows("Continuing this conversation with Codex");
+  await again.shows("Subscription usage limit reached.");
 });
