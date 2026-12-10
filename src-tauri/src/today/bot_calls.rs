@@ -42,6 +42,12 @@ pub(crate) fn reason(db: &Connection, proposal: i64) -> Result<String> {
 pub(crate) fn this_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
     thread_bot(db, thread)
 }
+pub(crate) fn remembering_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
+    match thread_bot(db, thread)? {
+        Some(found) => Ok(Some(found)),
+        None => super::task_bot(db, thread),
+    }
+}
 
 pub(crate) fn propose_bot(
     db: &Connection,

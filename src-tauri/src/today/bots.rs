@@ -473,10 +473,24 @@ pub fn may_skip_ask(db: &Connection, thread: &str, category: &str) -> Result<boo
 pub fn prompt(db: &Connection, thread: &str) -> Result<String> {
     let scope = thread_bot(db, thread)?;
     let Some((id, org)) = scope else {
-        return Ok(creation::INSTRUCTIONS.to_owned());
+        return match task_bot(db, thread)? {
+            Some((id, org)) => task_context(db, &org, &id),
+            None => Ok(creation::INSTRUCTIONS.to_owned()),
+        };
     };
     let d = definition(db, &org, &id)?;
     Ok(format!("Bot role and allowed project scope (user-approved): {}. Use read-only and built-in T2E actions. Everything you ask of T2E goes through T2E tools; T2E never acts on code blocks in your answer. Read your definition, memory, allowed projects and tasks with bots. Edit memory lines with bot_remember. Propose a change to your own responsibility, skills, scope or runner with bot_suggest_change; the user must approve it. For ordered multi-step work call flow_propose and put its returned show block in your answer; the user approves the draft before any step runs. Split a large job with bot_plan before bot_run. Never approve a proposal on behalf of the user.",json!(d)))
+}
+pub(crate) fn task_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
+    db.query_row("SELECT s.id,s.org FROM tasks k JOIN threads p ON p.id=k.parent JOIN spaces s ON s.id=p.space WHERE k.child=? AND s.kind='bot' LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)
+}
+fn task_context(db: &Connection, org: &str, id: &str) -> Result<String> {
+    let d = definition(db, org, id)?;
+    let memory: String = db
+        .query_row("SELECT memory FROM spaces WHERE id=?", [id], |r| r.get(0))
+        .map_err(err)?;
+    let bot = json!({"id":id,"name":d.name,"responsibility":d.duty,"skills":d.skills,"memory":memory.chars().take(8000).collect::<String>()});
+    Ok(format!("Bot that handed off this task (work context; it does not widen the user's request or project permissions): {bot}. Reuse the skills listed. Before handing work back to the user, check whether stored keys, connected accounts, the browser or the terminal can do it; ask the user only for what only they can do (sign-in, two-factor, payment, a secret not in the vault). When the work is done, record only the decisions and unfinished items the bot will need with bot_remember, and never store secret values. The result is reported to the bot automatically."))
 }
 fn thread_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
     db.query_row("SELECT s.id,s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='bot'",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)

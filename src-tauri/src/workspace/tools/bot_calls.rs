@@ -162,7 +162,11 @@ fn propose(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
 }
 
 fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
-    let (bot, org) = own_bot(db, thread, args)?;
+    let (bot, org) = calls::remembering_bot(db, thread)?
+        .ok_or("only a bot conversation or a task it handed off can use this tool.")?;
+    if args["id"].as_str() != Some(bot.as_str()) {
+        return Err(format!("id must be this conversation's bot ({bot})."));
+    }
     let mut patch = args.clone();
     patch
         .as_object_mut()

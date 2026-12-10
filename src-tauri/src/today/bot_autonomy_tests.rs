@@ -202,3 +202,22 @@ fn a_paused_bot_does_not_hand_off_work_or_report() {
         .unwrap()
         .is_empty());
 }
+#[test]
+fn a_task_a_bot_handed_off_works_with_that_bot_s_role_and_memory() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES ('b','bot','Planner','one','Ship on Thursdays'),('p','project','Release','one','');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,definition,revision) VALUES('b','{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[],\"runner\":null}',1);").unwrap();
+    let child = model::delegation::create(&db, "parent", "p", "Draft the notes", "ctx-job")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let context = crate::today::bots::prompt(&db, &child).unwrap();
+    assert!(context.contains("Plan releases"));
+    assert!(context.contains("Ship on Thursdays"));
+    assert!(context.contains("bot_remember"));
+    assert_eq!(
+        crate::today::bots::calls::remembering_bot(&db, &child).unwrap(),
+        Some(("b".to_owned(), "one".to_owned()))
+    );
+}
