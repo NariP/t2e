@@ -1,3 +1,4 @@
+import { addonTabs, useBuiltinInstalled, useInstalledAddons } from "@/features/addons/model";
 import {
   Brain,
   Cloud,
@@ -10,6 +11,7 @@ import {
   Paperclip,
   Play,
   Plus,
+  Puzzle,
   WandSparkles,
 } from "lucide-react";
 import { useState } from "react";
@@ -34,6 +36,8 @@ const tools = [
 export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
   const { open } = useWorkbench();
   const [expanded, setExpanded] = useState(false);
+  const youtube = useBuiltinInstalled("youtube");
+  const extra = addonTabs(useInstalledAddons().items);
   function choose(id: PanelId) {
     open(id);
     setExpanded(false);
@@ -71,10 +75,18 @@ export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
             <span>파일 첨부</span>
           </MenuButton>
         )}
-        {tools.map(([id, label, Icon]) => (
-          <MenuButton key={id} type="button" onClick={() => choose(id)}>
-            <Icon size={15} />
-            <span>{label}</span>
+        {tools
+          .filter(([id]) => id !== "youtube" || youtube)
+          .map(([id, label, Icon]) => (
+            <MenuButton key={id} type="button" onClick={() => choose(id)}>
+              <Icon size={15} />
+              <span>{label}</span>
+            </MenuButton>
+          ))}
+        {extra.map((tab) => (
+          <MenuButton key={tab.id} type="button" onClick={() => choose(tab.id)}>
+            <Puzzle size={15} />
+            <span>{tab.title}</span>
           </MenuButton>
         ))}
       </PopoverContent>

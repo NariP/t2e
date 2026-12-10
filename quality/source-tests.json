@@ -1247,5 +1247,86 @@
     "ids": [
       "AC-20"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/creative-viewer.test.mjs",
+    "name": "an image preview from the workbench creative list opens as a full-window modal, zooms between 1x and 8x, and Fit returns to the default",
+    "ids": [
+      "AC-11"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/creative-viewer.test.mjs",
+    "name": "Next in the enlarged view follows the on-screen order and Keep in panel closes it and shows that item in the work panel",
+    "ids": [
+      "AC-12"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addons.test.mjs",
+    "name": "an add-on tab sits beside built-in tabs and stays visible while the user types, and the user can switch between them",
+    "ids": [
+      "AC-13"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addons.test.mjs",
+    "name": "an add-on installed once shows its header button and menu item, and each opens only its own tab once",
+    "ids": [
+      "AC-14"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-blocks.test.mjs",
+    "name": "an add-on reply shows two test results as a table inside that message",
+    "ids": [
+      "AC-15"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-blocks.test.mjs",
+    "name": "HTML and JavaScript strings in a chat body and in add-on block text stay text and never run",
+    "ids": [
+      "AC-17"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-jobs.test.mjs",
+    "name": "a job started in an add-on tab keeps running after the tab closes and the reopened tab shows its single finished run",
+    "ids": [
+      "AC-19"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-jobs.test.mjs",
+    "name": "one installed add-on opens in a company marketing project and in Personal; its connector call uses the company account and stops before any call in Personal",
+    "ids": [
+      "AC-49"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-market.test.mjs",
+    "name": "an unlisted community add-on installs from its Git address after the user checks source, version and actions, and the recommended list shows only the version an operator reviewed",
+    "ids": [
+      "AC-53"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-defaults.test.mjs",
+    "name": "a new install opens the bundled simulator and notification settings, collects a new notice into the inbox, and shows the YouTube player only after its add-on is installed",
+    "ids": [
+      "AC-29",
+      "N-17"
+    ]
   }
 ]

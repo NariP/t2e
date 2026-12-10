@@ -23,6 +23,14 @@ import { notify } from "@/components/ui/toast";
 import { WeatherPanel } from "@/components/weather-panel";
 import { type PanelId, Workbench, WorkbenchScope } from "@/components/workbench";
 import { YoutubePopover } from "@/components/youtube-popover";
+import { AddonTabView } from "@/features/addons/AddonTab";
+import {
+  addonHeaders,
+  findAddonTab,
+  isAddonPanel,
+  useBuiltinInstalled,
+  useInstalledAddons,
+} from "@/features/addons/model";
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { hidesOrg, setHide, useHide } from "@/lib/hide-mode";
@@ -71,6 +79,7 @@ import {
   Globe,
   Menu,
   MoreHorizontal,
+  Puzzle,
   Search,
   Settings2,
   Smartphone,
@@ -114,6 +123,9 @@ export default function App() {
   const [vaultTab, setVaultTab] = useState("accounts");
   const [connectorService, setConnectorService] = useState<string | undefined>();
   const [youtubeMiniOpen, setYoutubeMiniOpen] = useState(false);
+  const addons = useInstalledAddons().items;
+  const headerItems = addonHeaders(addons);
+  const youtubeInstalled = useBuiltinInstalled("youtube");
   const [panelRequest, setPanelRequest] = useState<{
     id: PanelId;
     nonce: number;
@@ -392,6 +404,14 @@ export default function App() {
           ) : (
             body
           );
+        if (isAddonPanel(id)) {
+          const tab = findAddonTab(addons, id);
+          return tab ? (
+            <AddonTabView tab={tab} scope={scope} />
+          ) : (
+            <p className="tool-pane muted">설치한 애드온에서 이 탭을 찾을 수 없어요.</p>
+          );
+        }
         if (id === "tasks") return <TaskPanel />;
         if (id === "changes") return <CodeViewPanel projectId={scope.split(":")[2] || ""} />;
         if (id === "memory" || id === "artifacts")
@@ -763,11 +783,28 @@ export default function App() {
             </time>
             <div className="topbar-right">
               <ReleaseButton />
-              <YoutubePopover
-                org={panelTags.youtube ?? (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL))}
-                onVisibilityChange={setYoutubeMiniOpen}
-                onOpen={() => openPanel("youtube")}
-              />
+              {headerItems
+                .filter((item) => item.placement === "button")
+                .map((item) => (
+                  <Button
+                    key={item.key}
+                    variant="ghost"
+                    size="sm"
+                    className="addon-header-button"
+                    onClick={() => openPanel(item.target)}
+                  >
+                    {item.title}
+                  </Button>
+                ))}
+              {youtubeInstalled && (
+                <YoutubePopover
+                  org={
+                    panelTags.youtube ?? (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL))
+                  }
+                  onVisibilityChange={setYoutubeMiniOpen}
+                  onOpen={() => openPanel("youtube")}
+                />
+              )}
               <EnergyPopover />
               <DropdownMenu
                 open={overflowMenu === "header"}
@@ -802,6 +839,23 @@ export default function App() {
                     <AudioLines />
                     <span>실행 현황</span>
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      navigate("connections");
+                      setSettingsTab("addons");
+                    }}
+                  >
+                    <Puzzle />
+                    <span>애드온</span>
+                  </DropdownMenuItem>
+                  {headerItems
+                    .filter((item) => item.placement === "menu")
+                    .map((item) => (
+                      <DropdownMenuItem key={item.key} onSelect={() => openPanel(item.target)}>
+                        <Puzzle />
+                        <span>{item.title}</span>
+                      </DropdownMenuItem>
+                    ))}
                   <DropdownMenuItem onSelect={() => navigate("connections")}>
                     <Settings2 />
                     <span>연결 및 설정</span>

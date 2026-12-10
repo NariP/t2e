@@ -1,3 +1,4 @@
+import { ChatAddonBlock } from "@/features/addons/ChatAddonBlock";
 import { attemptSync } from "@/lib/attempt";
 import {
   blockLanguage,
@@ -94,6 +95,7 @@ function Block({
             />
           </Suspense>
         );
+      if (language === "t2e-addon") return <ChatAddonBlock source={source} />;
       if (language === "mermaid")
         return (
           <Suspense fallback={<output>도식 준비 중…</output>}>
@@ -308,6 +310,7 @@ export function ChatMarkdown({
               "t2e-handoff",
               "t2e-git",
               "t2e-pr-stack",
+              "t2e-addon",
             ].includes(language)
           )
             return (

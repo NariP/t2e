@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import test from "node:test";
+import { installFromFolder, pause, sampleAddon, ui, writePackage } from "./addon-helpers.mjs";
+import { openApp } from "./app.mjs";
+
+const frameIn = (body) => body?.querySelector("iframe.addon-frame");
+
+test("an add-on installed once shows its header button and menu item, and each opens only its own tab once", async (t) => {
+  const app = await openApp(t, { language: "ko" });
+  const view = app.view;
+  const h = ui(view);
+  const pkg = sampleAddon();
+  await writePackage(join(app.root, "fixture-package"), pkg.manifest, pkg.files);
+  const details = await installFromFolder(app, view, h);
+  assert.match(details.출처, /^로컬 폴더 · /);
+  assert.equal(details.헤더, "Board (버튼), Notes (메뉴)");
+  const board = await view.button("Board");
+  assert.ok(board.closest("header.topbar"), "button placement sits in the app header");
+  assert.equal(h.tabs().length, 0);
+  board.click();
+  await view.find(() => h.tabs().includes("Sample board"), "board tab");
+  assert.deepEqual(h.tabs(), ["Sample board"]);
+  const boardBody = h.activeBody();
+  assert.equal(boardBody.getAttribute("aria-label"), "Sample board");
+  const frame = frameIn(boardBody);
+  assert.equal(frame.getAttribute("sandbox"), "allow-scripts");
+  assert.match(frame.getAttribute("srcdoc"), /<li>First card<\/li><li>Second card<\/li>/);
+  await h.headerMenu("Notes");
+  await view.find(() => h.tabs().includes("Sample notes"), "notes tab");
+  assert.deepEqual(h.tabs(), ["Sample board", "Sample notes"]);
+  assert.equal(h.activeBody().getAttribute("aria-label"), "Sample notes");
+  assert.match(frameIn(h.activeBody()).getAttribute("srcdoc"), /<td>Remember the sample<\/td>/);
+  (await view.button("Board")).click();
+  await view.find(
+    () => h.activeBody()?.getAttribute("aria-label") === "Sample board",
+    "board selected",
+  );
+  assert.deepEqual(h.tabs(), ["Sample board", "Sample notes"], "no duplicate tab");
+  const installs = app.backend.calls.filter(
+    (c) => c.command === "artifact_library" && c.args.request.op === "install",
+  );
+  assert.equal(installs.length, 1);
+  assert.equal(installs[0].args.request.context, null, "installation picks no organization");
+});
+
+test("an add-on tab sits beside built-in tabs and stays visible while the user types, and the user can switch between them", async (t) => {
+  const app = await openApp(t, { language: "ko" });
+  const view = app.view;
+  const h = ui(view);
+  const pkg = sampleAddon();
+  await writePackage(join(app.root, "fixture-package"), pkg.manifest, pkg.files);
+  await installFromFolder(app, view, h);
+  await view.click("오늘");
+  const composer = await view.find(
+    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
+    "composer",
+  );
+  await view.click("추가 메뉴");
+  await view.click("실행 현황");
+  await view.click("추가 메뉴");
+  await view.click("Sample board");
+  await view.find(() => h.tabs().includes("Sample board"), "add-on tab");
+  assert.deepEqual(h.tabs(), ["실행 현황", "Sample board"]);
+  h.type(composer, "Draft while the board stays open");
+  await pause(30);
+  assert.equal(composer.value, "Draft while the board stays open");
+  assert.equal(h.activeBody().getAttribute("aria-label"), "Sample board");
+  assert.ok(frameIn(h.activeBody()));
+  h.byText('[role="tab"]', "실행 현황", h.panel()).click();
+  await view.find(() => h.activeBody()?.getAttribute("aria-label") === "실행 현황", "built-in");
+  h.byText('[role="tab"]', "Sample board", h.panel()).click();
+  await view.find(() => frameIn(h.activeBody()), "add-on tab again");
+  assert.equal(composer.value, "Draft while the board stays open");
+});

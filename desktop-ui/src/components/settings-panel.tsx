@@ -1,3 +1,4 @@
+import { AddonsManager } from "@/features/addons/AddonsManager";
 import { attemptSync } from "@/lib/attempt";
 import { useBots } from "@/lib/bots";
 import { useDebug } from "@/lib/debug";
@@ -157,6 +158,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
           ...(!remoteWorkspace ? [{ id: "organizations", label: "조직" }] : []),
           { id: "agents", label: "AI 기본값" },
           { id: "remote", label: "원격 연결" },
+          ...(!remoteWorkspace ? [{ id: "addons", label: "애드온" }] : []),
         ]}
       >
         <AppTabPanel value="general">
@@ -324,6 +326,11 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
         <AppTabPanel value="remote">
           <RemoteSettings />
         </AppTabPanel>
+        {!remoteWorkspace && (
+          <AppTabPanel value="addons">
+            <AddonsManager />
+          </AppTabPanel>
+        )}
       </AppTabs>
     </div>
   );

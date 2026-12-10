@@ -1,3 +1,9 @@
+import {
+  type AddonPanelId,
+  addonTabs,
+  isAddonPanel,
+  useInstalledAddons,
+} from "@/features/addons/model";
 import type { MediaItem } from "@/lib/creative-media";
 import { KeptScope, dropKept } from "@/lib/kept-state";
 import { isScope } from "@/lib/orgs";
@@ -49,8 +55,9 @@ export type PanelId =
   | "artifacts"
   | "settings"
   | "bot"
-  | "tasks";
-const names: Record<PanelId, string> = {
+  | "tasks"
+  | AddonPanelId;
+const names: Record<Exclude<PanelId, AddonPanelId>, string> = {
   simulator: "시뮬레이터",
   mcp: "MCP 연결",
   deployments: "배포 상황판",
@@ -91,6 +98,7 @@ type WindowState = {
   orgs?: Partial<Record<PanelId, string>>;
   width: number;
 };
+const known = (id: string): id is PanelId => Object.hasOwn(names, id) || isAddonPanel(id);
 const initial = (): WindowState => ({ tabs: [], active: null, width: 440 });
 function savedWindows(): Record<string, WindowState> {
   try {
@@ -100,9 +108,9 @@ function savedWindows(): Record<string, WindowState> {
         .filter(([k]) => k.length < 200)
         .map(([k, value]) => {
           const v = value as WindowState;
-          const tabs = (Array.isArray(v.tabs) ? v.tabs : []).filter((id) => id in names);
+          const tabs = (Array.isArray(v.tabs) ? v.tabs : []).filter(known);
           const lastActive =
-            v.lastActive && Object.hasOwn(names, v.lastActive)
+            v.lastActive && known(v.lastActive)
               ? v.lastActive
               : tabs.includes(v.active as PanelId)
                 ? v.active
@@ -155,6 +163,9 @@ export function Workbench({
   request: { id: PanelId; nonce: number; org?: string } | null;
   render: (id: PanelId, active: boolean, scope: string) => ReactNode;
 }) {
+  const installed = useInstalledAddons().items;
+  const addonTitles = new Map(addonTabs(installed).map((tab) => [tab.id, tab.title]));
+  const label = (id: PanelId) => (isAddonPanel(id) ? (addonTitles.get(id) ?? "애드온") : names[id]);
   const [media, setMedia] = useState<Record<string, MediaItem>>({});
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; start: string } | null>(null);
   const [scope, setScope] = useState("today");
@@ -331,12 +342,12 @@ export function Workbench({
                     aria-selected={active === id}
                     onClick={() => change((w) => ({ ...w, active: id, lastActive: id }))}
                   >
-                    {names[id]}
+                    {label(id)}
                   </Pressable>
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={`${names[id]} 닫기`}
+                    aria-label={`${label(id)} 닫기`}
                     onClick={() => close(id)}
                   >
                     <X size={13} />
@@ -359,7 +370,7 @@ export function Workbench({
               className="workbench-tab-body"
               key={`${scope}:${active}`}
               role="tabpanel"
-              aria-label={names[active]}
+              aria-label={label(active)}
             >
               {active === "media" ? (
                 <MediaViewer request={media[scope]} active />

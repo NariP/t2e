@@ -253,6 +253,11 @@ fn connector_double(
             },
         );
     }
+    if action.url.host_str() == Some("notices.example.invalid") {
+        return Ok(
+            json!({"items":[{"id":"notice-1","title":"Sample notice","body":"A new synthetic notice","sender":"Sample sender"}]}),
+        );
+    }
     if action
         .url
         .host_str()
@@ -261,6 +266,17 @@ fn connector_double(
         return Ok(json!({"result":"Fixture response"}));
     }
     Err("Unexpected mock connector target".into())
+}
+fn bundled_simulator(root: &Path) -> Result<Value, String> {
+    let installed = t2e::artifacts::handle(root, json!({"op":"list","context":null}))?;
+    if installed.as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|r| r["origin"] == "local:bundled/simulator")
+    }) {
+        Ok(json!([]))
+    } else {
+        Err("Install the simulator add-on first.".into())
+    }
 }
 #[tauri::command]
 async fn migration_preview(root: tauri::State<'_, ProfileRoot>) -> Result<Option<Value>, String> {
@@ -304,6 +320,8 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::migration::migration_id_page,
             t2e::migration::migration_cancel,
             t2e::youtube::youtube_library,
+            t2e::storage::creative::creative_index,
+            t2e::storage::project_host::output_chunk,
             update_fixture::release_status,
             update_fixture::release_install
         ])
@@ -747,6 +765,8 @@ fn main() -> Result<(), String> {
                     )?;
                     t2e_chrome_host::read_frame(&mut stream)
                 }
+                "fixture_bundled_addons" => t2e::simulator::install(&root.0).map(|_| Value::Null),
+                "simulator_control" => bundled_simulator(&root.0),
                 "media_selection" => Ok(json!([])),
                 "media_list" => Ok(json!([])),
                 command => forward(&real, command, args),

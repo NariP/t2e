@@ -2056,3 +2056,18 @@ details > summary:focus-visible {
   width: 110px;
   flex: none;
 }
+.addon-frame {
+  width: 100%;
+  min-height: 180px;
+  border: 0;
+}
+.addon-scripts {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+.addon-preview dl > div {
+  display: flex;
+  gap: 8px;
+}
