@@ -1,10 +1,12 @@
 import { attempt } from "@/lib/attempt";
 import { PROVIDERS } from "@/lib/providers";
 import { useEffect, useEffectEvent, useRef } from "react";
+import { readProfileSection } from "../features/bridge/profile";
 import { signals } from "./signals";
-import { readStored, writeStored } from "./stored";
+import { readStored, watchStored, writeStored } from "./stored";
 import { useWindowEvent } from "./use-event";
-import { call, nativeWorkspace, remoteWorkspace } from "./workspace";
+import { type Workspace, call, nativeWorkspace, remoteWorkspace } from "./workspace";
+import { workspaceStore } from "./workspace-store";
 export type Preference = { key: string; label: string; value: string };
 const keys: Record<string, string> = {
   "my-agent.theme": "테마",
@@ -13,10 +15,16 @@ const keys: Record<string, string> = {
   "my-agent.effort.claude": "Claude 기본 에포트",
   "my-agent.model.codex": "Codex 기본 모델",
   "my-agent.effort.codex": "Codex 기본 에포트",
+  "my-agent.model.gemini": "Gemini 기본 모델",
+  "my-agent.effort.gemini": "Gemini 기본 에포트",
   "t2e.review.first": "첫 리뷰 실행기",
   "t2e.review.second": "교차 검증 실행기",
   "t2e.run-records.days": "실행 기록 보관 일수",
+  "t2e.bot-motion": "봇 움직임",
+  "t2e.debug": "디버그",
+  "t2e.hide": "가리기",
 };
+const watched = ["t2e.bot-motion", "t2e.debug", "t2e.hide"];
 export function applyPreferences(items: Preference[]) {
   for (const item of items) {
     if (!(item.key in keys)) throw new Error("지원하지 않는 설정입니다.");
@@ -41,11 +49,28 @@ export function applyPreferences(items: Preference[]) {
       !(/^\d{1,4}$/.test(item.value) && Number(item.value) <= 3650)
     )
       throw new Error("보관 일수를 확인하세요.");
+    if (item.key === "t2e.bot-motion" && !["on", "off"].includes(item.value))
+      throw new Error("봇 움직임 값을 확인하세요.");
+    if (item.key === "t2e.debug" && !["1", ""].includes(item.value))
+      throw new Error("디버그 값을 확인하세요.");
+    if (item.key === "t2e.hide") {
+      if (item.value.length > 20000 || !readHide(item.value))
+        throw new Error("가리기 값을 확인하세요.");
+      continue;
+    }
     if (item.value.length > 160 || item.value.includes("\n"))
       throw new Error("설정값을 확인하세요.");
   }
   for (const item of items) writeStored(item.key, item.value);
   signals.settingsChange.send();
+}
+function readHide(text: string) {
+  try {
+    const value = JSON.parse(text);
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 export function settingRequest(text: string): Preference[] | null {
   const raw = text.trim();
@@ -109,6 +134,7 @@ export function usePersistentPreferences() {
           loading.current = true;
           applyPreferences(Object.entries(map).map(([key, value]) => ({ key, value, label: key })));
         }
+        if (alive.current) await followProfile();
       },
       (e) => {
         console.error(e);
@@ -129,4 +155,43 @@ export function usePersistentPreferences() {
   }, [on]);
   signals.settingsChange.useOn(save, on);
   useWindowEvent("focus", () => void load(), { on });
+  const changed = useEffectEvent(() => {
+    if (!loading.current) save();
+  });
+  const finished = useEffectEvent(() => void load());
+  useEffect(() => {
+    if (!on) return;
+    const stops = watched.map((key) => watchStored(key, changed));
+    let settled = settledKey(workspaceStore.getState().data);
+    stops.push(
+      workspaceStore.subscribe((state) => {
+        const next = settledKey(state.data);
+        if (next === settled) return;
+        settled = next;
+        finished();
+      }),
+    );
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [on]);
+}
+function settledKey(data: Workspace) {
+  return data.sessions
+    .filter((s) => !["running", "queued", "waiting"].includes(s.status))
+    .map((s) => `${s.id}\u0001${s.runId ?? ""}\u0001${s.updatedAt}`)
+    .join("\0");
+}
+async function followProfile() {
+  const [guide, pet] = await Promise.all([
+    readProfileSection<{ language?: string }>("onboarding"),
+    readProfileSection<{ enabled?: boolean }>("desktop-pet"),
+  ]);
+  if (guide?.language === "en" || guide?.language === "ko") signals.language.send(guide.language);
+  const wanted = pet?.enabled === true;
+  const shown = await call<{ enabled: boolean }>("desktop_pet_state").catch(() => null);
+  if (shown && shown.enabled !== wanted) {
+    await call("desktop_pet_set", { enabled: wanted });
+    signals.settingsChange.send();
+  }
 }

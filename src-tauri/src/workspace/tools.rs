@@ -8,12 +8,13 @@ mod flow_calls;
 mod journal;
 mod memory;
 mod routines;
+mod settings;
 #[cfg(test)]
 #[path = "tools_tests.rs"]
 mod tests;
 mod waits;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 27] = [
+pub const AVAILABLE: [&str; 28] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -41,6 +42,7 @@ pub const AVAILABLE: [&str; 27] = [
     "flows",
     "flow_propose",
     "flow_cancel",
+    "settings",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -125,6 +127,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "routines" => routines::list(ctx, &scope),
         "routine_save" => routines::save(ctx, &scope, args),
         "send_session" => conversations::send_session(ctx, &scope, args),
+        "settings" => settings::call(ctx, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",
             AVAILABLE.join(", ")

@@ -142,6 +142,23 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
     apply();
     return signals.settingsTab.on(apply);
   }, []);
+  signals.settingsChange.useOn(() => {
+    setMotion(readMotion());
+    setTheme(readStored("my-agent.theme") || "light");
+    setCollapsed(readStored("my-agent.sidebar-collapsed") || "false");
+    setFirst(readStored("t2e.review.first") || "codex");
+    setSecond(readStored("t2e.review.second") || "claude");
+    setRecordDays(readStored("t2e.run-records.days") || "30");
+    setModels({
+      claude: savedModelSelection("claude"),
+      codex: savedModelSelection("codex"),
+      gemini: savedModelSelection("gemini"),
+    });
+    if (nativeWorkspace && !remoteWorkspace)
+      void call<{ enabled: boolean }>("desktop_pet_state")
+        .then((v) => setPet(v.enabled))
+        .catch(() => {});
+  });
   const [debug, setDebug] = useDebug();
   function update(key: string, value: string) {
     applyPreferences([{ key, label: key, value }]);

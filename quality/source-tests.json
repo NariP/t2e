@@ -1328,5 +1328,45 @@
       "AC-29",
       "N-17"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/settings-chat.test.mjs",
+    "name": "chat reports every user setting, changes each one, and the settings screen and a reopened app show the saved values",
+    "ids": [
+      "F15-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::settings::tests::a_rejected_change_leaves_every_setting_in_the_batch_unchanged",
+    "ids": [
+      "F15-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::settings::tests::restore_on_launch_cannot_be_turned_on_by_chat_before_remote_access_is_enabled",
+    "ids": [
+      "F15-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::settings::tests::unknown_keys_and_uninstalled_add_on_settings_are_refused_with_the_listing_hint",
+    "ids": [
+      "F15-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::settings::tests::legacy_keys_change_the_same_setting_and_review_runners_stay_distinct",
+    "ids": [
+      "F15-04"
+    ]
   }
 ]

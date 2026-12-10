@@ -12,7 +12,7 @@ import {
   spiritPose,
 } from "../lib/bot-spirit";
 import "./bot-avatar.css";
-import { readStored } from "@/lib/stored";
+import { readStored, watchStored } from "@/lib/stored";
 
 export type BotAvatarSpec = { tail: number; color: string };
 export type BotMood =
@@ -100,6 +100,7 @@ function readMotionPref(): boolean {
   return readStored(MOTION_KEY) !== "off";
 }
 let motionPref = readMotionPref();
+watchStored(MOTION_KEY, (value) => setBotMotionEnabled(value !== "off"));
 let reduceMq: MediaQueryList | null = null;
 let globalsReady = false;
 const all = new Set<Avatar>();

@@ -18,8 +18,42 @@ const keys = new Map(
     ),
   }),
 );
+type Hide = { on?: unknown; orgs?: unknown; bots?: unknown; shared?: unknown };
+const ids = (value: unknown) =>
+  Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+const local: Record<
+  string,
+  [(p: Preferences) => string, (p: Preferences, v: string) => Preferences]
+> = {
+  "t2e.bot-motion": [
+    (p) => (p.botMotion ? "on" : "off"),
+    (p, v) => ({ ...p, botMotion: v !== "off" }),
+  ],
+  "t2e.debug": [(p) => (p.debug ? "1" : ""), (p, v) => ({ ...p, debug: v === "1" })],
+  "t2e.hide": [
+    (p) =>
+      JSON.stringify({
+        on: p.privacy.enabled,
+        orgs: p.privacy.organizations,
+        bots: p.privacy.bots,
+        shared: p.privacy.shared !== false,
+      }),
+    (p, v) => {
+      const hide = JSON.parse(v) as Hide;
+      return {
+        ...p,
+        privacy: {
+          enabled: hide.on === true,
+          organizations: ids(hide.orgs),
+          bots: ids(hide.bots),
+          shared: hide.shared !== false,
+        },
+      };
+    },
+  ],
+};
 function settingsMap(p: Preferences) {
-  const pairs: string[][] = [];
+  const pairs: string[][] = Object.entries(local).map(([id, [read]]) => [id, read(p)]);
   for (const [id, key] of keys) {
     const value = preferenceValue(p, key);
     if ((key === "ui.theme" && value === "system") || value === "default") continue;
@@ -33,6 +67,8 @@ export async function rendererSettings(items?: unknown) {
   return settingsMap(
     await updatePreferences((previous) =>
       items.reduce<Preferences>((next, row) => {
+        const own = local[row.key];
+        if (own && typeof row.value === "string") return own[1](next, row.value);
         const key = keys.get(row.key);
         if (!key || typeof row.value !== "string") throw Error("지원하지 않는 설정입니다.");
         return setPreferenceValue(next, key, row.value);

@@ -309,6 +309,7 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::renderer::read_app_data,
             t2e::renderer::save_app_data,
             t2e::renderer::mutate_app_record,
+            t2e::renderer::feedback::message_feedback,
             t2e::onboarding::engines::engines_status,
             t2e::onboarding::onboarding_candidates,
             chrome_pair_start,
@@ -723,6 +724,14 @@ fn main() -> Result<(), String> {
                         if !args["tools"].is_null() {
                             let (_,shown)=runner_tools(&root.0,&turn.id,&opts,&args["tools"])?;
                             return Ok(format!("Local runner response{shown}"));
+                        }
+                        let script=root.0.join("fixture-runner-tools.json");
+                        if script.is_file() {
+                            let plan:Value=serde_json::from_slice(&std::fs::read(&script).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+                            if !plan[turn.text.as_str()].is_null() {
+                                let (_,shown)=runner_tools(&root.0,&turn.id,&opts,&plan[turn.text.as_str()])?;
+                                return Ok(format!("Local runner response{shown}"));
+                            }
                         }
                         let card = match turn.text.as_str() {
                             "내 캘린더에 워크숍 일정 잡아줘" if ctx.prompt.contains("t2e-calendar")=>return Ok(format!("```t2e-calendar\n{}\n```",json!({"action":"create","details":{"calendarId":"primary","summary":"Workshop","start":"2026-12-09","end":"2026-12-10"}}))),

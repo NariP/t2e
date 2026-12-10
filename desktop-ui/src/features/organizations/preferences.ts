@@ -17,6 +17,7 @@ export interface Privacy {
   enabled: boolean;
   organizations: string[];
   bots: string[];
+  shared?: boolean;
 }
 export const tierNames = ["lead", "design", "review", "build", "light"] as const;
 export type Tier = (typeof tierNames)[number];
@@ -93,7 +94,8 @@ export function readPreferences(input: unknown): Preferences {
     !record(p) ||
     typeof p.enabled !== "boolean" ||
     !list(p.organizations) ||
-    !list(p.bots)
+    !list(p.bots) ||
+    (p.shared !== undefined && typeof p.shared !== "boolean")
   )
     throw Error("Invalid preferences.");
   return defined;

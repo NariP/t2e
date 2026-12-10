@@ -170,6 +170,15 @@ fn control(
         json!({"pendingCodeId":store::pending_code(&db,store::unix_now())?,"url":session.as_ref().map(|s|s.proxy.origin.clone()),"devices":store::devices(&db)?,"restoreOnLaunch":restore,"restoreError":error}),
     )
 }
+pub(crate) fn restore_on_launch(
+    db: &rusqlite::Connection,
+    enabled: Option<bool>,
+) -> Result<bool, String> {
+    if let Some(enabled) = enabled {
+        preference::set(db, enabled, false)?;
+    }
+    Ok(preference::read(db)?.0)
+}
 pub fn restore(app: &tauri::AppHandle, root: &Path) {
     let desktop = app.clone();
     let resume: Resume = Arc::new(move |id| {

@@ -147,7 +147,11 @@ pub fn start_power_schedule(app: &AppHandle) {
     }
     std::thread::spawn(move || loop {
         let state = app.state::<Maintenance>();
+        let root = app.state::<ProfileRoot>();
         if let Ok(mut power) = state.power.lock() {
+            if let Ok(config) = disk::load_or_default(&root.0, "sleep-settings.json") {
+                power.settings = config;
+            }
             if let Err(e) = power.update(false) {
                 power.error = Some(e);
             }
@@ -252,8 +256,30 @@ fn view(state: &PowerState) -> PowerView {
     }
 }
 #[tauri::command]
-pub fn sleep_settings(state: State<Maintenance>) -> Result<PowerView> {
-    Ok(view(&*lock(&state.power)?))
+pub fn sleep_settings(root: State<ProfileRoot>, state: State<Maintenance>) -> Result<PowerView> {
+    let mut power = lock(&state.power)?;
+    power.settings = disk::load_or_default(&root.0, "sleep-settings.json")?;
+    Ok(view(&power))
+}
+pub(crate) fn sleep_preference(
+    root: &std::path::Path,
+    change: Option<(bool, Option<(u16, u16)>)>,
+) -> Result<(bool, Option<(u16, u16)>)> {
+    let mut settings: SleepSettings = disk::load_or_default(root, "sleep-settings.json")?;
+    if let Some((during_work, window)) = change {
+        settings = SleepSettings {
+            during_work,
+            window: window.map(|(start, end)| power::Window { start, end }),
+        };
+        if !settings.window.as_ref().is_none_or(|w| w.valid()) {
+            return Err("Choose different start and end times".into());
+        }
+        disk::save(root, "sleep-settings.json", &settings)?;
+    }
+    Ok((
+        settings.during_work,
+        settings.window.map(|w| (w.start, w.end)),
+    ))
 }
 #[tauri::command]
 pub fn sleep_save(

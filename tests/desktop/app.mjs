@@ -10,7 +10,7 @@ export const desktopCode = () => {
   return bundle;
 };
 
-export async function openApp(t, { sections = {}, language, env = {}, path, root } = {}) {
+export async function openApp(t, { sections = {}, language, env = {}, path, root, visible } = {}) {
   const profile = root ?? (await mkdtemp(join(tmpdir(), "t2e-app-")));
   await writeFile(join(profile, "fixture-marker"), "synthetic");
   const binary = buildFixtureBinary("workspace-fixture");
@@ -32,7 +32,7 @@ export async function openApp(t, { sections = {}, language, env = {}, path, root
             throw error;
           }),
       },
-      { events: true, path },
+      { events: true, path, visible },
     );
   };
   const stop = async () => {

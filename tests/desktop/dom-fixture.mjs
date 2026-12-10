@@ -38,7 +38,7 @@ async function until(read, description, doc) {
   }
   throw new Error(`Missing ${description}. ${doc.body.textContent.slice(-1000)}`);
 }
-export function mountDesktop(code, profile, { events = false, path = "/" } = {}) {
+export function mountDesktop(code, profile, { events = false, path = "/", visible = false } = {}) {
   const dom = new JSDOM(
     '<!doctype html><html lang="en"><body><div id="root"></div></body></html>',
     {
@@ -103,14 +103,32 @@ export function mountDesktop(code, profile, { events = false, path = "/" } = {})
     unobserve() {}
     disconnect() {}
   }
+  class Visible extends Observer {
+    constructor(callback) {
+      super();
+      this.callback = callback;
+    }
+    observe(target) {
+      queueMicrotask(() => this.callback?.([{ target, isIntersecting: true }], this));
+    }
+    disconnect() {
+      this.callback = null;
+    }
+  }
   Object.assign(w, {
     MessageChannel: LocalChannel,
     TextEncoder,
     TextDecoder,
     structuredClone,
     ResizeObserver: Observer,
-    IntersectionObserver: Observer,
+    IntersectionObserver: visible ? Visible : Observer,
   });
+  if (visible)
+    for (const [name, size] of [
+      ["clientWidth", 1000],
+      ["clientHeight", 800],
+    ])
+      Object.defineProperty(w.HTMLElement.prototype, name, { configurable: true, get: () => size });
   w.Element.prototype.scrollIntoView ??= () => {};
   w.Element.prototype.scrollTo ??= () => {};
   w.scrollTo = () => {};
