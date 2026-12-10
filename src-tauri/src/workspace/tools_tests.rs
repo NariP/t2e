@@ -784,3 +784,36 @@ fn storage_is_reported_and_previewed_in_chat_and_cleaned_only_through_the_review
     assert!(changed.contains("Review the selection again"), "{changed}");
     assert!(root.join("managed/cache/new.bin").exists());
 }
+
+#[test]
+fn every_tool_the_app_handles_is_declared_once_with_its_own_description() {
+    let declared = super::declared().unwrap();
+    let names: Vec<&str> = declared.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, super::AVAILABLE.to_vec());
+    for tool in &declared {
+        assert!(
+            tool.description.starts_with(&format!("{}:", tool.name)),
+            "{}",
+            tool.name
+        );
+        assert!(
+            tool.description.len() > 40,
+            "{} needs a real description",
+            tool.name
+        );
+    }
+    assert!(
+        declared
+            .iter()
+            .find(|t| t.name == "memory_save")
+            .unwrap()
+            .mutating
+    );
+    assert!(
+        !declared
+            .iter()
+            .find(|t| t.name == "sessions")
+            .unwrap()
+            .mutating
+    );
+}

@@ -118,6 +118,14 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(start["provider"], "claude");
     assert_eq!(start["permissionMode"], "bypass");
     assert_eq!(start["readOnly"], false);
+    let tools = start["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), crate::workspace::tools::AVAILABLE.len());
+    let memory = tools.iter().find(|t| t["name"] == "memory_save").unwrap();
+    assert!(memory["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("memory_save:"));
+    assert_eq!(memory["mutating"], true);
     assert_eq!(start["prompt"], "Fix the failing check");
     assert_eq!(start["context"], "Follow the workspace rules.");
     assert_eq!(start["allowActions"], json!(["publish"]));

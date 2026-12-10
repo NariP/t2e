@@ -112,7 +112,7 @@ input.on("line", async (line) => {
     const message: Inbound = JSON.parse(line);
     if (!config && ["start", "catalog", "capabilities", "limits", "external_sessions", "session_inquiry", "light"].includes(message.type)) {
       config = message as RunConfig;
-      offer(config.actions);
+      offer(config.actions, config.tools);
       if(message.type==="light"){try{emit({type:"light",data:await answerLight(config as Parameters<typeof answerLight>[0],cleanEnv(),claudeQuery)})}catch(error){emit({type:"light",data:{error:errorText(error),code:(error as {code?: string}).code||null}})}finish("completed");return;}
       if(message.type==="session_inquiry"){emit({type:"session_inquiry",data:await answerInquiry(config,cleanEnv(),claudeQuery)});finish("completed");return;}
       if(message.type==="external_sessions"){emit({type:"external_sessions",data:await externalSessions(config)});finish("completed");return;}

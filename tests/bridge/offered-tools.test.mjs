@@ -1,17 +1,24 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   claudeToolNames,
   description,
   dynamicTool,
   isAction,
+  needsAppToolApproval,
   offer,
   onlyOffered,
   toolHelp,
 } from "../../integrations/agent-bridge/app-tools.ts";
 
+const declared = JSON.parse(
+  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
+);
+const offerAsApp = (names) => offer(names, declared);
+
 test("the model is shown only the actions the app offers for this run", () => {
-  offer(["sessions", "memory_save", "background_run"]);
+  offerAsApp(["sessions", "memory_save", "background_run"]);
   const text = description();
   for (const dead of ["playwright_browser", "session_inquiry", "terminal", "desktop"])
     assert.doesNotMatch(text, new RegExp(`\\b${dead}\\b`));
@@ -40,7 +47,7 @@ test("dedicated tools and their instructions appear only when offered", () => {
 });
 
 test("background tools describe what the app runs: a package.json script by name, stopped after two hours", () => {
-  offer(["background_run", "background_tasks", "background_stop"]);
+  offerAsApp(["background_run", "background_tasks", "background_stop"]);
   const run = toolHelp("background_run").instructions;
   assert.match(run, /package\.json script/);
   assert.match(run, /two hours/);
@@ -51,10 +58,41 @@ test("background tools describe what the app runs: a package.json script by name
 });
 
 test("the storage tool reports and previews but leaves the cleanup to the user's card", () => {
-  offer(["storage"]);
+  offerAsApp(["storage"]);
   const help = toolHelp("storage").instructions;
   assert.match(help, /report/);
   assert.match(help, /preview/);
   assert.match(help, /card/);
   assert.ok(dynamicTool().inputSchema.properties.action.enum.includes("storage"));
+});
+
+test("help and approval for app-handled tools come from the declarations the app sends", () => {
+  offer(
+    ["memory_save", "sessions", "send_session"],
+    [
+      {
+        name: "memory_save",
+        description: "memory_save:{title} declared by the app",
+        mutating: true,
+      },
+      { name: "sessions", description: "sessions:{} declared listing", mutating: false },
+      {
+        name: "send_session",
+        description: "send_session:{targetId,instruction} declared hand-off",
+        mutating: true,
+      },
+    ],
+  );
+  assert.equal(toolHelp("memory_save").instructions, "memory_save:{title} declared by the app");
+  assert.equal(
+    toolHelp("send_session").instructions,
+    "send_session:{targetId,instruction} declared hand-off",
+  );
+  assert.equal(needsAppToolApproval("memory_save", {}), true);
+  assert.equal(needsAppToolApproval("sessions", {}), false);
+  offer(
+    ["memory_save"],
+    [{ name: "memory_save", description: "memory_save:{} read only now", mutating: false }],
+  );
+  assert.equal(needsAppToolApproval("memory_save", {}), false);
 });

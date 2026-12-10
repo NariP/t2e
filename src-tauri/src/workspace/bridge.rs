@@ -177,6 +177,7 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>) -> Value
         "prompt":agent.message,
         "context":agent.preface,
         "actions":super::tools::offered(),
+        "tools":super::tools::declared().unwrap_or_default(),
         "contextUpdate":memory,
         "conversationHistory":if resume.is_some() || agent.history.is_empty() { Value::Null } else { json!(agent.history) },
         "resume":resume,

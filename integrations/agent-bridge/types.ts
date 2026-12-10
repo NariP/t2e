@@ -1,3 +1,4 @@
+export type ToolDeclaration = { name: string; description: string; mutating?: boolean };
 
 export interface RunConfig {
   cwd?: string;
@@ -13,6 +14,7 @@ export interface RunConfig {
   botChat?: boolean;
   appTools?: boolean;
   actions?: string[];
+  tools?: ToolDeclaration[];
   agyPath?: string;
   scriptsPath?: string;
   sessionId?: string;

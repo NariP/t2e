@@ -113,6 +113,17 @@ pub(super) fn page(offset: i64, shown: usize, total: i64) -> Value {
 pub fn script_context(db: &Connection, thread: &str) -> Result<String> {
     scripts::context(db, &scope(db, thread)?)
 }
+#[derive(serde::Deserialize, serde::Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Declaration {
+    pub name: String,
+    pub description: String,
+    #[serde(default)]
+    pub mutating: bool,
+}
+pub fn declared() -> Result<Vec<Declaration>> {
+    serde_json::from_str(include_str!("../../declarations/core-tools.json")).map_err(error)
+}
 const IN_BRIDGE: [&str; 4] = ["help", "wait", "task_result", "ui_catalog"];
 pub fn offered() -> Vec<&'static str> {
     AVAILABLE.iter().chain(IN_BRIDGE.iter()).copied().collect()
