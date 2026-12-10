@@ -6,6 +6,15 @@ fn options() -> crate::workspace::Options {
     serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap()
 }
 fn call(db: &Connection, thread: &str, action: &str, args: &Value) -> Value {
+    call_noting(db, thread, action, args, &|_| {})
+}
+fn call_noting(
+    db: &Connection,
+    thread: &str,
+    action: &str,
+    args: &Value,
+    drain: &dyn Fn(&str),
+) -> Value {
     let root = db.path().map(std::path::PathBuf::from).unwrap();
     super::call(
         &Context {
@@ -13,6 +22,7 @@ fn call(db: &Connection, thread: &str, action: &str, args: &Value) -> Value {
             root: root.parent().unwrap(),
             thread,
             options: &options(),
+            drain,
         },
         action,
         args,
@@ -218,4 +228,41 @@ fn wait_for_parks_the_conversation_until_the_other_one_finishes() {
         .as_bool()
         .unwrap());
     let _ = &f.profile;
+}
+#[test]
+fn send_session_queues_an_instruction_for_a_conversation_of_the_same_project() {
+    let f = fixture();
+    let started = std::cell::RefCell::new(vec![]);
+    let sent = call_noting(
+        &f.db,
+        &f.thread,
+        "send_session",
+        &json!({"targetId":f.sibling,"instruction":"Summarise the open clauses"}),
+        &|id| started.borrow_mut().push(id.to_owned()),
+    );
+    assert_eq!(sent["queued"], true);
+    assert_eq!(*started.borrow(), vec![f.sibling.clone()]);
+    let queued = model::followups::list(&f.db, &f.sibling).unwrap();
+    assert_eq!(queued[0]["text"], "Summarise the open clauses");
+    f.db.execute("UPDATE threads SET archived=1 WHERE id=?", [&f.sibling])
+        .unwrap();
+    for (target, instruction) in [
+        (&f.sibling, "Archived"),
+        (&f.foreign, "Other project"),
+        (&f.thread, "Myself"),
+    ] {
+        let refused = call_noting(
+            &f.db,
+            &f.thread,
+            "send_session",
+            &json!({"targetId":target,"instruction":instruction}),
+            &|_| panic!("a refused instruction started a conversation"),
+        );
+        assert!(refused["error"].is_string());
+    }
+    assert!(model::followups::list(&f.db, &f.foreign)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
 }

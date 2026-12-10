@@ -226,6 +226,14 @@ fn execute_agent(
             agent,
             attachments,
             options,
+            drain: &|thread| {
+                use tauri::Manager;
+                let app = app.clone();
+                let thread = thread.to_owned();
+                tauri::async_runtime::spawn(async move {
+                    let _ = workspace_drain(app.clone(), app.state::<ProfileRoot>(), thread).await;
+                });
+            },
         },
         emit,
     )?;

@@ -4,19 +4,21 @@ use serde_json::{json, Value};
 #[path = "tools_tests.rs"]
 mod tests;
 type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 6] = [
+pub const AVAILABLE: [&str; 7] = [
     "sessions",
     "conversation_history",
     "session_messages",
     "memory_list",
     "memory_save",
     "wait_for",
+    "send_session",
 ];
 pub struct Context<'a> {
     pub db: &'a Connection,
     pub root: &'a std::path::Path,
     pub thread: &'a str,
     pub options: &'a super::Options,
+    pub drain: &'a dyn Fn(&str),
 }
 const TEXT_PAGE: usize = 4000;
 const SUMMARY: usize = 200;
@@ -274,6 +276,31 @@ fn wait_for(ctx: &Context, args: &Value) -> Result<Value> {
         "waiting":true,
     }))
 }
+fn send_session(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let target = args["targetId"].as_str().unwrap_or("");
+    if target == ctx.thread {
+        return Err("A conversation cannot send an instruction to itself.".into());
+    }
+    let open: bool = ctx
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=? AND archived=0)",
+            params![target, scope.space],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if !open {
+        return Err("That conversation is not an open conversation of this project.".into());
+    }
+    let instruction = args["instruction"].as_str().unwrap_or("");
+    let queued = super::model::followups::add(ctx.db, target, instruction, ctx.options.clone())?;
+    (ctx.drain)(target);
+    Ok(json!({
+        "followUp":queued["id"],
+        "queued":true,
+        "sessionId":target,
+    }))
+}
 pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     let (db, thread) = (ctx.db, ctx.thread);
     let outcome = scope(db, thread).and_then(|scope| match action {
@@ -282,6 +309,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "memory_list" => memory_list(db, &scope, args),
         "memory_save" => memory_save(db, &scope, args),
         "wait_for" => wait_for(ctx, args),
+        "send_session" => send_session(ctx, &scope, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",
             AVAILABLE.join(", ")
