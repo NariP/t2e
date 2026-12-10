@@ -1,0 +1,53 @@
+.worker-locations {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.worker-locations h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.worker-form {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.worker-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.worker-field {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.worker-field legend {
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.worker-choices,
+.worker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.worker-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.worker-results {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}

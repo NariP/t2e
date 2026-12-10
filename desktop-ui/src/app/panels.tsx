@@ -52,3 +52,6 @@ export const BotsPanel = deferred<
 export const RoutinesPanel = deferred<
   React.ComponentProps<typeof import("@/components/routines-panel")["RoutinesPanel"]>
 >(() => import("@/components/routines-panel").then((m) => ({ default: m.RoutinesPanel })));
+export const WorkerLocations = deferred<
+  React.ComponentProps<typeof import("@/components/worker-locations")["WorkerLocations"]>
+>(() => import("@/components/worker-locations").then((m) => ({ default: m.WorkerLocations })));

@@ -104,6 +104,7 @@ import {
   SimulatorPanel,
   SkillManager,
   TerminalPanel,
+  WorkerLocations,
   YoutubePanel,
 } from "@/app/panels";
 export default function App() {
@@ -145,6 +146,8 @@ export default function App() {
   const hide = useHide();
   const pageOrg = pageTags[page] ?? currentOrg;
   const org = hidesOrg(hide, pageOrg) ? "all" : pageOrg;
+  const fallbackOrg = currentOrg !== ALL ? currentOrg : ORGS[0]?.id;
+  const workerOrg = org !== ALL ? org : fallbackOrg;
   const [tasks, setTasks] = useState<Task[]>(getTasks);
   const [report, setReport] = useState<UsageReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -960,6 +963,9 @@ export default function App() {
                   navigate("projects");
                 }}
               />
+            )}
+            {page === "routines" && workerOrg && (
+              <WorkerLocations key={workerOrg} org={workerOrg} />
             )}
             {page === "tasks" && (
               <TasksPage

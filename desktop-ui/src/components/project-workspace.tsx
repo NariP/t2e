@@ -31,6 +31,7 @@ const DeploymentChatCard = deferred<
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
 import { AgentMark } from "@/components/agent-mark";
 import { Select } from "@/components/ui/select";
+import { MAC, type TaskChoice, chatTask, submitConversationTask } from "@/features/jobs/worker";
 import {
   currentWorkspace,
   perWorkspace,
@@ -54,6 +55,7 @@ import { ProjectArtifacts } from "./project-artifacts";
 import { Timed } from "./render-probe";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
+import { TaskLocation } from "./task-location";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { useWorkbench } from "./workbench";
 
@@ -75,7 +77,7 @@ import {
   call,
   nativeWorkspace,
 } from "@/lib/workspace";
-import { ArrowUp, ChevronRight, FolderPlus, Plus, RefreshCw, Square } from "lucide-react";
+import { ArrowUp, ChevronRight, FolderPlus, MapPin, Plus, RefreshCw, Square } from "lucide-react";
 import "@/workspace.css";
 import { setCodeViewSession } from "@/lib/code-view";
 import { withKeys } from "@/lib/keys";
@@ -306,6 +308,9 @@ export function ProjectWorkspace({
   const [tab, setTab] = useState<"chat" | "diff" | "memory" | "artifacts">("chat");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [placing, setPlacing] = useState(false);
+  const [task, setTask] = useState<TaskChoice>(chatTask);
+  const [receipt, setReceipt] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [memory, setMemory] = useState<Partial<Memory> | null>(null);
   const [diff, setDiff] = useState<{
@@ -550,10 +555,42 @@ export function ProjectWorkspace({
     onNew: () => newSession(),
   });
   const [sending, setSending] = useState(false);
+  const placeTask = async () => {
+    if (task.operation === "chat" || submission.sending()) return;
+    const text = prompt.trim();
+    if (!task.location || (task.operation !== "githubAccount" && !text)) return;
+    if (!session || !project) {
+      setError("대화를 먼저 시작한 뒤 작업 위치를 고르세요.");
+      return;
+    }
+    if (!submission.claim()) return;
+    setSending(true);
+    setError("");
+    setReceipt("");
+    const chosen = { ...task, operation: task.operation };
+    await settle(
+      async () => {
+        const id = await submitConversationTask(project.org, session.id, chosen, text);
+        setReceipt(`${chosen.name}에서 접수했어요 · 작업 ID ${id}`);
+        setTask({ ...chosen, location: MAC, name: chatTask.name });
+        setPrompt("");
+        clearDraft(draftKey);
+      },
+      (e) => setError(String(e)),
+      () => {
+        submission.release();
+        setSending(false);
+      },
+    );
+  };
   const launch = async (immediate = false) => {
     if (voiceActive) return;
     if (queueEdit.editing) {
       await queueEdit.save();
+      return;
+    }
+    if (task.operation !== "chat") {
+      await placeTask();
       return;
     }
     if (submission.sending() || (!prompt.trim() && !attachment.files.length)) return;
@@ -1012,6 +1049,17 @@ export function ProjectWorkspace({
                       {quote && session && !queueEdit.editing && (
                         <ReplyChip sessionId={session.id} quote={quote} />
                       )}
+                      {placing && project && !queueEdit.editing && (
+                        <TaskLocation
+                          org={project.org}
+                          task={task}
+                          onChange={setTask}
+                          disabled={sending}
+                        />
+                      )}
+                      {receipt && !queueEdit.editing && (
+                        <output className="task-location-receipt">{receipt}</output>
+                      )}
                       <Textarea
                         bare
                         ref={composerInput}
@@ -1070,6 +1118,20 @@ export function ProjectWorkspace({
                       ) : (
                         <div className="work-compose-toolbar compact-composebar">
                           <ComposerTools onAttach={attachment.pick} />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="작업 위치"
+                            aria-expanded={placing}
+                            title={task.operation === "chat" ? "작업 위치" : task.name}
+                            onClick={() => {
+                              if (placing) setTask(chatTask);
+                              setPlacing(!placing);
+                            }}
+                          >
+                            <MapPin size={16} />
+                          </Button>
                           <PermissionControl
                             value={session?.reviewOnly ? "ask" : permission}
                             onChange={setPermission}
@@ -1160,13 +1222,18 @@ export function ProjectWorkspace({
                               className="work-send"
                               aria-label={session ? "이어서 실행" : "실행"}
                               disabled={
-                                voiceActive ||
-                                busy ||
-                                sending ||
-                                (!prompt.trim() && !attachment.files.length) ||
-                                attachment.loading ||
-                                !engines?.nodeFound ||
-                                !engines?.[session?.provider || provider].subscription
+                                task.operation !== "chat"
+                                  ? sending ||
+                                    !session ||
+                                    !task.location ||
+                                    (task.operation !== "githubAccount" && !prompt.trim())
+                                  : voiceActive ||
+                                    busy ||
+                                    sending ||
+                                    (!prompt.trim() && !attachment.files.length) ||
+                                    attachment.loading ||
+                                    !engines?.nodeFound ||
+                                    !engines?.[session?.provider || provider].subscription
                               }
                             >
                               <ArrowUp size={17} />

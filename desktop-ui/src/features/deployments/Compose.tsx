@@ -101,8 +101,8 @@ export function Compose({
         (!hosts.length ? (
           <p>
             {t(
-              "Connect a Linux worker in Execution queue.",
-              "실행 큐에서 Linux 워커를 연결하세요.",
+              "Connect a Linux worker in Routines → Execution locations.",
+              "루틴 → 실행 위치에서 Linux 워커를 연결하세요.",
             )}
           </p>
         ) : (

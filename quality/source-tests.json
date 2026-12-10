@@ -1229,5 +1229,23 @@
     "ids": [
       "N-15"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/worker-locations.test.mjs",
+    "name": "a project bot's task sent to the user's server runs there after the Mac app closes, the next task without a location runs on the Mac, and browser tasks offer only the Mac",
+    "ids": [
+      "AC-08",
+      "AC-21",
+      "AC-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/worker-locations.test.mjs",
+    "name": "a routine and an always-on add-on placed on the server run while the Mac app is closed and both results show after reopening",
+    "ids": [
+      "AC-20"
+    ]
   }
 ]
