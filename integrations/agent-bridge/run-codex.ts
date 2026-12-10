@@ -280,7 +280,7 @@ export async function runCodex(host: RunHost) {
     sandbox: permissions.sandbox,
   };
   const result = await openPrivateThread({storage,request,resume:config.resume,
-    params:{...params,...(!config.resume && config.appTools && !config.readOnly ? {dynamicTools:[dynamicTool]} : {})},
+    params:{...params,...(!config.resume && config.appTools && !config.readOnly ? {dynamicTools:[dynamicTool()]} : {})},
   });
   emit({
     type: "configuration",

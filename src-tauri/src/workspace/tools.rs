@@ -102,6 +102,10 @@ pub(super) fn page(offset: i64, shown: usize, total: i64) -> Value {
         Value::Null
     }
 }
+const IN_BRIDGE: [&str; 4] = ["help", "wait", "task_result", "ui_catalog"];
+pub fn offered() -> Vec<&'static str> {
+    AVAILABLE.iter().chain(IN_BRIDGE.iter()).copied().collect()
+}
 pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     let (db, thread) = (ctx.db, ctx.thread);
     let outcome = scope(db, thread).and_then(|scope| match action {

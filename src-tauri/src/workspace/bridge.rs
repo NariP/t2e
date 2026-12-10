@@ -147,11 +147,8 @@ fn start(request: &Request, resume: Option<&str>) -> Value {
         "org":agent.org,
         "cwd":request.cwd,
         "prompt":agent.message,
-        "context":format!(
-            "{}\nOf the t2e tool actions, only these reach the app for now: {}. help, wait, task_result and ui_catalog also work. Every other action returns an error, so do not plan around it.",
-            agent.preface,
-            super::tools::AVAILABLE.join(", ")
-        ),
+        "context":agent.preface,
+        "actions":super::tools::offered(),
         "contextUpdate":agent.memory,
         "conversationHistory":if resume.is_some() || agent.history.is_empty() { Value::Null } else { json!(agent.history) },
         "resume":resume,

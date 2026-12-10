@@ -117,10 +117,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(start["permissionMode"], "bypass");
     assert_eq!(start["readOnly"], false);
     assert_eq!(start["prompt"], "Fix the failing check");
-    assert!(start["context"]
-        .as_str()
-        .unwrap()
-        .starts_with("Follow the workspace rules.\n"));
+    assert_eq!(start["context"], "Follow the workspace rules.");
     assert_eq!(start["conversationHistory"], agent.history);
     assert_eq!(start["resume"], Value::Null);
     assert_eq!(start["model"], "example-model");
@@ -339,9 +336,21 @@ printf '%s\n' '{"type":"done","status":"completed"}'
         serde_json::from_str(&fs::read_to_string(out.path().join(name)).unwrap()).unwrap()
     };
     assert_eq!(read("start")["appTools"], true);
-    let context = read("start")["context"].as_str().unwrap().to_owned();
-    assert!(context.starts_with("Follow the workspace rules."));
-    assert!(context.contains("memory_save"));
+    let offered: Vec<String> = serde_json::from_value(read("start")["actions"].clone()).unwrap();
+    for action in [
+        "memory_save",
+        "sessions",
+        "help",
+        "wait",
+        "task_result",
+        "ui_catalog",
+    ] {
+        assert!(offered.iter().any(|a| a == action), "{action}");
+    }
+    assert!(!offered
+        .iter()
+        .any(|a| a == "terminal" || a == "playwright_browser"));
+    assert_eq!(read("start")["context"], "Follow the workspace rules.");
     let listed = read("listed");
     assert_eq!(listed["type"], "tool_result");
     assert_eq!(listed["id"], "call-1");

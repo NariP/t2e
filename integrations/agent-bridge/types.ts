@@ -12,6 +12,7 @@ export interface RunConfig {
   readOnly?: boolean;
   botChat?: boolean;
   appTools?: boolean;
+  actions?: string[];
   agyPath?: string;
   scriptsPath?: string;
   sessionId?: string;

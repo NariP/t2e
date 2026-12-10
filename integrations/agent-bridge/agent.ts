@@ -28,7 +28,7 @@ import {answerLight} from './light.ts';
 import {botChatActions} from './app-tools.ts';
 import {externalSessions} from './external-sessions.ts';
 import {contextPrompt,todayNotionOrg} from "./context.ts";
-import {computerInstructions, needsAppToolApproval, browserEnvironmentError, isAction, toolHelp, sharedTodoAction} from './app-tools.ts';
+import {computerInstructions, needsAppToolApproval, browserEnvironmentError, isAction, toolHelp, sharedTodoAction, offer, onlyOffered} from './app-tools.ts';
 import {attachmentText} from "./attachments.ts";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
@@ -113,6 +113,7 @@ input.on("line", async (line) => {
     const message: Inbound = JSON.parse(line);
     if (!config && ["start", "catalog", "capabilities", "limits", "external_sessions", "session_inquiry", "light"].includes(message.type)) {
       config = message as RunConfig;
+      offer(config.actions);
       if(message.type==="light"){try{emit({type:"light",data:await answerLight(config as Parameters<typeof answerLight>[0],cleanEnv(),claudeQuery)})}catch(error){emit({type:"light",data:{error:errorText(error),code:(error as {code?: string}).code||null}})}finish("completed");return;}
       if(message.type==="session_inquiry"){emit({type:"session_inquiry",data:await answerInquiry(config,cleanEnv(),claudeQuery)});finish("completed");return;}
       if(message.type==="external_sessions"){emit({type:"external_sessions",data:await externalSessions(config)});finish("completed");return;}
@@ -197,10 +198,12 @@ const start: Record<Provider, () => Promise<void>> = {
 };
 function fullContext() {
   if (!config.appTools || config.readOnly) return config.context ?? "";
+  const machine = isAction("desktop") || isAction("playwright_browser") ? [computerInstructions] : [];
+  const chrome = isAction("playwright_browser") ? [chromeBrief] : [];
   const rules = config.botChat
     ? [adaptiveWorkInstructions, outcomeInstructions]
-    : [computerInstructions, chromeBrief, continuationInstructions, adaptiveWorkInstructions, outcomeInstructions];
-  return (config.context ?? "") + "\n" + rules.join("\n");
+    : [...machine, ...chrome, continuationInstructions, adaptiveWorkInstructions, outcomeInstructions];
+  return (config.context ?? "") + "\n" + rules.map(onlyOffered).filter(Boolean).join("\n");
 }
 function cleanEnv() {
   const env = { ...process.env, ...runners.claude.compaction.env(process.env) };
