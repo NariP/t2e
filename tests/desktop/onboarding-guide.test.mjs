@@ -98,36 +98,25 @@ test("the guide continues in the same dialog after the AI connects; choosing the
     { organizationId: "personal", profileId: "Profile 1" },
   ]);
   assert.equal((await app.backend.invoke("fixture_extension_pair", { code })).ok, true);
-  let status;
-  for (let i = 0; i < 500 && status !== "paired"; i++) {
-    if (i) await new Promise((resolve) => setTimeout(resolve, 20));
-    status = await app.backend.invoke("chrome_pair_status", {
-      organizationId: "personal",
-      profileId: "Profile 1",
-    });
-  }
-  assert.equal(status, "paired");
   await view.click("연결 확인");
-  for (let i = 0; ; i++)
-    try {
-      await view.find(
-        () => [...dialog.querySelectorAll("li")].some((row) => row.textContent.includes("Work")),
-        "paired profile row",
-      );
-      break;
-    } catch (error) {
-      if (i === 10) throw error;
-    }
-  const rows = [...dialog.querySelectorAll("li")].map((row) => row.textContent);
+  await view.find(() => !view.doc.querySelector(".connection-guide"), "guide closes after pairing");
+  assert.deepEqual(await app.backend.invoke("read_profile_section", { section: "onboarding" }), {
+    runner: "codex",
+    language: "ko",
+    guideFinished: true,
+    chrome: { personal: [{ id: "Profile 1", name: "Work" }] },
+  });
+  await view.click("프로젝트");
+  await view.click("브라우저");
+  await view.click("Chrome 프로필 연결");
+  const picker = await view.find(
+    () =>
+      [...view.doc.querySelectorAll('[role="dialog"]')].find((node) => node.querySelector("li")),
+    "paired profile row",
+  );
+  const rows = [...picker.querySelectorAll("li")].map((row) => row.textContent);
   assert.equal(rows.length, 1);
   assert.match(rows[0], /^Work/);
-  let saved;
-  for (let i = 0; i < 200 && saved?.guideFinished !== true; i++) {
-    if (i) await new Promise((resolve) => setTimeout(resolve, 10));
-    saved = await app.backend.invoke("read_profile_section", { section: "onboarding" });
-  }
-  assert.equal(saved.guideFinished, true);
-  assert.deepEqual(saved.chrome, { personal: [{ id: "Profile 1", name: "Work" }] });
   assert.equal(
     await app.backend.invoke("chrome_pair_status", {
       organizationId: "personal",
