@@ -402,6 +402,13 @@ pub fn handle(
                     drive = Some(id);
                 }
                 Action::Resume { .. } if f.state == "running" => drive = Some(id),
+                Action::Resume { .. }
+                    if f.state == "waiting"
+                        && current.is_some_and(|i| f.steps[i].state == "running") =>
+                {
+                    f.state = "running".into();
+                    drive = Some(id);
+                }
                 _ => return Err("This flow action does not apply to the current step.".into()),
             }
             save(&tx, &mut f)?;
@@ -415,6 +422,9 @@ pub fn handle(
 }
 #[path = "flows/advance.rs"]
 mod advance;
+#[cfg(test)]
+#[path = "flows/tests.rs"]
+mod tests;
 use advance::advance;
 #[tauri::command]
 pub async fn bot_flow(

@@ -1,4 +1,12 @@
 use super::*;
+fn asking(db: &Connection, child: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND state='pending')",
+        [child],
+        |r| r.get(0),
+    )
+    .map_err(err)
+}
 pub(super) fn advance(
     db: &mut Connection,
     thread: &str,
@@ -27,6 +35,12 @@ pub(super) fn advance(
                     r.get(0)
                 })
                 .map_err(err)?;
+            if state == "ready" && asking(&tx, child)? {
+                f.state = "waiting".into();
+                save(&tx, &mut f)?;
+                tx.commit().map_err(err)?;
+                return Ok(());
+            }
             if state == "ready" {
                 tx.execute("UPDATE tasks SET state='uncertain',finished=unixepoch() WHERE child=? AND state='ready'",[child]).map_err(err)?;
             }
@@ -120,6 +134,8 @@ pub(super) fn advance(
                         .map_err(err)?;
                     if matches!(state.as_str(), "done" | "archived") {
                         f.steps[i].state = "done".into();
+                    } else if state == "ready" && asking(&tx, &turn.id)? {
+                        f.state = "waiting".into();
                     } else {
                         f.state = "failed".into();
                         f.steps[i].state = "failed".into();
