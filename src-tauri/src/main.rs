@@ -246,6 +246,8 @@ fn main() {
                 storage::storage_preview,
                 storage::storage_clean,
                 storage::storage_notice,
+                storage::storage_review,
+                storage::storage_clean_reviewed,
                 storage::sleep_settings,
                 storage::sleep_save,
                 storage::sleep_manual,

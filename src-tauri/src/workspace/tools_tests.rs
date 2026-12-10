@@ -729,3 +729,58 @@ fn a_run_is_told_which_saved_scripts_it_can_use_here() {
     );
     assert_eq!(super::script_context(&f.db, &f.foreign).unwrap(), "");
 }
+
+#[test]
+fn storage_is_reported_and_previewed_in_chat_and_cleaned_only_through_the_reviewed_card() {
+    let f = fixture();
+    let root = f.profile.path();
+    std::fs::create_dir_all(root.join("managed/cache")).unwrap();
+    std::fs::write(root.join("managed/cache/old.bin"), vec![0u8; 100]).unwrap();
+    std::fs::write(root.join("managed/cache/new.bin"), vec![0u8; 40]).unwrap();
+    let report = call(&f.db, &f.thread, "storage", &json!({"action":"report"}));
+    assert_eq!(report["totals"]["cache"], 140, "{report}");
+    assert_eq!(report["reclaimable"], 140);
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "storage",
+        &json!({"action":"preview","selected":[]})
+    )["error"]
+        .is_string());
+    assert!(call(&f.db, &f.thread, "storage", &json!({"action":"clean"}))["error"].is_string());
+    let preview = call(
+        &f.db,
+        &f.thread,
+        "storage",
+        &json!({"action":"preview","selected":["cache/old.bin"]}),
+    );
+    let ticket = text(&preview["ticket"]);
+    assert_eq!(preview["items"][0]["id"], "cache/old.bin", "{preview}");
+    assert_eq!(
+        preview["card"],
+        format!("```t2e-storage\n{}\n```", json!({"ticket":ticket}))
+    );
+    assert!(
+        root.join("managed/cache/old.bin").exists(),
+        "a preview deletes nothing"
+    );
+    let review = crate::storage::review_items(root, &ticket).unwrap();
+    assert_eq!(review["items"][0]["bytes"], 100);
+    crate::storage::clean_reviewed(root, &ticket).unwrap();
+    assert!(!root.join("managed/cache/old.bin").exists());
+    assert!(root.join("managed/cache/new.bin").exists());
+    assert!(
+        crate::storage::clean_reviewed(root, &ticket).is_err(),
+        "a ticket is used once"
+    );
+    let again = call(
+        &f.db,
+        &f.thread,
+        "storage",
+        &json!({"action":"preview","selected":["cache/new.bin"]}),
+    );
+    std::fs::write(root.join("managed/cache/new.bin"), vec![0u8; 41]).unwrap();
+    let changed = crate::storage::clean_reviewed(root, &text(&again["ticket"])).unwrap_err();
+    assert!(changed.contains("Review the selection again"), "{changed}");
+    assert!(root.join("managed/cache/new.bin").exists());
+}

@@ -10,12 +10,13 @@ mod memory;
 mod routines;
 mod scripts;
 mod settings;
+mod storage;
 #[cfg(test)]
 #[path = "tools_tests.rs"]
 mod tests;
 mod waits;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 32] = [
+pub const AVAILABLE: [&str; 33] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -48,6 +49,7 @@ pub const AVAILABLE: [&str; 32] = [
     "script_list",
     "script_save",
     "script_run",
+    "storage",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -145,6 +147,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "script_list" => scripts::list(db, &scope),
         "script_save" => scripts::save(db, &scope, args),
         "script_run" => scripts::run(ctx, &scope, args),
+        "storage" => storage::call(ctx, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",
             AVAILABLE.join(", ")

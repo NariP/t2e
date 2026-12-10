@@ -184,18 +184,101 @@ impl Drop for LocalWork {
     }
 }
 
-#[tauri::command]
-pub fn storage_report(root: State<ProfileRoot>, state: State<Maintenance>) -> Result<Report> {
-    let _guard = lock(&state.disk)?;
-    let mut report = disk::inventory(&root.0)?;
-    if root.0.join("workspace.sqlite3").is_file() {
-        let (sessions, attachments) = media::usage(&media_host::db(&root.0)?)?;
+pub(crate) fn report(root: &std::path::Path) -> Result<Report> {
+    let mut report = disk::inventory(root)?;
+    if root.join("workspace.sqlite3").is_file() {
+        let (sessions, attachments) = media::usage(&media_host::db(root)?)?;
         for (category, amount) in [("sessions", sessions), ("attachments", attachments)] {
             let bytes = report.totals.entry(category.into()).or_default();
             *bytes = bytes.saturating_add(amount);
         }
     }
     Ok(report)
+}
+const REVIEW_SECONDS: i64 = 15 * 60;
+fn reviews(db: &rusqlite::Connection) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS storage_reviews(ticket TEXT PRIMARY KEY,thread TEXT NOT NULL,selected TEXT NOT NULL,items TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM storage_reviews WHERE expires<unixepoch()")
+        .map_err(|e| e.to_string())
+}
+pub(crate) fn review(
+    db: &rusqlite::Connection,
+    root: &std::path::Path,
+    thread: &str,
+    selected: &[String],
+) -> Result<serde_json::Value> {
+    let plan = disk::preview(root, selected)?;
+    reviews(db)?;
+    let ticket = uuid::Uuid::new_v4().to_string();
+    let items = serde_json::to_value(&plan.items).map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO storage_reviews VALUES(?,?,?,?,unixepoch()+?)",
+        rusqlite::params![
+            ticket,
+            thread,
+            serde_json::to_string(selected).map_err(|e| e.to_string())?,
+            items.to_string(),
+            REVIEW_SECONDS
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"ticket": ticket, "items": items}))
+}
+fn reviewed(
+    db: &rusqlite::Connection,
+    ticket: &str,
+) -> Result<(Vec<String>, serde_json::Value, i64)> {
+    reviews(db)?;
+    let (selected, items, expires): (String, String, i64) = db
+        .query_row(
+            "SELECT selected,items,expires FROM storage_reviews WHERE ticket=? AND expires>=unixepoch()",
+            [ticket],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|_| "This cleanup review is no longer available. Review it again.")?;
+    Ok((
+        serde_json::from_str(&selected).map_err(|e| e.to_string())?,
+        serde_json::from_str(&items).map_err(|e| e.to_string())?,
+        expires,
+    ))
+}
+pub fn review_items(root: &std::path::Path, ticket: &str) -> Result<serde_json::Value> {
+    let db = crate::workspace::model::database(root)?;
+    let (_, items, expires) = reviewed(&db, ticket)?;
+    Ok(serde_json::json!({"items": items, "expires": expires}))
+}
+pub fn clean_reviewed(root: &std::path::Path, ticket: &str) -> Result<()> {
+    let db = crate::workspace::model::database(root)?;
+    let (selected, items, _) = reviewed(&db, ticket)?;
+    if db
+        .execute("DELETE FROM storage_reviews WHERE ticket=?", [ticket])
+        .map_err(|e| e.to_string())?
+        != 1
+    {
+        return Err("This cleanup review is no longer available. Review it again.".into());
+    }
+    let plan = disk::preview(root, &selected)?;
+    if serde_json::to_value(&plan.items).map_err(|e| e.to_string())? != items {
+        return Err("Storage changed. Review the selection again.".into());
+    }
+    disk::clean(root, &plan)
+}
+#[tauri::command]
+pub fn storage_report(root: State<ProfileRoot>, state: State<Maintenance>) -> Result<Report> {
+    let _guard = lock(&state.disk)?;
+    report(&root.0)
+}
+#[tauri::command]
+pub fn storage_review(root: State<ProfileRoot>, ticket: String) -> Result<serde_json::Value> {
+    review_items(&root.0, &ticket)
+}
+#[tauri::command]
+pub fn storage_clean_reviewed(
+    root: State<ProfileRoot>,
+    state: State<Maintenance>,
+    ticket: String,
+) -> Result<()> {
+    let _guard = lock(&state.disk)?;
+    clean_reviewed(&root.0, &ticket)
 }
 #[derive(Serialize)]
 pub struct Review {

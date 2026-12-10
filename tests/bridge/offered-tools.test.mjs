@@ -49,3 +49,12 @@ test("background tools describe what the app runs: a package.json script by name
   assert.match(tasks, /scripts/);
   assert.doesNotMatch(tasks, /generate enqueues/);
 });
+
+test("the storage tool reports and previews but leaves the cleanup to the user's card", () => {
+  offer(["storage"]);
+  const help = toolHelp("storage").instructions;
+  assert.match(help, /report/);
+  assert.match(help, /preview/);
+  assert.match(help, /card/);
+  assert.ok(dynamicTool().inputSchema.properties.action.enum.includes("storage"));
+});
