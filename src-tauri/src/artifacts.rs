@@ -3,8 +3,9 @@ pub mod mcp;
 pub mod oci;
 mod store;
 pub mod telegram;
-pub use store::execution::{public_host, HttpAction};
+pub use store::execution::{public_host, send_http, HttpAction};
 pub use store::git::{at_commit, InstallPreview};
+pub use store::weather;
 pub use store::{manifest, market, script};
 
 pub(crate) fn require_installed(

@@ -57,6 +57,30 @@ struct Request {
     command: String,
     args: Value,
 }
+fn open_meteo(action: &t2e::artifacts::HttpAction) -> Result<Value, String> {
+    match action.url.host_str() {
+        Some("geocoding-api.open-meteo.com") => Ok(
+            json!({"results":[{"id":1,"name":"Seoul","latitude":37.566,"longitude":126.978,"country":"South Korea"}]}),
+        ),
+        Some("api.open-meteo.com") => Ok(
+            json!({"current":{"time":"2026-12-09T12:00","temperature_2m":15,"apparent_temperature":14,"wind_speed_10m":7,"weather_code":1},"current_units":{"temperature_2m":"°C","wind_speed_10m":"km/h"},"daily":{"time":["2026-12-09","2026-12-10","2026-12-11"],"temperature_2m_max":[16,12,9],"temperature_2m_min":[8,5,2],"precipitation_probability_max":[10,40,70]}}),
+        ),
+        _ => Err("Unexpected weather host".into()),
+    }
+}
+fn weather_double(
+    root: &ProfileRoot,
+    action: &t2e::artifacts::HttpAction,
+) -> Result<Value, String> {
+    use std::io::Write;
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.0.join("fixture-connector-calls.jsonl"))
+        .map_err(|e| e.to_string())?;
+    writeln!(log, "{}", json!({"url":action.url.as_str()})).map_err(|e| e.to_string())?;
+    open_meteo(action)
+}
 fn connector_double(
     root: &ProfileRoot,
     action: &t2e::artifacts::HttpAction,
@@ -167,16 +191,7 @@ fn connector_double(
     }
     match action.url.host_str() {
         Some("api.github.com") => return github_fixture::pulls(&root.0, action),
-        Some("geocoding-api.open-meteo.com") => {
-            return Ok(
-                json!({"results":[{"id":1,"name":"Seoul","latitude":37.566,"longitude":126.978,"country":"South Korea"}]}),
-            );
-        }
-        Some("api.open-meteo.com") => {
-            return Ok(
-                json!({"current":{"time":"2026-12-09T12:00","temperature_2m":15,"apparent_temperature":14,"wind_speed_10m":7,"weather_code":1},"current_units":{"temperature_2m":"°C","wind_speed_10m":"km/h"},"daily":{"time":["2026-12-09","2026-12-10","2026-12-11"],"temperature_2m_max":[16,12,9],"temperature_2m_min":[8,5,2],"precipitation_probability_max":[10,40,70]}}),
-            );
-        }
+        Some("geocoding-api.open-meteo.com" | "api.open-meteo.com") => return open_meteo(action),
         Some("slack.com") if root.0.join("slack-search.json").is_file() => {
             let file =
                 std::fs::read(root.0.join("slack-search.json")).map_err(|e| e.to_string())?;
@@ -757,6 +772,8 @@ fn main() -> Result<(), String> {
                     pet_open = enabled;
                     Ok(json!(enabled))
                 }
+                "weather_places" => t2e::artifacts::weather::request("places", json!({"query":args["query"],"language":args["language"]}), |call| weather_double(&root, call)),
+                "weather_forecast" => t2e::artifacts::weather::request("forecast", json!({"latitude":args["latitude"],"longitude":args["longitude"]}), |call| weather_double(&root, call)),
                 "weather_location"=>{
                     if root.0.join("deny-location").is_file(){return Err("Location access was denied".into());}
                     Ok(json!({"latitude":37.56,"longitude":126.98}))

@@ -1,17 +1,20 @@
-use crate::profile::ProfileRoot;
 use serde_json::{json, Value};
-use tauri::State;
 
-fn require(root: &ProfileRoot) -> Result<(), String> {
-    let manifest: Value =
-        serde_json::from_str(include_str!("../../addons/weather-panel/artifact.json"))
-            .map_err(|e| e.to_string())?;
-    let view: Value = serde_json::from_str(include_str!(
-        "../../addons/weather-panel/panels/weather.json"
-    ))
-    .map_err(|e| e.to_string())?;
-    let bundle = json!({"manifest":manifest,"files":{"panels/weather.json":view}});
-    crate::artifacts::require_installed(&root.0, &bundle, "Weather")
+#[tauri::command(async)]
+pub fn weather_places(query: String, language: String) -> Result<Value, String> {
+    crate::artifacts::weather::request(
+        "places",
+        json!({"query":query,"language":language}),
+        |call| crate::artifacts::send_http(call, None),
+    )
+}
+#[tauri::command(async)]
+pub fn weather_forecast(latitude: f64, longitude: f64) -> Result<Value, String> {
+    crate::artifacts::weather::request(
+        "forecast",
+        json!({"latitude":latitude,"longitude":longitude}),
+        |call| crate::artifacts::send_http(call, None),
+    )
 }
 #[cfg(target_os = "macos")]
 mod location {
@@ -65,14 +68,10 @@ mod location {
     }
 }
 #[tauri::command]
-pub async fn weather_location(
-    root: State<'_, ProfileRoot>,
-    allow_prompt: Option<bool>,
-) -> Result<Value, String> {
+pub async fn weather_location(allow_prompt: Option<bool>) -> Result<Value, String> {
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("Mac location is unavailable in this isolated profile".into());
     }
-    require(&root)?;
     #[cfg(target_os = "macos")]
     {
         tauri::async_runtime::spawn_blocking(move || location::get(allow_prompt.unwrap_or(true)))

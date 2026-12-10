@@ -4,6 +4,31 @@ use super::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+pub fn request(
+    id: &str,
+    body: Value,
+    send: impl FnMut(&HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let address = match id {
+        "places" => "https://geocoding-api.open-meteo.com/v1/search",
+        "forecast" => "https://api.open-meteo.com/v1/forecast",
+        _ => return Err("Unknown weather operation".into()),
+    };
+    let call = HttpAction {
+        mixpanel: false,
+        oracle_cli: false,
+        public_no_credentials: true,
+        url: url::Url::parse(address).map_err(|e| e.to_string())?,
+        organization: String::new(),
+        connector_id: String::new(),
+        account: None,
+        requires_auth: false,
+        method: "GET",
+        etag: None,
+        body: Some(body),
+    };
+    run(call, id, send)
+}
 pub(super) fn allowed(base: &str, a: &Action) -> bool {
     a.operation == Operation::Read
         && matches!(

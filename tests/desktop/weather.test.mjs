@@ -11,26 +11,6 @@ const organizations = {
   accounts: [],
   defaults: [],
 };
-const json = async (path) => JSON.parse(await readFile(path, "utf8"));
-async function bundles() {
-  return [
-    [
-      {
-        manifest: await json("addons/weather-panel/artifact.json"),
-        files: { "panels/weather.json": await json("addons/weather-panel/panels/weather.json") },
-      },
-      "local:bundled/weather-panel",
-    ],
-    [
-      { manifest: await json("integrations/weather-forecast/artifact.json"), files: {} },
-      "local:bundled/weather-forecast",
-    ],
-    [
-      { manifest: await json("integrations/weather-places/artifact.json"), files: {} },
-      "local:bundled/weather-places",
-    ],
-  ];
-}
 const requests = async (app) =>
   (await readFile(join(app.root, "fixture-connector-calls.jsonl"), "utf8").catch(() => ""))
     .trim()
@@ -40,15 +20,10 @@ const requests = async (app) =>
 
 async function weatherPanel(t) {
   const app = await openApp(t, { language: "ko", sections: { organizations } });
-  for (const [bundle, origin] of await bundles())
-    await app.backend.invoke("artifact_library", {
-      request: {
-        op: "install",
-        origin,
-        bundle,
-        context: bundle.manifest.kind === "connector" ? { organization: "personal" } : null,
-      },
-    });
+  const installed = await app.backend.invoke("artifact_library", {
+    request: { op: "list", context: { organization: "personal" } },
+  });
+  assert.deepEqual(installed, [], "a new install has no weather add-on or connector");
   const view = await app.restart();
   Object.defineProperty(view.doc.defaultView, "crypto", {
     configurable: true,
@@ -66,7 +41,7 @@ async function weatherPanel(t) {
   return { app, view, h, body: () => h.activeBody() };
 }
 
-test("the weather panel finds a place by name and shows its current weather and three-day forecast from the chosen coordinates", async (t) => {
+test("on a new install with nothing added, the weather panel finds a place by name and shows its current weather and three-day forecast from the chosen coordinates", async (t) => {
   const { app, view, h, body } = await weatherPanel(t);
   await view.find(
     () => body()?.querySelector(".weather-temperature"),

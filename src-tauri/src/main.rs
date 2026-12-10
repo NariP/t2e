@@ -220,6 +220,8 @@ fn main() {
                 storage::media_host::archived_preview,
                 storage::media_host::archived_clean,
                 t2e::weather_location::weather_location,
+                t2e::weather_location::weather_places,
+                t2e::weather_location::weather_forecast,
                 storage::creative::creative_index,
                 storage::creative::creative_action,
                 t2e::desktop_pet::pet_track,

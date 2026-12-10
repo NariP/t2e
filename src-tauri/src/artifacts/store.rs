@@ -27,7 +27,7 @@ pub mod resources;
 #[path = "script.rs"]
 pub mod script;
 #[path = "weather.rs"]
-mod weather;
+pub mod weather;
 use manifest::{Bundle, Content, Manifest};
 use rustix::fs::{flock, renameat_with, FlockOperation, RenameFlags, CWD};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};

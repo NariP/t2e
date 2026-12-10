@@ -705,3 +705,32 @@ fn gmail_reads_today_s_inbox_without_promotions_or_social() {
     assert!(!query.contains("is:unread"));
     assert_eq!(size, "100");
 }
+
+#[test]
+fn core_weather_requests_open_meteo_without_any_connector() {
+    let mut seen = vec![];
+    let send = |call: &super::execution::HttpAction| -> Result<Value, String> {
+        assert!(call.account.is_none() && !call.requires_auth && call.body.is_none());
+        Ok(json!({"url": call.url.as_str()}))
+    };
+    let places =
+        super::weather::request("places", json!({"query":"Seoul","language":"ko"}), send).unwrap();
+    seen.push(places["url"].as_str().unwrap().to_owned());
+    let forecast = super::weather::request(
+        "forecast",
+        json!({"latitude":37.566,"longitude":126.978}),
+        send,
+    )
+    .unwrap();
+    seen.push(forecast["url"].as_str().unwrap().to_owned());
+    assert!(seen[0].starts_with(
+        "https://geocoding-api.open-meteo.com/v1/search?name=Seoul&language=ko&count=5"
+    ));
+    assert!(seen[1]
+        .starts_with("https://api.open-meteo.com/v1/forecast?latitude=37.57&longitude=126.98"));
+    assert!(super::weather::request("radar", json!({}), send).is_err());
+    assert!(
+        super::weather::request("forecast", json!({"latitude":91.0,"longitude":0.0}), send)
+            .is_err()
+    );
+}
