@@ -586,6 +586,14 @@
   },
   {
     "suite": "node",
+    "file": "tests/performance/startup.test.mjs",
+    "name": "starting a populated profile and browsing 40 conversations loads zero message bodies until one is opened",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/simulator/host.test.mjs",
     "name": "opening the simulator and reading sessions never requires the agent handoff socket",
     "ids": [
@@ -1147,6 +1155,22 @@
   },
   {
     "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "notice tooltips and action menus are drawn on the popover surface and highlight items with the accent tokens",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "the cloud release stage box sits on the muted surface token rather than a text color",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/performance/desktop-ui-budgets.test.mjs",
     "name": "whole-store subscriptions in the desktop UI only go down",
     "ids": [
@@ -1335,6 +1359,14 @@
     "name": "chat reports every user setting, changes each one, and the settings screen and a reopened app show the saved values",
     "ids": [
       "F15-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-chat.test.mjs",
+    "name": "a bot opened from the Bots rail shows a message box and a sent message is stored as a request in that bot's conversation",
+    "ids": [
+      "F03-02"
     ]
   },
   {

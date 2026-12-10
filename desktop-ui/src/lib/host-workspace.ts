@@ -97,6 +97,7 @@ function bot(row: NativeBot, sessions: Session[]): BotRow {
     id: row.id,
     key: row.id,
     name: row.name,
+    org: row.org,
     projectId: row.projectId ?? row.id,
     provider: row.runner ?? "claude",
     scope: row.definition?.projects?.length

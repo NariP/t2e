@@ -106,9 +106,13 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   const rows = [...dialog.querySelectorAll("li")].map((row) => row.textContent);
   assert.equal(rows.length, 1);
   assert.match(rows[0], /^Work/);
-  const saved = await app.backend.invoke("read_profile_section", { section: "onboarding" });
-  assert.deepEqual(saved.chrome, { personal: [{ id: "Profile 1", name: "Work" }] });
+  let saved;
+  for (let i = 0; i < 200 && saved?.guideFinished !== true; i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, 10));
+    saved = await app.backend.invoke("read_profile_section", { section: "onboarding" });
+  }
   assert.equal(saved.guideFinished, true);
+  assert.deepEqual(saved.chrome, { personal: [{ id: "Profile 1", name: "Work" }] });
   assert.equal(
     await app.backend.invoke("chrome_pair_status", {
       organizationId: "personal",

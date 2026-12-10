@@ -22,8 +22,8 @@
   padding: 6px 9px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: transparent;
-  color: inherit;
+  background: var(--popover);
+  color: var(--popover-foreground);
   box-shadow: var(--shadow-canvas);
   font-size: 12px;
 }
@@ -63,8 +63,8 @@
   padding: 5px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: transparent;
-  color: inherit;
+  background: var(--popover);
+  color: var(--popover-foreground);
   box-shadow: var(--shadow-canvas);
 }
 .notice-action-menu [role="menuitem"] {
@@ -78,6 +78,6 @@
   cursor: pointer;
 }
 .notice-action-menu [data-highlighted] {
-  background: transparent;
-  color: inherit;
+  background: var(--accent);
+  color: var(--accent-foreground);
 }

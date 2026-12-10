@@ -186,3 +186,36 @@ test("every theme block in the theme file sets the same token names and Tailwind
 test("the desktop UI has no guard problems", async () => {
   assert.deepEqual(await inspectDesktopUi(), []);
 });
+
+async function declarations(file, selector) {
+  const css = await readFile(new URL(`../../desktop-ui/src/${file}`, import.meta.url), "utf8");
+  const rule = [...css.matchAll(/([^{}]+)\{([^}]*)\}/gu)].find(
+    ([, head]) => head.trim() === selector,
+  );
+  assert.ok(rule, selector);
+  return Object.fromEntries(
+    rule[2]
+      .split(";")
+      .map((line) => line.split(":").map((part) => part.trim()))
+      .filter(([name, value]) => name && value),
+  );
+}
+
+test("notice tooltips and action menus are drawn on the popover surface and highlight items with the accent tokens", async () => {
+  for (const selector of [".notice-brand-tooltip", ".notice-action-menu"]) {
+    const rule = await declarations("components/notice-service.css", selector);
+    assert.equal(rule.background, "var(--popover)", selector);
+    assert.equal(rule.color, "var(--popover-foreground)", selector);
+  }
+  const item = await declarations(
+    "components/notice-service.css",
+    ".notice-action-menu [data-highlighted]",
+  );
+  assert.equal(item.background, "var(--accent)");
+  assert.equal(item.color, "var(--accent-foreground)");
+});
+
+test("the cloud release stage box sits on the muted surface token rather than a text color", async () => {
+  const rule = await declarations("components/cloud-releases.css", ".release-stage");
+  assert.equal(rule.background, "var(--muted)");
+});

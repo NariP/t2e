@@ -100,6 +100,7 @@ export type BotRow = {
   flowTemplates?: FlowTemplate[];
   key: string;
   name: string;
+  org?: string;
   watch?: BotWatch;
   watchSeen?: string[];
   watchSince?: string;

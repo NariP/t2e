@@ -70,6 +70,7 @@ import {
   type Engines,
   type Memory,
   type PermissionMode,
+  type Project,
   type Session,
   type Workspace,
   call,
@@ -358,9 +359,30 @@ export function ProjectWorkspace({
   useEffect(() => {
     if (seedDraft) writeStored(seedDraft.key, seedDraft.text);
   }, [seedDraft]);
-  const projects = allProjects.filter(
-    (p) => p.id === allowProject || (!p.assistant && visibleIn(p.org, org)),
+  const botSpace = useWorkspaceSelect(
+    (data) =>
+      allowProject && !data.projects.some((p) => p.id === allowProject)
+        ? data.bots?.find((b) => b.id === allowProject)
+        : undefined,
+    (a, b) => a === b || (!!a && !!b && a.id === b.id && a.name === b.name && a.org === b.org),
   );
+  const botProject = useMemo<Project | undefined>(
+    () =>
+      botSpace && {
+        id: botSpace.id,
+        name: botSpace.name,
+        org: botSpace.org ?? org,
+        path: "",
+        assistant: true,
+      },
+    [botSpace, org],
+  );
+  const projects = useMemo(() => {
+    const shown = allProjects.filter(
+      (p) => p.id === allowProject || (!p.assistant && visibleIn(p.org, org)),
+    );
+    return botProject ? [botProject, ...shown] : shown;
+  }, [allProjects, allowProject, org, botProject]);
   const project =
     projects.find((p) => p.id === projectId) ||
     (compact && seed?.projectId ? undefined : projects[0]);
@@ -885,7 +907,7 @@ export function ProjectWorkspace({
                 <div className="work-project-heading">
                   <div>
                     <p title={project.path}>
-                      {tagLabel(project.org)} · {project.path}
+                      {[tagLabel(project.org), project.path].filter(Boolean).join(" · ")}
                     </p>
                     {currentGit && <SessionGitLine git={currentGit} />}
                     {session && currentGit && nativeWorkspace && (
