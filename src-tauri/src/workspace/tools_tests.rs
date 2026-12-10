@@ -595,3 +595,27 @@ fn a_background_command_this_conversation_started_can_be_stopped() {
             .unwrap();
     assert_eq!(states, vec!["cancelled", "cancelled"]);
 }
+#[test]
+fn a_repeating_reminder_is_a_routine_marked_as_a_reminder() {
+    let f = fixture();
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":"","purpose":"reminder","name":"Stand-up","prompt":"Remind me about the stand-up","nextRun":"2030-01-02T09:00:00+09:00","repeat":"weekdays","enabled":true}),
+    );
+    assert!(saved["id"].is_string(), "{saved}");
+    let listed = call(&f.db, &f.thread, "routines", &json!({}));
+    assert_eq!(listed["routines"][0]["spec"]["purpose"], "reminder");
+    assert_eq!(
+        listed["routines"][0]["spec"]["trigger"]["repeat"],
+        "weekdays"
+    );
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":"","purpose":"alarm","name":"x","prompt":"y","nextRun":"2030-01-02T09:00:00Z","repeat":"daily","enabled":true})
+    )["error"]
+        .is_string());
+}

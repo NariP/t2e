@@ -41,6 +41,8 @@ pub struct Definition {
     pub thread: Option<String>,
     pub trigger: Trigger,
     pub artifact_ref: Option<Reference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
 }
 pub struct Dispatch {
     pub routine: String,
@@ -88,6 +90,13 @@ pub fn advance(at: i64, repeat: Repeat, now: i64) -> Result<Option<i64>> {
     }
 }
 pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<()> {
+    if spec
+        .purpose
+        .as_deref()
+        .is_some_and(|p| !["reminder", "task"].contains(&p))
+    {
+        return Err("A routine's purpose is reminder or task.".into());
+    }
     if spec.name.trim().is_empty()
         || spec.name.chars().count() > 160
         || spec.prompt.trim().is_empty()
