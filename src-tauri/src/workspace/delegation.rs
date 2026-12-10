@@ -25,6 +25,16 @@ pub fn create(
         return Err("Choose a project in the active scope.".into());
     }
     if kind == "bot" {
+        let paused: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT bot FROM bot_renderer_settings WHERE paused=1 AND bot=?)",
+                [&space],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if paused {
+            return Err("This bot is paused. Resume it before handing off work.".into());
+        }
         if !crate::today::bots::covers(db, &space, &org, project)? {
             return Err("This project is outside the bot’s approved scope.".into());
         }

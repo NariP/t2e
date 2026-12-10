@@ -445,6 +445,17 @@ pub fn covers(db: &Connection, id: &str, org: &str, project: &str) -> Result<boo
     let d = definition(db, org, id)?;
     Ok(d.projects.is_empty() || d.projects.iter().any(|x| x == project))
 }
+pub fn active_members(db: &Connection, org: &str) -> Result<Vec<String>> {
+    let mut stmt = db
+        .prepare("SELECT id FROM spaces WHERE kind='bot' AND connected=1 AND org=? AND id NOT IN (SELECT bot FROM bot_renderer_settings WHERE paused=1) ORDER BY id")
+        .map_err(err)?;
+    let ids = stmt
+        .query_map([org], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(ids)
+}
 pub fn allowed_actions(db: &Connection, thread: &str) -> Result<Vec<String>> {
     let mut stmt = db
         .prepare("SELECT kind FROM bot_ask WHERE bot IN (SELECT t.space FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND s.kind='bot' UNION SELECT p.space FROM tasks k JOIN threads p ON p.id=k.parent JOIN spaces s ON s.id=p.space WHERE k.child=?1 AND s.kind='bot') ORDER BY kind")

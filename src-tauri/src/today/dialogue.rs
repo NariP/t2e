@@ -31,6 +31,7 @@ struct Member {
     memory: String,
 }
 fn members(db: &Connection, org: &str, text: &str, hidden: &[String]) -> Result<Vec<Member>> {
+    let active = crate::today::bots::active_members(db, org)?;
     let mut stmt=db.prepare("SELECT id,name,substr(memory,1,3000) FROM spaces WHERE kind='bot' AND connected=1 AND org=? ORDER BY id").map_err(err)?;
     let rows = stmt
         .query_map([org], |r| {
@@ -44,7 +45,7 @@ fn members(db: &Connection, org: &str, text: &str, hidden: &[String]) -> Result<
     let mut matched = Vec::new();
     for row in rows {
         let bot = row.map_err(err)?;
-        if hidden.contains(&bot.id) {
+        if hidden.contains(&bot.id) || !active.contains(&bot.id) {
             continue;
         }
         let pos = [format!("@{{{}}}", bot.name), format!("@{}", bot.name)]

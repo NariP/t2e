@@ -178,3 +178,27 @@ fn a_bot_and_the_tasks_it_handed_off_share_its_do_not_ask_list_and_lead_tier() {
     assert_eq!(start.job.kind, "review");
     assert_eq!(start.options.unwrap().model(), "gpt-lead");
 }
+#[test]
+fn a_paused_bot_does_not_hand_off_work_or_report() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_renderer_settings(bot,meta,paused) VALUES('b','{}',1);").unwrap();
+    let refused = model::delegation::create(&db, "parent", "p", "Draft the notes", "paused-job");
+    assert!(refused.is_err());
+    db.execute(
+        "UPDATE bot_renderer_settings SET paused=0 WHERE bot='b'",
+        [],
+    )
+    .unwrap();
+    assert!(model::delegation::create(&db, "parent", "p", "Draft the notes", "paused-job").is_ok());
+    let members = crate::today::bots::active_members(&db, "one").unwrap();
+    assert_eq!(members, vec!["b".to_owned()]);
+    db.execute(
+        "UPDATE bot_renderer_settings SET paused=1 WHERE bot='b'",
+        [],
+    )
+    .unwrap();
+    assert!(crate::today::bots::active_members(&db, "one")
+        .unwrap()
+        .is_empty());
+}

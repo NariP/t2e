@@ -102,7 +102,7 @@ pub fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
         .checked_add_days(Days::new(1))
         .ok_or("Invalid report day.")?;
     let midnight = stamp(today, NaiveTime::MIN)?;
-    let mut config=tx.prepare("SELECT r.bot,s.name,s.org,r.hm,r.language,r.last_day FROM bot_report r JOIN spaces s ON s.id=r.bot WHERE r.enabled=1 AND s.connected=1").map_err(err)?;
+    let mut config=tx.prepare("SELECT r.bot,s.name,s.org,r.hm,r.language,r.last_day FROM bot_report r JOIN spaces s ON s.id=r.bot WHERE r.enabled=1 AND s.connected=1 AND r.bot NOT IN (SELECT bot FROM bot_renderer_settings WHERE paused=1)").map_err(err)?;
     let bots = config
         .query_map([], |r| {
             Ok((
