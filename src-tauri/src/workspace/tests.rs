@@ -1107,3 +1107,41 @@ fn compact_on_a_live_runner_session_uses_the_runner_s_own_compaction() {
         .unwrap();
     assert_eq!(checkpoints, 0);
 }
+
+#[test]
+fn a_limit_moves_to_the_next_installed_runner_with_a_continue_prompt() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    for (from, to) in [("codex", "gemini"), ("gemini", "claude")] {
+        let id = action(
+            &mut db,
+            json!({"kind":"newThread","space":"today","title":from}),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let req = Turn {
+            id: id.clone(),
+            request: format!("turn-{from}"),
+            text: "Review the draft".into(),
+        };
+        let options: crate::workspace::Options =
+            serde_json::from_value(json!({"runner":from,"model":"","effort":null})).unwrap();
+        assert!(super::turn_with_options(&mut db, &req, &options, |_| {
+            Err(crate::workspace::USAGE_LIMIT.into())
+        })
+        .is_err());
+        let queued = followups::list(&db, &id).unwrap();
+        assert_eq!(queued.as_array().unwrap().len(), 1, "{from}");
+        assert_eq!(queued[0]["text"], super::fallback::CONTINUE_PROMPT);
+        let runner: String = db
+            .query_row(
+                "SELECT json_extract(options,'$.runner') FROM followups WHERE thread=?",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(runner, to);
+    }
+}

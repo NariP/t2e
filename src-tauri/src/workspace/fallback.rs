@@ -2,6 +2,7 @@ use super::{error, followups, Result, Turn};
 use crate::{onboarding::RunnerId, workspace::Options};
 use rusqlite::{params, Connection, OptionalExtension};
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS runner_switches(source TEXT PRIMARY KEY,target TEXT NOT NULL UNIQUE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);";
+pub const CONTINUE_PROMPT: &str = "이전 실행이 사용 한도로 중단돼 실행기를 바꿔 이어서 진행해요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 작업 기록을 확인해 남은 일을 이어서 해 주세요.";
 pub fn root(db: &Connection, id: &str, key: &str) -> Result<Option<String>> {
     db.query_row(
         "SELECT root FROM runner_switches WHERE thread=? AND target=?",
@@ -26,10 +27,18 @@ pub fn plan(
     original: &str,
     options: &Options,
 ) -> Result<Option<String>> {
-    let (runner, name) = match options.runner {
-        RunnerId::Claude => (RunnerId::Codex, "Codex"),
-        RunnerId::Codex => (RunnerId::Claude, "Claude"),
-        RunnerId::Gemini => return Ok(None),
+    let order = [RunnerId::Claude, RunnerId::Codex, RunnerId::Gemini];
+    let at = order.iter().position(|r| *r == options.runner).unwrap_or(0);
+    let Some(runner) = (1..order.len())
+        .map(|step| order[(at + step) % order.len()])
+        .find(|r| cfg!(test) || r.executable().is_ok())
+    else {
+        return Ok(None);
+    };
+    let name = match runner {
+        RunnerId::Claude => "Claude",
+        RunnerId::Codex => "Codex",
+        RunnerId::Gemini => "Gemini",
     };
     if root(db, &turn.id, &turn.request)?.is_some() {
         return Ok(None);
@@ -40,7 +49,7 @@ pub fn plan(
         model: String::new(),
         effort: None,
     };
-    let row = followups::add(db, &turn.id, &turn.text, next)?;
+    let row = followups::add(db, &turn.id, CONTINUE_PROMPT, next)?;
     let new: String = db
         .query_row(
             "SELECT request FROM followups WHERE id=?",
