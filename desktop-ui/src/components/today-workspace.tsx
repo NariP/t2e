@@ -6,7 +6,6 @@ import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { useUiRequest } from "@/lib/use-ui-request";
-import { CaptureShortcuts } from "./capture-receipts";
 import { setAttachmentDraft } from "./composer-attachments";
 import { CompactionNotice, ContextIndicator } from "./context-indicator";
 import { deferred } from "./deferred";
@@ -146,7 +145,7 @@ const useBriefing = () => {
       .slice(0, 5),
   };
 };
-function TodayWelcome({ onVault }: { onVault: () => void }) {
+function TodayWelcome() {
   const { projects, waiting, running } = useBriefing();
   return (
     <>
@@ -164,18 +163,18 @@ function TodayWelcome({ onVault }: { onVault: () => void }) {
             {projects}개 프로젝트 · 확인 필요 {waiting} · 실행 중 {running}
           </p>
         </div>
-        <Button
-          variant="link"
-          size="xs"
-          className="today-inbox-link"
-          type="button"
-          onClick={onVault}
-        >
-          알림함 보기
-        </Button>
       </div>
       <div className="t2e-message">
-        <img src="/brand/momo-face-64.webp" alt="T2E" />
+        <strong>
+          <img
+            className="chat-avatar"
+            src="/brand/t2e-face-64.webp"
+            width={28}
+            height={28}
+            alt=""
+          />
+          T2E
+        </strong>
         <p>
           {nativeWorkspace
             ? "오늘의 업무를 물어보거나 할 일을 맡겨 주세요. 개발 작업은 연결된 프로젝트에서 진행해요."
@@ -239,13 +238,11 @@ export function TodayWorkspace({
   composeBot = false,
   onDraftOpened,
   onProject,
-  onVault,
 }: {
   org: string;
   composeBot?: boolean;
   onDraftOpened?: () => void;
   onProject: (seed: WorkSeed) => void;
-  onVault: () => void;
 }) {
   const notices = useTodayNotices();
   const [voiceActive, setVoiceActive] = useState(false);
@@ -508,8 +505,7 @@ export function TodayWorkspace({
       <section className={`today-workspace ${conversation ? "is-conversation" : ""}`}>
         <div className="today-scroll" ref={scroll} onScroll={follow.onScroll}>
           <div className="today-content">
-            <CaptureShortcuts />
-            {!conversation && <TodayWelcome onVault={onVault} />}
+            {!conversation && <TodayWelcome />}
             {data.error && <p role="alert">{data.error}</p>}
             {pendingSettings && (
               <SettingsConfirmation

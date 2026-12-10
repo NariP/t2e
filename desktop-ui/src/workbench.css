@@ -133,24 +133,26 @@
   font-size: 15px;
 }
 .t2e-message {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  display: grid;
+  gap: 6px;
   margin: 20px 0;
 }
-.t2e-message img {
-  width: 36px;
-  height: 36px;
-  object-fit: contain;
-  padding: 2px;
-  border-radius: 12px;
-  background: var(--brand-subtle);
-  border: 1px solid var(--brand-subtle-border);
+.t2e-message strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.t2e-message .chat-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  object-fit: cover;
 }
 .t2e-message :is(p, output:not([data-inline], [data-block])) {
   font-size: 16px;
   line-height: 1.8;
-  padding-top: 4px;
 }
 .briefing-cards {
   display: grid;

@@ -1676,5 +1676,13 @@
     "ids": [
       "F02-05"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/today-header.test.mjs",
+    "name": "Today opens without the record shortcuts or an inbox link and T2E speaks with the app character above its line",
+    "ids": [
+      "F02-01"
+    ]
   }
 ]

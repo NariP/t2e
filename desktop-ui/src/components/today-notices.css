@@ -110,18 +110,6 @@
   color: var(--status-error);
 }
 
-.today-inbox-link {
-  margin-left: auto;
-  flex-shrink: 0;
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
-  background: none;
-  border: 0;
-  color: var(--muted-foreground);
-  font-size: 13px;
-}
-
 .notice-chat-time {
   display: block;
   margin: -2px 0 14px;

@@ -122,7 +122,7 @@ const MessageRow = memo(
             <strong>
               <img
                 className="chat-avatar"
-                src="/brand/momo-face-64.webp"
+                src="/brand/t2e-face-64.webp"
                 width={28}
                 height={28}
                 alt=""

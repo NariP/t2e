@@ -937,7 +937,7 @@ export function ProjectWorkspace({
                         <div className="chat-start">
                           <img
                             className="project-greeting-avatar"
-                            src="/brand/momo-face-128.webp"
+                            src="/brand/t2e-face-128.webp"
                             alt="T2E"
                           />
                           <h3>{project.name}에서 무엇을 할까요?</h3>

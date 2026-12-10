@@ -971,7 +971,6 @@ export default function App() {
                     setWorkSeed(seed);
                     navigate("projects");
                   }}
-                  onVault={() => navigate("inbox")}
                 />
               </Timed>
             )}
