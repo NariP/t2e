@@ -194,7 +194,9 @@ pub fn refresh(root: &Path, runner: RunnerId, mut cmd: Command, at: i64) -> Resu
         ),
     };
     let mut db = open(root)?;
-    let tx = db.transaction().map_err(err)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
     tx.execute(
         "DELETE FROM usage_limits WHERE provider=? AND seen<=?",
         rusqlite::params![provider, at],

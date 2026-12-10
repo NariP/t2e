@@ -271,7 +271,9 @@ pub fn handle(
                 workflow: workflow.to_string(),
             };
             authorized(root, &db, &r)?;
-            let tx = db.unchecked_transaction().map_err(err)?;
+            let tx =
+                rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
+                    .map_err(err)?;
             tx.execute(
                 "DELETE FROM skill_routes WHERE actor=? AND topic=? AND organization=?",
                 params![r.actor, r.topic, r.organization],

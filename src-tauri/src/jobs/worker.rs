@@ -158,7 +158,9 @@ pub(super) fn connect_with(
     let caps: Capabilities = serde_json::from_value(remote["capabilities"].clone())
         .map_err(|_| "Invalid worker capabilities")?;
     let mut db = config(root)?;
-    let tx = db.transaction().map_err(err)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
     let id:String=tx.query_row("INSERT INTO worker_hosts VALUES(?,?,?,?,?) ON CONFLICT(org,alias) DO UPDATE SET name=excluded.name,capabilities=excluded.capabilities RETURNING id",params![Uuid::new_v4().to_string(),org,name.trim(),alias,serde_json::to_string(&caps).map_err(err)?],|r|r.get(0)).map_err(err)?;
     tx.execute("DELETE FROM disabled_workers WHERE id=?", [&id])
         .map_err(err)?;

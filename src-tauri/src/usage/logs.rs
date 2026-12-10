@@ -192,7 +192,9 @@ pub(super) fn scan(db: &mut Connection, home: &Path, now: i64) -> Result<()> {
             if prior.as_deref() == Some(&stamp) {
                 continue;
             }
-            let tx = db.transaction().map_err(err)?;
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(err)?;
             file(&tx, e.path(), provider, since, now)?;
             tx.execute("INSERT INTO usage_files VALUES(?,?) ON CONFLICT(digest) DO UPDATE SET stamp=excluded.stamp",params![key,stamp]).map_err(err)?;
             tx.commit().map_err(err)?;

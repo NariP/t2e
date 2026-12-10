@@ -322,7 +322,7 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
         Query::Memories{space}=>rows(db,"SELECT json_object('id',id,'category',category,'text',body) FROM memories WHERE space=? ORDER BY id DESC",[space]),
         Query::ImportedProjects{org} => rows(db,"SELECT json_object('id',s.id,'name',s.name,'org',s.org,'path',s.path) FROM spaces s JOIN imported_project_folders f ON f.project=s.id WHERE f.approved=0 AND s.org=? ORDER BY s.name,s.id",[org]),
         Query::RendererIndex => {
-            let tx = db.unchecked_transaction().map_err(error)?;
+            let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred).map_err(error)?;
             let projects = query(&tx, Query::Projects)?;
             let mut bots = query(&tx, Query::Bots)?;
             bots.as_array_mut().ok_or("Invalid roster.")?.extend(crate::today::bots::creation::list(&tx,None,"pending")?);
@@ -638,7 +638,9 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
             Ok(options) => options,
             Err(_) => continue,
         };
-        let tx = db.transaction().map_err(error)?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(error)?;
         let queued = followups::add(&tx, &thread, RESUME_PROMPT, options)?;
         let next: String = tx
             .query_row(

@@ -158,7 +158,8 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
     Ok(())
 }
 pub fn archive_due(db: &Connection, at: i64) -> Result<usize> {
-    let tx = db.unchecked_transaction().map_err(error)?;
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
     let cutoff = at.saturating_sub(1800);
     let changed=tx.execute("UPDATE threads SET archived=1 WHERE archived=0 AND id IN (SELECT child FROM tasks WHERE state='done' AND finished<=?) AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=threads.id AND d.state='submitted')",[cutoff]).map_err(error)?;
     tx.execute("UPDATE tasks SET state='archived' WHERE state='done' AND finished<=? AND EXISTS(SELECT 1 FROM threads t WHERE t.id=tasks.child AND t.archived=1)",[cutoff]).map_err(error)?;

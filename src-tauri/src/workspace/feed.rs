@@ -40,7 +40,8 @@ pub fn page(
     before: Option<i64>,
     oldest: Option<i64>,
 ) -> Result<Value> {
-    let tx = db.unchecked_transaction().map_err(error)?;
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred)
+        .map_err(error)?;
     let last: i64 = tx
         .query_row(
             "SELECT coalesce(max(id),0) FROM messages WHERE thread=?",

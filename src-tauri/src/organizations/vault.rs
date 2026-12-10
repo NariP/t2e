@@ -165,7 +165,9 @@ pub(super) fn read_matching(
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .map_err(sql)?;
-    let db = conn.transaction().map_err(sql)?;
+    let db = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+        .map_err(sql)?;
     accessible(&db)?;
     let key = master(&db, root, provider, false)?;
     let value: Vec<u8> = db

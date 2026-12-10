@@ -624,7 +624,9 @@ pub fn submit_reply(
             Ok(())
         }
     });
-    let tx = db.transaction().map_err(error)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
     let status = if outcome.is_ok() {
         "sent"
     } else {

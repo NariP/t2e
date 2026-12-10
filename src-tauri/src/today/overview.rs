@@ -25,7 +25,9 @@ pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
     if org.is_some_and(|id| orgs.as_array().is_some_and(|v| v.iter().any(|i| i == id))) {
         return Err("Choose a visible organization.".into());
     }
-    let tx = db.transaction().map_err(err)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+        .map_err(err)?;
     let projects:i64=tx.query_row("SELECT count(*) FROM spaces WHERE connected=1 AND kind='project' AND (?1 IS NULL OR org=?1) AND org NOT IN (SELECT value FROM json_each(?2))",params![org,orgs.to_string()],|r|r.get(0)).map_err(err)?;
     let mut st=tx.prepare("WITH active AS (
  SELECT DISTINCT thread FROM run_jobs WHERE json_extract(record,'$.state')='running' AND json_extract(record,'$.leaseUntil')>unixepoch()

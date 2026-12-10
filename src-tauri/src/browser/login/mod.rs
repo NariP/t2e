@@ -102,7 +102,11 @@ fn read(
 }
 fn forget(root: &Path, org: &str, origin: &str, id: Uuid) -> Result<()> {
     let mut db = Connection::open(root.join("vault.sqlite")).map_err(err)?;
-    let tx = db.transaction().map_err(err)?;
+    db.busy_timeout(std::time::Duration::from_secs(4))
+        .map_err(err)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
     if tx
         .execute(
             "DELETE FROM browser_logins WHERE org=? AND origin=? AND id=?",

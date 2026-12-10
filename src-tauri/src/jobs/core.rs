@@ -337,7 +337,9 @@ fn execute_bound(
                     short_wait(&mut db, &claimed.id, value)?;
                     std::thread::sleep(Duration::from_secs(value as u64));
                 }
-                let tx = db.transaction().map_err(err)?;
+                let tx = db
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(err)?;
                 tx.execute(
                     "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
                     params![turn.id, turn.text],

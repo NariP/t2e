@@ -54,7 +54,9 @@ pub fn choose(
     selector: &str,
     hidden: &[String],
 ) -> Result<Value> {
-    let tx = db.transaction().map_err(err)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
     scope(&tx, org, thread)?;
     let selector = selector.trim().trim_start_matches('#');
     let candidates = pending(&tx, org, hidden)?;
@@ -109,7 +111,9 @@ pub fn decide(
     if !matches!(decision, "save" | "dismiss") || !matches!(runner, "claude" | "codex" | "gemini") {
         return Err("Choose a suggestion action.".into());
     }
-    let tx = db.transaction().map_err(err)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
     let current = card(&tx, org, thread, hidden)?;
     if current["id"] != id {
         return Err("Open this suggestion before changing it.".into());

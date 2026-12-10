@@ -57,3 +57,41 @@ fn rejects_comments_but_accepts_attribution_and_literals() {
     let source="// SPDX-License-Identifier: Apache-2.0\nlet url = r#\"https://example.invalid/*\"#;\nlet spacing=1;/* inline comment */\n/// pending documentation\n";
     assert_eq!(code_comments(source), vec![3, 4]);
 }
+fn implicit_transactions(source: &str) -> Vec<usize> {
+    source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(".transaction()") || line.contains("unchecked_transaction()"))
+        .map(|(i, _)| i + 1)
+        .collect()
+}
+fn inspect_transactions(dir: &Path, errors: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if entry.file_type().unwrap().is_dir() {
+            inspect_transactions(&path, errors)
+        } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
+            for line in implicit_transactions(&fs::read_to_string(&path).unwrap()) {
+                errors.push(format!(
+                    "{}:{line} transaction without Immediate or Deferred",
+                    path.display()
+                ));
+            }
+        }
+    }
+}
+#[test]
+fn profile_transactions_say_whether_they_take_the_write_lock() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut errors = Vec::new();
+    inspect_transactions(&root.join("src-tauri/src"), &mut errors);
+    errors.sort();
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+#[test]
+fn implicit_transactions_are_found() {
+    let source = "let a = db.transaction()?;\nlet b = db.transaction_with_behavior(Immediate)?;\nlet c = db.unchecked_transaction()?;\n";
+    assert_eq!(implicit_transactions(source), vec![1, 3]);
+}

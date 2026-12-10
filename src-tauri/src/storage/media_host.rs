@@ -190,7 +190,8 @@ pub fn archived_preview(
 ) -> Result<ArchiveReview> {
     let mut state = lock(&state.media)?;
     let db = db(&root.0)?;
-    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    let tx = rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
     let review = media::plan_sessions(&tx, &selected)?;
     let ticket = uuid::Uuid::new_v4().to_string();
     state.review = Some((ticket.clone(), review.clone()));

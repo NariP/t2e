@@ -62,7 +62,9 @@ fn record(
     role: &str,
     answer: &str,
 ) -> Result<(), String> {
-    let tx = db.transaction().map_err(error)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
     tx.execute("UPDATE peer_reviews SET stage=?1,first_reply=CASE WHEN ?1='peer' THEN ?2 ELSE first_reply END WHERE request=?3",params![next,answer,key]).map_err(error)?;
     tx.execute(
         "INSERT INTO messages(thread,role,body)VALUES(?,?,?)",
@@ -128,7 +130,9 @@ pub fn run(
         } else {
             "claude"
         };
-        let tx = db.transaction().map_err(error)?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(error)?;
         tx.execute("INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES(?,?,?,?,'first')",params![r.request,r.thread,selected,changes]).map_err(error)?;
         tx.execute(
             "INSERT INTO peer_review_order VALUES(?,?)",
