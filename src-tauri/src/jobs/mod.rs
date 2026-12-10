@@ -7,8 +7,8 @@ use core::*;
 pub(crate) fn prepare_overview(db: &rusqlite::Connection) -> Result<()> {
     init(db)
 }
+pub use core::{awaiting_user, with_options, with_slot};
 pub(crate) use core::{decision_denied, WaitFor};
-pub use core::{with_options, with_slot};
 #[cfg(test)]
 use policy::{Active, Policy};
 use serde::Deserialize;

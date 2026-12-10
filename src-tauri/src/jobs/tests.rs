@@ -601,3 +601,38 @@ fn a_run_that_outlives_its_lease_still_finishes_while_the_app_runs_it() {
     .unwrap();
     assert_eq!(list(&db).unwrap()["jobs"][0]["state"], "succeeded");
 }
+
+#[test]
+fn a_run_waiting_for_the_user_gives_its_seat_to_the_next_task() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let thread = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Seats".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let start = |db: &mut rusqlite::Connection, request: &str| {
+        let turn = Turn {
+            id: thread.clone(),
+            request: request.into(),
+            text: format!("Task {request}"),
+        };
+        enroll(db, &turn, Claude, true, 100).unwrap();
+        admit(db, request, 100).unwrap()
+    };
+    for request in ["one", "two", "three"] {
+        assert!(start(&mut db, request).is_some());
+    }
+    assert!(start(&mut db, "four").is_none());
+    let one = Running::hold("one");
+    awaiting_user("one", true);
+    assert!(admit(&mut db, "four", 100).unwrap().is_some());
+    awaiting_user("one", false);
+    drop(one);
+}

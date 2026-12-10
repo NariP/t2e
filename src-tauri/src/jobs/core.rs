@@ -130,9 +130,28 @@ static LIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
 fn live(id: &str) -> bool {
     LIVE.lock().is_ok_and(|ids| ids.contains(id))
 }
-struct Running(String);
+static WAITING: std::sync::LazyLock<Mutex<std::collections::HashMap<String, usize>>> =
+    std::sync::LazyLock::new(Mutex::default);
+fn awaiting(id: &str) -> bool {
+    WAITING.lock().is_ok_and(|ids| ids.contains_key(id))
+}
+pub fn awaiting_user(id: &str, waiting: bool) {
+    if let Ok(mut ids) = WAITING.lock() {
+        let count = ids.entry(id.to_owned()).or_default();
+        if waiting {
+            *count += 1;
+        } else {
+            *count = count.saturating_sub(1);
+        }
+        if *count == 0 {
+            ids.remove(id);
+        }
+    }
+    CHANGED.1.notify_all();
+}
+pub(super) struct Running(String);
 impl Running {
-    fn hold(id: &str) -> Self {
+    pub(super) fn hold(id: &str) -> Self {
         if let Ok(mut ids) = LIVE.lock() {
             ids.insert(id.to_owned());
         }
@@ -142,6 +161,9 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         if let Ok(mut ids) = LIVE.lock() {
+            ids.remove(&self.0);
+        }
+        if let Ok(mut ids) = WAITING.lock() {
             ids.remove(&self.0);
         }
     }
@@ -163,6 +185,9 @@ fn active(db: &Connection, time: i64) -> Result<Vec<(String, Active)>> {
                 continue;
             }
             kit::renew(&Selected { db, id: &job.id }, &job, time + LEASE)?;
+        }
+        if awaiting(&job.id) {
+            continue;
         }
         running.push((
             job.id,

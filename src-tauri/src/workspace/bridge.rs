@@ -508,8 +508,14 @@ pub fn run(
                 transcript.result(event["text"].as_str().unwrap_or(""));
                 transcript.publish(&mut emit)?;
             }
-            "approval" => ask(&db, request, &event)?,
-            "resolved" => resolved(&db, event["id"].as_str().unwrap_or(""))?,
+            "approval" => {
+                ask(&db, request, &event)?;
+                crate::jobs::awaiting_user(request.request, true);
+            }
+            "resolved" => {
+                resolved(&db, event["id"].as_str().unwrap_or(""))?;
+                crate::jobs::awaiting_user(request.request, false);
+            }
             "usage" => meter(&event["data"], &mut usage),
             "activity" => note(&db, request, &event)?,
             "app_tool" => {
