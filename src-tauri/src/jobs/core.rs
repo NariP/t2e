@@ -200,6 +200,29 @@ fn active(db: &Connection, time: i64) -> Result<Vec<(String, Active)>> {
     }
     Ok(running)
 }
+pub fn close_left_running(db: &Connection) -> Result<()> {
+    init(db)?;
+    let mut stmt = db
+        .prepare("SELECT id FROM run_jobs WHERE json_extract(record,'$.state')='running'")
+        .map_err(err)?;
+    let ids = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(stmt);
+    for id in ids {
+        let job = load(db, &id)?;
+        kit::finish(
+            &Selected { db, id: &id },
+            &job,
+            State::Uncertain,
+            json!({"reason":"app_restarted"}),
+            0,
+        )?;
+    }
+    Ok(())
+}
 pub(super) fn admit(db: &mut Connection, id: &str, time: i64) -> Result<Option<Job>> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)

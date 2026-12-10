@@ -519,6 +519,26 @@ pub struct RunContext {
     pub cwd: Option<String>,
     pub agent: Option<crate::workspace::bridge::Agent>,
 }
+pub fn recover_after_restart(root: &Path) -> Result<()> {
+    if !root.join("workspace.sqlite3").is_file() {
+        return Ok(());
+    }
+    let mut db = database(root)?;
+    crate::jobs::close_left_running(&db)?;
+    let mut stmt = db
+        .prepare("SELECT DISTINCT thread FROM deliveries WHERE state='submitted'")
+        .map_err(error)?;
+    let threads = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(error)?;
+    drop(stmt);
+    for thread in threads {
+        recover_interrupted(&mut db, &thread)?;
+    }
+    Ok(())
+}
 pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)

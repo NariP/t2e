@@ -636,3 +636,56 @@ fn a_run_waiting_for_the_user_gives_its_seat_to_the_next_task() {
     awaiting_user("one", false);
     drop(one);
 }
+
+#[test]
+fn reopening_the_app_closes_runs_left_from_the_last_session() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let thread = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Before quit".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let turn = Turn {
+        id: thread.clone(),
+        request: "left-running".into(),
+        text: "Long task".into(),
+    };
+    enroll(&mut db, &turn, Claude, false, now()).unwrap();
+    admit(&mut db, "left-running", now()).unwrap().unwrap();
+    db.execute(
+        "INSERT INTO deliveries(request,thread,text,state) VALUES('left-running',?,'Long task','submitted')",
+        [&thread],
+    )
+    .unwrap();
+    drop(db);
+    crate::workspace::model::recover_after_restart(root.path()).unwrap();
+    let db = crate::workspace::model::database(root.path()).unwrap();
+    assert_eq!(list(&db).unwrap()["jobs"][0]["state"], "uncertain");
+    let delivery: String = db
+        .query_row(
+            "SELECT state FROM deliveries WHERE request='left-running'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(delivery, "uncertain");
+    let notes: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE thread=? AND role='error'",
+            [&thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(notes, 1);
+    crate::workspace::model::recover_after_restart(root.path()).unwrap();
+    let empty = tempdir().unwrap();
+    crate::workspace::model::recover_after_restart(empty.path()).unwrap();
+    assert!(!empty.path().join("workspace.sqlite3").exists());
+}
