@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL);
+pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);";
 const LINE_CAP: u64 = 8 * 1024 * 1024;
 const REPLY_CAP: usize = 100_000;
@@ -374,6 +374,32 @@ fn meter(data: &Value, meter: &mut Meter) {
     }
 }
 
+const ACTIVITIES: i64 = 200;
+fn note(db: &Connection, request: &Request, event: &Value) -> Result<(), String> {
+    let clip = |key: &str, max: usize| -> String {
+        event[key]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(max)
+            .collect()
+    };
+    let text = clip("text", 200);
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    db.execute(
+        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
+        params![request.thread, request.request, text, clip("detail", 2000)],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "DELETE FROM run_activities WHERE thread=?1 AND id<=(SELECT id FROM run_activities WHERE thread=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+        params![request.thread, ACTIVITIES],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
 pub fn run(
     mut cmd: Command,
     request: &Request,
@@ -469,6 +495,7 @@ pub fn run(
             "approval" => ask(&db, request, &event)?,
             "resolved" => resolved(&db, event["id"].as_str().unwrap_or(""))?,
             "usage" => meter(&event["data"], &mut usage),
+            "activity" => note(&db, request, &event)?,
             "app_tool" => {
                 let mut reply = json!({"type":"tool_result","id":event["id"]});
                 let result = super::tools::call(

@@ -135,6 +135,9 @@ pub enum Query {
         id: String,
         before: Option<i64>,
     },
+    Activities {
+        id: String,
+    },
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -340,6 +343,7 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
          LEFT JOIN spaces b ON b.id=parent.space AND b.kind='bot' AND b.org=(SELECT org FROM spaces WHERE id=t.space)
          WHERE t.space=? AND t.archived=? AND instr(lower(t.title),lower(?))>0 ORDER BY t.rowid DESC",params![space,archived,search]),
         Query::Thread{id}=>rows(db,"SELECT json_object('id',id,'space',space,'title',title,'draft',draft,'lastRun',json((SELECT settings FROM thread_run_settings WHERE thread=threads.id)),'permission',coalesce((SELECT mode FROM permissions WHERE thread=threads.id),'risky')) FROM threads WHERE id=?",[id])?.as_array_mut().and_then(|v|v.pop()).ok_or_else(||"Conversation not found.".into()),
+        Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM run_activities WHERE thread=? ORDER BY id",[id]),
         Query::Messages{id,before}=>rows(db,"SELECT json_object('id',id,'role',role,'text',body,'rating',rating,'feedback',feedback) FROM (SELECT * FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) ORDER BY id",params![id,before.unwrap_or(i64::MAX)])
     }
 }

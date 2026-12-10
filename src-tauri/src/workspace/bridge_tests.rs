@@ -351,3 +351,31 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert!(refused["error"].as_str().unwrap().contains("sessions"));
     assert!(refused.get("result").is_none());
 }
+#[test]
+fn tool_activity_reported_during_a_run_is_kept_for_the_conversation() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"activity","text":"Read","detail":"src/main.rs"}'
+printf '%s\n' '{"type":"activity","text":"Bash","detail":"cargo test"}'
+printf '%s\n' '{"type":"message","id":"a","text":"Done"}'
+printf '%s\n' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let agent = agent("allow");
+    run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    let db = database(fixture.profile.path()).unwrap();
+    let seen = model::query(
+        &db,
+        serde_json::from_value(json!({"kind":"activities","id":fixture.thread})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(seen[0]["text"], "Read");
+    assert_eq!(seen[0]["detail"], "src/main.rs");
+    assert_eq!(seen[0]["request"], "request-1");
+    assert_eq!(seen[1]["text"], "Bash");
+    assert!(seen[1]["at"].is_i64());
+    assert_eq!(seen.as_array().unwrap().len(), 2);
+}
