@@ -267,6 +267,54 @@ fn connector_double(
     }
     Err("Unexpected mock connector target".into())
 }
+fn resume_quit_runs(root: &Path, db: &mut rusqlite::Connection) -> Result<(), String> {
+    let failing = root.join("fixture-resume-fail");
+    for thread in model::take_resumable() {
+        if failing.is_file() {
+            let reason = std::fs::read_to_string(&failing).map_err(|e| e.to_string())?;
+            model::resume_failed(root, &thread, reason.trim())?;
+            continue;
+        }
+        model::followups::drain(
+            db,
+            &thread,
+            |db, turn, options| {
+                model::turn_with_options(db, turn, &options, |_| Ok("Resumed work finished".into()))
+            },
+            || {},
+        )?;
+    }
+    Ok(())
+}
+fn quit_mid_run(root: &Path, db: &rusqlite::Connection, args: &Value) -> Result<Value, String> {
+    let thread = args["thread"].as_str().ok_or("Missing thread")?;
+    let request = format!("quit-{thread}");
+    let state = if args["stopped"] == true {
+        "failed"
+    } else {
+        "submitted"
+    };
+    let at = chrono::Utc::now().timestamp() - args["minutesAgo"].as_i64().unwrap_or(1) * 60;
+    db.execute(
+        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'Render the report',?)",
+        rusqlite::params![request, thread, state],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?1,?2,?3) ON CONFLICT(thread) DO UPDATE SET request=?2,settings=?3",
+        rusqlite::params![thread, request, json!({"runner":"codex","model":"","effort":null}).to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,'Bash','render',?)",
+        rusqlite::params![thread, request, at],
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(reason) = args["failResume"].as_str() {
+        std::fs::write(root.join("fixture-resume-fail"), reason).map_err(|e| e.to_string())?;
+    }
+    Ok(Value::Null)
+}
 fn bundled_simulator(root: &Path) -> Result<Value, String> {
     let installed = t2e::artifacts::handle(root, json!({"op":"list","context":null}))?;
     if installed.as_array().is_some_and(|rows| {
@@ -390,6 +438,7 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     let mut db = model::database(&root.0)?;
+    resume_quit_runs(&root.0, &mut db)?;
     let (_app, real) = forwarder(&root.0)?;
     let telegram = t2e::artifacts::telegram::Logins::default();
     let mut mcp = mcp_fixture::Mcp::default();
@@ -774,6 +823,7 @@ fn main() -> Result<(), String> {
                     )?;
                     t2e_chrome_host::read_frame(&mut stream)
                 }
+                "fixture_quit_mid_run" => quit_mid_run(&root.0, &db, args),
                 "fixture_bundled_addons" => t2e::simulator::install(&root.0).map(|_| Value::Null),
                 "simulator_control" => bundled_simulator(&root.0),
                 "media_selection" => Ok(json!([])),
