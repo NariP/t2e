@@ -168,3 +168,29 @@ fn briefing_summarizes_scoped_balances_and_appends_pending_suggestions_as_plain_
         .unwrap();
     assert_eq!(reply, "Briefing\nSummary\nSuggestion · Weekly exports");
 }
+
+#[test]
+fn meeting_bots_answer_knowing_their_role_and_recent_work() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    install(&db).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Reviewer','org','their-notes'),('p','project','Release','org',''),('today:org','today','Today','org','');INSERT INTO threads(id,space,title) VALUES('t','today:org','Meet'),('bt','b','Chat'),('job','p','Job');INSERT INTO bot_config(bot,definition,revision) VALUES('b','{\"name\":\"Writer\",\"duty\":\"Write release notes\",\"skills\":[],\"projects\":[],\"runner\":null}',1);INSERT INTO tasks(request,parent,child,prompt,state) VALUES('k1','bt','job','Draft the changelog','done');").unwrap();
+    let input = dialogue::Request {
+        thread: "t".into(),
+        request: "meeting-ctx".into(),
+        text: "@Writer @Reviewer plan".into(),
+        organization: "org".into(),
+        language: "en".into(),
+        kind: dialogue::Kind::Meeting,
+    };
+    let mut prompts = Vec::new();
+    dialogue::respond(&mut db, &input, &[], |prompt| {
+        prompts.push(prompt.to_owned());
+        Ok("ok".into())
+    })
+    .unwrap();
+    let writer = prompts.iter().find(|p| p.contains("my-notes")).unwrap();
+    assert!(writer.contains("Write release notes"));
+    assert!(writer.contains("Draft the changelog"));
+    assert!(prompts.last().unwrap().contains("hand"));
+}
