@@ -307,3 +307,52 @@ fn a_routine_is_saved_for_this_project_and_listed_back() {
         assert!(call(&f.db, &f.thread, "routine_save", &refused)["error"].is_string());
     }
 }
+#[test]
+fn todos_are_saved_finished_and_removed_within_the_conversation_scope() {
+    let f = fixture();
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "journal_save",
+        &json!({"kind":"todo","date":"2030-01-02","title":"Send the notes","content":"After the review","topic":"release"}),
+    );
+    let id = saved["id"].as_i64().unwrap();
+    let listed = call(&f.db, &f.thread, "journal_list", &json!({}));
+    assert_eq!(listed["records"][0]["title"], "Send the notes");
+    assert_eq!(listed["records"][0]["done"], false);
+    assert_eq!(
+        call(&f.db, &f.foreign, "journal_list", &json!({}))["records"],
+        json!([])
+    );
+    for action in ["todo_update", "journal_delete"] {
+        assert!(
+            call(&f.db, &f.foreign, action, &json!({"id":id,"done":true}))["error"].is_string()
+        );
+    }
+    call(
+        &f.db,
+        &f.thread,
+        "todo_update",
+        &json!({"id":id,"date":"2030-01-03","done":true,"evidence":"Sent on Thursday"}),
+    );
+    let row = &call(&f.db, &f.thread, "journal_list", &json!({}))["records"][0];
+    assert_eq!(row["date"], "2030-01-03");
+    assert_eq!(row["title"], "Send the notes");
+    assert_eq!(row["done"], true);
+    assert_eq!(row["evidence"], "Sent on Thursday");
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "journal_save",
+        &json!({"kind":"todo","date":"someday","title":"Bad date","content":""})
+    )["error"]
+        .is_string());
+    assert_eq!(
+        call(&f.db, &f.thread, "journal_delete", &json!({"id":id}))["deleted"],
+        true
+    );
+    assert_eq!(
+        call(&f.db, &f.thread, "journal_list", &json!({}))["records"],
+        json!([])
+    );
+}
