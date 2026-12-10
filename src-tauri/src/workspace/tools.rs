@@ -4,13 +4,20 @@ use serde_json::{json, Value};
 #[path = "tools_tests.rs"]
 mod tests;
 type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 5] = [
+pub const AVAILABLE: [&str; 6] = [
     "sessions",
     "conversation_history",
     "session_messages",
     "memory_list",
     "memory_save",
+    "wait_for",
 ];
+pub struct Context<'a> {
+    pub db: &'a Connection,
+    pub root: &'a std::path::Path,
+    pub thread: &'a str,
+    pub options: &'a super::Options,
+}
 const TEXT_PAGE: usize = 4000;
 const SUMMARY: usize = 200;
 fn error(e: impl std::fmt::Display) -> String {
@@ -232,12 +239,49 @@ fn memory_save(db: &Connection, scope: &Scope, args: &Value) -> Result<Value> {
     .map_err(error)?;
     Ok(json!({"id":db.last_insert_rowid(),"saved":true}))
 }
-pub fn call(db: &Connection, thread: &str, action: &str, args: &Value) -> Value {
+fn wait_for(ctx: &Context, args: &Value) -> Result<Value> {
+    use crate::jobs::WaitFor;
+    let reason = args["reason"].as_str().unwrap_or("").trim();
+    if reason.is_empty() || reason.chars().count() > 200 {
+        return Err("reason must be 1 to 200 characters.".into());
+    }
+    let minutes = match args["timeoutMinutes"].as_i64() {
+        Some(value) if !(1..=720).contains(&value) => {
+            return Err("timeoutMinutes must be between 1 and 720.".into())
+        }
+        other => other,
+    };
+    let target = || {
+        args["target"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .ok_or("target is required for this kind.")
+    };
+    let subject = match args["kind"].as_str() {
+        Some("session") => WaitFor::Conversation { id: target()? },
+        Some("background") => WaitFor::Background { id: target()? },
+        Some("generation") => WaitFor::Generation { id: target()? },
+        Some("time") => WaitFor::Timer {
+            at: crate::jobs::clock() + minutes.unwrap_or(60) * 60,
+        },
+        _ => return Err("kind must be session, background, generation or time.".into()),
+    };
+    crate::jobs::park_conversation(ctx.root, ctx.thread, &subject, minutes, ctx.options)?;
+    Ok(json!({
+        "instruction":"End your turn now. t2e starts this conversation again with the result.",
+        "waiting":true,
+    }))
+}
+pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
+    let (db, thread) = (ctx.db, ctx.thread);
     let outcome = scope(db, thread).and_then(|scope| match action {
         "sessions" => sessions(db, &scope, args),
         "conversation_history" | "session_messages" => history(db, &scope, thread, args),
         "memory_list" => memory_list(db, &scope, args),
         "memory_save" => memory_save(db, &scope, args),
+        "wait_for" => wait_for(ctx, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",
             AVAILABLE.join(", ")

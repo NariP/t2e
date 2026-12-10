@@ -7,6 +7,7 @@ struct Fixture {
     profile: tempfile::TempDir,
     folder: tempfile::TempDir,
     thread: String,
+    options: crate::workspace::Options,
 }
 fn fixture() -> Fixture {
     let profile = tempdir().unwrap();
@@ -30,6 +31,8 @@ fn fixture() -> Fixture {
         profile,
         folder,
         thread,
+        options: serde_json::from_value(json!({"runner":"claude","model":"","effort":null}))
+            .unwrap(),
     }
 }
 fn agent(permission: &str) -> Agent {
@@ -65,6 +68,7 @@ fn request<'a>(fixture: &'a Fixture, agent: &'a Agent, runner: RunnerId) -> Requ
         cwd: fixture.folder.path(),
         agent,
         attachments: vec![],
+        options: &fixture.options,
     }
 }
 

@@ -2,8 +2,25 @@ use super::*;
 use crate::workspace::model::{self, database};
 use tempfile::tempdir;
 
+fn options() -> crate::workspace::Options {
+    serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap()
+}
+fn call(db: &Connection, thread: &str, action: &str, args: &Value) -> Value {
+    let root = db.path().map(std::path::PathBuf::from).unwrap();
+    super::call(
+        &Context {
+            db,
+            root: root.parent().unwrap(),
+            thread,
+            options: &options(),
+        },
+        action,
+        args,
+    )
+}
+
 struct Fixture {
-    _profile: tempfile::TempDir,
+    profile: tempfile::TempDir,
     _folders: Vec<tempfile::TempDir>,
     db: Connection,
     thread: String,
@@ -53,7 +70,7 @@ fn fixture() -> Fixture {
         .unwrap();
     }
     Fixture {
-        _profile: profile,
+        profile,
         _folders: folders,
         db,
         thread,
@@ -163,4 +180,42 @@ fn an_unconnected_action_says_which_actions_work() {
     for name in AVAILABLE {
         assert!(message.contains(name));
     }
+}
+#[test]
+fn wait_for_parks_the_conversation_until_the_other_one_finishes() {
+    let f = fixture();
+    let parked = call(
+        &f.db,
+        &f.thread,
+        "wait_for",
+        &json!({"kind":"session","target":f.sibling,"reason":"Contract answer","timeoutMinutes":30}),
+    );
+    assert_eq!(parked["waiting"], true);
+    let waiting: i64 = f
+        .db
+        .query_row(
+            "SELECT count(*) FROM run_jobs j JOIN wait_resumes w ON w.job=j.id WHERE j.thread=? AND json_extract(j.record,'$.state')='waiting'",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(waiting, 1);
+    for refused in [
+        json!({"kind":"session","target":f.thread,"reason":"Myself"}),
+        json!({"kind":"session","reason":"No target"}),
+        json!({"kind":"time","reason":"Too long","timeoutMinutes":721}),
+        json!({"kind":"moon","target":"x","reason":"Unknown"}),
+        json!({"kind":"time","reason":"","timeoutMinutes":5}),
+    ] {
+        assert!(call(&f.db, &f.thread, "wait_for", &refused)["error"].is_string());
+    }
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "wait_for",
+        &json!({"kind":"time","reason":"Deploy","timeoutMinutes":5})
+    )["waiting"]
+        .as_bool()
+        .unwrap());
+    let _ = &f.profile;
 }

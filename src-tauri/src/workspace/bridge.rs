@@ -119,6 +119,7 @@ pub struct Request<'a> {
     pub cwd: &'a Path,
     pub agent: &'a Agent,
     pub attachments: Vec<Value>,
+    pub options: &'a super::Options,
 }
 
 fn start(request: &Request, resume: Option<&str>) -> Value {
@@ -470,8 +471,12 @@ pub fn run(
             "app_tool" => {
                 let mut reply = json!({"type":"tool_result","id":event["id"]});
                 let result = super::tools::call(
-                    &db,
-                    request.thread,
+                    &super::tools::Context {
+                        db: &db,
+                        root: request.root,
+                        thread: request.thread,
+                        options: request.options,
+                    },
                     event["action"].as_str().unwrap_or(""),
                     &event["args"],
                 );

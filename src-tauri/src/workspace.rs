@@ -225,6 +225,7 @@ fn execute_agent(
             cwd,
             agent,
             attachments,
+            options,
         },
         emit,
     )?;
