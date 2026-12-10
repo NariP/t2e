@@ -545,6 +545,14 @@ pub fn run(
                 crate::jobs::awaiting_user(request.request, false);
             }
             "usage" => meter(&event["data"], &mut usage),
+            "compaction" => {
+                usage = Meter::default();
+                db.execute(
+                    "DELETE FROM thread_context WHERE thread=?",
+                    [request.thread],
+                )
+                .map_err(|e| e.to_string())?;
+            }
             "activity" => note(&db, request, &event)?,
             "app_tool" => {
                 let mut reply = json!({"type":"tool_result","id":event["id"]});

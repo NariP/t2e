@@ -1055,3 +1055,52 @@ fn a_run_gets_saved_notes_within_budget_and_no_run_records() {
     })
     .unwrap();
 }
+
+#[test]
+fn compact_on_a_live_runner_session_uses_the_runner_s_own_compaction() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    let id = mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"newThread","space":"today","title":"Long"})).unwrap(),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let request = |key: &str, text: &str| Turn {
+        id: id.clone(),
+        request: key.into(),
+        text: text.into(),
+    };
+    turn(&mut db, &request("first", "Plan the release"), |_| {
+        Ok("Planned".into())
+    })
+    .unwrap();
+    db.execute(
+        "INSERT INTO thread_sessions(thread,runner,remote) VALUES(?,'claude','remote-1')",
+        [&id],
+    )
+    .unwrap();
+    turn(&mut db, &request("shrink", "/compact"), |ctx| {
+        let agent = ctx
+            .agent
+            .as_ref()
+            .expect("compaction runs in the runner session");
+        assert_eq!(agent.message, "/compact");
+        Ok(String::new())
+    })
+    .unwrap();
+    let texts = lookup(&db, json!({"kind":"messages","id":id}));
+    let last = texts.as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["role"], "system");
+    assert_eq!(last["text"], "대화 맥락을 압축했어요.");
+    let checkpoints: i64 = db
+        .query_row(
+            "SELECT count(*) FROM thread_checkpoints WHERE thread=?",
+            [&id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(checkpoints, 0);
+}

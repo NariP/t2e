@@ -463,3 +463,33 @@ printf '%s\n' '{{"type":"done","status":"completed"}}'
     let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
     assert_eq!(finished.reply.chars().count(), 100_000);
 }
+#[test]
+fn a_compaction_clears_the_meter_and_makes_the_next_turn_resend_memory() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let db = database(fixture.profile.path()).unwrap();
+    db.execute(
+        "INSERT INTO thread_context(thread,runner,digest) VALUES(?,'claude','old')",
+        [&fixture.thread],
+    )
+    .unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"usage","data":{"context":{"usedTokens":150000,"windowTokens":200000}}}'
+printf '%s\n' '{"type":"compaction","data":{}}'
+printf '%s\n' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let agent = agent("allow");
+    let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    assert_eq!(finished.meter.used, None);
+    let kept: i64 = db
+        .query_row(
+            "SELECT count(*) FROM thread_context WHERE thread=?",
+            [&fixture.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 0);
+}
