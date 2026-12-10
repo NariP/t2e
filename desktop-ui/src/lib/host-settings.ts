@@ -3,6 +3,7 @@ import { loadPreferences, updatePreferences } from "../features/organizations/pr
 import { preferenceValue, setPreferenceValue } from "../features/organizations/settings-catalog";
 import type { TierTable } from "./model-tiers";
 import { PROVIDERS } from "./providers";
+import tierDefaults from "./tier-defaults.json";
 
 const keys = new Map(
   Object.entries({
@@ -100,10 +101,7 @@ export async function rendererTiers(operation: unknown, input: unknown) {
       Object.fromEntries(
         PROVIDERS.map((runner) => [
           runner,
-          state.tiers[tier]?.[runner] ?? {
-            model: state.models[runner],
-            effort: state.efforts[runner],
-          },
+          state.tiers[tier]?.[runner] ?? tierDefaults[tier][runner],
         ]),
       ),
     ]),

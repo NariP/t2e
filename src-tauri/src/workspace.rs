@@ -154,29 +154,31 @@ impl Options {
         if !self.model.is_empty() {
             return self;
         }
-        let Ok(Some(preferences)) = ProfileRoot(root.to_owned()).read("preferences") else {
-            return self;
-        };
+        let preferences = ProfileRoot(root.to_owned())
+            .read("preferences")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         let runner = serde_json::to_value(self.runner)
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default();
-        let cell = &preferences["tiers"][tier][&runner];
+        let defaults: serde_json::Value =
+            serde_json::from_str(include_str!("../../desktop-ui/src/lib/tier-defaults.json"))
+                .unwrap_or_default();
+        let saved = &preferences["tiers"][tier][&runner];
+        let cell = if saved.is_object() {
+            saved
+        } else {
+            &defaults[tier][&runner]
+        };
         let text =
             |value: &serde_json::Value| value.as_str().map(str::trim).unwrap_or("").to_owned();
-        let (family, effort, fallback) = if cell.is_object() {
-            (
-                text(&cell["model"]),
-                text(&cell["effort"]),
-                text(&cell["fallback"]),
-            )
-        } else {
-            (
-                text(&preferences["models"][&runner]),
-                text(&preferences["efforts"][&runner]),
-                String::new(),
-            )
-        };
+        let (family, effort, fallback) = (
+            text(&cell["model"]),
+            text(&cell["effort"]),
+            text(&cell["fallback"]),
+        );
         let fallback = Some(fallback.as_str()).filter(|f| !f.is_empty());
         let models = if tiers::needs_catalog(self.runner, &family, fallback) {
             tiers::catalog(self.runner)
