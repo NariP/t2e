@@ -1,4 +1,5 @@
 import type { BotAvatarSpec, BotMood } from "@/components/bot-avatar";
+import type { Plan } from "@/lib/plan-view";
 import type { Provider } from "@/lib/providers";
 import { useSyncExternalStore } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
@@ -106,6 +107,7 @@ export type BotRow = {
   watchSeen?: string[];
   watchSince?: string;
   order?: number;
+  plans?: Plan[];
   responsibility: string;
   reason: string;
   provider: Provider;

@@ -118,7 +118,9 @@ pub(crate) fn suggest(
         .as_i64()
         .ok_or("The proposal was not saved.")?;
     note(db, id, why, &[])?;
-    Ok(json!({"proposal":id,"status":"pending","definition":d}))
+    Ok(
+        json!({"proposal":id,"status":"pending","definition":d,"show":format!("```t2e-suggestion\n{}\n```",json!({"id":format!("proposal-{id}")}))}),
+    )
 }
 
 pub(crate) fn allow(db: &Connection, org: &str, bot: &str, kinds: &[String]) -> Result<Value> {

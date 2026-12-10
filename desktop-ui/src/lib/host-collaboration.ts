@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type Proposal, botAction } from "../features/bots/controls";
+import { type Details, type Proposal, botAction } from "../features/bots/controls";
 import { visibleOrganizations, workspaceSnapshot } from "./host-workspace";
 
 type Args = Record<string, unknown>;
@@ -13,18 +13,38 @@ export async function suggestions(args: Args) {
       ),
     )
   ).flat();
-  const card = ({ org, p }: (typeof rows)[number]) => ({
-    id: `proposal-${p.id}`,
-    org,
+  const fields = [
+    ["responsibility", "duty"],
+    ["skills", "skills"],
+    ["scope", "projects"],
+    ["provider", "runner"],
+  ] as const;
+  const change = async ({ org, p }: (typeof rows)[number]) => {
+    if (!p.bot) return {};
+    const { definition } = await botAction<Details>(org, { kind: "details", bot: p.bot });
+    const [field, key] =
+      fields.find(
+        ([, key]) => JSON.stringify(p.definition[key]) !== JSON.stringify(definition[key]),
+      ) ?? [];
+    return {
+      kind: "bot-change",
+      summary: p.reason || p.definition.duty,
+      ...(field && key ? { field, value: p.definition[key] } : {}),
+    };
+  };
+  const card = async (row: (typeof rows)[number]) => ({
+    id: `proposal-${row.p.id}`,
+    org: row.org,
     kind: "bot",
-    title: p.definition.name,
-    summary: p.definition.duty,
-    projectIds: p.definition.projects,
-    botId: p.bot ?? undefined,
+    title: row.p.definition.name,
+    summary: row.p.definition.duty,
+    projectIds: row.p.definition.projects,
+    botId: row.p.bot ?? undefined,
     status: "new",
     evidence: [],
+    ...(await change(row)),
   });
-  if (args.operation === "list") return rows.map(card);
+  if (args.operation === "list") return Promise.all(rows.map(card));
   const row = rows.find((r) => `proposal-${r.p.id}` === args.id || String(r.p.id) === args.id);
   if (!row) throw Error("처리 가능한 봇 제안을 찾지 못했어요.");
   const { org, p } = row;

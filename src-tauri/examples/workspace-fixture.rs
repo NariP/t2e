@@ -533,6 +533,8 @@ fn main() -> Result<(), String> {
                 "skill_delivery"=>t2e::skill_delivery::handle(&root,serde_json::from_value(component).map_err(|e|e.to_string())?,|_,_,_,prompt|{
                     if prompt.contains("personal reporting instructions"){Ok("personal reporting output".into())}else if prompt.contains("work reporting instructions"){Ok("work reporting output".into())}else{Err("Unexpected project skill".into())}
                 }),
+                "fixture_archive_tick" => t2e::workspace::model::delegation::archive_due(&db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|n|json!(n)),
+                "fixture_report_tick" => t2e::today::report_tick(&mut db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|next|json!(next)),
                 "fixture_flow_autonomy"=> {
                     let count:i64=db.query_row("SELECT count(*) FROM bot_auto a JOIN bot_flow_jobs j ON a.origin='completed:'||j.request",[],|r|r.get(0)).map_err(|e|e.to_string())?;
                     Ok(json!(count))

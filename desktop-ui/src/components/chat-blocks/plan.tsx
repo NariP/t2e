@@ -1,13 +1,6 @@
 import { useBotView } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
-import {
-  type BranchNode,
-  type Plan,
-  type StepState,
-  branchTree,
-  progress,
-  stepState,
-} from "@/lib/plan-view";
+import { type BranchNode, type StepState, branchTree, progress, stepState } from "@/lib/plan-view";
 import { useSessionGit } from "@/lib/session-git";
 import { BotAvatar, normalizeAvatar } from "../bot-avatar";
 import { SessionGitLine } from "../session-git-line";
@@ -39,7 +32,7 @@ export function ChatPlan({
 }: { botId: string; planId: string; sessionId: string; messageId: string; canExecute: boolean }) {
   const data = useBotView(botId);
   const bot = data.bot;
-  const plan = (bot as unknown as { plans?: Plan[] })?.plans?.find((p) => p.id === planId);
+  const plan = bot?.plans?.find((p) => p.id === planId);
   const linked = plan?.steps.map((s) => s.sessionId).filter((x): x is string => !!x) ?? [];
   const sessions = data.sessions;
   const key = linked

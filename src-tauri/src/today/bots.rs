@@ -352,7 +352,7 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
                 .map_err(err)?
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(err)?;
-            json!(data.into_iter().filter(|(_,id,_,_)|id.as_ref().is_none_or(|id|!hidden.contains(id))).map(|(id,bot,raw,state)|json!({"id":id,"bot":bot,"dismissed":state=="dismissed","definition":serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null)})).collect::<Vec<_>>())
+            json!(data.into_iter().filter(|(_,id,_,_)|id.as_ref().is_none_or(|id|!hidden.contains(id))).map(|(id,bot,raw,state)|Ok(json!({"id":id,"bot":bot,"dismissed":state=="dismissed","reason":calls::reason(&tx,id)?,"definition":serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null)}))).collect::<Result<Vec<_>>>()?)
         }
         Action::Propose { bot, definition } => {
             if let Some(id) = &bot {

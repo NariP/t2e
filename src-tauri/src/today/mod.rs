@@ -4,7 +4,7 @@ pub use bots::autonomy::dispatch as dispatch_bot_task;
 pub(crate) mod proposals;
 pub use proposals::tick as scan_proposals;
 mod reports;
-pub(crate) use reports::report_tick;
+pub use reports::report_tick;
 use reports::set_report;
 #[cfg(test)]
 mod tests;

@@ -1531,6 +1531,66 @@
     ]
   },
   {
+    "suite": "node",
+    "file": "tests/desktop/bot-roster.test.mjs",
+    "name": "bot proposals called from Today show creation cards that create or hide the bot, the roster groups bots per organization and keeps a dragged order",
+    "ids": [
+      "F03-01",
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-memory.test.mjs",
+    "name": "a bot edits its memory line by line through bot_remember up to 8,000 characters and the settings screen shows the result",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-memory.test.mjs",
+    "name": "a definition change proposed through bot_suggest_change shows a card in the bot chat and changes the bot only when approved",
+    "ids": [
+      "F03-13"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-work.test.mjs",
+    "name": "a bot plans steps, hands at most three at once to a project, reports a finished task first in its chat, frees stopped slots and archives finished work after 30 minutes",
+    "ids": [
+      "F03-03",
+      "F03-05",
+      "F03-08"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-flows.test.mjs",
+    "name": "a flow proposed through flow_propose is approved once from its chat card, waits for the user's step, retries only the failed step and saves a reusable template",
+    "ids": [
+      "F03-07",
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-report.test.mjs",
+    "name": "a bot's daily report is off by default and, once turned on in its settings, posts three lines to Today at the bot's own time once a day",
+    "ids": [
+      "F03-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-avatar.test.mjs",
+    "name": "each bot's floating spirit follows its work state and stops moving everywhere when motion is turned off, after reopening too",
+    "ids": [
+      "F03-18"
+    ]
+  },
+  {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
     "name": "workspace::tools::settings::tests::a_rejected_change_leaves_every_setting_in_the_batch_unchanged",

@@ -1,6 +1,8 @@
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { errorMessage } from "@/lib/error-text";
+import { signals } from "@/lib/signals";
 import { useInterval } from "@/lib/use-event";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -54,7 +56,7 @@ export function BotFlows({
         if (seq === generation.current) setSnapshot(value);
       },
       (e) => {
-        if (seq === generation.current) setError(String(e));
+        if (seq === generation.current) setError(errorMessage(e, "플로우를 불러오지 못했어요."));
       },
     );
   };
@@ -66,6 +68,7 @@ export function BotFlows({
     };
   }, [thread, busy]);
   useInterval(reload, 1000, busy);
+  signals.workspaceChange.useOn(reload);
   async function act(action: () => Record<string, unknown>) {
     if (readOnly || lock.current) return;
     lock.current = true;
@@ -79,7 +82,7 @@ export function BotFlows({
         await onChange();
       },
       async (e) => {
-        setError(String(e));
+        setError(errorMessage(e, "플로우를 처리하지 못했어요."));
       },
       async () => {
         lock.current = false;

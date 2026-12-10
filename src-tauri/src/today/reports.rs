@@ -29,7 +29,7 @@ pub(super) fn stamp(day: chrono::NaiveDate, hm: NaiveTime) -> Result<i64> {
         .map(|v| v.timestamp())
         .ok_or("Report time is unavailable in this timezone.".into())
 }
-pub(crate) fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
+pub fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;

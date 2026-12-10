@@ -29,6 +29,7 @@ type NativeBot = {
   paused?: boolean;
   dailyReport?: BotRow["dailyReport"];
   meta?: Pick<BotRow, "autonomy" | "watch" | "avatar">;
+  plans?: BotRow["plans"];
   id: string;
   org: string;
   status?: "proposed";
@@ -68,6 +69,12 @@ export function setHiddenBots(rows: string[]) {
   hiddenBots = new Set(rows);
 }
 
+const taskStatus: Record<string, string> = {
+  ready: "queued",
+  done: "completed",
+  archived: "completed",
+  cancelled: "stopped",
+};
 function session(row: Thread): Session {
   const botId = row.spaceKind === "bot" ? row.projectId : (row.botId ?? undefined);
   return {
@@ -80,7 +87,7 @@ function session(row: Thread): Session {
     effort: row.effort,
     botId,
     kind: row.spaceKind === "bot" ? "bot-chat" : botId ? "bot-task" : "",
-    status: row.status ?? "idle",
+    status: taskStatus[row.status ?? ""] ?? row.status ?? "idle",
     runId: row.runId,
     updatedAt: row.updatedAt ?? "",
     permissionMode:
@@ -97,7 +104,7 @@ function session(row: Thread): Session {
     error: null,
   };
 }
-function bot(row: NativeBot, sessions: Session[]): BotRow {
+function bot(row: NativeBot, sessions: Session[], order: number): BotRow {
   const chats = sessions.filter((s) => s.kind === "bot-chat");
   return {
     id: row.id,
@@ -124,6 +131,8 @@ function bot(row: NativeBot, sessions: Session[]): BotRow {
     avatar: row.meta?.avatar,
     watch: row.meta?.watch,
     chain: 0,
+    order,
+    plans: row.plans ?? [],
   };
 }
 async function readDetail(metadata: Session, reset: boolean, metaChanged: boolean) {
@@ -288,7 +297,7 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
     next.projects = spaces.filter((p) => reset || oldProjects.get(p.id) !== JSON.stringify(p));
     next.order = { projects: spaces.map((p) => p.id), sessions: threads.map((t) => t.id) };
     next.orderKey = list.revision;
-    next.bots = bots.map((b) => bot(b, byBot.get(b.id) ?? []));
+    next.bots = bots.map((b, order) => bot(b, byBot.get(b.id) ?? [], order));
     next.botsRevision = revision + 1;
     summaries = mapped;
     index = { projects: spaces, bots, sessions: threads };
@@ -321,10 +330,11 @@ export async function workspaceSnapshot() {
     .map(session);
   const bots = rows.bots
     .filter((b) => orgs.has(b.org) && !hiddenBots.has(b.id))
-    .map((b) =>
+    .map((b, order) =>
       bot(
         b,
         sessions.filter((s) => s.botId === b.id),
+        order,
       ),
     );
   return { projects, sessions, bots };

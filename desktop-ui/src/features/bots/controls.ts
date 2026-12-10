@@ -27,6 +27,7 @@ export type Proposal = {
   dismissed?: boolean;
   id: number;
   bot: string | null;
+  reason?: string;
   definition: Definition;
 };
 export function botAction<T>(org: string, operation: Record<string, unknown>) {
