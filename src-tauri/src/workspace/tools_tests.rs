@@ -404,3 +404,38 @@ fn a_task_is_handed_to_a_project_once_and_can_be_withdrawn_before_it_runs() {
         json!([])
     );
 }
+#[test]
+fn only_declared_project_scripts_run_in_the_background() {
+    let f = fixture();
+    std::fs::write(
+        f._folders[0].path().join("package.json"),
+        r#"{"scripts":{"render":"node render.mjs"}}"#,
+    )
+    .unwrap();
+    let listed = call(&f.db, &f.thread, "background_tasks", &json!({}));
+    assert_eq!(listed["scripts"]["render"], "node render.mjs");
+    assert_eq!(listed["jobs"], json!([]));
+    let refused = call(
+        &f.db,
+        &f.thread,
+        "background_run",
+        &json!({"command":"rm -rf build","requestId":"7f3c2f0e-6f0b-4a53-9d55-3b0a6f1f6a11"}),
+    );
+    assert!(refused["error"].as_str().unwrap().contains("render"));
+    let queued = call(
+        &f.db,
+        &f.thread,
+        "background_run",
+        &json!({"command":"render","requestId":"7f3c2f0e-6f0b-4a53-9d55-3b0a6f1f6a11"}),
+    );
+    assert_eq!(queued["jobId"], "7f3c2f0e-6f0b-4a53-9d55-3b0a6f1f6a11");
+    let listed = call(&f.db, &f.thread, "background_tasks", &json!({}));
+    assert_eq!(listed["jobs"][0]["recipe"], "render");
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "background_run",
+        &json!({"command":"render","requestId":"not-a-uuid"})
+    )["error"]
+        .is_string());
+}
