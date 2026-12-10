@@ -805,6 +805,15 @@ pub fn turn_with_options(
             org,
             bot: kind == "bot",
             allow: crate::today::bots::allowed_actions(&tx, &request.id)?,
+            read_only: {
+                tx.execute_batch(super::review::SCHEMA).map_err(error)?;
+                tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=?1 AND ?2 LIKE request||'-%')",
+                    params![request.id, request.request],
+                    |r| r.get(0),
+                )
+                .map_err(error)?
+            },
         })
     };
     tx.execute(

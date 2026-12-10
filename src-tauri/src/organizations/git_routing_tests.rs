@@ -364,6 +364,7 @@ fn run(f: &Fixture, script: &str) -> Outcome {
         org: "work".into(),
         bot: false,
         allow: vec![],
+        read_only: false,
     };
     let reply = bridge::run(
         cmd,

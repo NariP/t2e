@@ -45,6 +45,7 @@ fn agent(permission: &str) -> Agent {
         org: "personal".into(),
         bot: false,
         allow: vec!["publish".into()],
+        read_only: false,
     }
 }
 fn fake(dir: &Path, body: &str) -> Command {

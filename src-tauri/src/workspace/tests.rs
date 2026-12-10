@@ -1244,3 +1244,39 @@ fn a_sent_attachment_stays_with_its_message_after_reopening() {
         .unwrap();
     assert_eq!(reply["attachments"], json!([]));
 }
+
+#[test]
+fn a_peer_review_run_reaches_the_runner_read_only() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Changes"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute_batch(crate::workspace::review::SCHEMA).unwrap();
+    db.execute(
+        "INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES('rev',?,'[]','diff','first')",
+        [&id],
+    )
+    .unwrap();
+    let opts: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let mut seen = vec![];
+    for request in ["rev-first", "plain"] {
+        let req = Turn {
+            id: id.clone(),
+            request: request.into(),
+            text: "Look at the change".into(),
+        };
+        super::turn_with_options(&mut db, &req, &opts, |ctx| {
+            seen.push(ctx.agent.map(|a| a.read_only));
+            Ok("Done".into())
+        })
+        .unwrap();
+    }
+    assert_eq!(seen, vec![Some(true), Some(false)]);
+}

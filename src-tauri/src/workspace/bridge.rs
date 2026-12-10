@@ -25,6 +25,7 @@ pub struct Agent {
     pub org: String,
     pub bot: bool,
     pub allow: Vec<String>,
+    pub read_only: bool,
 }
 
 pub struct Finished {
@@ -182,7 +183,7 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>) -> Value
         "model":if request.model.is_empty() { Value::Null } else { json!(request.model) },
         "effort":request.effort,
         "permissionMode":mode(&agent.permission),
-        "readOnly":false,
+        "readOnly":agent.read_only,
         "botChat":agent.bot,
         "appTools":true,
         "allowActions":agent.allow,
