@@ -8,13 +8,14 @@ mod flow_calls;
 mod journal;
 mod memory;
 mod routines;
+mod scripts;
 mod settings;
 #[cfg(test)]
 #[path = "tools_tests.rs"]
 mod tests;
 mod waits;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 29] = [
+pub const AVAILABLE: [&str; 32] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -44,6 +45,9 @@ pub const AVAILABLE: [&str; 29] = [
     "flow_propose",
     "flow_cancel",
     "settings",
+    "script_list",
+    "script_save",
+    "script_run",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -104,6 +108,9 @@ pub(super) fn page(offset: i64, shown: usize, total: i64) -> Value {
         Value::Null
     }
 }
+pub fn script_context(db: &Connection, thread: &str) -> Result<String> {
+    scripts::context(db, &scope(db, thread)?)
+}
 const IN_BRIDGE: [&str; 4] = ["help", "wait", "task_result", "ui_catalog"];
 pub fn offered() -> Vec<&'static str> {
     AVAILABLE.iter().chain(IN_BRIDGE.iter()).copied().collect()
@@ -135,6 +142,9 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "routine_save" => routines::save(ctx, &scope, args),
         "send_session" => conversations::send_session(ctx, &scope, args),
         "settings" => settings::call(ctx, args),
+        "script_list" => scripts::list(db, &scope),
+        "script_save" => scripts::save(db, &scope, args),
+        "script_run" => scripts::run(ctx, &scope, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",
             AVAILABLE.join(", ")

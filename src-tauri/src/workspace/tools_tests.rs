@@ -619,3 +619,113 @@ fn a_repeating_reminder_is_a_routine_marked_as_a_reminder() {
     )["error"]
         .is_string());
 }
+
+#[test]
+fn a_saved_script_runs_its_tool_steps_without_the_model_and_stops_at_the_failed_step() {
+    let f = fixture();
+    let save = |thread: &str, body: Value| call(&f.db, thread, "script_save", &body);
+    for bad in [
+        json!({"name":"loop","steps":[{"action":"script_run","input":{}}]}),
+        json!({"name":"park","steps":[{"action":"wait_for","input":{}}]}),
+        json!({"name":"missing","steps":[{"action":"memory_list","input":{"query":"{{inputs.day}}"}}]}),
+        json!({"name":"ahead","steps":[{"action":"memory_list","input":{"query":"{{steps.0.total}}"}}]}),
+        json!({"name":"","steps":[{"action":"memory_list","input":{}}]}),
+    ] {
+        assert!(save(&f.thread, bad.clone())["error"].is_string(), "{bad}");
+    }
+    let saved = save(
+        &f.thread,
+        json!({"name":"Note release","description":"Save the release day","scope":"project",
+        "inputs":{"day":{"type":"string","description":"Weekday"}},
+        "steps":[
+            {"action":"memory_save","input":{"title":"Release day","content":"Ship on {{inputs.day}}","kind":"decision"}},
+            {"action":"memory_list","input":{"query":"{{inputs.day}}"}},
+            {"action":"journal_delete","input":{"id":"{{steps.1.total}}"}}
+        ]}),
+    );
+    assert_eq!(saved["version"], 1, "{saved}");
+    save(
+        &f.thread,
+        json!({"name":"Everywhere","scope":"global","steps":[{"action":"bots","input":{}}]}),
+    );
+    let names = |thread: &str| -> Vec<String> {
+        call(&f.db, thread, "script_list", &json!({}))["scripts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| text(&r["name"]))
+            .collect()
+    };
+    assert_eq!(names(&f.sibling), ["Everywhere", "Note release"]);
+    assert_eq!(names(&f.foreign), ["Everywhere"]);
+    assert!(call(
+        &f.db,
+        &f.foreign,
+        "script_run",
+        &json!({"name":"Note release","inputs":{"day":"Thursday"}})
+    )["error"]
+        .is_string());
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "script_run",
+        &json!({"name":"Note release"})
+    )["error"]
+        .is_string());
+    let out = call(
+        &f.db,
+        &f.thread,
+        "script_run",
+        &json!({"name":"Note release","inputs":{"day":"Thursday"}}),
+    );
+    assert_eq!(out["ok"], false, "{out}");
+    assert_eq!(out["failedStep"], 2);
+    assert_eq!(out["completedSteps"], 2);
+    assert_eq!(out["results"][1]["total"], 1);
+    let memory = call(
+        &f.db,
+        &f.sibling,
+        "memory_list",
+        &json!({"query":"thursday"}),
+    );
+    assert_eq!(memory["total"], 1);
+    let listed = call(&f.db, &f.thread, "script_list", &json!({}));
+    let stats = &listed["scripts"][1]["stats"];
+    assert_eq!(
+        (stats["runs"].as_i64(), stats["failures"].as_i64()),
+        (Some(1), Some(1))
+    );
+    let again = save(
+        &f.thread,
+        json!({"name":"Note release","scope":"project","steps":[{"action":"bots","input":{}}]}),
+    );
+    assert_eq!(again["version"], 2);
+    let ran = call(
+        &f.db,
+        &f.thread,
+        "script_run",
+        &json!({"name":"Note release"}),
+    );
+    assert_eq!(ran["ok"], true, "{ran}");
+}
+
+#[test]
+fn a_run_is_told_which_saved_scripts_it_can_use_here() {
+    let f = fixture();
+    assert_eq!(super::script_context(&f.db, &f.thread).unwrap(), "");
+    call(
+        &f.db,
+        &f.thread,
+        "script_save",
+        &json!({"name":"Note release","description":"Save the release day","scope":"project",
+            "inputs":{"day":{"type":"string","description":"Weekday"}},
+            "steps":[{"action":"memory_save","input":{"title":"Release day","content":"Ship on {{inputs.day}}"}}]}),
+    );
+    let here = super::script_context(&f.db, &f.sibling).unwrap();
+    assert!(here.contains("script_run"), "{here}");
+    assert!(
+        here.contains("- Note release: Save the release day (inputs: day)"),
+        "{here}"
+    );
+    assert_eq!(super::script_context(&f.db, &f.foreign).unwrap(), "");
+}

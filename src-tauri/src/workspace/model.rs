@@ -752,9 +752,10 @@ pub fn turn_with_options(
     let cwd = crate::organizations::project_git::run_directory(&tx, &request.id, cwd)?;
     let project_memory = saved_notes(&tx, &request.id)?;
     let memory = format!(
-        "{memory}\n{}\n{}",
+        "{memory}\n{}\n{}\n{}",
         crate::today::bots::prompt(&tx, &request.id)?,
-        project_memory
+        project_memory,
+        crate::workspace::tools::script_context(&tx, &request.id)?
     );
     let compact = text == "/compact";
     let native: bool = compact
