@@ -439,3 +439,30 @@ fn only_declared_project_scripts_run_in_the_background() {
     )["error"]
         .is_string());
 }
+#[test]
+fn a_task_that_cannot_start_gives_its_place_back() {
+    let f = fixture();
+    let order =
+        json!({"requestId":"job-dead","projectId":f.other,"title":"Notes","prompt":"Draft"});
+    let child = call(&f.db, &f.thread, "bot_run", &order)["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    model::delegation::abandon(&f.db, &child, "job-dead", "The runner is not installed.").unwrap();
+    let state: String =
+        f.db.query_row(
+            "SELECT state FROM tasks WHERE request='job-dead'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "failed");
+    let shown: String =
+        f.db.query_row(
+            "SELECT body FROM messages WHERE thread=? AND role='error'",
+            [&child],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(shown, "The runner is not installed.");
+}

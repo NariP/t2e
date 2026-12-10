@@ -77,6 +77,22 @@ pub fn is_task(db: &Connection, child: &str, key: &str) -> Result<bool> {
     )
     .map_err(error)
 }
+pub fn abandon(db: &Connection, child: &str, key: &str, reason: &str) -> Result<()> {
+    let closed = db
+        .execute(
+            "UPDATE tasks SET state='failed',finished=unixepoch() WHERE child=? AND request=? AND state='ready' AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)",
+            params![child, key],
+        )
+        .map_err(error)?;
+    if closed > 0 {
+        db.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'error',?)",
+            params![child, reason],
+        )
+        .map_err(error)?;
+    }
+    Ok(())
+}
 pub fn cancel(db: &Connection, parent: &str, key: &str) -> Result<Value> {
     changed(db.execute("UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE parent=? AND request=? AND state='ready' AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)",params![parent,key]).map_err(error)?)
 }

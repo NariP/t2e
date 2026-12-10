@@ -265,7 +265,16 @@ fn execute_agent(
                         };
                         let (app, root, options) = (app.clone(), root.to_owned(), options.clone());
                         std::thread::spawn(move || {
-                            let _ = run_locally(&app, &root, &turn, options, true);
+                            if let Err(reason) = run_locally(&app, &root, &turn, options, true) {
+                                if let Ok(db) = database(&root) {
+                                    let _ = model::delegation::abandon(
+                                        &db,
+                                        &turn.id,
+                                        &turn.request,
+                                        &reason,
+                                    );
+                                }
+                            }
                         });
                     }
                 }
