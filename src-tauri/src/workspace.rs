@@ -268,7 +268,6 @@ fn execute_agent(
     };
     let plain = |e: std::io::Error| e.to_string();
     let bundle = bridge::bundle(app)?;
-    let stage = tempfile::tempdir_in(root).map_err(plain)?;
     let home;
     let cwd = match ctx.cwd.as_deref() {
         Some(path) => Path::new(path),
@@ -278,8 +277,12 @@ fn execute_agent(
             home.as_path()
         }
     };
-    let attachments =
-        crate::storage::runner_files::stage(root, &turn.id, &options.attachments, stage.path())?;
+    let attachments = crate::storage::runner_files::stage(
+        root,
+        &turn.id,
+        &options.attachments,
+        &root.join("run-files").join(&turn.id),
+    )?;
     let mut cmd = bridge::command(&bundle, root)?;
     let _git = bridge::route_git(
         &mut cmd,

@@ -162,12 +162,12 @@ pub(crate) fn stage(
     let db = media_host::db(root)?;
     media::active(&db, thread)?;
     let err = |e: std::io::Error| e.to_string();
-    let dest = stage.join("attachments");
-    fs::create_dir(&dest).map_err(err)?;
+    let dest = stage.to_path_buf();
+    fs::create_dir_all(&dest).map_err(err)?;
     let mut files = vec![];
     let mut total = 0;
     let mut seen = BTreeSet::new();
-    for (index, file) in selected.iter().enumerate() {
+    for file in selected {
         media::validate_name(&file.name)?;
         if !seen.insert((&file.name, &file.digest)) {
             return Err("Duplicate attachment selection".into());
@@ -196,13 +196,51 @@ pub(crate) fn stage(
         if mime.starts_with("image/") && len > 5 * 1024 * 1024 {
             return Err("Send images up to 5 MB each.".into());
         }
-        let sub = dest.join(index.to_string());
-        fs::create_dir(&sub).map_err(err)?;
+        let sub = dest.join(file.digest.chars().take(24).collect::<String>());
+        fs::create_dir_all(&sub).map_err(err)?;
         let path = sub.join(&file.name);
-        fs::File::create_new(&path)
-            .and_then(|mut f| f.write_all(&bytes))
-            .map_err(err)?;
+        if fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
+            fs::write(&path, &bytes).map_err(err)?;
+        }
         files.push(json!({"name":file.name,"mime":mime,"path":path}));
     }
     Ok(files)
+}
+#[cfg(test)]
+mod staging_tests {
+    use super::*;
+    #[test]
+    fn a_run_s_attachment_stays_at_the_same_path_for_later_turns() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        let mut db = media_host::db(root).unwrap();
+        let thread = crate::workspace::model::mutate(
+            &mut db,
+            serde_json::from_value(json!({"kind":"newThread","space":"today","title":"Files"}))
+                .unwrap(),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let stored = media::store(
+            &mut db,
+            &thread,
+            "notes.txt",
+            std::io::Cursor::new(b"hello".to_vec()),
+        )
+        .unwrap();
+        drop(db);
+        let chosen = vec![Selected {
+            digest: stored.digest.clone(),
+            name: "notes.txt".into(),
+        }];
+        let folder = root.join("run-files").join(&thread);
+        let first = stage(root, &thread, &chosen, &folder).unwrap();
+        let again = stage(root, &thread, &chosen, &folder).unwrap();
+        assert_eq!(first[0]["path"], again[0]["path"]);
+        let path = std::path::PathBuf::from(first[0]["path"].as_str().unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"hello");
+        assert!(path.starts_with(&folder));
+    }
 }
