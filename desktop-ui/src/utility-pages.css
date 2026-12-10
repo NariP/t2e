@@ -373,3 +373,19 @@
   flex-wrap: wrap;
   gap: 8px 18px;
 }
+.server-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.server-form {
+  display: grid;
+  gap: 10px;
+}
+.server-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}

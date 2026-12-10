@@ -95,14 +95,14 @@ export function Compose({
   return (
     <section>
       <Button disabled={busy} variant="outline" onClick={() => void open()}>
-        {t("Compose servers", "Compose 서버")}
+        {t("Compose servers", "Compose 클라우드 서버")}
       </Button>
       {hosts &&
         (!hosts.length ? (
           <p>
             {t(
-              "Connect a Linux worker in Routines → Execution locations.",
-              "루틴 → 실행 위치에서 Linux 워커를 연결하세요.",
+              "Connect a cloud server in Settings → Cloud server.",
+              "설정 → 클라우드 서버에서 클라우드 서버를 연결하세요.",
             )}
           </p>
         ) : (
@@ -125,7 +125,7 @@ export function Compose({
               <p>
                 {t(
                   "Register a recipe on this server first:",
-                  "이 서버에 먼저 레시피를 등록하세요:",
+                  "이 클라우드 서버에 먼저 레시피를 등록하세요:",
                 )}{" "}
                 <code>{`t2e-worker link-compose ${organization} RECIPE /absolute/path/compose.yaml`}</code>
               </p>
@@ -133,9 +133,9 @@ export function Compose({
               recipes && (
                 <>
                   <Label>
-                    {t("Server recipe", "서버 레시피")}
+                    {t("Server recipe", "클라우드 서버 레시피")}
                     <Select
-                      label={t("Server recipe", "서버 레시피")}
+                      label={t("Server recipe", "클라우드 서버 레시피")}
                       disabled={busy}
                       value={recipe}
                       onValueChange={(next) => {
@@ -166,7 +166,7 @@ export function Compose({
                   <p>
                     {t(
                       "Check the recipe and Docker on this server, then review the current configuration.",
-                      "서버의 레시피와 Docker를 확인한 뒤 현재 설정을 다시 검토하세요.",
+                      "클라우드 서버의 레시피와 Docker를 확인한 뒤 현재 설정을 다시 검토하세요.",
                     )}
                   </p>
                 )}

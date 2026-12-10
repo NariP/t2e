@@ -15,6 +15,7 @@ import { ModelSettings, savedModelSelection } from "./model-settings";
 import { ModelTierSettings } from "./model-tier-settings";
 import { OrganizationManager } from "./organization-manager";
 import { RemoteSettings } from "./remote-settings";
+import { ServerSettings } from "./server-settings";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Select } from "./ui/select";
@@ -175,6 +176,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
           ...(!remoteWorkspace ? [{ id: "organizations", label: "조직" }] : []),
           { id: "agents", label: "AI 기본값" },
           { id: "remote", label: "원격 연결" },
+          ...(!remoteWorkspace ? [{ id: "servers", label: "클라우드 서버" }] : []),
           ...(!remoteWorkspace ? [{ id: "addons", label: "애드온" }] : []),
         ]}
       >
@@ -343,6 +345,11 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
         <AppTabPanel value="remote">
           <RemoteSettings />
         </AppTabPanel>
+        {!remoteWorkspace && (
+          <AppTabPanel value="servers">
+            <ServerSettings />
+          </AppTabPanel>
+        )}
         {!remoteWorkspace && (
           <AppTabPanel value="addons">
             <AddonsManager />

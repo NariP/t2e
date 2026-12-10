@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { buildWorkerBinary } from "./fixture-host.mjs";
 
@@ -87,30 +88,52 @@ function secure(view) {
   Object.defineProperty(view.doc.defaultView, "crypto", { configurable: true, value: webcrypto });
   return view;
 }
+const CLOUD = "클라우드 서버 · Fixture Linux";
 async function connectServer(view) {
-  view.doc.defaultView.location.hash = "routines";
-  await type(view, "서버 이름", "Fixture Linux");
+  const settings = await ui(view).openSettingsTab("클라우드 서버");
+  await type(view, "클라우드 서버 이름", "Fixture Linux");
   await type(view, "SSH 호스트 별칭", "fixture-worker");
-  await view.click("서버 연결");
-  await view.find(() => radio(view, "실행할 위치", "Fixture Linux"), "connected server");
-}
-async function compose(view, text) {
-  const box = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="프로젝트 작업 요청"]'),
-    "composer",
+  await view.click("클라우드 서버 연결");
+  await view.find(
+    () =>
+      [...settings.querySelectorAll('[aria-label="연결된 클라우드 서버"] li')].some((li) =>
+        li.textContent.includes("Fixture Linux"),
+      ),
+    "connected cloud server in settings",
   );
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set;
-  setter.call(box, text);
-  box.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
-  await view.click("이어서 실행");
 }
-const receipt = (view, place) =>
-  view.find(() => {
-    const out = [...view.doc.querySelectorAll("output")].find((el) =>
-      el.textContent.startsWith(`${place}에서 접수했어요 · 작업 ID `),
-    );
-    return out?.textContent.split("작업 ID ")[1];
-  }, `receipt from ${place}`);
+const locationGroups = ["실행할 위치", "상시 애드온 위치", "결과를 볼 위치"];
+function noLocationUi(view, where, root = view.doc.body) {
+  const shown = [...root.querySelectorAll('[role="radiogroup"]')]
+    .map((el) => el.getAttribute("aria-label"))
+    .filter((label) => locationGroups.includes(label));
+  assert.deepEqual(shown, [], `${where}: no location picker`);
+  const text = root.textContent;
+  for (const word of ["실행 위치", "작업 위치", "이 Mac", "클라우드 서버", "Fixture Linux"])
+    assert.ok(!text.includes(word), `${where}: no "${word}"`);
+  const labels = [...root.querySelectorAll("button")].map(
+    (el) => el.getAttribute("aria-label") ?? el.textContent.trim(),
+  );
+  assert.ok(!labels.includes("작업 위치"), `${where}: no composer location button`);
+}
+async function routine(view, text, at) {
+  await choose(view, "동작", "일지 기록");
+  await type(view, "기록", text);
+  await type(view, "시작 시각", localDateTime(at));
+  await type(view, "반복 간격(분)", "60");
+}
+const saved = (view, text) =>
+  view.find(
+    () => [...view.doc.querySelectorAll("output")].some((o) => o.textContent === text),
+    text,
+  );
+async function project(app, root) {
+  const folder = join(root, "project");
+  await mkdir(folder);
+  return app.backend.invoke("workspace_mutate", {
+    request: { kind: "connectProject", org, path: folder },
+  });
+}
 const checked = (view, group) =>
   [...view.doc.querySelectorAll('[role="radiogroup"]')]
     .find((el) => el.getAttribute("aria-label") === group)
@@ -145,74 +168,56 @@ async function type(view, label, value) {
   control.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
 }
 
-test("a project bot's task sent to the user's server runs there after the Mac app closes, the next task without a location runs on the Mac, and browser tasks offer only the Mac", async (t) => {
+test("on a fresh profile without a cloud server no location choice appears in the composer, routines or add-on enabling and everything is kept on this Mac", async (t) => {
   const worker = await server(t);
   const app = await openApp(t, {
     root: worker.root,
     language: "ko",
     env: { T2E_FIXTURE_WORKER_BIN: worker.binary },
   });
-  const act = (request) => app.backend.invoke("workspace_mutate", { request });
-  const folder = join(worker.root, "project");
-  await mkdir(folder);
-  const { id: project } = await act({ kind: "connectProject", org, path: folder });
-  const { id: bot } = await act({ kind: "newBot", name: "Release bot", org });
-  const { sessionId: chat } = await app.backend.invoke("today_control", {
-    organization: org,
-    action: { kind: "bot", operation: { kind: "openChat", bot } },
-  });
-  const handed = await app.backend.invoke("fixture_bot_turn", {
-    turn: { id: chat, text: "Prepare the release notes", request: "turn-1" },
-    reply: "Handed to the project.",
-    tools: [
-      {
-        action: "bot_run",
-        args: {
-          requestId: "job-1",
-          projectId: project,
-          title: "Release prep",
-          prompt: "Release prep",
+  await app.backend.invoke("artifact_library", {
+    request: {
+      op: "install",
+      origin: "local:mac-events",
+      context: null,
+      bundle: {
+        manifest: {
+          schemaVersion: 1,
+          packageId: "7a1d3c64-0b2e-4f59-8c17-2e5b9d0a4f38",
+          name: "Mac events",
+          version: "1.0.0",
+          kind: "addon",
+          panels: [],
+          headers: [],
+          scripts: ["scripts/main.json"],
+        },
+        files: {
+          "scripts/main.json": { type: "journalEvent", topic: "release", prefix: "Received " },
         },
       },
-    ],
+    },
   });
-  assert.equal(handed.tools[0].error, undefined);
-  assert.ok(handed.tools[0].sessionId, "the bot handed one task to the project");
-  let view = secure(await app.restart());
-  await connectServer(view);
+  await project(app, worker.root);
+  const view = secure(await app.restart());
   view.doc.defaultView.location.hash = "projects";
-  await view.click("Release prep");
-  await view.click("작업 위치");
+  await view.click("project");
   await view.find(
-    () => view.doc.querySelector(".task-location")?.textContent.includes("기본 위치 · 이 Mac"),
-    "default location",
+    () => view.doc.querySelector('textarea[aria-label="프로젝트 작업 요청"]'),
+    "composer",
   );
-  await choose(view, "작업 종류", "일지 기록");
-  await view.find(() => radio(view, "이 작업의 실행 위치", "Fixture Linux"), "server option");
-  assert.deepEqual(radioNames(view, "이 작업의 실행 위치"), ["이 Mac", "Fixture Linux"]);
-  await choose(view, "작업 종류", "현재 브라우저 사이트 조회");
-  await view.find(() => radio(view, "이 작업의 실행 위치", "이 Mac"), "browser option");
-  assert.deepEqual(radioNames(view, "이 작업의 실행 위치"), ["이 Mac"]);
-  await choose(view, "작업 종류", "GitHub 계정 확인");
-  await view.find(
-    () => view.doc.body.textContent.includes("이 작업을 수행할 서버에 GitHub 계정을 연결하세요."),
-    "server account required",
-  );
-  assert.deepEqual(radioNames(view, "이 작업의 실행 위치"), []);
-  assert.equal(
-    view.doc.querySelector('button[aria-label="이어서 실행"]').disabled,
-    true,
-    "a task with no capable location cannot be sent",
-  );
-  await choose(view, "작업 종류", "일지 기록");
-  await choose(view, "이 작업의 실행 위치", "Fixture Linux");
-  worker.pause();
-  await compose(view, "Server job");
-  const remote = await receipt(view, "Fixture Linux");
-  assert.equal(checked(view, "이 작업의 실행 위치"), "이 Mac");
-  await compose(view, "Mac job");
-  const local = await receipt(view, "이 Mac");
-  assert.notEqual(local, remote);
+  noLocationUi(view, "composer");
+  view.doc.defaultView.location.hash = "routines";
+  await view.button("Mac events 켜기");
+  noLocationUi(view, "routines");
+  await view.click("Mac events 켜기");
+  await view.button("Mac events 끄기");
+  await routine(view, "Kept here", Math.ceil(Date.now() / 1000) + 3600);
+  await view.click("루틴 저장");
+  await saved(view, "저장했어요");
+  noLocationUi(view, "routines after saving");
+  await view.click("루틴 추가");
+  const dialog = await view.find(() => view.doc.querySelector(".routine-dialog"), "agent routine");
+  noLocationUi(view, "agent routine", dialog);
   const mac = await app.backend.invoke("jobs_control", {
     action: {
       kind: "worker",
@@ -224,36 +229,16 @@ test("a project bot's task sent to the user's server runs there after the Mac ap
       },
     },
   });
+  assert.equal(mac.jobs.length, 1, "the routine is kept on this Mac");
   assert.deepEqual(
-    mac.results.map((r) => [r.id, r.value]),
-    [[local, "Mac job"]],
+    mac.addons.map((a) => a.enabled),
+    [true],
   );
-  assert.deepEqual(worker.rpc({ kind: "state" }).results, []);
-  view.close();
-  await app.backend.close();
-  worker.resume();
-  await until(() => worker.rpc({ kind: "state" }).results.length, "server processing");
-  assert.deepEqual(
-    worker.rpc({ kind: "state" }).results.map((r) => [r.id, r.value, r.ok]),
-    [[remote, "Server job", true]],
-  );
-  view = secure(await app.restart());
-  assert.deepEqual(await results(view, "Fixture Linux"), ["Server job"]);
-  assert.deepEqual(await results(view, "이 Mac"), ["Mac job"]);
-  worker.run(["connect-github", org], "server_fixture_token");
-  await results(view, "Fixture Linux");
-  view.doc.defaultView.location.hash = "projects";
-  await view.click("Release prep");
-  await view.click("작업 위치");
-  await choose(view, "작업 종류", "GitHub 계정 확인");
-  await view.find(() => radio(view, "이 작업의 실행 위치", "Fixture Linux"), "server account");
-  assert.deepEqual(radioNames(view, "이 작업의 실행 위치"), ["Fixture Linux"]);
-  assert.ok(
-    !view.doc.body.textContent.includes("이 작업을 수행할 서버에 GitHub 계정을 연결하세요."),
-  );
+  const untouched = worker.rpc({ kind: "state" });
+  assert.deepEqual([untouched.results, untouched.jobs, untouched.addons ?? []], [[], [], []]);
 });
 
-test("a routine and an always-on add-on placed on the server run while the Mac app is closed and both results show after reopening", async (t) => {
+test("a routine and an always-on add-on placed on the cloud server run while the Mac app is closed and both results show after reopening, and only kinds the cloud server can run offer it", async (t) => {
   const worker = await server(t);
   const app = await openApp(t, {
     root: worker.root,
@@ -282,33 +267,46 @@ test("a routine and an always-on add-on placed on the server run while the Mac a
       },
     },
   });
-  let view = secure(app.view);
+  await project(app, worker.root);
+  let view = secure(await app.restart());
+  view.doc.defaultView.location.hash = "routines";
+  await view.button("Server events 켜기");
+  noLocationUi(view, "routines before connecting");
   await connectServer(view);
-  await choose(view, "상시 애드온 위치", "Fixture Linux");
+  view.doc.defaultView.location.hash = "routines";
+  await choose(view, "상시 애드온 위치", CLOUD);
+  assert.deepEqual(radioNames(view, "상시 애드온 위치"), ["이 Mac", CLOUD]);
   await view.click("Server events 켜기");
   await view.button("Server events 끄기");
   assert.deepEqual(
     worker.rpc({ kind: "state" }).addons.map((a) => [a.id, a.enabled]),
     [[addon.id, true]],
   );
-  await choose(view, "실행 종류", "예약 루틴");
-  await type(view, "기록", "Nightly report");
-  const at = Math.ceil(Date.now() / 1000) + 6;
-  await type(view, "시작 시각", localDateTime(at));
-  await type(view, "반복 간격(분)", "60");
-  await choose(view, "실행할 위치", "Fixture Linux");
-  await view.click("보내기");
+  await choose(view, "동작", "현재 브라우저 사이트 조회");
+  await view.find(() => !radioNames(view, "실행할 위치").length, "browser kind stays on the Mac");
+  await choose(view, "동작", "GitHub 계정 확인");
   await view.find(
     () =>
-      [...view.doc.querySelectorAll("output")].some(
-        (o) => o.textContent === "Fixture Linux에서 접수했어요",
+      view.doc.body.textContent.includes(
+        "클라우드 서버에서 GitHub 계정을 연결한 뒤 결과를 새로고침하세요.",
       ),
-    "routine receipt",
+    "cloud server account required",
   );
+  assert.deepEqual(radioNames(view, "실행할 위치"), []);
+  const at = Math.ceil(Date.now() / 1000) + 6;
+  await routine(view, "Nightly report", at);
+  assert.deepEqual(radioNames(view, "실행할 위치"), ["이 Mac", CLOUD]);
+  assert.equal(checked(view, "실행할 위치"), "이 Mac");
+  await choose(view, "실행할 위치", CLOUD);
+  await view.click("루틴 저장");
+  await saved(view, `${CLOUD}에 저장했어요`);
   assert.deepEqual(
     worker.rpc({ kind: "state" }).jobs.map((j) => j.due),
     [at],
   );
+  await view.click("루틴 추가");
+  const dialog = await view.find(() => view.doc.querySelector(".routine-dialog"), "agent routine");
+  noLocationUi(view, "agent routine with a cloud server", dialog);
   view.close();
   await app.backend.close();
   assert.ok(Date.now() / 1000 < at, "the Mac app closed before the scheduled time");
@@ -321,15 +319,17 @@ test("a routine and an always-on add-on placed on the server run while the Mac a
   const done = await until(() => {
     const rows = worker.rpc({ kind: "state" }).results;
     return rows.some((r) => r.value === "Nightly report") && rows;
-  }, "routine on the server");
+  }, "routine on the cloud server");
   assert.ok(done.find((r) => r.value === "Nightly report").at >= at);
   assert.deepEqual(done.map((r) => r.value).sort(), ["Nightly report", "Received draft 7"]);
   view = secure(await app.restart());
-  assert.deepEqual((await results(view, "Fixture Linux")).sort(), [
-    "Nightly report",
-    "Received draft 7",
-  ]);
+  assert.deepEqual((await results(view, CLOUD)).sort(), ["Nightly report", "Received draft 7"]);
   assert.deepEqual(await results(view, "이 Mac"), []);
-  await choose(view, "상시 애드온 위치", "Fixture Linux");
+  await choose(view, "상시 애드온 위치", CLOUD);
   await view.button("Server events 끄기");
+  worker.run(["connect-github", org], "server_fixture_token");
+  await results(view, CLOUD);
+  await choose(view, "동작", "GitHub 계정 확인");
+  await view.find(() => radio(view, "실행할 위치", CLOUD), "cloud server account");
+  assert.deepEqual(radioNames(view, "실행할 위치"), [CLOUD]);
 });

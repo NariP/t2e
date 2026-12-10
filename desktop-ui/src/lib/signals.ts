@@ -49,6 +49,7 @@ export const signals = {
   openGuide: signal("t2e:open-guide"),
   browserOpen: signal("t2e:browser-open"),
   addonsChange: signal("t2e:addons"),
+  workersChange: signal("t2e:workers"),
   noticeChange: signal<string>("t2e:notice-change"),
   guideChange: signal("t2e:guide"),
   language: signal<"en" | "ko">("t2e:language"),

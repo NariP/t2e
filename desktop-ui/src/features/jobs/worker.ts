@@ -1,5 +1,8 @@
+import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
+import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
 
 export type Operation = "record" | "browserSite" | "githubAccount";
 export type Location = {
@@ -7,11 +10,15 @@ export type Location = {
   name: string;
   capabilities: { journal: boolean; browser: boolean; github: boolean };
 };
-export type TaskChoice = { operation: Operation | "chat"; location: string; name: string };
+export type WorkerState = {
+  results: { source: string; id: string; at: number; ok: boolean; value: string }[];
+  jobs: { id: string; due: number; interval: number }[];
+  addons?: { id: string; enabled: boolean; revision: number; topic: string }[];
+};
 export const MAC = "mac";
 export const MAC_NAME = "이 Mac";
-export const chatTask: TaskChoice = { operation: "chat", location: MAC, name: MAC_NAME };
-export const placeName = (location: Location) => (location.id === MAC ? MAC_NAME : location.name);
+export const placeName = (location: Location) =>
+  location.id === MAC ? MAC_NAME : `클라우드 서버 · ${location.name}`;
 const capability = { record: "journal", browserSite: "browser", githubAccount: "github" } as const;
 
 export function locationOptions(locations: Location[], operation: Operation) {
@@ -22,9 +29,7 @@ export function locationOptions(locations: Location[], operation: Operation) {
   );
 }
 
-export function afterSubmit(location: string, when: "once" | "routine" | "addon") {
-  return when === "once" ? MAC : location;
-}
+export const servers = (locations: Location[]) => locations.filter((row) => row.id !== MAC);
 
 export function operationInput(operation: Operation, text: string) {
   if (operation === "record") return { kind: "record", text };
@@ -61,22 +66,54 @@ export const workerRun = <T>(
   input: Record<string, unknown>,
 ) => worker<T>({ kind: "run", organization, location, input: { ...input, organization } });
 
-export async function submitConversationTask(
-  organization: string,
-  thread: string,
-  task: TaskChoice & { operation: Operation },
-  text: string,
-) {
-  const operation = operationInput(task.operation, text);
-  const token = await requestToken(["chat", organization, thread, task.location, operation]);
-  await worker({
-    kind: "chat",
-    organization,
-    thread,
-    location: task.location,
-    id: token.id,
-    operation,
-  });
-  token.accepted();
-  return token.id;
+const cache = new Map<string, { at: number; value: Promise<unknown> }>();
+const fresh = 10_000;
+function cached<T>(key: string, load: () => Promise<T>) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < fresh) return hit.value as Promise<T>;
+  const value = load();
+  cache.set(key, { at: Date.now(), value });
+  value.catch(() => cache.delete(key));
+  return value;
 }
+
+export function workersChanged() {
+  cache.clear();
+  signals.workersChange.send();
+}
+
+const available = nativeWorkspace && !remoteWorkspace;
+
+function useWorker<T>(
+  kind: string,
+  args: string[] | null,
+  load: (args: string[]) => Promise<T>,
+  empty: T,
+) {
+  const key = args && JSON.stringify([kind, ...args]);
+  const [value, setValue] = useState<{ key: string | null; value?: T }>({ key: null });
+  const [round, setRound] = useState(0);
+  signals.workersChange.useOn(() => setRound((n) => n + 1));
+  useEffect(() => {
+    if (!key || !available || round < 0) return;
+    let live = true;
+    const parts: string[] = JSON.parse(key).slice(1);
+    cached(key, () => load(parts)).then(
+      (next) => {
+        if (live) setValue({ key, value: next });
+      },
+      () => {
+        if (live) setValue({ key });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [key, round, load]);
+  return value.key === key && value.value !== undefined ? value.value : empty;
+}
+
+const none: Location[] = [];
+const loadLocations = ([organization = ""]: string[]) => workerLocations(organization);
+export const useWorkerLocations = (organization: string | undefined) =>
+  useWorker("locations", organization ? [organization] : null, loadLocations, none);

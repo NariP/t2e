@@ -1233,19 +1233,19 @@
   {
     "suite": "node",
     "file": "tests/desktop/worker-locations.test.mjs",
-    "name": "a project bot's task sent to the user's server runs there after the Mac app closes, the next task without a location runs on the Mac, and browser tasks offer only the Mac",
+    "name": "on a fresh profile without a cloud server no location choice appears in the composer, routines or add-on enabling and everything is kept on this Mac",
     "ids": [
-      "AC-08",
-      "AC-21",
-      "AC-22"
+      "N-05"
     ]
   },
   {
     "suite": "node",
     "file": "tests/desktop/worker-locations.test.mjs",
-    "name": "a routine and an always-on add-on placed on the server run while the Mac app is closed and both results show after reopening",
+    "name": "a routine and an always-on add-on placed on the cloud server run while the Mac app is closed and both results show after reopening, and only kinds the cloud server can run offer it",
     "ids": [
-      "AC-20"
+      "AC-08",
+      "AC-20",
+      "N-05"
     ]
   },
   {
