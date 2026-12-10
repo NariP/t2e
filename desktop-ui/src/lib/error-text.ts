@@ -83,6 +83,20 @@ function readable(line: string, lang: Language) {
 
 const HINTS: [RegExp, Copy][] = [
   [
+    /storage changed/iu,
+    {
+      ko: "그사이 파일이 바뀌었어요. 정리할 항목을 다시 확인해 주세요.",
+      en: "Files changed in the meantime. Review the selection again.",
+    },
+  ],
+  [
+    /cleanup review is no longer available/iu,
+    {
+      ko: "이미 정리했거나 확인한 지 15분이 지났어요. 정리할 항목을 다시 확인해 주세요.",
+      en: "It was already cleaned or the 15-minute review expired. Review the selection again.",
+    },
+  ],
+  [
     /\b429\b|rate.?limit|too many requests|quota/iu,
     { ko: "잠시 후 다시 시도해 주세요.", en: "Try again in a little while." },
   ],

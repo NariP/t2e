@@ -103,6 +103,14 @@ test("common host error shapes pick the next step and unknown shapes ask to retr
     ["ENOENT: no such file or directory", "대상이 옮겨졌거나 지워졌는지 확인해 주세요."],
     ["429 Too Many Requests", "잠시 후 다시 시도해 주세요."],
     ["ENOSPC: no space left on device", "저장 공간을 비운 뒤 다시 시도해 주세요."],
+    [
+      "Storage changed. Review the selection again.",
+      "그사이 파일이 바뀌었어요. 정리할 항목을 다시 확인해 주세요.",
+    ],
+    [
+      "This cleanup review is no longer available. Review it again.",
+      "이미 정리했거나 확인한 지 15분이 지났어요. 정리할 항목을 다시 확인해 주세요.",
+    ],
     [{ code: 7 }, "잠시 후 다시 시도해 주세요."],
     [undefined, "잠시 후 다시 시도해 주세요."],
   ];

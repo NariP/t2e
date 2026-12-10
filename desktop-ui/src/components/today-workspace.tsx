@@ -63,6 +63,7 @@ import type { WorkSeed } from "./project-workspace";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
+import { StorageNotice } from "./today-storage-notice";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
@@ -508,6 +509,15 @@ export function TodayWorkspace({
           <div className="today-content">
             {!conversation && <TodayWelcome />}
             {data.error && <p role="alert">{data.error}</p>}
+            <StorageNotice
+              onCleanup={(request) => {
+                setPrompt((draft) => {
+                  if (draft.includes(request)) return draft;
+                  return draft.trim() ? `${draft}\n\n${request}` : request;
+                });
+                input.current?.focus({ preventScroll: true });
+              }}
+            />
             {pendingSettings && (
               <SettingsConfirmation
                 items={pendingSettings}

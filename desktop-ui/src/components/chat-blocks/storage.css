@@ -1,0 +1,51 @@
+.storage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.storage-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.markdown .storage-card-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.markdown .storage-card-rows li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.storage-card-rows li + li {
+  border-top: 1px dashed var(--border);
+}
+.storage-card-rows small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.markdown .storage-card-along p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.markdown .storage-card-line {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.storage-card :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.storage-card-actions {
+  display: flex;
+  gap: 8px;
+}

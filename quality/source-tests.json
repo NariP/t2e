@@ -2188,6 +2188,42 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/storage.test.mjs",
+    "name": "/storage asks the agent in this conversation, the card lists only the chosen cache without busy files and 정리 removes just those once while outputs and sessions stay",
+    "ids": [
+      "F01-22",
+      "AC-36",
+      "N-11"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/storage.test.mjs",
+    "name": "cleaning one archived session shows its dedicated attachment before running and keeps the attachment another session shares",
+    "ids": [
+      "AC-37",
+      "N-11"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/storage.test.mjs",
+    "name": "an answer block holding anything but a ticket stays plain code and calls nothing",
+    "ids": [
+      "N-11"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/storage.test.mjs",
+    "name": "Today shows the storage notice once when idle cache and temp reach 2 GB, again only after dropping below and reaching it anew, and closing it deletes nothing",
+    "ids": [
+      "AC-38",
+      "N-11"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/org-tag-filter.test.mjs",
     "name": "each screen keeps its own organization filter and a work panel opened from All picks its account tag separately",
     "ids": [

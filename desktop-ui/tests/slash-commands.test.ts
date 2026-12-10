@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterSlash, matchSlash, slashCommands } from "../src/lib/slash-commands.ts";
+import {
+  STORAGE_REQUEST,
+  filterSlash,
+  matchSlash,
+  slashCommands,
+  slashRequest,
+} from "../src/lib/slash-commands.ts";
 test("slash commands resolve exact names; ordinary prompts and unknown commands remain distinct", () => {
   assert.equal(matchSlash("일을 해줘"), null);
   assert.equal(matchSlash("/unknown"), undefined);
@@ -15,4 +21,10 @@ test("launcher searches command names and Korean labels", () => {
   assert.ok(filterSlash("/mem").some((c) => c.name === "memory"));
   assert.ok(filterSlash("/날씨").some((c) => c.name === "weather"));
   assert.equal(new Set(slashCommands.map((c) => c.name)).size, slashCommands.length);
+});
+test("/storage turns into a storage request for the agent while panel commands send nothing", () => {
+  assert.equal(slashRequest(" /storage "), STORAGE_REQUEST);
+  assert.equal(slashRequest("/usage"), null);
+  assert.equal(slashRequest("/storage now"), null);
+  assert.ok(filterSlash("/저장").some((c) => c.name === "storage"));
 });

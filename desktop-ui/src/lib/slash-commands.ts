@@ -1,3 +1,5 @@
+export const STORAGE_REQUEST =
+  "저장 공간을 유형별로 확인해 줘. 정리할 항목을 고르면 미리보기 카드로 보여 주고, 내가 카드에서 승인하기 전에는 아무것도 지우지 마.";
 export const slashCommands = [
   {
     name: "simulator",
@@ -81,6 +83,12 @@ export const slashCommands = [
   },
   { name: "routines", label: "루틴", description: "예약·반복 작업 관리", page: "routines" },
   { name: "inbox", label: "알림함", description: "통합 알림 확인", page: "inbox" },
+  {
+    name: "storage",
+    label: "저장 공간",
+    description: "이 대화에서 용량을 확인하고 고른 것만 정리",
+    prompt: STORAGE_REQUEST,
+  },
   { name: "new", label: "새 대화", description: "새 세션 패널 열기", action: "new" },
   { name: "model", label: "모델", description: "모델 선택 창 열기", action: "model" },
   { name: "effort", label: "에포트", description: "추론 강도 선택 창 열기", action: "model" },
@@ -88,6 +96,10 @@ export const slashCommands = [
   { name: "help", label: "명령어 안내", description: "지원하는 명령어 목록", action: "help" },
 ] as const;
 export type SlashCommand = (typeof slashCommands)[number];
+export function slashRequest(text: string) {
+  const command = matchSlash(text);
+  return command && "prompt" in command ? command.prompt : null;
+}
 export function matchSlash(text: string) {
   const value = text.trim();
   if (!value.startsWith("/")) return null;

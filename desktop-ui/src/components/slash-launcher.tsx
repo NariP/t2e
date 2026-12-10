@@ -4,7 +4,7 @@ import {
   resolveEngineCommand,
 } from "@/lib/engine-commands";
 import { signals } from "@/lib/signals";
-import { type SlashCommand, filterSlash, matchSlash } from "@/lib/slash-commands";
+import { type SlashCommand, filterSlash, matchSlash, slashRequest } from "@/lib/slash-commands";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import type { Session } from "@/lib/workspace";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -79,6 +79,13 @@ export function useSlashLauncher({
       setError("");
       return;
     }
+    if ("prompt" in command) {
+      setPicked(`/${command.name}`);
+      onChange(`/${command.name}`);
+      setDismissed(true);
+      setError("");
+      return;
+    }
     if ("action" in command && command.action === "help") {
       onChange("/");
       setDismissed(false);
@@ -109,7 +116,7 @@ export function useSlashLauncher({
       return true;
     }
     if (!/^[/\$]/.test(text.trimStart())) return false;
-    if (resolveEngineCommand(text, engineCommands)) return false;
+    if (slashRequest(text) || resolveEngineCommand(text, engineCommands)) return false;
     const command = matchSlash(text);
     if (command) choose(command);
     else {
@@ -138,6 +145,7 @@ export function useSlashLauncher({
       );
       return true;
     }
+    if (visible && e.key === "Enter" && !e.shiftKey && slashRequest(value)) return false;
     if (visible && ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab")) {
       e.preventDefault();
       const exact = matchSlash(value);
@@ -203,7 +211,8 @@ export function useSlashLauncher({
     menu,
     onKeyDown,
     execute,
-    prepare: (text: string) => resolveEngineCommand(text, engineCommands)?.text ?? text,
+    prepare: (text: string) =>
+      slashRequest(text) ?? resolveEngineCommand(text, engineCommands)?.text ?? text,
     inputProps: {
       "aria-controls": visible ? id : undefined,
       "aria-expanded": visible,

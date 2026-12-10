@@ -15,6 +15,7 @@ import { mediaReference } from "@/lib/creative-media";
 import { displayLanguage } from "@/lib/error-text";
 import { botOwner } from "@/lib/host-workspace";
 import { TAGS } from "@/lib/orgs";
+import { storageCardSchema, storageTicket } from "@/lib/storage";
 import {
   Children,
   Component,
@@ -41,6 +42,7 @@ import { ChatPlan } from "./plan";
 import { ChatPrStack, prStackSchema } from "./pr-stack";
 import { ChatReview, reviewSchema } from "./review";
 import { ChatRoutine } from "./routine";
+import { ChatStorage } from "./storage";
 import { ChatTelegram } from "./telegram";
 const handoffSchema = z.object({ botId: z.string().min(1).max(100) });
 const planSchema = z.object({
@@ -157,6 +159,14 @@ function Block({
         return (
           <ChatGit
             card={parseBlock(gitCardSchema, source)}
+            sessionId={sessionId}
+            canExecute={canExecute}
+          />
+        );
+      if (language === "t2e-storage")
+        return (
+          <ChatStorage
+            ticket={parseBlock(storageCardSchema, source).ticket}
             sessionId={sessionId}
             canExecute={canExecute}
           />
@@ -310,6 +320,7 @@ export function ChatMarkdown({
           const card = language === "t2e-bot" || language === "t2e-flow";
           if (
             !(card && cardReference(source) === null) &&
+            !(language === "t2e-storage" && storageTicket(source) === null) &&
             [
               "mermaid",
               "chart",
@@ -331,6 +342,7 @@ export function ChatMarkdown({
               "t2e-addon",
               "t2e-chrome-import",
               "t2e-browser-request",
+              "t2e-storage",
             ].includes(language)
           )
             return (

@@ -48,6 +48,9 @@ fn runner_tools(
         if let Some(show) = result["show"].as_str() {
             shown.push_str(&format!("\n{show}"));
         }
+        if let Some(card) = result["card"].as_str() {
+            shown.push_str(&format!("\n{card}"));
+        }
         results.push(result);
     }
     Ok((results, shown))
@@ -481,6 +484,9 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::storage::sleep_save,
             t2e::storage::sleep_manual,
             t2e::storage::system_status,
+            t2e::storage::storage_notice,
+            t2e::storage::storage_review,
+            t2e::storage::storage_clean_reviewed,
             update_fixture::release_status,
             update_fixture::release_install
         ])
@@ -981,7 +987,7 @@ fn main() -> Result<(), String> {
                         reply => Ok(reply.clone()),
                     }
                 }
-                "onboarding_connect" | "storage_notice" => Ok(Value::Null),
+                "onboarding_connect" => Ok(Value::Null),
                 "fixture_extension_pair" => {
                     let mut stream =
                         std::os::unix::net::UnixStream::connect(t2e_chrome_host::socket(&root.0)?)
