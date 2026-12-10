@@ -689,3 +689,65 @@ fn reopening_the_app_closes_runs_left_from_the_last_session() {
     crate::workspace::model::recover_after_restart(empty.path()).unwrap();
     assert!(!empty.path().join("workspace.sqlite3").exists());
 }
+
+#[test]
+fn a_run_still_waiting_for_a_seat_can_be_stopped() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let thread = |db: &mut rusqlite::Connection, title: &str| {
+        crate::workspace::model::mutate(
+            db,
+            crate::workspace::model::Mutation::NewThread {
+                space: "today".into(),
+                title: title.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let busy = thread(&mut db, "Busy");
+    for request in ["busy-one", "busy-two", "busy-three"] {
+        let turn = Turn {
+            id: busy.clone(),
+            request: request.into(),
+            text: format!("Task {request}"),
+        };
+        enroll(&mut db, &turn, Claude, true, now()).unwrap();
+        assert!(admit(&mut db, request, now()).unwrap().is_some());
+    }
+    let waiting = thread(&mut db, "Waiting");
+    let stopper = {
+        let waiting = waiting.clone();
+        std::thread::spawn(move || {
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(100));
+                if crate::workspace::cancel::stop_work(waiting.clone()).is_ok() {
+                    return true;
+                }
+            }
+            false
+        })
+    };
+    let turn = Turn {
+        id: waiting,
+        request: "stopped-four".into(),
+        text: "Queued task".into(),
+    };
+    let started = std::time::Instant::now();
+    let stopped = with_slot(root.path(), &turn, Claude, true, || {
+        panic!("a stopped run must not start its runner")
+    });
+    assert!(stopper.join().unwrap());
+    assert!(stopped.is_err());
+    assert!(started.elapsed() < Duration::from_secs(4));
+    let state = list(&db).unwrap()["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["id"] == "stopped-four")
+        .unwrap()["state"]
+        .clone();
+    assert_eq!(state, "cancelled");
+}

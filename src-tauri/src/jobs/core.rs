@@ -135,6 +135,9 @@ static WAITING: std::sync::LazyLock<Mutex<std::collections::HashMap<String, usiz
 fn awaiting(id: &str) -> bool {
     WAITING.lock().is_ok_and(|ids| ids.contains_key(id))
 }
+pub fn wake_waiting_runs() {
+    CHANGED.1.notify_all();
+}
 pub fn awaiting_user(id: &str, waiting: bool) {
     if let Ok(mut ids) = WAITING.lock() {
         let count = ids.entry(id.to_owned()).or_default();
@@ -293,9 +296,14 @@ fn execute_bound(
         State::Queued => (),
         _ => return Err("Request already has a recorded execution. Check its status.".into()),
     }
+    let _stop = crate::workspace::cancel::Run::begin(&turn.id)?;
     let claimed = loop {
         if let Some(job) = admit(&mut db, &turn.request, now())? {
             break job;
+        }
+        if let Err(stopped) = crate::workspace::cancel::check() {
+            cancel(&mut db, &turn.request)?;
+            return Err(stopped);
         }
         let guard = CHANGED.0.lock().map_err(err)?;
         drop(

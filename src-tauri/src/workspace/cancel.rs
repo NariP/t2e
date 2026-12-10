@@ -14,9 +14,9 @@ fn running() -> &'static Mutex<Running> {
     ACTIVE.get_or_init(Default::default)
 }
 thread_local! { static CURRENT: RefCell<Option<Flag>> = const { RefCell::new(None) }; }
-pub(super) struct Run(String, Flag, Option<Flag>);
+pub(crate) struct Run(String, Flag, Option<Flag>);
 impl Run {
-    pub(super) fn begin(id: &str) -> Result<Self, String> {
+    pub(crate) fn begin(id: &str) -> Result<Self, String> {
         let flag = Flag::default();
         running()
             .lock()
@@ -53,6 +53,7 @@ pub fn stop_work(session_id: String) -> Result<(), String> {
     for flag in map.get(&session_id).ok_or("실행 중인 작업이 없어요.")? {
         flag.store(true, Ordering::Release);
     }
+    crate::jobs::wake_waiting_runs();
     Ok(())
 }
 #[cfg(test)]
