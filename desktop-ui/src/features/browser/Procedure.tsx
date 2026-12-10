@@ -47,7 +47,7 @@ export function Procedure({
   }
   const params = { project, runner };
   return (
-    <section>
+    <section className="flex flex-col items-start justify-items-start gap-3">
       <Button
         variant="ghost"
         disabled={busy}
@@ -65,7 +65,7 @@ export function Procedure({
       </Button>
       {projects && (
         <>
-          <label>
+          <label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {t("Skill project", "스킬 프로젝트")}
             <Select
               label={t("Skill project", "스킬 프로젝트")}
@@ -80,7 +80,7 @@ export function Procedure({
               ]}
             />
           </label>
-          <label>
+          <label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {t("Skill runner", "스킬 실행기")}
             <Select
               label={t("Skill runner", "스킬 실행기")}
@@ -94,7 +94,7 @@ export function Procedure({
           </label>
           {project && (
             <>
-              <label>
+              <label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
                 {t("Browser skill name", "브라우저 스킬 이름")}
                 <Input maxLength={48} value={slug} onChange={(e) => name(e.target.value)} />
               </label>
@@ -146,7 +146,7 @@ export function Procedure({
           )}
         </>
       )}
-      {notice && <output>{notice}</output>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
     </section>
   );
 }

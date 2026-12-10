@@ -29,7 +29,7 @@ export function ProviderBalances({
       )}
       {error && <p role="alert">{error}</p>}
       {selected && (
-        <div key={selected}>
+        <div key={selected} className="flex flex-col gap-3">
           <Balances org={selected} language="ko" />
           <ReadConsole org={selected} ko />
         </div>

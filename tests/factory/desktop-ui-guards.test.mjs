@@ -3,9 +3,14 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   THEME_FILE,
+  classScope,
+  inspectClasses,
   inspectColors,
   inspectDesktopUi,
+  inspectLayout,
   inspectSource,
+  stylesheetClasses,
+  tailwindClasses,
   themeBlocks,
 } from "../../scripts/desktop-ui-guards.mjs";
 
@@ -181,6 +186,62 @@ test("every theme block in the theme file sets the same token names and Tailwind
       )
     )
       assert.match(index, new RegExp(`--color-${name.slice(2)}: var\\(${name}\\);`, "u"), name);
+});
+
+test("moved parts use only class names a stylesheet rule or Tailwind defines", async () => {
+  const styled = stylesheetClasses(`
+    .billing-card > h3, .row:hover { color: var(--foreground); content: ".not-a-class"; }
+    @media (max-width: 700px) { .billing-row { gap: 4px; } }`);
+  assert.deepEqual([...styled].sort(), ["billing-card", "billing-row", "row"]);
+  const utilities = await tailwindClasses();
+  const code = `
+    import { cn } from "cn";
+    const v = cva("inline-flex", { variants: { size: { "lost-key": "lost-variant h-8" } } });
+    export const P = ({ on, tone }) => (
+      <section className="billing-card gap-3 lost-card">
+        <div className={cn("bg-card text-muted-foreground", on && "lost-cond", { "lost-key": on })} />
+        <p className={\`billing-row status-\${tone} lost-template\`} />
+        <i className={on ? "group hover:bg-primary/50" : "grid-cols-[1fr_auto] lost-branch"} />
+      </section>
+    );`;
+  const found = inspectClasses("features/usage/Billing.tsx", code, styled, utilities).map(
+    (p) => `${p.line}:${p.message.split(" ")[1]}`,
+  );
+  assert.deepEqual(found.sort(), [
+    "3:lost-variant",
+    "5:lost-card",
+    "6:lost-cond",
+    "6:lost-key",
+    "7:lost-template",
+    "8:lost-branch",
+  ]);
+  assert.deepEqual(
+    inspectClasses(
+      "features/usage/Billing.tsx",
+      '<p className="billing-row size-4" />',
+      styled,
+      utilities,
+    ),
+    [],
+  );
+  assert.ok(classScope("features/usage/Billing.tsx"));
+  assert.ok(!classScope("features/usage/model.ts"));
+});
+
+test("moved parts lay out forms, lists and labelled fields with classes", () => {
+  const code = `
+    export const P = (props) => (
+      <form>
+        <Label>Name<Input /></Label>
+        <ul className="grid gap-2"><li>a</li></ul>
+        <ol {...props} />
+        <Label className="grid gap-1.5">Unit<Input /></Label>
+      </form>
+    );`;
+  const found = inspectLayout("features/usage/Panel.tsx", code).map(
+    (p) => `${p.line}:${p.message.split(" ")[0]}`,
+  );
+  assert.deepEqual(found, ["3:<form>", "4:<Label>"]);
 });
 
 test("the desktop UI has no guard problems", async () => {

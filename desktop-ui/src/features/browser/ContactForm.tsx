@@ -71,6 +71,7 @@ export function ContactForm({ org, tab, ko }: { org: string; tab?: string; ko: b
       )}
       {profile && (
         <form
+          className="flex flex-col items-start gap-3"
           onSubmit={(e) => {
             e.preventDefault();
             void run(async () => {
@@ -81,7 +82,7 @@ export function ContactForm({ org, tab, ko }: { org: string; tab?: string; ko: b
           }}
         >
           {(Object.keys(keys) as Key[]).map((key) => (
-            <label key={key}>
+            <label key={key} className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {keys[key][ko ? 1 : 0]}
               <Input
                 value={profile[key] ?? ""}
@@ -99,10 +100,10 @@ export function ContactForm({ org, tab, ko }: { org: string; tab?: string; ko: b
         </form>
       )}
       {review && (
-        <fieldset>
-          <legend>{new URL(review.url).origin}</legend>
+        <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
+          <legend className="px-1 text-[13px] font-medium">{new URL(review.url).origin}</legend>
           {review.fields.length === 0 && (
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {ko
                 ? "저장된 내 정보와 일치하는 빈 입력란이 없어요."
                 : "No empty fields match your saved contact profile."}
@@ -145,7 +146,7 @@ export function ContactForm({ org, tab, ko }: { org: string; tab?: string; ko: b
           </Button>
         </fieldset>
       )}
-      {notice && <output>{notice}</output>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
     </div>
   );
 }

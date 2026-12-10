@@ -112,16 +112,16 @@ export function PageActions({
     );
   }
   return (
-    <section>
+    <section className="flex flex-col items-start justify-items-start gap-3">
       <Button variant="outline" disabled={busy} onClick={() => run({ kind: "inspect" })}>
         {ko ? "이 탭 동작 검토" : "Review this tab's actions"}
       </Button>
-      {note && <output>{note}</output>}
+      {note && <output className="text-[13px] text-muted-foreground">{note}</output>}
       <Button variant="ghost" disabled={busy} onClick={() => run({ kind: "receipts" })}>
         {ko ? "게시 기록 보기" : "View publication receipts"}
       </Button>
       {receipts && (
-        <ul>
+        <ul className="flex flex-col gap-1.5 text-[13px]">
           {receipts.map((row, i) => (
             <li key={`${row.at}-${i}`}>
               {new Date(row.at * 1000).toLocaleString()} · {row.origin} · {row.state}
@@ -130,10 +130,14 @@ export function PageActions({
         </ul>
       )}
       <Procedure org={org} url={url} steps={steps} ko={ko} />
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
       {review && (
         <>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {review.title} {review.heading}
           </p>
           <Button
@@ -167,7 +171,7 @@ export function PageActions({
           )}
           {review.publish && (
             <div>
-              <p>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {review.publish.destination} · {review.publish.count} {ko ? "개 파일" : "file(s)"}
               </p>
               {confirm ? (
@@ -196,7 +200,7 @@ export function PageActions({
             </div>
           )}
           {review.search && (
-            <label>
+            <label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {ko ? "빈 검색창에 채울 내용" : "Text for empty search field"}
               <Input value={search} maxLength={256} onChange={(e) => edit(e.target.value)} />
               <Button
@@ -207,7 +211,7 @@ export function PageActions({
               </Button>
             </label>
           )}
-          <ul>
+          <ul className="flex flex-col gap-1.5 text-[13px]">
             {review.links.map((link, i) => (
               <li key={`${link.url}-${i}`}>
                 <Button variant="ghost" disabled={busy} onClick={() => navigate(link.url)}>

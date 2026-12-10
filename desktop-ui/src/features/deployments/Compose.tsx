@@ -93,13 +93,13 @@ export function Compose({
     });
   }
   return (
-    <section>
+    <section className="flex flex-col items-start justify-items-start gap-3">
       <Button disabled={busy} variant="outline" onClick={() => void open()}>
         {t("Compose servers", "Compose 클라우드 서버")}
       </Button>
       {hosts &&
         (!hosts.length ? (
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {t(
               "Connect a cloud server in Settings → Cloud server.",
               "설정 → 클라우드 서버에서 클라우드 서버를 연결하세요.",
@@ -107,7 +107,7 @@ export function Compose({
           </p>
         ) : (
           <>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Deployment worker", "배포 워커")}
               <Select
                 label={t("Deployment worker", "배포 워커")}
@@ -122,7 +122,7 @@ export function Compose({
               />
             </Label>
             {recipes && !recipes.length ? (
-              <p>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {t(
                   "Register a recipe on this server first:",
                   "이 클라우드 서버에 먼저 레시피를 등록하세요:",
@@ -132,7 +132,7 @@ export function Compose({
             ) : (
               recipes && (
                 <>
-                  <Label>
+                  <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
                     {t("Server recipe", "클라우드 서버 레시피")}
                     <Select
                       label={t("Server recipe", "클라우드 서버 레시피")}
@@ -155,15 +155,19 @@ export function Compose({
               )
             )}
             {reply && (
-              <fieldset>
-                <legend>
+              <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
+                <legend className="px-1 text-[13px] font-medium">
                   {hosts.find((h) => h.id === location)?.name} · {recipe}
                 </legend>
-                <output>{reply.state}</output>
+                <output className="text-[13px] text-muted-foreground">{reply.state}</output>
                 {reply.revision && <code>{reply.revision}</code>}
-                {Boolean(reply.services?.length) && <p>{reply.services?.join(", ")}</p>}
+                {Boolean(reply.services?.length) && (
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">
+                    {reply.services?.join(", ")}
+                  </p>
+                )}
                 {reply.state === "failed" && (
-                  <p>
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">
                     {t(
                       "Check the recipe and Docker on this server, then review the current configuration.",
                       "클라우드 서버의 레시피와 Docker를 확인한 뒤 현재 설정을 다시 검토하세요.",
@@ -187,7 +191,11 @@ export function Compose({
             )}
           </>
         ))}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

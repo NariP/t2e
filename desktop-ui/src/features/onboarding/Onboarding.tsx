@@ -110,9 +110,11 @@ function ChromePicker({
   return (
     <div>
       {profiles.length === 0 ? (
-        <p>{ko ? "연결된 Chrome 프로필이 없어요." : "No Chrome profiles connected."}</p>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          {ko ? "연결된 Chrome 프로필이 없어요." : "No Chrome profiles connected."}
+        </p>
       ) : (
-        <ul>
+        <ul className="flex flex-col gap-1.5 text-[13px]">
           {profiles.map((profile) => (
             <li key={profile.id}>
               {profile.name}{" "}
@@ -138,9 +140,11 @@ function ChromePicker({
       )}
       {!pending && candidates !== null && (
         <div>
-          <p>{ko ? "연결할 Chrome 프로필을 고르세요." : "Choose a Chrome profile to pair."}</p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            {ko ? "연결할 Chrome 프로필을 고르세요." : "Choose a Chrome profile to pair."}
+          </p>
           {!candidates.length && (
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {ko
                 ? "이 Mac에서 Chrome 프로필을 찾지 못했어요. Chrome에서 프로필을 만든 뒤 다시 열어 주세요."
                 : "No profiles found on this Mac. Create a profile in Chrome and try again."}
@@ -176,20 +180,20 @@ function ChromePicker({
       )}
       {pending && (
         <div>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {ko
               ? `${pending.profile.name}에서 티투이 확장을 열고 코드를 입력하세요.`
               : `Open the T2E extension in ${pending.profile.name} and enter this code.`}
           </p>
-          <output>{pending.ticket.code}</output>
-          <p>
+          <output className="text-[13px] text-muted-foreground">{pending.ticket.code}</output>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {ko
               ? `유효 시간 ${pending.ticket.expiresInSeconds}초`
               : `Valid for ${pending.ticket.expiresInSeconds} seconds.`}
           </p>
           <details>
             <summary>{ko ? "확장 설치" : "Install the extension"}</summary>
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {ko
                 ? "압축 파일이면 먼저 풀고, Chrome 확장 관리 화면에서 개발자 모드를 켜고 압축해제된 확장 프로그램을 로드하세요."
                 : "Extract the package if zipped, enable Developer mode in Chrome Extensions, then choose Load unpacked."}
@@ -240,8 +244,12 @@ function ChromePicker({
           </Button>
         </div>
       )}
-      {notice && <output>{notice}</output>}
-      {task.error && <p role="alert">{task.error}</p>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
+      {task.error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {task.error}
+        </p>
+      )}
     </div>
   );
 }
@@ -254,8 +262,18 @@ function ScopedChrome({
   const { directory, error } = useDirectory();
   const [selection, setSelection] = useState("");
   const ko = state.language === "ko";
-  if (error) return <p role="alert">{error}</p>;
-  if (!directory) return <output>{ko ? "조직 불러오는 중…" : "Loading organizations…"}</output>;
+  if (error)
+    return (
+      <p role="alert" className="text-[13px] text-destructive">
+        {error}
+      </p>
+    );
+  if (!directory)
+    return (
+      <output className="text-[13px] text-muted-foreground">
+        {ko ? "조직 불러오는 중…" : "Loading organizations…"}
+      </output>
+    );
   const selected = directory.organizations.some((org) => org.id === selection) ? selection : "";
   const current =
     directory.current ??
@@ -265,7 +283,7 @@ function ScopedChrome({
   return (
     <div>
       {!directory.current && directory.organizations.length > 1 && (
-        <Label>
+        <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
           {ko ? "조직" : "Organization"}{" "}
           <Select
             label={ko ? "조직" : "Organization"}
@@ -293,14 +311,21 @@ function ScopedChrome({
 
 export function BrowserConnections({ organization }: { organization?: string } = {}) {
   const { state, error } = useGuideState();
-  if (error) return <p role="alert">{error}</p>;
-  if (!state) return <output>Loading…</output>;
+  if (error)
+    return (
+      <p role="alert" className="text-[13px] text-destructive">
+        {error}
+      </p>
+    );
+  if (!state) return <output className="text-[13px] text-muted-foreground">Loading…</output>;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{state.language === "ko" ? "Chrome 프로필" : "Chrome profiles"}</CardTitle>
+    <Card className="gap-4 rounded-[14px] py-5 shadow-none">
+      <CardHeader className="px-5">
+        <CardTitle className="text-[15px]">
+          {state.language === "ko" ? "Chrome 프로필" : "Chrome profiles"}
+        </CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-col items-start gap-3 px-5">
         {organization ? (
           <ChromePicker key={organization} organization={organization} state={state} />
         ) : (
@@ -333,8 +358,18 @@ export function Onboarding({
   const [openChrome, setOpenChrome] = useState(false);
   const [chooseRunner, setChooseRunner] = useState(false);
   const [chooseLanguage, setChooseLanguage] = useState(false);
-  if (error) return <p role="alert">{error}</p>;
-  if (!state) return <output>{displayLanguage === "ko" ? "불러오는 중…" : "Loading…"}</output>;
+  if (error)
+    return (
+      <p role="alert" className="text-[13px] text-destructive">
+        {error}
+      </p>
+    );
+  if (!state)
+    return (
+      <output className="text-[13px] text-muted-foreground">
+        {displayLanguage === "ko" ? "불러오는 중…" : "Loading…"}
+      </output>
+    );
   const ko = (state.language ?? displayLanguage) === "ko";
   const runnerName = runnerChoices.find((item) => item.id === state.runner)?.name;
   const connect = async (runner: RunnerId) => {
@@ -385,17 +420,21 @@ export function Onboarding({
   };
   const showChrome = openChrome || (state.language && !state.guideFinished);
   return (
-    <Card>
+    <Card className="gap-4 rounded-[14px] py-5 shadow-none">
       {!embedded && (
-        <CardHeader>
-          <CardTitle>{ko ? "연결 가이드" : "Connection guide"}</CardTitle>
+        <CardHeader className="px-5">
+          <CardTitle className="text-[15px]">{ko ? "연결 가이드" : "Connection guide"}</CardTitle>
         </CardHeader>
       )}
-      <CardContent>
-        {runnerName && <output>{ko ? `${runnerName} 연결됨` : `${runnerName} connected`}</output>}
+      <CardContent className="flex flex-col items-start gap-3 px-5">
+        {runnerName && (
+          <output className="text-[13px] text-muted-foreground">
+            {ko ? `${runnerName} 연결됨` : `${runnerName} connected`}
+          </output>
+        )}
         {(!state.runner || chooseRunner) && (
           <div>
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {ko
                 ? "이 Mac에서 사용할 AI 구독을 선택하세요."
                 : "Which AI subscription would you like to connect on this Mac?"}
@@ -417,7 +456,9 @@ export function Onboarding({
         )}
         {state.runner && (!state.language || chooseLanguage) && (
           <div>
-            <p>{ko ? "표시 언어를 선택하세요." : "Choose your display language."}</p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              {ko ? "표시 언어를 선택하세요." : "Choose your display language."}
+            </p>
             <Action disabled={task.busy} onClick={() => task.run(() => language("en"))}>
               English
             </Action>{" "}
@@ -441,29 +482,34 @@ export function Onboarding({
           </div>
         )}
         {state.guideFinished && !openChrome && (
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {ko
               ? "가이드를 마쳤어요. 연결은 여기서 언제든 변경할 수 있어요."
               : "Setup complete. You can change your connections here at any time."}
           </p>
         )}
-        {answer && <output>{answer}</output>}
+        {answer && <output className="text-[13px] text-muted-foreground">{answer}</output>}
         {task.busy && (
-          <output>
+          <output className="text-[13px] text-muted-foreground">
             {ko
               ? "처리 중이에요. 로그인 요청은 Terminal 창에서 마쳐 주세요."
               : "Working… If you started sign-in, finish in the Terminal window."}
           </output>
         )}
-        {task.error && <p role="alert">{task.error}</p>}
+        {task.error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {task.error}
+          </p>
+        )}
         {state.language && <Migration korean={ko} />}
         <form
+          className="flex flex-col items-start gap-3"
           onSubmit={(e) => {
             e.preventDefault();
             void task.run(send);
           }}
         >
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {ko ? "메시지" : "Message"}
             <MessageInput
               value={draft}

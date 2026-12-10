@@ -19,7 +19,7 @@ export function AccountMapping({
   if (!accounts.length) return null;
   return (
     <>
-      <p>
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         {ko
           ? "계정 이름과 사용 범위를 등록한 뒤 인증을 다시 연결해 주세요."
           : "Register account names and scopes, then reconnect each credential."}
@@ -27,11 +27,14 @@ export function AccountMapping({
       {accounts.map((account) => {
         const current = selected(account);
         return (
-          <fieldset key={account.id}>
-            <legend>
+          <fieldset
+            key={account.id}
+            className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3"
+          >
+            <legend className="px-1 text-[13px] font-medium">
               {account.label} · {account.service}
             </legend>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {ko ? "소속 조직" : "Owner"}
               <Select
                 label={ko ? "소속 조직" : "Owner"}

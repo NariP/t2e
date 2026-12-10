@@ -76,8 +76,8 @@ export function EnvImport({
         </Button>
       )}
       {preview && preview.entries.length > 0 && (
-        <fieldset>
-          <legend>
+        <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
+          <legend className="px-1 text-[13px] font-medium">
             {format !== "api-key"
               ? t("Choose accounts to import", "가져올 계정 선택")
               : t("Choose key names to import", "가져올 키 이름")}
@@ -94,7 +94,7 @@ export function EnvImport({
             </Checkbox>
           ))}
           {format === "api-key" && (
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Service (defaults to variable name)", "서비스 (기본값은 변수 이름)")}{" "}
               <Input value={service} onChange={(e) => setService(e.target.value)} />
             </Label>
@@ -144,7 +144,7 @@ export function EnvImport({
           </Button>
         </fieldset>
       )}
-      {notice && <output>{notice}</output>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
     </div>
   );
 }

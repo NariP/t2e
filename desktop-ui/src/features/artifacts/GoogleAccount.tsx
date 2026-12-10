@@ -102,7 +102,10 @@ export function GoogleAccount({
     );
   }
   return (
-    <section aria-label="Google account">
+    <section
+      aria-label="Google account"
+      className="flex flex-col items-start justify-items-start gap-3"
+    >
       <Button
         variant="outline"
         disabled={!!session}
@@ -118,11 +121,11 @@ export function GoogleAccount({
       >
         Import Google desktop client JSON
       </Button>
-      <Label>
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         Account name <Input value={label} onChange={(e) => setLabel(e.target.value)} />
       </Label>
       {!isMail && (
-        <Label>
+        <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
           Calendar permissions{" "}
           <Select
             label="Calendar permissions"
@@ -156,8 +159,12 @@ export function GoogleAccount({
           Finish connecting {receipt.label}
         </Button>
       ))}
-      {notice && <output>{notice}</output>}
-      {error && <p role="alert">{error}</p>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

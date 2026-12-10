@@ -47,8 +47,8 @@ export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: 
     );
   }
   return (
-    <div>
-      <label>
+    <div className="flex flex-col items-start gap-3">
+      <label className="flex w-40 flex-col gap-1.5 text-[13px] font-medium">
         {ko ? "링크 유효 시간(분)" : "Link lifetime (minutes)"}
         <Input
           type="number"
@@ -80,14 +80,18 @@ export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: 
             : "Share a file snapshot"}
       </Button>
       {link && (
-        <p>
-          <code>{link.url}</code>{" "}
+        <p className="flex flex-wrap items-center gap-2 text-[13px]">
+          <code className="min-w-0 break-all rounded-md bg-muted px-2 py-1">{link.url}</code>{" "}
           <Button variant="ghost" disabled={busy} onClick={() => void revoke()}>
             {ko ? "공유 취소" : "Revoke preview"}
           </Button>
         </p>
       )}
-      {notice && <p role="alert">{notice}</p>}
+      {notice && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {notice}
+        </p>
+      )}
     </div>
   );
 }

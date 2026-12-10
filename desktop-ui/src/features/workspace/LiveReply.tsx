@@ -21,7 +21,7 @@ export function ContextSummary({
   const consumed = value ? rate(value.used, value.window) : null;
   const cache = value ? rate(value.cached, value.input) : null;
   return (
-    <div className="workspace-context">
+    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
       <span>
         {ko ? "남은 컨텍스트 " : "Context remaining "}
         {consumed === null ? (ko ? "미확인" : "unavailable") : `${100 - consumed}%`}
@@ -60,7 +60,7 @@ export function LiveReply({ id, language }: { id: string; language: Language }) 
   }, [id]);
   return reply ? (
     <div aria-live="polite" aria-label={language === "ko" ? "작성 중인 응답" : "Incoming response"}>
-      <p>{reply.text}</p>
+      <p className="whitespace-pre-wrap text-sm leading-relaxed">{reply.text}</p>
     </div>
   ) : null;
 }

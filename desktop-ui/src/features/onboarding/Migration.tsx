@@ -116,16 +116,20 @@ export function Migration({ korean: ko }: { korean: boolean }) {
           {ko ? "마지막 이관 결과" : "Last import report"}
         </Button>
       )}
-      {report === null && <p>{ko ? "기록된 복사가 없어요." : "No recorded import."}</p>}
+      {report === null && (
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          {ko ? "기록된 복사가 없어요." : "No recorded import."}
+        </p>
+      )}
       {report && !preview && <ImportSummary ko={ko} report={report} busy={busy} submit={submit} />}
       {preview && (
         <div>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {ko
               ? "이 백업에서 복사할 프로젝트·대화·메시지를 확인하세요."
               : "Review the projects, conversations, and messages in this backup."}
           </p>
-          <dl>
+          <dl className="grid gap-1 text-[13px] [&_div]:flex [&_div]:gap-2 [&_dt]:text-muted-foreground">
             {Object.entries(preview.counts).map(([type, total]) => (
               <div key={type}>
                 <dt>{type}</dt>
@@ -137,7 +141,7 @@ export function Migration({ korean: ko }: { korean: boolean }) {
             <PreferenceImport key={preview.ticket} values={preview.preferences} ko={ko} />
           )}
           {Object.entries(mapped).map(([source, target]) => (
-            <Label key={source}>
+            <Label key={source} className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {source}
               <Select
                 label={source}
@@ -192,28 +196,28 @@ export function Migration({ korean: ko }: { korean: boolean }) {
             </Button>
           )}
           {(preview.counts.routine ?? 0) > 0 && (
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {ko
                 ? "루틴은 모두 일시정지 상태로 복사합니다. 소피의 예약을 끈 뒤 실행 대기열에서 켜세요."
                 : "Imported routines stay paused. Turn off their schedules in the old app before enabling them in the execution queue."}
             </p>
           )}
           {(preview.counts.project ?? 0) > 0 && (
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {ko
                 ? "복사한 뒤 작업 공간 → 폴더 연결에서 가져온 프로젝트의 현재 폴더를 선택하세요. 기존 대화와 생성물이 다시 연결돼요."
                 : "After copying, open Workspace → Connect folder and choose the current folder for each imported project. Its conversations and local outputs will be available there."}
             </p>
           )}
           {preview.attachedMessages > 0 && (
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {ko
                 ? `메시지 ${preview.attachedMessages}건의 첨부 파일도 함께 복사합니다.`
                 : `Files from ${preview.attachedMessages} messages will also be copied.`}
             </p>
           )}
           {preview.deferred.length > 0 && (
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {ko ? "원본에서 따로 이전할 항목" : "Remaining items to migrate separately"} —{" "}
               {preview.deferred.join(", ")}
             </p>
@@ -248,14 +252,18 @@ export function Migration({ korean: ko }: { korean: boolean }) {
         </div>
       )}
       {result && (
-        <output>
+        <output className="text-[13px] text-muted-foreground">
           {ko ? "새로 복사한 항목" : "New items copied"} ·{" "}
           {Object.entries(result)
             .map(([k, v]) => `${k} ${v}`)
             .join(" / ") || "0"}
         </output>
       )}
-      {(error || directoryError) && <p role="alert">{error || directoryError}</p>}
+      {(error || directoryError) && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error || directoryError}
+        </p>
+      )}
     </div>
   );
 }

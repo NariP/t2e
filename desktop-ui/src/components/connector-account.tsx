@@ -66,11 +66,15 @@ export function ConnectorAccount({
     );
   }
   return (
-    <div>
+    <div className="flex flex-col items-start gap-2">
       <Button disabled={busy} onClick={() => void add()}>
         {serviceBundle(service).manifest.name} 커넥터 연결
       </Button>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

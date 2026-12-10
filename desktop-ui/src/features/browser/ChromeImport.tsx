@@ -67,14 +67,16 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
     );
   }
   return (
-    <section>
+    <section className="flex flex-col items-start justify-items-start gap-3">
       <Button variant="outline" disabled={busy} onClick={() => load("profiles")}>
         {t("Import Chrome logins", "크롬 로그인 가져오기")}
       </Button>
       {listing && (
-        <fieldset>
-          <legend>{t("Chrome login import", "크롬 로그인 가져오기")}</legend>
-          <Label>
+        <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
+          <legend className="px-1 text-[13px] font-medium">
+            {t("Chrome login import", "크롬 로그인 가져오기")}
+          </legend>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {t("Chrome profile", "크롬 프로필")}
             <Select
               label={t("Chrome profile", "크롬 프로필")}
@@ -90,10 +92,10 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
               ]}
             />
           </Label>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {t("Saves into", "저장할 곳")} · {name}
           </p>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {t(
               "Cookies with the same site, name and path are replaced. Chrome stays unchanged. macOS may ask for Chrome's Keychain access during this import only.",
               "같은 사이트·이름·경로의 쿠키를 덮어써요. Chrome 원본은 그대로예요. 가져오는 동안에만 macOS가 Chrome 키체인 접근 승인을 물을 수 있어요.",
@@ -116,8 +118,12 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
           </Button>
         </fieldset>
       )}
-      {result && <output>{summary(result)}</output>}
-      {error && <p role="alert">{error}</p>}
+      {result && <output className="text-[13px] text-muted-foreground">{summary(result)}</output>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
       {folder && (
         <Button variant="outline" disabled={busy} onClick={() => load("chooseFolder")}>
           {t("Choose Chrome folder", "Chrome 폴더 선택")}

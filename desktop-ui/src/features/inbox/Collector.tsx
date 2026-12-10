@@ -42,9 +42,9 @@ export function Collector({ org, language }: { org: string; language: Language }
     );
   };
   return (
-    <section>
-      <h3>{t("Background collection", "백그라운드 수집")}</h3>
-      <p>
+    <section className="flex flex-col items-start justify-items-start gap-3">
+      <h3 className="text-sm font-semibold">{t("Background collection", "백그라운드 수집")}</h3>
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         {t(
           "While you are logged into this Mac, check this organization's sources every 3 minutes, including when the app is closed.",
           "이 Mac에 로그인한 동안 앱을 닫아도 이 조직에 등록한 소스를 3분마다 확인해요.",
@@ -58,19 +58,23 @@ export function Collector({ org, language }: { org: string; language: Language }
               : t("Enable background collection", "백그라운드 수집 켜기")}
           </Button>
           {status.lastAttempt !== null && (
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {t("Last checked", "마지막 확인")} ·{" "}
               {new Date(status.lastAttempt * 1000).toLocaleString(language)}
             </p>
           )}
           {status.failed > 0 && (
-            <output>
+            <output className="text-[13px] text-muted-foreground">
               {t("Sources awaiting retry", "재시도할 소스")} · {status.failed}
             </output>
           )}
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

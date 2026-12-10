@@ -141,14 +141,16 @@ function Operations({ thread, language }: { thread: string; language: Language }
     ? (["continue", "abort"] as const)
     : (["rebase", "amend", "reset", "pull", "push"] as const);
   return (
-    <Card>
-      <CardContent>
+    <Card className="gap-4 rounded-[14px] py-5 shadow-none">
+      <CardContent className="flex flex-col items-start gap-3 px-5">
         {state && (
           <>
-            <p>{state.branch || (ko ? "분리된 HEAD" : "Detached HEAD")}</p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              {state.branch || (ko ? "분리된 HEAD" : "Detached HEAD")}
+            </p>
             {!state.rebasing && (
               <>
-                <Label>
+                <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
                   {ko ? "기준 브랜치" : "Base branch"}
                   <Select
                     label={ko ? "기준 브랜치" : "Base branch"}
@@ -162,7 +164,7 @@ function Operations({ thread, language }: { thread: string; language: Language }
                     ]}
                   />
                 </Label>
-                <Label>
+                <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
                   {ko ? "커밋 메시지" : "Commit message"}
                   <Input value={message} onChange={(e) => setMessage(e.target.value)} />
                 </Label>
@@ -186,20 +188,28 @@ function Operations({ thread, language }: { thread: string; language: Language }
         )}
         {state && <PullStack state={state} ko={ko} done={done} review={preview} />}
         {card && (
-          <fieldset>
-            <legend>{ko ? "Git 작업 확인" : "Review Git action"}</legend>
-            <p>{card.subject.repository}</p>
-            <p>
+          <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
+            <legend className="px-1 text-[13px] font-medium">
+              {ko ? "Git 작업 확인" : "Review Git action"}
+            </legend>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              {card.subject.repository}
+            </p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {card.subject.branch} · {card.subject.head}
             </p>
-            {card.subject.remote && <p>{card.subject.remote}</p>}
+            {card.subject.remote && (
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                {card.subject.remote}
+              </p>
+            )}
             {card.subject.targetCommit && (
-              <p>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {card.subject.target} · {card.subject.targetCommit}
               </p>
             )}
             {card.subject.upstream && (
-              <p>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {card.subject.operation === "push"
                   ? ko
                     ? "현재 원격 커밋이 다음 값이면 교체"
@@ -210,7 +220,11 @@ function Operations({ thread, language }: { thread: string; language: Language }
                 · {card.subject.upstream}
               </p>
             )}
-            {card.subject.message && <p>{card.subject.message}</p>}
+            {card.subject.message && (
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                {card.subject.message}
+              </p>
+            )}
             <Button disabled={busy} onClick={() => void apply()}>
               {ko ? `${names[card.subject.operation]} 적용` : `Apply ${card.subject.operation}`}
             </Button>
@@ -219,8 +233,12 @@ function Operations({ thread, language }: { thread: string; language: Language }
             </Button>
           </fieldset>
         )}
-        {receipt && <output>{receipt}</output>}
-        {error && <p role="alert">{error}</p>}
+        {receipt && <output className="text-[13px] text-muted-foreground">{receipt}</output>}
+        {error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
       </CardContent>
     </Card>
   );

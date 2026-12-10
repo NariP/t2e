@@ -1,5 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseSync, traverse } from "@babel/core";
 
@@ -222,9 +223,173 @@ export function themeBlocks(code) {
   return blocks;
 }
 
+const CLASS_CALLS = new Set(["cn", "clsx", "cx"]);
+const CLASS_FILES = new Set([
+  "components/connector-account.tsx",
+  "components/notification-inbox.tsx",
+  "components/provider-balances.tsx",
+]);
+const HOOK_CLASSES = {
+  "addon-script": "tests/desktop/addon-jobs.test.mjs reads job output through it",
+  "chat-addon-block": "tests/desktop/addon-blocks.test.mjs finds the block through it",
+};
+const BARE_LAYOUT = new Set(["form", "ul", "ol", "dl", "fieldset", "Label"]);
+const TAILWIND_MARKER = /^(?:group|peer)(?:\/[\w-]+)?$/u;
+
+export const classScope = (file) =>
+  file.endsWith(".tsx") && (file.startsWith("features/") || CLASS_FILES.has(file));
+
+function classStrings(node, add) {
+  if (!node) return;
+  switch (node.type) {
+    case "StringLiteral":
+      add(node, node.value, false, false);
+      return;
+    case "TemplateLiteral":
+      node.quasis.forEach((q, i) =>
+        add(q, q.value.cooked ?? q.value.raw, i > 0, i < node.quasis.length - 1),
+      );
+      for (const e of node.expressions) classStrings(e, add);
+      return;
+    case "JSXExpressionContainer":
+      classStrings(node.expression, add);
+      return;
+    case "ConditionalExpression":
+      classStrings(node.consequent, add);
+      classStrings(node.alternate, add);
+      return;
+    case "LogicalExpression":
+      if (node.operator !== "&&") classStrings(node.left, add);
+      classStrings(node.right, add);
+      return;
+    case "ArrayExpression":
+      for (const e of node.elements) classStrings(e, add);
+      return;
+    case "ObjectExpression":
+      for (const prop of node.properties)
+        if (prop.type === "ObjectProperty" && !prop.computed)
+          classStrings(prop.key.type === "Identifier" ? null : prop.key, add);
+      return;
+    case "CallExpression":
+      if (node.callee.type === "Identifier" && CLASS_CALLS.has(node.callee.name))
+        for (const a of node.arguments) classStrings(a, add);
+      return;
+  }
+}
+
+function variantStrings(node, add) {
+  if (!node) return;
+  if (node.type === "ObjectExpression")
+    for (const prop of node.properties)
+      if (prop.type === "ObjectProperty") variantStrings(prop.value, add);
+  if (node.type === "ArrayExpression") for (const e of node.elements) variantStrings(e, add);
+  if (node.type === "StringLiteral" || node.type === "TemplateLiteral") classStrings(node, add);
+}
+
+export function classTokens(code) {
+  const uses = [];
+  const add = (node, text, openStart, openEnd) => {
+    const parts = text.split(/\s+/u);
+    parts.forEach((token, i) => {
+      if (!token) return;
+      if (i === 0 && openStart) return;
+      if (i === parts.length - 1 && openEnd) return;
+      uses.push({ line: node.loc.start.line, token });
+    });
+  };
+  const ast = parseSync(code, {
+    configFile: false,
+    babelrc: false,
+    parserOpts: { plugins: ["typescript", "jsx"] },
+  });
+  traverse(ast, {
+    JSXAttribute(p) {
+      if (["className", "class"].includes(p.node.name.name)) classStrings(p.node.value, add);
+    },
+    CallExpression(p) {
+      const callee = p.node.callee;
+      if (callee.type !== "Identifier") return;
+      if (callee.name === "cva") {
+        classStrings(p.node.arguments[0], add);
+        variantStrings(p.node.arguments[1], add);
+      } else if (
+        CLASS_CALLS.has(callee.name) &&
+        !p.findParent((a) => a.isJSXAttribute() || a.isCallExpression())
+      )
+        classStrings(p.node, add);
+    },
+  });
+  return uses;
+}
+
+export function stylesheetClasses(code) {
+  const selectors = code
+    .replace(/\/\*[\s\S]*?\*\//gu, " ")
+    .replace(/(["'])(?:(?!\1)[^\\]|\\.)*\1/gu, " ")
+    .replace(/:\s*[^;{}]*;/gu, ";");
+  return new Set([...selectors.matchAll(/\.(-?[_a-zA-Z][\w-]*)/gu)].map((m) => m[1]));
+}
+
+export async function tailwindClasses(root = ROOT) {
+  const require = createRequire(resolve(root, "../package.json"));
+  const tailwind = (await import(pathToFileURL(require.resolve("tailwindcss")).href)).default;
+  const entry = resolve(root, "index.css");
+  const system = await tailwind.__unstable__loadDesignSystem(await readFile(entry, "utf8"), {
+    base: dirname(entry),
+    async loadStylesheet(id, base) {
+      if (id !== "tailwindcss" && !id.startsWith("tailwindcss/"))
+        return { path: join(base, id), base, content: "" };
+      const path = require.resolve(id === "tailwindcss" ? "tailwindcss/index.css" : id);
+      return { path, base: dirname(path), content: await readFile(path, "utf8") };
+    },
+  });
+  return (tokens) => {
+    const list = [...new Set(tokens)];
+    const css = system.candidatesToCss(list);
+    return new Set(list.filter((t, i) => css[i] !== null || TAILWIND_MARKER.test(t)));
+  };
+}
+
+export function inspectClasses(file, code, styled, utilities) {
+  const uses = classTokens(code);
+  const known = utilities(uses.map((u) => u.token).filter((t) => !styled.has(t)));
+  return uses
+    .filter((u) => !styled.has(u.token) && !known.has(u.token) && !HOOK_CLASSES[u.token])
+    .map((u) => ({
+      file,
+      line: u.line,
+      message: `class ${u.token} matches no stylesheet rule and no Tailwind utility`,
+    }));
+}
+
+export function inspectLayout(file, code) {
+  const problems = [];
+  const ast = parseSync(code, {
+    configFile: false,
+    babelrc: false,
+    parserOpts: { plugins: ["typescript", "jsx"] },
+  });
+  traverse(ast, {
+    JSXOpeningElement(p) {
+      const name = p.node.name.type === "JSXIdentifier" ? p.node.name.name : null;
+      if (!BARE_LAYOUT.has(name)) return;
+      if (p.node.attributes.some((a) => a.type !== "JSXAttribute" || a.name.name === "className"))
+        return;
+      problems.push({
+        file,
+        line: p.node.loc.start.line,
+        message: `<${name}> without className: lay it out with Tailwind utilities or a stylesheet class`,
+      });
+    },
+  });
+  return problems;
+}
+
 export async function inspectDesktopUi(root = ROOT) {
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
   const problems = [];
+  const styled = new Set();
+  const scoped = [];
   for (const entry of entries) {
     if (!entry.isFile() || /\.(test|d)\.tsx?$/u.test(entry.name)) continue;
     const path = join(entry.parentPath, entry.name);
@@ -233,8 +398,13 @@ export async function inspectDesktopUi(root = ROOT) {
     if (!script && !entry.name.endsWith(".css")) continue;
     const code = await readFile(path, "utf8");
     if (script) problems.push(...inspectSource(file, code));
+    else for (const name of stylesheetClasses(code)) styled.add(name);
+    if (classScope(file)) scoped.push([file, code]);
     problems.push(...inspectColors(file, code));
   }
+  const utilities = await tailwindClasses(root);
+  for (const [file, code] of scoped)
+    problems.push(...inspectClasses(file, code, styled, utilities), ...inspectLayout(file, code));
   return problems.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
 

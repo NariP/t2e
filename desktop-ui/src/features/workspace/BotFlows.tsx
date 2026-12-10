@@ -89,13 +89,13 @@ export function BotFlows({
   }
   return (
     <section aria-label="Bot plans and flows">
-      <h3>Plans and flows</h3>
+      <h3 className="text-sm font-semibold">Plans and flows</h3>
       {!selectedFlow && !readOnly && (
         <>
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             Flow title <Input value={title} onChange={(e) => setTitle(e.target.value)} />
           </Label>
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             Flow steps{" "}
             <Textarea rows={6} value={draft} onChange={(e) => setDraft(e.target.value)} />
           </Label>
@@ -145,12 +145,12 @@ export function BotFlows({
             void act(() => ({ op, id: f.id, rev: f.rev, ...extra }));
           return (
             <article key={f.id}>
-              <h4>{f.draft.title}</h4>
-              <p>
+              <h4 className="text-sm font-semibold">{f.draft.title}</h4>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {f.state === "done" ? "Flow completed" : f.state} ·{" "}
                 {f.steps.filter((s) => s.state === "done").length}/{f.steps.length}
               </p>
-              <ol>
+              <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[13px]">
                 {f.steps.map((s, i) => (
                   <li key={`${i}-${s.title}`}>
                     {s.title} · {s.state}
@@ -161,7 +161,11 @@ export function BotFlows({
                         {s.branch}
                       </code>
                     )}
-                    {s.result && <p>{s.result}</p>}
+                    {s.result && (
+                      <p className="text-[13px] leading-relaxed text-muted-foreground">
+                        {s.result}
+                      </p>
+                    )}
                     {s.answer && <span> · {s.answer}</span>}
                     {s.child && s.project && (
                       <Button
@@ -171,7 +175,11 @@ export function BotFlows({
                         Open task · {s.title}
                       </Button>
                     )}
-                    {s.error && <p role="alert">{s.error}</p>}
+                    {s.error && (
+                      <p role="alert" className="text-[13px] text-destructive">
+                        {s.error}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ol>
@@ -219,7 +227,11 @@ export function BotFlows({
             </article>
           );
         })}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

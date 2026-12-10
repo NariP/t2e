@@ -96,19 +96,30 @@ export function Balances({ org, language }: { org: string; language: Language })
   }
   const item = items.find((i) => i.id === id);
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("Service balances", "서비스 잔액")}</CardTitle>
+    <Card className="gap-4 rounded-[14px] py-5 shadow-none">
+      <CardHeader className="px-5">
+        <CardTitle className="text-[15px]">{t("Service balances", "서비스 잔액")}</CardTitle>
       </CardHeader>
-      <CardContent>
-        {!rows.length && <p>{t("No balances recorded.", "기록된 잔액이 없어요.")}</p>}
-        <ul>
+      <CardContent className="flex flex-col px-5 gap-5">
+        {!rows.length && (
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            {t("No balances recorded.", "기록된 잔액이 없어요.")}
+          </p>
+        )}
+        <ul className="flex flex-col divide-y divide-border empty:hidden">
           {rows.map((r) => (
-            <li key={r.service}>
-              <strong>{r.service}</strong> · {r.value} {r.unit} ·{" "}
-              {r.binding
-                ? t("Read connector linked", "읽기 커넥터 연결됨")
-                : t("Manual record", "직접 기록")}{" "}
+            <li
+              key={r.service}
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 text-sm first:pt-0 last:pb-0"
+            >
+              <span className="min-w-0 flex-1">
+                <strong className="font-semibold">{r.service}</strong> · {r.value} {r.unit} ·{" "}
+                <span className="text-muted-foreground">
+                  {r.binding
+                    ? t("Read connector linked", "읽기 커넥터 연결됨")
+                    : t("Manual record", "직접 기록")}
+                </span>
+              </span>{" "}
               <Button variant="outline" disabled={busy} onClick={() => void choose(r)}>
                 {t(`Connect ${r.service}`, `${r.service} 연결`)}
               </Button>
@@ -133,12 +144,13 @@ export function Balances({ org, language }: { org: string; language: Language })
           ))}
         </ul>
         <form
+          className="grid items-end gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1fr)_auto]"
           onSubmit={(e) => {
             e.preventDefault();
             void edit({ kind: "record", service, value: amount, unit });
           }}
         >
-          <Label>
+          <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
             {t("Service", "서비스")}
             <Input
               required
@@ -147,7 +159,7 @@ export function Balances({ org, language }: { org: string; language: Language })
               onChange={(e) => setService(e.target.value)}
             />
           </Label>
-          <Label>
+          <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
             {t("Amount", "금액")}
             <Input
               required
@@ -157,7 +169,7 @@ export function Balances({ org, language }: { org: string; language: Language })
               onChange={(e) => setAmount(e.target.value)}
             />
           </Label>
-          <Label>
+          <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
             {t("Unit", "단위")}
             <Input required maxLength={24} value={unit} onChange={(e) => setUnit(e.target.value)} />
           </Label>
@@ -167,6 +179,7 @@ export function Balances({ org, language }: { org: string; language: Language })
         </form>
         {link && (
           <form
+            className="flex flex-col gap-3 rounded-lg border border-border p-4"
             onSubmit={(e) => {
               e.preventDefault();
               if (item)
@@ -183,8 +196,8 @@ export function Balances({ org, language }: { org: string; language: Language })
                 });
             }}
           >
-            <h3>{link}</h3>
-            <Label>
+            <h3 className="text-sm font-semibold">{link}</h3>
+            <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
               {t("Balance connector", "잔액 커넥터")}
               <Select
                 required
@@ -201,7 +214,7 @@ export function Balances({ org, language }: { org: string; language: Language })
                 ]}
               />
             </Label>
-            <Label>
+            <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
               {t("Read action", "조회 동작")}
               <Select
                 required
@@ -217,7 +230,7 @@ export function Balances({ org, language }: { org: string; language: Language })
               />
             </Label>
             {item?.bundle.manifest.requiresAuth && (
-              <Label>
+              <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
                 {t("Account", "계정")}
                 <Select
                   label={t("Account", "계정")}
@@ -238,19 +251,25 @@ export function Balances({ org, language }: { org: string; language: Language })
                 />
               </Label>
             )}
-            <Label>
+            <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
               {t("JSON pointer to amount", "금액 JSON 포인터")}
               <Input value={pointer} onChange={(e) => setPointer(e.target.value)} />
             </Label>
-            <Button disabled={busy || !item || !action} type="submit">
-              {t("Save source", "조회 연결 저장")}
-            </Button>
-            <Button type="button" variant="ghost" onClick={() => setLink("")}>
-              {t("Cancel", "취소")}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button disabled={busy || !item || !action} type="submit">
+                {t("Save source", "조회 연결 저장")}
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setLink("")}>
+                {t("Cancel", "취소")}
+              </Button>
+            </div>
           </form>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
       </CardContent>
     </Card>
   );
@@ -262,10 +281,10 @@ export function UsagePanel({ language }: { language: Language }) {
     directory?.organizations.find((o) => o.id === (chosen || directory.current))?.id || "";
   const ko = language === "ko";
   return (
-    <section>
-      <h2>{ko ? "사용량" : "Usage"}</h2>
+    <section className="flex flex-col gap-4">
+      <h2 className="text-base font-semibold">{ko ? "사용량" : "Usage"}</h2>
       <Tokens language={language} />
-      <Label>
+      <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
         {ko ? "사용량 조직" : "Usage organization"}
         <Select
           label={ko ? "사용량 조직" : "Usage organization"}

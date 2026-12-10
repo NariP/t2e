@@ -98,6 +98,15 @@ test("the guide continues in the same dialog after the AI connects; choosing the
     { organizationId: "personal", profileId: "Profile 1" },
   ]);
   assert.equal((await app.backend.invoke("fixture_extension_pair", { code })).ok, true);
+  let status;
+  for (let i = 0; i < 500 && status !== "paired"; i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, 20));
+    status = await app.backend.invoke("chrome_pair_status", {
+      organizationId: "personal",
+      profileId: "Profile 1",
+    });
+  }
+  assert.equal(status, "paired");
   await view.click("연결 확인");
   for (let i = 0; ; i++)
     try {

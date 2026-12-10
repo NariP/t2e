@@ -76,8 +76,18 @@ export function Preview({
       if (url) URL.revokeObjectURL(url);
     };
   }, [asset.bytes, asset.digest, asset.source, asset.thread, thread, type]);
-  if (error) return <p role="alert">{error}</p>;
-  if (!src) return <output>{language === "ko" ? "여는 중…" : "Opening…"}</output>;
+  if (error)
+    return (
+      <p role="alert" className="text-[13px] text-destructive">
+        {error}
+      </p>
+    );
+  if (!src)
+    return (
+      <output className="text-[13px] text-muted-foreground">
+        {language === "ko" ? "여는 중…" : "Opening…"}
+      </output>
+    );
   if (type.startsWith("image/"))
     return (
       <img
@@ -328,11 +338,21 @@ export function WorkspaceMedia({
         label={t("Attach files", "파일 첨부")}
         onFiles={(files) => void save(files)}
       />
-      {busy && <output>{t("Saving attachments…", "첨부 저장 중…")}</output>}
-      {error && <p role="alert">{error}</p>}
+      {busy && (
+        <output className="text-[13px] text-muted-foreground">
+          {t("Saving attachments…", "첨부 저장 중…")}
+        </output>
+      )}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
       {drafts.length > 0 && (
         <section aria-label={t("Files for next message", "다음 메시지의 첨부")}>
-          <p>{t("Files for next message", "다음 메시지의 첨부")}</p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            {t("Files for next message", "다음 메시지의 첨부")}
+          </p>
           {drafts.map((item) => (
             <Button
               key={JSON.stringify([item.digest, item.name])}
@@ -346,7 +366,7 @@ export function WorkspaceMedia({
         </section>
       )}
       {items.length > 0 && (
-        <ul aria-label={t("Attachments", "첨부 목록")}>
+        <ul aria-label={t("Attachments", "첨부 목록")} className="flex flex-wrap gap-2">
           {items.map((a) => (
             <li key={JSON.stringify([a.digest, a.name])}>
               <Button variant="ghost" onClick={() => setAsset(a)}>

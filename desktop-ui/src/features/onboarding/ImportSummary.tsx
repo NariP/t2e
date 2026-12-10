@@ -66,7 +66,7 @@ export function ImportSummary({
       </table>
       {ids && (
         <div>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {ko ? "이 프로필의 전체 이관 기록" : "ID history across imports in this profile"} ·{" "}
             {ids.kind}
           </p>
@@ -94,14 +94,14 @@ export function ImportSummary({
         </div>
       )}
       {report.counts.account || report.counts.preference ? (
-        <p>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
           {ko
             ? "계정과 설정은 개별 선택에서 적용돼요. 표의 복사 수는 작업 공간 복사로 처리한 건수예요."
             : "Accounts and preferences are applied separately. Copy counts cover workspace records."}
         </p>
       ) : null}
       {report.deferred.length > 0 && (
-        <ul>
+        <ul className="flex flex-col gap-1.5 text-[13px]">
           {report.deferred.map((item) => (
             <li key={item}>{item}</li>
           ))}

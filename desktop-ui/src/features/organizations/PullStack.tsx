@@ -117,7 +117,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
   const stage = done?.conflict ? null : done?.operation;
   return (
     <section aria-label={ko ? "스택 검토" : "Review pull request stack"}>
-      <p>{repo}</p>
+      <p className="text-[13px] leading-relaxed text-muted-foreground">{repo}</p>
       {options.length === 0 && (
         <Button
           disabled={busy}
@@ -137,7 +137,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
         </Button>
       )}
       {options.length > 1 && (
-        <Label>
+        <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
           {ko ? "GitHub 연결" : "GitHub connection"}
           <Select
             label={ko ? "GitHub 연결" : "GitHub connection"}
@@ -181,21 +181,23 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
         </>
       )}
       {loaded && !rows.length && (
-        <p>{ko ? "현재 브랜치에 열린 PR이 없어요." : "No open pull request for this branch."}</p>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          {ko ? "현재 브랜치에 열린 PR이 없어요." : "No open pull request for this branch."}
+        </p>
       )}
       {rows.map((r) => (
         <article key={r.number}>
           <h5>
             #{r.number} {r.title}
           </h5>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {r.head} → {r.base} · {r.merged ? "merged" : r.state}
           </p>
         </article>
       ))}
       {current && parent && !state.rebasing && (
         <>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {current.head} → {parent.base}
           </p>
           <Button
@@ -215,8 +217,8 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
             </Button>
           )}
           {reviewBase && (
-            <fieldset>
-              <legend>
+            <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
+              <legend className="px-1 text-[13px] font-medium">
                 #{current.number} · {current.base} → {parent.base}
               </legend>
               <Button
@@ -244,8 +246,12 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
           )}
         </>
       )}
-      {notice && <output>{notice}</output>}
-      {error && <p role="alert">{error}</p>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

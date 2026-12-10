@@ -36,8 +36,8 @@ function ScriptRow({
   const doc = tab.addon.bundle.files[script];
   const label = doc?.type === "steps" ? (doc.steps[0] ?? script) : script;
   return (
-    <li className="addon-script">
-      <span>{label}</span>
+    <li className="addon-script flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <span className="min-w-0 flex-1">{label}</span>
       <Button
         variant="outline"
         size="sm"
@@ -46,7 +46,7 @@ function ScriptRow({
       >
         {label} 실행
       </Button>
-      {job && <output>{jobText(job)}</output>}
+      {job && <output className="w-full text-[13px] text-muted-foreground">{jobText(job)}</output>}
     </li>
   );
 }
@@ -68,19 +68,21 @@ export function AddonTabView({ tab, scope }: { tab: AddonTab; scope: string }) {
     void startAddonScript(tab.addon, r.script, context);
   };
   return (
-    <section className="tool-pane addon-tab" aria-label={tab.title}>
-      <header>
+    <section className="tool-pane" aria-label={tab.title}>
+      <header className="flex flex-col gap-1">
         <h2>{tab.title}</h2>
-        <small>
+        <small className="text-xs text-muted-foreground">
           {manifest.name} {manifest.version} · {orgName(context.organization)}
         </small>
       </header>
       {isAddonView(view) ? (
         <AddonFrame title={tab.title} view={view} onRequest={request} />
       ) : (
-        <p role="alert">이 애드온의 화면 파일을 열 수 없어요: {tab.panel.entry}</p>
+        <p role="alert" className="text-[13px] text-destructive">
+          이 애드온의 화면 파일을 열 수 없어요: {tab.panel.entry}
+        </p>
       )}
-      {notice && <output>{notice}</output>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
       {scripts.length > 0 && (
         <ul className="addon-scripts" aria-label="애드온 동작">
           {scripts.map((script) => (

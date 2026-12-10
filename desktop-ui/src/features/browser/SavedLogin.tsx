@@ -45,7 +45,7 @@ export function SavedLogin({
     setReview(await act<Review>({ kind: mode }));
   }
   return (
-    <section>
+    <section className="flex flex-col items-start justify-items-start gap-3">
       <PairedChrome
         org={org}
         url={`${new URL(url).origin}/`}
@@ -63,11 +63,13 @@ export function SavedLogin({
         </>
       )}
       {review && (
-        <fieldset>
-          <legend>{review.origin}</legend>
+        <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
+          <legend className="px-1 text-[13px] font-medium">{review.origin}</legend>
           {review.accounts.length > 0 && (
             <>
-              <Label htmlFor={labels}>{t("Saved account", "저장된 계정")}</Label>
+              <Label htmlFor={labels} className="text-[13px] font-medium">
+                {t("Saved account", "저장된 계정")}
+              </Label>
               <Select
                 id={labels}
                 label={t("Saved account", "저장된 계정")}
@@ -112,12 +114,13 @@ export function SavedLogin({
             </>
           )}
           {review.ticket && review.accounts.length === 0 && (
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {t("Save an account for this site first.", "먼저 이 사이트의 계정을 저장하세요.")}
             </p>
           )}
           {!review.ticket && (
             <form
+              className="flex flex-col items-start gap-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 const form = e.currentTarget;
@@ -134,15 +137,15 @@ export function SavedLogin({
                 });
               }}
             >
-              <label>
+              <label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
                 {t("Account label", "계정 이름")}
                 <Input name="label" required maxLength={100} />
               </label>
-              <label>
+              <label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
                 {t("Site username", "사이트 사용자 이름")}
                 <Input name="username" autoComplete="off" required maxLength={512} />
               </label>
-              <label>
+              <label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
                 {t("Site password", "사이트 비밀번호")}
                 <Input
                   name="password"
@@ -162,8 +165,12 @@ export function SavedLogin({
           </Button>
         </fieldset>
       )}
-      {note && <output>{note}</output>}
-      {error && <p role="alert">{error}</p>}
+      {note && <output className="text-[13px] text-muted-foreground">{note}</output>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

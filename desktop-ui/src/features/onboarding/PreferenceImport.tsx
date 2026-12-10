@@ -54,8 +54,10 @@ export function PreferenceImport({ values, ko }: { values: Record<string, string
     );
   }
   return (
-    <fieldset>
-      <legend>{ko ? "백업의 설정" : "Backup preferences"}</legend>
+    <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
+      <legend className="px-1 text-[13px] font-medium">
+        {ko ? "백업의 설정" : "Backup preferences"}
+      </legend>
       {rows.map((r) => (
         <Checkbox
           key={r.key}
@@ -69,7 +71,7 @@ export function PreferenceImport({ values, ko }: { values: Record<string, string
       <Button variant="outline" disabled={busy || !rows.some((r) => r.checked)} onClick={save}>
         {ko ? "선택한 설정 적용" : "Apply selected preferences"}
       </Button>
-      {result && <output>{result}</output>}
+      {result && <output className="text-[13px] text-muted-foreground">{result}</output>}
     </fieldset>
   );
 }

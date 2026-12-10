@@ -143,12 +143,14 @@ export function Sources({
     );
   }
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("Add notification source", "알림 소스 등록")}</CardTitle>
+    <Card className="gap-4 rounded-[14px] py-5 shadow-none">
+      <CardHeader className="px-5">
+        <CardTitle className="text-[15px]">
+          {t("Add notification source", "알림 소스 등록")}
+        </CardTitle>
       </CardHeader>
-      <CardContent>
-        <Label>
+      <CardContent className="flex flex-col items-start gap-3 px-5">
+        <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
           {t("Connector", "커넥터")}
           <Select
             label={t("Connector", "커넥터")}
@@ -172,11 +174,11 @@ export function Sources({
         )}
         {item && (
           <>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Source name", "소스 이름")}
               <Input value={name} onChange={(e) => setName(e.currentTarget.value)} />
             </Label>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Service", "서비스")}
               <Select
                 label={t("Service", "서비스")}
@@ -193,7 +195,7 @@ export function Sources({
                 ].map((k) => ({ value: k, label: k }))}
               />
             </Label>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Read action", "조회 동작")}
               <Select
                 label={t("Read action", "조회 동작")}
@@ -205,7 +207,7 @@ export function Sources({
                   .map((a) => ({ value: a.id, label: a.title }))}
               />
             </Label>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Reply action", "답장 동작")}
               <Select
                 label={t("Reply action", "답장 동작")}
@@ -220,7 +222,7 @@ export function Sources({
                 ]}
               />
             </Label>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Account", "계정")}
               <Select
                 label={t("Account", "계정")}
@@ -234,11 +236,11 @@ export function Sources({
                 ]}
               />
             </Label>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Channel, page or file ID", "채널·페이지·파일 ID")}
               <Input value={target} onChange={(e) => setTarget(e.currentTarget.value)} />
             </Label>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Channel or location name", "채널 또는 위치 이름")}
               <Input value={place} onChange={(e) => setPlace(e.currentTarget.value)} />
             </Label>
@@ -247,7 +249,11 @@ export function Sources({
             </Button>
           </>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
       </CardContent>
     </Card>
   );
@@ -383,7 +389,7 @@ function OrganizationInbox({
               </Button>
               {removal === s.id && (
                 <>
-                  <p>
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">
                     {t(
                       "Remove this source and its inbox records?",
                       "이 소스와 수집한 알림을 지울까요?",
@@ -410,12 +416,12 @@ function OrganizationInbox({
         </>
       )}
       {ruleForm && (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("Notification rules", "알림 규칙")}</CardTitle>
+        <Card className="gap-4 rounded-[14px] py-5 shadow-none">
+          <CardHeader className="px-5">
+            <CardTitle className="text-[15px]">{t("Notification rules", "알림 규칙")}</CardTitle>
           </CardHeader>
-          <CardContent>
-            <Label>
+          <CardContent className="flex flex-col items-start gap-3 px-5">
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Match field", "조건 필드")}
               <Select
                 label={t("Match field", "조건 필드")}
@@ -427,11 +433,11 @@ function OrganizationInbox({
                 }))}
               />
             </Label>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Match text", "조건 문자열")}
               <Input value={term} onChange={(e) => setTerm(e.currentTarget.value)} />
             </Label>
-            <Label>
+            <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Classification", "분류")}
               <Select
                 label={t("Classification", "분류")}
@@ -451,7 +457,7 @@ function OrganizationInbox({
             >
               {t("Save rule", "규칙 저장")}
             </Button>
-            <ul>
+            <ul className="flex flex-col gap-1.5 text-[13px]">
               {rules.map((r) => (
                 <li key={r.id}>
                   {r.field} · {r.term} → {groups.find(([id]) => id === r.label)?.[1]}
@@ -479,14 +485,14 @@ function OrganizationInbox({
         </Button>
       ))}
       {sources.some((s) => s.partialSearch) && (
-        <output>
+        <output className="text-[13px] text-muted-foreground">
           {t(
             "Some Slack searches were unavailable. Check the account’s search access and sync again.",
             "일부 Slack 검색 결과를 가져오지 못했어요. 계정 검색 권한을 확인하고 다시 동기화하세요.",
           )}
         </output>
       )}
-      <Label>
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {t("Search notifications", "알림 검색")}
         <Input
           value={search}
@@ -514,8 +520,16 @@ function OrganizationInbox({
       >
         {t("Include hidden", "숨긴 알림 포함")}
       </Checkbox>
-      {error && <p role="alert">{error}</p>}
-      {!notices.length && <p>{t("No matching notifications.", "조건에 맞는 알림이 없어요.")}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
+      {!notices.length && (
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          {t("No matching notifications.", "조건에 맞는 알림이 없어요.")}
+        </p>
+      )}
       {groups.map(([key, title]) => {
         const rows = notices.filter((n) => n.bucket === key);
         if (!rows.length) return null;
@@ -523,15 +537,17 @@ function OrganizationInbox({
           <section key={key} aria-label={title}>
             <h2>{title}</h2>
             {rows.map((n) => (
-              <Card key={n.id}>
-                <CardHeader>
-                  <CardTitle>{n.title}</CardTitle>
-                  <p>{[n.sourceName, n.place, n.sender].filter(Boolean).join(" · ")}</p>
+              <Card key={n.id} className="gap-4 rounded-[14px] py-5 shadow-none">
+                <CardHeader className="px-5">
+                  <CardTitle className="text-[15px]">{n.title}</CardTitle>
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">
+                    {[n.sourceName, n.place, n.sender].filter(Boolean).join(" · ")}
+                  </p>
                 </CardHeader>
-                <CardContent>
-                  <p>{n.body}</p>
+                <CardContent className="flex flex-col items-start gap-3 px-5">
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">{n.body}</p>
                   {n.replyState && (
-                    <p>
+                    <p className="text-[13px] leading-relaxed text-muted-foreground">
                       {t("Reply status", "답장 상태")} · {n.replyState}
                     </p>
                   )}
@@ -586,7 +602,7 @@ function OrganizationInbox({
                   )}
                   {open === n.id && (
                     <>
-                      <Label>
+                      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
                         {t("Reply text", "답장 내용")}
                         <Textarea
                           value={reply}
@@ -595,7 +611,7 @@ function OrganizationInbox({
                         />
                       </Label>
                       {draft && (
-                        <p>
+                        <p className="text-[13px] leading-relaxed text-muted-foreground">
                           {draft.source} · {draft.target} · {draft.body}
                         </p>
                       )}
@@ -662,14 +678,14 @@ export default function InboxPanel({ language = "en" }: { language?: Language })
       <div className="inbox-heading">
         <div>
           <h2>{language === "ko" ? "알림함" : "Inbox"}</h2>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {language === "ko"
               ? "멘션, 메일, 댓글을 플랫폼별로 모았어요."
               : "Mentions, mail and comments by platform."}
           </p>
         </div>
         <div className="tool-controls">
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {language === "ko" ? "알림 조직" : "Inbox organization"}
             <Select
               label={language === "ko" ? "알림 조직" : "Inbox organization"}
@@ -683,7 +699,11 @@ export default function InboxPanel({ language = "en" }: { language?: Language })
           </Label>
         </div>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
       {org && directory && (
         <OrganizationInbox key={org} org={org} language={language} accounts={directory.accounts} />
       )}

@@ -78,8 +78,8 @@ export function Studio({ org, ko }: { org: string; ko: boolean }) {
   }, [reload, search]);
   const lang = ko ? "ko" : "en";
   return (
-    <section>
-      <Label>
+    <section className="flex flex-col items-start justify-items-start gap-3">
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {t("Find materials", "소재 검색")}
         <Input
           maxLength={200}
@@ -93,11 +93,15 @@ export function Studio({ org, ko }: { org: string; ko: boolean }) {
       <Button variant="outline" onClick={() => void reload()}>
         {t("Refresh materials", "소재 새로고침")}
       </Button>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
       {data && (
         <>
           <Generation org={org} ko={ko} threads={data.threads} />
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {t("Materials", "소재")} · {data.total}
           </p>
           {data.unavailable.map((name) => (
@@ -105,7 +109,7 @@ export function Studio({ org, ko }: { org: string; ko: boolean }) {
               {t("Unavailable project", "열 수 없는 프로젝트")} · {name}
             </p>
           ))}
-          <ul>
+          <ul className="flex flex-col gap-1.5 text-[13px]">
             {data.items.map((item) => (
               <li key={key(item)}>
                 <Button variant="ghost" onClick={() => show(item)}>
@@ -153,7 +157,7 @@ export function Studio({ org, ko }: { org: string; ko: boolean }) {
       )}
       {pinned && (
         <aside aria-label={t("Pinned material", "패널 소재")}>
-          <h3>{pinned.name}</h3>
+          <h3 className="text-sm font-semibold">{pinned.name}</h3>
           <Preview asset={pinned} thread="" zoom={100} language={lang} />
           <Button variant="ghost" onClick={() => pin(null)}>
             {t("Unpin", "패널에서 닫기")}
@@ -171,7 +175,7 @@ export function CreativeStudio() {
   const ko = document.documentElement.lang === "ko";
   return (
     <>
-      <Label>
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {ko ? "소재 조직" : "Studio organization"}
         <Select
           label={ko ? "소재 조직" : "Studio organization"}

@@ -22,7 +22,8 @@ export function ConnectorKeySettings(ref: BindingContext) {
   const [service, selectService] = useState("");
   const [keyId, selectKey] = useState("");
   const [notice, notify] = useState("");
-  if (!directory) return <output>{error ?? ""}</output>;
+  if (!directory)
+    return <output className="text-[13px] text-muted-foreground">{error ?? ""}</output>;
   const origin = attemptSync(
     () => connectorOrigin(ref.origin),
     () => null,
@@ -46,6 +47,7 @@ export function ConnectorKeySettings(ref: BindingContext) {
     );
   return (
     <form
+      className="flex flex-col items-start gap-3"
       onSubmit={(e) => {
         e.preventDefault();
         void updateDirectory((s) => bindConnector(s, ref, service, keyId || undefined))
@@ -53,10 +55,10 @@ export function ConnectorKeySettings(ref: BindingContext) {
           .catch((err) => notify(String(err)));
       }}
     >
-      <p>
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         {directory.organizations.find((o) => o.id === ref.organization)?.name} · {origin}
       </p>
-      <Label>
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {t("Allow service credentials for this origin", "이 주소에 사용할 서비스")}{" "}
         <Select
           required
@@ -72,7 +74,7 @@ export function ConnectorKeySettings(ref: BindingContext) {
           ]}
         />
       </Label>
-      <Label>
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {t("Account for this connector", "커넥터 전용 계정")}{" "}
         <Select
           label={t("Account for this connector", "커넥터 전용 계정")}
@@ -104,7 +106,7 @@ export function ConnectorKeySettings(ref: BindingContext) {
       <Button variant="ghost" onClick={() => open(false)}>
         {t("Cancel", "취소")}
       </Button>
-      {notice && <output>{notice}</output>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
     </form>
   );
 }

@@ -71,17 +71,20 @@ export function TelegramAccount({ item, organization }: { item: Artifact; organi
     );
   }
   return (
-    <section aria-label="Telegram authentication">
+    <section
+      aria-label="Telegram authentication"
+      className="flex flex-col items-start justify-items-start gap-3"
+    >
       {!ticket ? (
         <>
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             Telegram account name <Input value={label} onChange={(e) => setLabel(e.target.value)} />
           </Label>
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             Telegram API ID{" "}
             <Input inputMode="numeric" value={apiId} onChange={(e) => setApiId(e.target.value)} />
           </Label>
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             Telegram API hash{" "}
             <Input
               type="password"
@@ -90,7 +93,7 @@ export function TelegramAccount({ item, organization }: { item: Artifact; organi
               onChange={(e) => setApiHash(e.target.value)}
             />
           </Label>
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             Phone number{" "}
             <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
           </Label>
@@ -134,7 +137,7 @@ export function TelegramAccount({ item, organization }: { item: Artifact; organi
             </>
           ) : (
             <>
-              <Label>
+              <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
                 {ticket.stage === "password" ? "Telegram password" : "Verification code"}{" "}
                 <Input
                   value={value}
@@ -160,7 +163,7 @@ export function TelegramAccount({ item, organization }: { item: Artifact; organi
           </Button>
         </>
       )}
-      {notice && <output>{notice}</output>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
     </section>
   );
 }

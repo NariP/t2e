@@ -96,8 +96,8 @@ export function Generation({ org, ko, threads }: Props) {
   );
   const accountName = (id: string) => directory?.accounts.find((a) => a.id === id)?.label ?? id;
   return (
-    <section>
-      <h3>{t("Generation", "미디어 생성")}</h3>
+    <section className="flex flex-col items-start justify-items-start gap-3">
+      <h3 className="text-sm font-semibold">{t("Generation", "미디어 생성")}</h3>
       {missing.length > 0 && (
         <Button
           variant="outline"
@@ -123,7 +123,7 @@ export function Generation({ org, ko, threads }: Props) {
       )}
       {item && origin && (
         <>
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {t("Generation service", "생성 서비스")}
             <Select
               label={t("Generation service", "생성 서비스")}
@@ -174,11 +174,11 @@ export function Generation({ org, ko, threads }: Props) {
             {t("Check generation connection", "생성 연결 확인")}
           </Button>
           {verification?.source === item.id && (
-            <output>
+            <output className="text-[13px] text-muted-foreground">
               {t("Verified", "확인됨")} · {accountName(verification.account)}
             </output>
           )}
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {t("Result conversation", "결과를 받을 대화")}
             <Select
               label={t("Result conversation", "결과를 받을 대화")}
@@ -212,7 +212,7 @@ export function Generation({ org, ko, threads }: Props) {
             />
           )}
           {!conversation && (
-            <p>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               {t(
                 "Create a conversation to receive generated media.",
                 "생성 결과를 받을 대화를 먼저 만드세요.",
@@ -223,16 +223,18 @@ export function Generation({ org, ko, threads }: Props) {
       )}
       {draft && (
         <section aria-label={t("Generation review", "생성 검토")}>
-          <h4>{t("Review paid generation", "생성 과금 요청 검토")}</h4>
-          <p>
+          <h4 className="text-sm font-semibold">
+            {t("Review paid generation", "생성 과금 요청 검토")}
+          </h4>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {draft.service} · {accountName(draft.input.account)} · {draft.input.model}
           </p>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {threads.find((v) => v.id === draft.input.thread)?.title} ·{" "}
             {new Date(draft.input.schedule * 1000).toLocaleString()}
           </p>
-          <p>{draft.input.prompt}</p>
-          <p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">{draft.input.prompt}</p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {draft.input.kind} · {draft.input.ratio}
             {draft.input.kind === "video" &&
               ` · ${draft.input.duration}s · ${draft.input.resolution}`}
@@ -269,18 +271,24 @@ export function Generation({ org, ko, threads }: Props) {
           </Button>
         </section>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
       {jobs.length > 0 && (
-        <section>
-          <h4>{t("Generation queue", "생성 대기열")}</h4>
-          <ul>
+        <section className="flex flex-col items-start justify-items-start gap-3">
+          <h4 className="text-sm font-semibold">{t("Generation queue", "생성 대기열")}</h4>
+          <ul className="flex flex-col gap-1.5 text-[13px]">
             {jobs.map((job) => (
               <li key={job.id}>
-                <p>
+                <p className="text-[13px] leading-relaxed text-muted-foreground">
                   {job.prompt} · {job.state}
                   {job.remote && ` · ${job.remote}`}
                 </p>
-                {job.error && <p>{job.error}</p>}
+                {job.error && (
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">{job.error}</p>
+                )}
                 {(job.state === "queued" || job.state === "blocked") && (
                   <Button
                     disabled={blocked}
@@ -360,6 +368,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
   }, [thread]);
   return (
     <form
+      className="flex flex-col items-start gap-3"
       onSubmit={(e) => {
         e.preventDefault();
         submit({
@@ -378,7 +387,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
         });
       }}
     >
-      <Label>
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {t("Media type", "생성 유형")}
         <Select
           label={t("Media type", "생성 유형")}
@@ -391,7 +400,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
           options={kinds.map((v) => ({ value: v, label: v }))}
         />
       </Label>
-      <Label>
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {t("Model", "모델")}
         <Input
           value={model}
@@ -400,7 +409,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
           onChange={(e) => changeModel(e.currentTarget.value)}
         />
       </Label>
-      <Label>
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {t("Generation prompt", "생성 프롬프트")}
         <Textarea
           maxLength={3000}
@@ -410,7 +419,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
         />
       </Label>
       {kind !== "audio" && (
-        <Label>
+        <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
           {t("Aspect ratio", "화면 비율")}
           <Select
             label={t("Aspect ratio", "화면 비율")}
@@ -422,7 +431,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
       )}
       {kind === "video" && (
         <>
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {t("Duration (seconds)", "영상 길이(초)")}
             <Input
               type="number"
@@ -432,7 +441,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
               onChange={(e) => setDuration(e.currentTarget.valueAsNumber)}
             />
           </Label>
-          <Label>
+          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {t("Resolution", "해상도")}
             <Select
               label={t("Resolution", "해상도")}
@@ -462,7 +471,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
               {t("Reference", "참조")} · {file.name}
             </Checkbox>
           ))}
-      <Label>
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {t("Schedule generation", "생성 예약")}
         <Input
           type="datetime-local"
@@ -470,7 +479,11 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
           onChange={(e) => setTime(e.currentTarget.value)}
         />
       </Label>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
       <Button type="submit" disabled={busy || !prompt.trim()}>
         {t("Review generation", "생성 요청 검토")}
       </Button>

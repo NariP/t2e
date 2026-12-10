@@ -52,7 +52,7 @@ export function PairedChrome({
       </Button>
       {profiles.length > 1 && (
         <>
-          <label>
+          <label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {ko ? "Chrome 프로필" : "Chrome profile"}
             <Select
               label={ko ? "Chrome 프로필" : "Chrome profile"}
@@ -69,7 +69,7 @@ export function PairedChrome({
           </Button>
         </>
       )}
-      {message && <output>{message}</output>}
+      {message && <output className="text-[13px] text-muted-foreground">{message}</output>}
     </>
   );
 }

@@ -43,10 +43,13 @@ export function ChatAddonBlock({ source }: { source: string }) {
     void startAddonScript(addon, r.script, scopeContext(""));
   };
   return (
-    <figure className="chat-addon-block" aria-label={title}>
-      <figcaption>{title}</figcaption>
+    <figure
+      className="chat-addon-block flex flex-col gap-2 overflow-hidden rounded-xl border border-border bg-card p-3"
+      aria-label={title}
+    >
+      <figcaption className="text-[13px] font-medium">{title}</figcaption>
       <AddonFrame title={title} view={view} onRequest={request} />
-      {notice && <output>{notice}</output>}
+      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
     </figure>
   );
 }

@@ -59,11 +59,14 @@ function Preview({
     return `${steps}${calls.length ? ` · 커넥터 동작 ${calls.map((c) => c.action).join(", ")}` : ""}`;
   });
   return (
-    <section className="addon-preview" aria-label="설치 전 확인">
-      <h4>
+    <section
+      className="addon-preview flex flex-col items-start gap-3 rounded-lg border border-border p-4"
+      aria-label="설치 전 확인"
+    >
+      <h4 className="text-sm font-semibold">
         {m.name} {m.version}
       </h4>
-      <dl>
+      <dl className="grid w-full gap-1.5 text-[13px] [&_dt]:w-12 [&_dt]:shrink-0 [&_dt]:text-muted-foreground">
         <div>
           <dt>출처</dt>
           <dd>{sourceName(preview.origin)}</dd>
@@ -89,16 +92,20 @@ function Preview({
           <dd>{actions.join(" / ") || "없음"}</dd>
         </div>
       </dl>
-      {m.kind !== "addon" ? (
-        <p role="alert">애드온 패키지가 아니에요.</p>
-      ) : (
-        <Button disabled={busy} onClick={onInstall}>
-          설치
+      <div className="flex flex-wrap items-center gap-2">
+        {m.kind !== "addon" ? (
+          <p role="alert" className="text-[13px] text-destructive">
+            애드온 패키지가 아니에요.
+          </p>
+        ) : (
+          <Button disabled={busy} onClick={onInstall}>
+            설치
+          </Button>
+        )}
+        <Button variant="ghost" onClick={onCancel}>
+          취소
         </Button>
-      )}
-      <Button variant="ghost" onClick={onCancel}>
-        취소
-      </Button>
+      </div>
     </section>
   );
 }
@@ -128,20 +135,25 @@ export function AddonsManager() {
     });
   useEffect(loadCatalog, []);
   return (
-    <div className="addons-manager">
-      <section aria-label="설치한 애드온">
+    <div className="flex flex-col">
+      <section className="settings-section" aria-label="설치한 애드온">
         <h3>설치한 애드온</h3>
         {items.length === 0 && <p className="muted">설치한 애드온이 없어요.</p>}
-        <ul>
+        <ul className="flex flex-col divide-y divide-border empty:hidden">
           {items.map((item) => {
             const m = item.bundle.manifest;
             const targets = openTargets(item);
             return (
-              <li key={item.id}>
-                <strong>
+              <li
+                key={item.id}
+                className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 text-sm"
+              >
+                <strong className="font-medium">
                   {m.name} {m.version}
                 </strong>
-                <small>{sourceName(item.origin ?? "")}</small>
+                <small className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                  {sourceName(item.origin ?? "")}
+                </small>
                 {targets.map((panel) => (
                   <Button key={panel.id} variant="outline" size="sm" onClick={() => open(panel.id)}>
                     {panel.title} 열기
@@ -152,7 +164,7 @@ export function AddonsManager() {
           })}
         </ul>
       </section>
-      <section aria-label="추천 애드온">
+      <section className="settings-section items-start" aria-label="추천 애드온">
         <h3>추천 목록</h3>
         <p className="muted">운영자가 저장소·커밋·등록 동작을 확인한 버전만 올라와요.</p>
         <Button variant="ghost" disabled={busy} onClick={loadCatalog}>
@@ -161,10 +173,13 @@ export function AddonsManager() {
         {catalog && catalog.packages.length === 0 && (
           <p className="muted">아직 등재된 애드온이 없어요.</p>
         )}
-        <ul>
+        <ul className="flex w-full flex-col divide-y divide-border empty:hidden">
           {catalog?.packages.map((p) => (
-            <li key={p.packageId}>
-              <span>
+            <li
+              key={p.packageId}
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 text-sm"
+            >
+              <span className="min-w-0 flex-1">
                 {p.name} · {p.repository} · {p.commit.slice(0, 12)}
               </span>
               <Button
@@ -183,34 +198,36 @@ export function AddonsManager() {
           ))}
         </ul>
       </section>
-      <section aria-label="직접 설치">
+      <section className="settings-section" aria-label="직접 설치">
         <h3>Git 주소나 폴더로 설치</h3>
-        <label>
-          Git 주소
-          <Input value={url} placeholder="https://" onChange={(e) => setUrl(e.target.value)} />
-        </label>
-        <Button
-          disabled={busy || !url.trim()}
-          onClick={() =>
-            run(async () => {
-              setPreview(await library.git(url.trim()));
-            })
-          }
-        >
-          저장소 확인
-        </Button>
-        <Button
-          variant="outline"
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              const picked = await library.local();
-              if (picked) setPreview(picked);
-            })
-          }
-        >
-          폴더 열기
-        </Button>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex min-w-60 flex-1 flex-col gap-1.5 text-[13px] font-medium">
+            Git 주소
+            <Input value={url} placeholder="https://" onChange={(e) => setUrl(e.target.value)} />
+          </label>
+          <Button
+            disabled={busy || !url.trim()}
+            onClick={() =>
+              run(async () => {
+                setPreview(await library.git(url.trim()));
+              })
+            }
+          >
+            저장소 확인
+          </Button>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                const picked = await library.local();
+                if (picked) setPreview(picked);
+              })
+            }
+          >
+            폴더 열기
+          </Button>
+        </div>
       </section>
       {preview && (
         <Preview
@@ -226,8 +243,12 @@ export function AddonsManager() {
           }
         />
       )}
-      {done && <output>{done}</output>}
-      {error && <p role="alert">{error}</p>}
+      {done && <output className="text-[13px] text-muted-foreground">{done}</output>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

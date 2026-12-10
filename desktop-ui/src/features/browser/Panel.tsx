@@ -214,13 +214,14 @@ function OrganizationTabs({ org, ko }: { org: string; ko: boolean }) {
   return (
     <>
       <form
+        className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           if (tab) void action("navigate");
           else add();
         }}
       >
-        <label>
+        <label className="flex min-w-60 flex-1 flex-col gap-1.5 text-[13px] font-medium">
           {ko ? "웹 주소" : "Website address"}
           <Input
             type="url"
@@ -235,7 +236,7 @@ function OrganizationTabs({ org, ko }: { org: string; ko: boolean }) {
         {tab && <Button type="submit">{ko ? "이동" : "Go"}</Button>}
       </form>
       {tabs.length > 0 && (
-        <nav aria-label={ko ? "웹 탭" : "Website tabs"}>
+        <nav aria-label={ko ? "웹 탭" : "Website tabs"} className="flex flex-wrap gap-1">
           {tabs.map((t) => (
             <Button
               type="button"
@@ -251,7 +252,7 @@ function OrganizationTabs({ org, ko }: { org: string; ko: boolean }) {
       )}
       <ChromeImport org={org} ko={ko} />
       {tab && (
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => void action("back")}>
             {ko ? "뒤로" : "Back"}
           </Button>{" "}
@@ -271,7 +272,7 @@ function OrganizationTabs({ org, ko }: { org: string; ko: boolean }) {
       )}
       {tab && <SavedLogin key={tab.id + tab.url} org={org} tab={tab.id} url={tab.url} ko={ko} />}
       {tab?.step && (
-        <p>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
           {ko ? "요청된 작업" : "Requested step"} · {browserSteps[tab.step][ko ? 1 : 0]}
         </p>
       )}
@@ -280,7 +281,11 @@ function OrganizationTabs({ org, ko }: { org: string; ko: boolean }) {
       )}
       {tab && <ConversationChrome key={org + tab.id} org={org} url={tab.url} ko={ko} />}
       <ContactForm key={tab?.id ?? org} org={org} tab={tab?.id} ko={ko} />
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
       {tab && (
         <div
           ref={surface}
@@ -311,9 +316,9 @@ export default function BrowserPanel({ language }: { language: "en" | "ko" }) {
     ? choice
     : (directory.current ?? options[0]?.id ?? "");
   return (
-    <section className="card">
-      <h2>{ko ? "내장 브라우저" : "Built-in browser"}</h2>
-      <label>
+    <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
+      <h2 className="text-base font-semibold">{ko ? "내장 브라우저" : "Built-in browser"}</h2>
+      <label className="flex flex-col gap-1.5 text-[13px] font-medium">
         {ko ? "브라우저 조직" : "Browser organization"}
         <Select
           label={ko ? "브라우저 조직" : "Browser organization"}

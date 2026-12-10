@@ -21,7 +21,7 @@ export function ConversationChrome({ org, url, ko }: { org: string; url: string;
     );
   }
   return (
-    <section>
+    <section className="flex flex-col items-start justify-items-start gap-3">
       <Button
         variant="ghost"
         disabled={busy}
@@ -39,7 +39,7 @@ export function ConversationChrome({ org, url, ko }: { org: string; url: string;
       </Button>
       {threads && (
         <>
-          <label>
+          <label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
             {ko ? "그룹에 연결할 대화" : "Conversation for tab group"}
             <Select
               label={ko ? "그룹에 연결할 대화" : "Conversation for tab group"}
@@ -62,7 +62,11 @@ export function ConversationChrome({ org, url, ko }: { org: string; url: string;
           )}
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

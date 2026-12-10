@@ -1148,6 +1148,22 @@
   {
     "suite": "node",
     "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "moved parts use only class names a stylesheet rule or Tailwind defines",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "moved parts lay out forms, lists and labelled fields with classes",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
     "name": "the desktop UI has no guard problems",
     "ids": [
       "static-checks"

@@ -135,14 +135,14 @@ export function NotificationInbox({
         <div className="inbox-settings">
           <h3>수집 계정</h3>
           {org !== "all" && (
-            <>
+            <div className="flex flex-wrap items-start gap-2">
               <GoogleConnect org={org} onConnected={() => void refresh()} />
               <GoogleConnect
                 org={org}
                 service="google-calendar"
                 onConnected={() => void refresh()}
               />
-            </>
+            </div>
           )}
           {state.collector && (
             <output>

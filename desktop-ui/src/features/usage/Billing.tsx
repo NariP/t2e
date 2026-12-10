@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { invoke } from "@tauri-apps/api/core";
@@ -83,70 +84,82 @@ export function ReadConsole({ org, ko }: { org: string; ko: boolean }) {
     );
   }
   return (
-    <>
-      <p>
-        {t(
-          "Select one currency amount on the OpenAI organization billing overview or Anthropic billing settings page.",
-          "OpenAI 조직의 결제 개요 또는 Anthropic 결제 설정 페이지에서 통화 기호와 금액 하나를 선택하세요.",
-        )}
-      </p>
-      <Button variant="outline" disabled={busy} onClick={() => void read("readBrowser")}>
-        {t("Read selection from in-app browser", "내장 브라우저의 선택 금액 읽기")}
-      </Button>
-      <Label>
-        {t("Paired Chrome profile", "연결된 Chrome 프로필")}
-        <Select
-          label={t("Paired Chrome profile", "연결된 Chrome 프로필")}
-          value={profile}
-          onValueChange={(next) => {
-            choose(next);
-            arm(false);
-            setHint("");
-            setResult(null);
-          }}
-          options={[
-            { value: "", label: t("Choose profile", "프로필 선택") },
-            ...profiles.map((p) => ({ value: p.id, label: p.name })),
-          ]}
-        />
-      </Label>
-      <Button disabled={busy || !profile} onClick={() => void read("prepareChrome")}>
-        {t("Request Chrome selection", "Chrome 선택 금액 요청")}
-      </Button>
-      {armed && (
-        <Button disabled={busy} onClick={() => void read("readChrome")}>
-          {t("Read selected balance", "선택 금액 확인")}
-        </Button>
-      )}
-      {hint && <output>{hint}</output>}
-      {result && (
-        <>
-          <output>
-            {result.service} · {result.value} {result.unit}
-          </output>
-          <Button
-            disabled={busy}
-            onClick={() => {
-              work(true);
-              report("");
-              void invoke("usage_balances", {
-                organization: org,
-                action: { kind: "record", ...result },
-              })
-                .then(() => {
-                  setResult(null);
-                  setHint(t("Saved to service balances.", "서비스 잔액에 저장했어요."));
-                })
-                .catch((e) => report(String(e)))
-                .finally(() => work(false));
-            }}
-          >
-            {t("Save this amount", "이 금액 저장")}
+    <Card className="gap-0 rounded-[14px] py-5 shadow-none">
+      <CardContent className="flex flex-col gap-4 px-5">
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          {t(
+            "Select one currency amount on the OpenAI organization billing overview or Anthropic billing settings page.",
+            "OpenAI 조직의 결제 개요 또는 Anthropic 결제 설정 페이지에서 통화 기호와 금액 하나를 선택하세요.",
+          )}
+        </p>
+        <div>
+          <Button variant="outline" disabled={busy} onClick={() => void read("readBrowser")}>
+            {t("Read selection from in-app browser", "내장 브라우저의 선택 금액 읽기")}
           </Button>
-        </>
-      )}
-      {error && <p role="alert">{error}</p>}
-    </>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <Label className="flex min-w-60 flex-1 flex-col gap-1.5 text-[13px] font-medium">
+            {t("Paired Chrome profile", "연결된 Chrome 프로필")}
+            <Select
+              label={t("Paired Chrome profile", "연결된 Chrome 프로필")}
+              value={profile}
+              onValueChange={(next) => {
+                choose(next);
+                arm(false);
+                setHint("");
+                setResult(null);
+              }}
+              options={[
+                { value: "", label: t("Choose profile", "프로필 선택") },
+                ...profiles.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+            />
+          </Label>
+          <Button disabled={busy || !profile} onClick={() => void read("prepareChrome")}>
+            {t("Request Chrome selection", "Chrome 선택 금액 요청")}
+          </Button>
+          {armed && (
+            <Button disabled={busy} onClick={() => void read("readChrome")}>
+              {t("Read selected balance", "선택 금액 확인")}
+            </Button>
+          )}
+        </div>
+        {hint && (
+          <output className="text-[13px] leading-relaxed text-muted-foreground">{hint}</output>
+        )}
+        {result && (
+          <div className="flex flex-wrap items-center gap-3">
+            <output className="text-sm font-medium">
+              {result.service} · {result.value} {result.unit}
+            </output>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                work(true);
+                report("");
+                void invoke("usage_balances", {
+                  organization: org,
+                  action: { kind: "record", ...result },
+                })
+                  .then(() => {
+                    setResult(null);
+                    setHint(t("Saved to service balances.", "서비스 잔액에 저장했어요."));
+                  })
+                  .catch((e) => report(String(e)))
+                  .finally(() => work(false));
+              }}
+            >
+              {t("Save this amount", "이 금액 저장")}
+            </Button>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 export function BillingPanel() {
@@ -155,8 +168,8 @@ export function BillingPanel() {
   const org = directory?.organizations.find((o) => o.id === (pick || directory.current))?.id || "";
   const ko = document.documentElement.lang === "ko";
   return (
-    <section>
-      <Label>
+    <section className="flex flex-col gap-4">
+      <Label className="flex flex-col gap-1.5 text-[13px] font-medium">
         {ko ? "결제 조직" : "Billing organization"}
         <Select
           label={ko ? "결제 조직" : "Billing organization"}
