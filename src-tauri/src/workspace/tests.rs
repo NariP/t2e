@@ -922,3 +922,33 @@ fn renderer_summary_and_first_send_retries_use_one_conversation() {
         json!({"revision":list["revision"]})
     );
 }
+
+#[test]
+fn an_agent_run_is_not_told_to_use_blocks_that_tools_replace() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    let thread = mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"newThread","space":"today","title":"Conversation"}))
+            .unwrap(),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let request = Turn {
+        id: thread,
+        request: "44444444-4444-4444-8444-444444444444".into(),
+        text: "Plan the week".into(),
+    };
+    turn(&mut db, &request, |ctx| {
+        let preface = &ctx.agent.as_ref().unwrap().preface;
+        assert!(!preface.contains("t2e-decision"));
+        assert!(!preface.contains("t2e-memory"));
+        assert!(preface.contains("t2e-browser-request"));
+        assert!(preface.contains("t2e-chrome-import"));
+        assert!(ctx.prompt.contains("t2e-decision"));
+        Ok("Planned.".into())
+    })
+    .unwrap();
+}
