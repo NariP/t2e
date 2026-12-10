@@ -984,7 +984,10 @@ fn an_unpicked_model_comes_from_the_tier_table() {
     );
     let empty = tempfile::tempdir().unwrap();
     let plain = blank.with_tier(empty.path(), "light");
-    assert_eq!((plain.model(), plain.effort_name()), ("gpt-6-luna", Some("low")));
+    assert_eq!(
+        (plain.model(), plain.effort_name()),
+        ("gpt-6-luna", Some("low"))
+    );
     let claude: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let review = claude.clone().with_tier(empty.path(), "review");
