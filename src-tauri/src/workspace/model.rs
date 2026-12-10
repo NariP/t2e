@@ -519,25 +519,117 @@ pub struct RunContext {
     pub cwd: Option<String>,
     pub agent: Option<crate::workspace::bridge::Agent>,
 }
-pub fn recover_after_restart(root: &Path) -> Result<()> {
+pub const RESUME_PROMPT: &str = "앱이 다시 시작되면서 실행이 끊겼어요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 파일 상태를 확인해서 남은 일을 이어서 해 주세요.";
+const RESUME_NOTE: &str = "앱을 다시 켜서 하던 일을 이어서 진행해요.";
+const RESUME_WINDOW: i64 = 30 * 60;
+const RESUME_LIMIT: usize = 8;
+static RESUMABLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+pub fn take_resumable() -> Vec<String> {
+    RESUMABLE
+        .lock()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default()
+}
+pub fn resume_failed(root: &Path, thread: &str, reason: &str) -> Result<()> {
+    database(root)?
+        .execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
+            params![thread, format!("이어서 시작하지 못했어요: {reason}")],
+        )
+        .map_err(error)?;
+    Ok(())
+}
+pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
     if !root.join("workspace.sqlite3").is_file() {
-        return Ok(());
+        return Ok(vec![]);
     }
     let mut db = database(root)?;
     crate::jobs::close_left_running(&db)?;
-    let mut stmt = db
-        .prepare("SELECT DISTINCT thread FROM deliveries WHERE state='submitted'")
+    db.execute_batch("CREATE TABLE IF NOT EXISTS restart_resumes(request TEXT PRIMARY KEY)")
         .map_err(error)?;
-    let threads = stmt
-        .query_map([], |r| r.get::<_, String>(0))
+    let reviews: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='peer_reviews')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let review = if reviews {
+        "EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread=t.id)"
+    } else {
+        "0"
+    };
+    let now = chrono::Utc::now().timestamp();
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT d.thread,d.request,
+ t.archived=0 AND NOT {review} AND NOT EXISTS(SELECT 1 FROM restart_resumes x WHERE x.request=d.request),
+ max(coalesce((SELECT started FROM run_jobs j WHERE j.id=d.request),0),coalesce((SELECT max(at) FROM run_activities a WHERE a.request=d.request),0)),
+ (SELECT settings FROM thread_run_settings s WHERE s.thread=d.thread)
+ FROM deliveries d JOIN threads t ON t.id=d.thread WHERE d.state='submitted'"
+        ))
+        .map_err(error)?;
+    let mut rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })
         .map_err(error)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(error)?;
     drop(stmt);
-    for thread in threads {
-        recover_interrupted(&mut db, &thread)?;
+    for (thread, ..) in &rows {
+        recover_interrupted(&mut db, thread)?;
     }
-    Ok(())
+    rows.retain(|(_, _, eligible, seen, settings)| {
+        *eligible && now - seen <= RESUME_WINDOW && settings.is_some()
+    });
+    rows.sort_by_key(|row| std::cmp::Reverse(row.3));
+    let mut resumed = Vec::new();
+    for (thread, request, _, _, settings) in rows.into_iter().take(RESUME_LIMIT) {
+        let saved: Value =
+            serde_json::from_str(settings.as_deref().unwrap_or("{}")).map_err(error)?;
+        let options: super::Options = match serde_json::from_value(json!({
+            "runner":saved["runner"],
+            "model":saved["model"].as_str().unwrap_or(""),
+            "effort":saved["effort"],
+        })) {
+            Ok(options) => options,
+            Err(_) => continue,
+        };
+        let tx = db.transaction().map_err(error)?;
+        let queued = followups::add(&tx, &thread, RESUME_PROMPT, options)?;
+        let next: String = tx
+            .query_row(
+                "SELECT request FROM followups WHERE id=?",
+                [queued["id"].as_i64()],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        for id in [&request, &next] {
+            tx.execute(
+                "INSERT OR IGNORE INTO restart_resumes(request) VALUES(?)",
+                [id],
+            )
+            .map_err(error)?;
+        }
+        tx.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
+            params![thread, RESUME_NOTE],
+        )
+        .map_err(error)?;
+        tx.commit().map_err(error)?;
+        resumed.push(thread);
+    }
+    if let Ok(mut list) = RESUMABLE.lock() {
+        list.extend(resumed.iter().cloned());
+    }
+    Ok(resumed)
 }
 pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
     let tx = db

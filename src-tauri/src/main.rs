@@ -60,7 +60,23 @@ fn main() {
                 });
             }
             remote::restore(app.handle(), &root.0);
+            let resume_root = root.0.clone();
             app.manage(root);
+            if !dev::isolated() {
+                for thread in t2e::workspace::model::take_resumable() {
+                    let handle = app.handle().clone();
+                    let path = resume_root.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let state = handle.state::<ProfileRoot>();
+                        if let Err(reason) =
+                            t2e::workspace::workspace_drain(handle.clone(), state, thread.clone())
+                                .await
+                        {
+                            let _ = t2e::workspace::model::resume_failed(&path, &thread, &reason);
+                        }
+                    });
+                }
+            }
             if !dev::isolated() {
                 t2e::external_logs::start(app.handle());
             }

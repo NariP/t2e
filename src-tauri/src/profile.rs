@@ -27,7 +27,8 @@ impl ProfileRoot {
     pub fn start(path: PathBuf) -> io::Result<Self> {
         let root = Self::open(path)?;
         crate::organizations::git_routing::clear_stale(&root.0)?;
-        crate::workspace::model::recover_after_restart(&root.0).map_err(io::Error::other)?;
+        let _resumable =
+            crate::workspace::model::recover_after_restart(&root.0).map_err(io::Error::other)?;
         Ok(root)
     }
 

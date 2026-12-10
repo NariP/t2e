@@ -751,3 +751,115 @@ fn a_run_still_waiting_for_a_seat_can_be_stopped() {
         .clone();
     assert_eq!(state, "cancelled");
 }
+
+#[test]
+fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    init(&db).unwrap();
+    let thread = |db: &mut rusqlite::Connection, title: &str| {
+        crate::workspace::model::mutate(
+            db,
+            crate::workspace::model::Mutation::NewThread {
+                space: "today".into(),
+                title: title.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let quit = |db: &mut rusqlite::Connection, id: &str, request: &str, started: i64| {
+        let turn = Turn {
+            id: id.into(),
+            request: request.into(),
+            text: "Work".into(),
+        };
+        enroll(db, &turn, Codex, false, started).unwrap();
+        admit(db, request, started).unwrap().unwrap();
+        db.execute(
+            "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'Work','submitted')",
+            rusqlite::params![request, id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET request=excluded.request,settings=excluded.settings",
+            rusqlite::params![id, request, json!({"runner":"codex","model":"gpt-test","effort":"high"}).to_string()],
+        )
+        .unwrap();
+    };
+    let at = now();
+    let recent = thread(&mut db, "Recent");
+    let stale = thread(&mut db, "Stale");
+    let archived = thread(&mut db, "Archived");
+    let stopped = thread(&mut db, "Stopped");
+    quit(&mut db, &recent, "recent-run", at - 60);
+    quit(&mut db, &stale, "stale-run", at - 3600);
+    quit(&mut db, &archived, "archived-run", at - 60);
+    db.execute("UPDATE threads SET archived=1 WHERE id=?", [&archived])
+        .unwrap();
+    db.execute(
+        "INSERT INTO deliveries(request,thread,text,state) VALUES('stopped-run',?,'Work','failed')",
+        [&stopped],
+    )
+    .unwrap();
+    drop(db);
+    let resumed = crate::workspace::model::recover_after_restart(root.path()).unwrap();
+    assert_eq!(resumed, vec![recent.clone()]);
+    let db = crate::workspace::model::database(root.path()).unwrap();
+    let queued = crate::workspace::model::followups::list(&db, &recent).unwrap();
+    assert_eq!(queued[0]["text"], crate::workspace::model::RESUME_PROMPT);
+    let options: String = db
+        .query_row(
+            "SELECT options FROM followups WHERE thread=?",
+            [&recent],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let options: serde_json::Value = serde_json::from_str(&options).unwrap();
+    assert_eq!(
+        (
+            options["runner"].as_str(),
+            options["model"].as_str(),
+            options["effort"].as_str()
+        ),
+        (Some("codex"), Some("gpt-test"), Some("high"))
+    );
+    let notes: Vec<String> = db
+        .prepare("SELECT body FROM messages WHERE thread=? AND role='system' ORDER BY id")
+        .unwrap()
+        .query_map([&recent], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        notes,
+        vec!["앱을 다시 켜서 하던 일을 이어서 진행해요.".to_owned()]
+    );
+    let again: String = db
+        .query_row(
+            "SELECT request FROM followups WHERE thread=?",
+            [&recent],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(db);
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute("DELETE FROM followups", []).unwrap();
+    quit(&mut db, &recent, &again, now() - 30);
+    drop(db);
+    assert!(crate::workspace::model::recover_after_restart(root.path())
+        .unwrap()
+        .is_empty());
+    crate::workspace::model::resume_failed(root.path(), &recent, "runner missing").unwrap();
+    let db = crate::workspace::model::database(root.path()).unwrap();
+    let last: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread=? ORDER BY id DESC LIMIT 1",
+            [&recent],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(last, "이어서 시작하지 못했어요: runner missing");
+}
