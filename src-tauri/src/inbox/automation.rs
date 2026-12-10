@@ -278,7 +278,7 @@ pub fn process(
                 .filter(|s| !s.trim().is_empty() && s.len() <= 16000)
                 .ok_or("The lookup did not return an approved text field.")?;
             check(root, db, org, source, &addon, &conf)?;
-            let ticket = model::dispatch(
+            model::dispatch(
                 db,
                 model::Action::DraftReply {
                     organization: org.into(),
@@ -286,17 +286,10 @@ pub fn process(
                     text: reply.into(),
                 },
             )?;
-            model::submit_reply(
-                db,
-                org,
-                ticket["ticket"]
-                    .as_str()
-                    .ok_or("Reply draft unavailable.")?,
-                &mut send,
-            )
+            Ok(())
         })();
         let (state, detail) = match outcome {
-            Ok(()) => ("sent", String::new()),
+            Ok(()) => ("drafted", String::new()),
             Err(e) => ("blocked", e),
         };
         db.execute(
