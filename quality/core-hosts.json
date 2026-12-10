@@ -1,0 +1,106 @@
+{
+  "src-tauri/src/artifacts/calendar.rs": [
+    "www.googleapis.com"
+  ],
+  "src-tauri/src/artifacts/comments.rs": [
+    "api.figma.com",
+    "api.notion.com",
+    "slack.com"
+  ],
+  "src-tauri/src/artifacts/comments/personal.rs": [
+    "slack.com"
+  ],
+  "src-tauri/src/artifacts/deployment.rs": [
+    "api.github.com",
+    "api.vercel.com",
+    "cloudbuild.googleapis.com",
+    "compute.googleapis.com",
+    "run.googleapis.com"
+  ],
+  "src-tauri/src/artifacts/generation.rs": [
+    "api.minimax.io",
+    "api.mureka.ai",
+    "ark.ap-southeast.bytepluses.com",
+    "ark.cn-beijing.volces.com"
+  ],
+  "src-tauri/src/artifacts/github.rs": [
+    "api.github.com"
+  ],
+  "src-tauri/src/artifacts/gmail.rs": [
+    "www.googleapis.com"
+  ],
+  "src-tauri/src/artifacts/google.rs": [
+    "accounts.google.com",
+    "oauth2.googleapis.com",
+    "www.googleapis.com"
+  ],
+  "src-tauri/src/artifacts/manifest.rs": [
+    "telegram.org",
+    "www.googleapis.com"
+  ],
+  "src-tauri/src/artifacts/mcp.rs": [
+    "mcp.figma.com"
+  ],
+  "src-tauri/src/artifacts/mixpanel.rs": [
+    "data-eu.mixpanel.com",
+    "data-in.mixpanel.com",
+    "data.mixpanel.com",
+    "eu.mixpanel.com",
+    "in.mixpanel.com",
+    "mixpanel.com"
+  ],
+  "src-tauri/src/artifacts/polish.rs": [
+    "generativelanguage.googleapis.com"
+  ],
+  "src-tauri/src/artifacts/resources.rs": [
+    "api.github.com",
+    "api.vercel.com",
+    "cloud.oracle.com",
+    "cloudresourcemanager.googleapis.com",
+    "sentry.io",
+    "www.clarity.ms"
+  ],
+  "src-tauri/src/artifacts/telegram.rs": [
+    "telegram.org"
+  ],
+  "src-tauri/src/artifacts/weather.rs": [
+    "api.open-meteo.com",
+    "geocoding-api.open-meteo.com"
+  ],
+  "src-tauri/src/organizations/github_cli.rs": [
+    "github.com"
+  ],
+  "src-tauri/src/remote/deploy/mod.rs": [
+    "api.github.com"
+  ],
+  "src-tauri/src/renderer/deployment/cloud_builds.rs": [
+    "console.cloud.google.com"
+  ],
+  "src-tauri/src/renderer/deployment/cloud_releases.rs": [
+    "api.vercel.com",
+    "vercel.com"
+  ],
+  "src-tauri/src/renderer/deployment/deployments.rs": [
+    "api.vercel.com",
+    "cloud.oracle.com",
+    "console.cloud.google.com",
+    "vercel.com"
+  ],
+  "src-tauri/src/renderer/deployment/github_actions.rs": [
+    "api.github.com",
+    "github.com"
+  ],
+  "src-tauri/src/renderer/deployment/vault.rs": [
+    "api.vercel.com"
+  ],
+  "src-tauri/src/storage/creative/queue.rs": [
+    "api.minimax.io"
+  ],
+  "src-tauri/src/youtube/control.rs": [
+    "i.ytimg.com"
+  ],
+  "src-tauri/src/youtube/youtube-catalog.js": [
+    "i.ytimg.com",
+    "www.youtube.com"
+  ]
+}
