@@ -380,30 +380,53 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
             |r| r.get(0),
         )
         .map_err(err)?;
-    let sql = if has_jobs {
-        "SELECT q.id,json_extract(j.record,'$.state') FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.status IN ('submitted','waiting')"
+    let has_resumes: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='wait_resumes')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let resumed = if has_resumes {
+        "(SELECT f.state FROM wait_resumes w JOIN followups f ON f.id=w.followup WHERE w.job=q.id)"
     } else {
-        "SELECT id,NULL FROM routine_runs WHERE status IN ('submitted','waiting')"
+        "NULL"
     };
-    let mut stmt = tx.prepare(sql).map_err(err)?;
+    let sql = if has_jobs {
+        format!("SELECT q.id,json_extract(j.record,'$.state'),{resumed} FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.status IN ('submitted','waiting')")
+    } else {
+        "SELECT id,NULL,NULL FROM routine_runs WHERE status IN ('submitted','waiting')".to_owned()
+    };
+    let mut stmt = tx.prepare(&sql).map_err(err)?;
     let rows = stmt
         .query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
         })
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     drop(stmt);
-    for (id, state) in rows {
-        match state.as_deref() {
-            Some("succeeded" | "failed" | "cancelled" | "uncertain") => {
-                complete(&tx, &id, state.as_deref().unwrap_or("uncertain"), "", at)?
-            }
-            Some("waiting") => {
+    for (id, state, resumed) in rows {
+        match (state.as_deref(), resumed.as_deref()) {
+            (Some("succeeded"), Some("ready" | "running")) | (Some("waiting"), _) => {
                 tx.execute("UPDATE routine_runs SET status='waiting' WHERE id=?", [id])
                     .map_err(err)?;
             }
-            Some("running" | "queued") | None if restart => complete(
+            (Some("succeeded"), Some("failed")) => complete(
+                &tx,
+                &id,
+                "failed",
+                "The run that resumed after the wait failed.",
+                at,
+            )?,
+            (Some("succeeded" | "failed" | "cancelled" | "uncertain"), _) => {
+                complete(&tx, &id, state.as_deref().unwrap_or("uncertain"), "", at)?
+            }
+            (Some("running" | "queued") | None, _) if restart => complete(
                 &tx,
                 &id,
                 "uncertain",

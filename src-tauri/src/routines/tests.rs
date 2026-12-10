@@ -156,3 +156,54 @@ fn only_the_first_scheduler_of_a_profile_treats_unfinished_runs_as_interrupted()
     assert!(!super::opening(home.path()));
     assert!(super::opening(other.path()));
 }
+#[test]
+fn a_following_routine_waits_for_the_run_that_resumes_after_a_wait() {
+    let (_root, mut db) = setup();
+    let parent = save(&mut db, "org", None, spec("Parent", clock(100)), true).unwrap();
+    let then = save(
+        &mut db,
+        "org",
+        None,
+        spec("Then", after(&parent, "success")),
+        true,
+    )
+    .unwrap();
+    let otherwise = save(
+        &mut db,
+        "org",
+        None,
+        spec("If failed", after(&parent, "failure")),
+        true,
+    )
+    .unwrap();
+    let first = claim(&mut db, 100).unwrap().unwrap();
+    db.execute_batch("CREATE TABLE run_jobs(id TEXT PRIMARY KEY,record TEXT);CREATE TABLE wait_resumes(job TEXT PRIMARY KEY,options TEXT NOT NULL,followup INTEGER UNIQUE,lease INTEGER NOT NULL DEFAULT 0);")
+        .unwrap();
+    db.execute(
+        "INSERT INTO run_jobs VALUES(?,?)",
+        params![first.turn.request, json!({"state":"succeeded"}).to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO followups(id,thread,text,options,rank) VALUES(7,'thread','Continue','{}',0)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO wait_resumes(job,options,followup) VALUES(?,'{}',7)",
+        [&first.turn.request],
+    )
+    .unwrap();
+    reconcile(&mut db, 150, false).unwrap();
+    assert!(claim(&mut db, 150).unwrap().is_none());
+    db.execute("UPDATE followups SET state='running' WHERE id=7", [])
+        .unwrap();
+    reconcile(&mut db, 160, false).unwrap();
+    assert!(claim(&mut db, 160).unwrap().is_none());
+    db.execute("UPDATE followups SET state='failed' WHERE id=7", [])
+        .unwrap();
+    reconcile(&mut db, 170, false).unwrap();
+    let follow = claim(&mut db, 170).unwrap().unwrap();
+    assert_eq!(follow.routine, otherwise);
+    assert_ne!(follow.routine, then);
+}
