@@ -21,21 +21,33 @@ fn package() -> Result<Value> {
 pub fn require(root: &ProfileRoot) -> Result<()> {
     crate::artifacts::require_installed(&root.0, &package()?, "Billing console")
 }
+pub(crate) fn pages() -> Result<Vec<crate::artifacts::manifest::Page>> {
+    let manifest: crate::artifacts::manifest::Manifest = serde_json::from_str(include_str!(
+        "../../../addons/billing-console/artifact.json"
+    ))
+    .map_err(|e| e.to_string())?;
+    match manifest.content {
+        crate::artifacts::manifest::Content::Addon { pages, .. } => Ok(pages),
+        _ => Ok(vec![]),
+    }
+}
+fn service_for(pages: &[crate::artifacts::manifest::Page], url: &url::Url) -> Option<String> {
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let host = url.host_str()?;
+    let path = url.path().trim_end_matches('/');
+    pages
+        .iter()
+        .find(|p| p.host == host && p.paths.iter().any(|declared| declared == path))
+        .map(|p| p.service.clone())
+}
 fn page(url: &url::Url) -> bool {
-    url.scheme() == "https"
-        && url.port().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && match url.host_str() {
-            Some("platform.openai.com") => matches!(
-                url.path().trim_end_matches('/'),
-                "/settings/organization/billing" | "/settings/organization/billing/overview"
-            ),
-            Some("console.anthropic.com" | "platform.claude.com") => {
-                url.path().trim_end_matches('/') == "/settings/billing"
-            }
-            _ => false,
-        }
+    pages().is_ok_and(|declared| service_for(&declared, url).is_some())
 }
 fn selected(app: &AppHandle, org: &str, tab: Uuid) -> Result<Amount> {
     let label = tab_label(scope(app, org)?, tab);
@@ -53,7 +65,10 @@ fn selected(app: &AppHandle, org: &str, tab: Uuid) -> Result<Amount> {
         .trim_start_matches("export ");
     let (send, receive) = mpsc::sync_channel(1);
     view.eval_with_callback(
-        format!("({script})(location.href,window.getSelection()?.toString())"),
+        format!(
+            "({script})(location.href,window.getSelection()?.toString(),{})",
+            serde_json::to_string(&pages()?).map_err(|e| e.to_string())?
+        ),
         move |value| {
             let _ = send.send(value);
         },
@@ -75,12 +90,8 @@ fn reviewed_amount(current: &url::Url, after: &url::Url, raw: &str) -> Result<Am
     let amount: Amount = serde_json::from_str(raw)
         .map_err(|_| "Highlight one currency amount on the billing page.")?;
     amount.check()?;
-    let expected = if current.host_str() == Some("platform.openai.com") {
-        "OpenAI"
-    } else {
-        "Anthropic"
-    };
-    if amount.service != expected {
+    let expected = service_for(&pages()?, current);
+    if expected.as_deref() != Some(amount.service.as_str()) {
         return Err("The selection does not match this provider.".into());
     }
     Ok(amount)
@@ -138,6 +149,30 @@ mod tests {
             r#"{"service":"OpenAI","value":"19.25","unit":"USD","note":"private"}"#
         )
         .is_err());
+    }
+    #[test]
+    fn the_add_on_declaration_decides_where_an_amount_is_read_and_for_which_service() {
+        let declared: Vec<crate::artifacts::manifest::Page> = serde_json::from_value(json!([
+            {"service":"Example Cloud","host":"console.example.test","paths":["/billing"]}
+        ]))
+        .unwrap();
+        let at = |raw: &str| url::Url::parse(raw).unwrap();
+        assert_eq!(
+            service_for(&declared, &at("https://console.example.test/billing/")).as_deref(),
+            Some("Example Cloud")
+        );
+        for other in [
+            "https://console.example.test/keys",
+            "http://console.example.test/billing",
+            "https://console.example.test:8443/billing",
+            "https://other.example.test/billing",
+        ] {
+            assert_eq!(service_for(&declared, &at(other)), None, "{other}");
+        }
+        assert!(!pages().unwrap().is_empty());
+        let bad: serde_json::Value = json!({"schemaVersion":1,"packageId":"bad-pages","name":"Bad","version":"1.0.0","kind":"addon","pages":[{"service":"X","host":"https://x.test","paths":["billing"]}]});
+        let manifest: crate::artifacts::manifest::Manifest = serde_json::from_value(bad).unwrap();
+        assert!(manifest.validate().is_err());
     }
     #[test]
     fn native_selection_requires_exact_installed_bundle_and_reviewed_https_route() {

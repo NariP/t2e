@@ -45,6 +45,8 @@ pub enum Content {
         headers: Vec<Header>,
         #[serde(default)]
         scripts: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pages: Vec<Page>,
     },
     Workflow {
         steps: Vec<String>,
@@ -112,6 +114,37 @@ pub enum Operation {
     Delete,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub service: String,
+    pub host: String,
+    pub paths: Vec<String>,
+}
+impl Page {
+    fn valid(&self) -> bool {
+        text(&self.service)
+            && self.service.chars().count() <= 40
+            && !self.host.is_empty()
+            && self.host.len() <= 253
+            && self.host.split('.').all(|label| {
+                !label.is_empty()
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            })
+            && self.host.contains('.')
+            && !self.paths.is_empty()
+            && self.paths.len() <= 16
+            && self.paths.iter().all(|path| {
+                path.starts_with('/')
+                    && path.len() <= 200
+                    && path
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"/-_.".contains(&b))
+            })
+    }
+}
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
@@ -333,7 +366,13 @@ impl Manifest {
                 panels,
                 headers,
                 scripts,
+                pages,
             } => {
+                if pages.len() > 32 || !pages.iter().all(Page::valid) {
+                    return Err(
+                        "Declare each page as a service name, a host and absolute paths".into(),
+                    );
+                }
                 let mut ids = BTreeSet::new();
                 if panels.len() + headers.len() + scripts.len() > 256 {
                     return Err("Too many add-on entries".into());

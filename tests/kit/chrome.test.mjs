@@ -123,6 +123,7 @@ test("AC-58 isolated source snapshot produces identical extension ZIP bytes with
   for (const item of [
     "integrations/chrome-extension",
     "desktop-ui/src/features/browser/procedure-document.mjs",
+    "addons/billing-console/artifact.json",
     "vendor/agent-kit",
     "LICENSE",
     "NOTICE",

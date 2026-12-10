@@ -1,3 +1,4 @@
+import { pages } from "./billing-pages.mjs";
 import { selectedBalance } from "./billing-selection.mjs";
 import identity from "./identity.json" with { type: "json" };
 import { PROTOCOL } from "./protocol.mjs";
@@ -9,18 +10,16 @@ export function attachBillingMenu(api) {
         id,
         title: "Share selected balance with T2E",
         contexts: ["selection"],
-        documentUrlPatterns: [
-          "https://platform.openai.com/settings/organization/billing*",
-          "https://console.anthropic.com/settings/billing*",
-          "https://platform.claude.com/settings/billing*",
-        ],
+        documentUrlPatterns: pages.flatMap((p) =>
+          p.paths.map((path) => `https://${p.host}${path}*`),
+        ),
       },
       () => void api.runtime.lastError,
     );
   });
   api.contextMenus.onClicked.addListener((info) => {
     if (info.menuItemId !== id || info.frameId > 0) return;
-    const amount = selectedBalance(info.pageUrl, info.selectionText);
+    const amount = selectedBalance(info.pageUrl, info.selectionText, pages);
     if (!amount) return;
     void api.storage.local
       .get(["token", "paused"])

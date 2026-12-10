@@ -1,4 +1,4 @@
-export function selectedBalance(href, selection) {
+export function selectedBalance(href, selection, pages) {
   let url;
   try {
     url = new URL(href);
@@ -14,13 +14,11 @@ export function selectedBalance(href, selection) {
     selection.length > 40
   )
     return null;
-  const openai =
-    url.hostname === "platform.openai.com" &&
-    /^\/settings\/organization\/billing(?:\/overview)?\/?$/.test(url.pathname);
-  const anthropic =
-    ["console.anthropic.com", "platform.claude.com"].includes(url.hostname) &&
-    /^\/settings\/billing\/?$/.test(url.pathname);
-  if (!openai && !anthropic) return null;
+  const path = url.pathname.replace(/\/+$/, "");
+  const page = (Array.isArray(pages) ? pages : []).find(
+    (p) => p.host === url.hostname && p.paths.includes(path),
+  );
+  if (!page) return null;
   const match =
     /^(?:(USD|EUR|KRW|[$€₩])\s*(-?(?:\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.\d{1,6})?)|(-?(?:\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.\d{1,6})?)\s*(USD|EUR|KRW|[$€₩]))$/u.exec(
       selection.trim(),
@@ -30,7 +28,7 @@ export function selectedBalance(href, selection) {
   if (!/^-?\d{1,9}(?:\.\d{1,6})?$/.test(value)) return null;
   const symbol = match[1] ?? match[4];
   return {
-    service: openai ? "OpenAI" : "Anthropic",
+    service: page.service,
     value,
     unit: { $: "USD", "€": "EUR", "₩": "KRW" }[symbol] ?? symbol,
   };

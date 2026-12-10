@@ -5,7 +5,7 @@ mod store;
 pub mod telegram;
 pub use store::execution::{public_host, HttpAction};
 pub use store::git::{at_commit, InstallPreview};
-pub use store::{market, script};
+pub use store::{manifest, market, script};
 
 pub(crate) fn require_installed(
     root: &std::path::Path,

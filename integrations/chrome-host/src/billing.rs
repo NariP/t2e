@@ -12,7 +12,9 @@ impl Amount {
         let (whole, dec) = digits
             .split_once('.')
             .map_or((digits, None), |(w, d)| (w, Some(d)));
-        if !matches!(self.service.as_str(), "OpenAI" | "Anthropic")
+        if self.service.trim().is_empty()
+            || self.service.chars().count() > 40
+            || self.service.chars().any(char::is_control)
             || !matches!(self.unit.as_str(), "USD" | "EUR" | "KRW")
             || whole.is_empty()
             || whole.len() > 9

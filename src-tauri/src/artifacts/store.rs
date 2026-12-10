@@ -15,7 +15,7 @@ mod github;
 #[path = "gmail.rs"]
 mod gmail;
 #[path = "manifest.rs"]
-mod manifest;
+pub mod manifest;
 #[path = "market.rs"]
 pub mod market;
 #[path = "mixpanel.rs"]
