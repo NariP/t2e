@@ -1,0 +1,46 @@
+use super::{error, Context, Effect, Result, Scope};
+use crate::workspace::model::delegation;
+use rusqlite::Connection;
+use serde_json::{json, Value};
+pub(super) fn list(db: &Connection, scope: &Scope) -> Result<Value> {
+    let mut stmt = db
+        .prepare("SELECT json_object('id',id,'name',name) FROM spaces WHERE kind='bot' AND org=? AND connected=1 ORDER BY name,id")
+        .map_err(error)?;
+    let rows = stmt
+        .query_map([&scope.org], |r| r.get::<_, String>(0))
+        .map_err(error)?
+        .map(|row| serde_json::from_str::<Value>(&row.map_err(error)?).map_err(error))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({"bots":rows}))
+}
+pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
+    let request = args["requestId"].as_str().unwrap_or("");
+    let project = args["projectId"].as_str().unwrap_or("");
+    let prompt = args["prompt"].as_str().unwrap_or("");
+    let known: bool = ctx
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE request=?)",
+            [request],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let created = delegation::create(ctx.db, ctx.thread, project, prompt, request)?;
+    let child = created["id"].as_str().ok_or("The task was not created.")?;
+    if !known {
+        (ctx.notify)(Effect::Start {
+            thread: child,
+            request,
+            text: prompt,
+        });
+    }
+    Ok(json!({
+        "instruction":"To continue when it finishes, call wait_for with kind session and this sessionId, then end your turn.",
+        "sessionId":child,
+        "started":!known,
+    }))
+}
+pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
+    delegation::cancel(ctx.db, ctx.thread, args["requestId"].as_str().unwrap_or(""))?;
+    Ok(json!({"cancelled":true}))
+}

@@ -36,6 +36,7 @@ struct Fixture {
     thread: String,
     sibling: String,
     foreign: String,
+    other: String,
 }
 fn act(db: &mut Connection, data: Value) -> Value {
     model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
@@ -86,6 +87,7 @@ fn fixture() -> Fixture {
         thread,
         sibling,
         foreign,
+        other: text(&other["id"]),
     }
 }
 #[test]
@@ -353,6 +355,52 @@ fn todos_are_saved_finished_and_removed_within_the_conversation_scope() {
     );
     assert_eq!(
         call(&f.db, &f.thread, "journal_list", &json!({}))["records"],
+        json!([])
+    );
+}
+#[test]
+fn a_task_is_handed_to_a_project_once_and_can_be_withdrawn_before_it_runs() {
+    let f = fixture();
+    let started = std::cell::RefCell::new(vec![]);
+    let note = |effect: Effect| {
+        if let Effect::Start { thread, text, .. } = effect {
+            started
+                .borrow_mut()
+                .push((thread.to_owned(), text.to_owned()))
+        }
+    };
+    let order =
+        json!({"requestId":"job-1","projectId":f.other,"title":"Notes","prompt":"Draft the notes"});
+    let first = call_noting(&f.db, &f.thread, "bot_run", &order, &note);
+    let child = first["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(first["started"], true);
+    let again = call_noting(&f.db, &f.thread, "bot_run", &order, &note);
+    assert_eq!(again["sessionId"], json!(child));
+    assert_eq!(again["started"], false);
+    assert_eq!(
+        *started.borrow(),
+        vec![(child.clone(), "Draft the notes".to_owned())]
+    );
+    let refused = call_noting(
+        &f.db,
+        &f.thread,
+        "bot_run",
+        &json!({"requestId":"job-2","projectId":"missing","title":"x","prompt":"y"}),
+        &|_| panic!("a refused task was started"),
+    );
+    assert!(refused["error"].is_string());
+    assert_eq!(
+        call(&f.db, &f.thread, "bot_stop", &json!({"requestId":"job-1"}))["cancelled"],
+        true
+    );
+    let state: String =
+        f.db.query_row("SELECT state FROM tasks WHERE request='job-1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(state, "cancelled");
+    assert_eq!(
+        call(&f.db, &f.thread, "bots", &json!({}))["bots"],
         json!([])
     );
 }

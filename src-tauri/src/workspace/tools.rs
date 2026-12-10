@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
+mod bots;
 mod conversations;
 mod journal;
 mod memory;
@@ -9,7 +10,7 @@ mod routines;
 mod tests;
 mod waits;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 13] = [
+pub const AVAILABLE: [&str; 16] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -23,9 +24,17 @@ pub const AVAILABLE: [&str; 13] = [
     "journal_save",
     "todo_update",
     "journal_delete",
+    "bots",
+    "bot_run",
+    "bot_stop",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
+    Start {
+        thread: &'a str,
+        request: &'a str,
+        text: &'a str,
+    },
     Routines,
 }
 pub struct Context<'a> {
@@ -91,6 +100,9 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "journal_save" => journal::save(db, &scope, args),
         "todo_update" => journal::update(db, &scope, args),
         "journal_delete" => journal::delete(db, &scope, args),
+        "bots" => bots::list(db, &scope),
+        "bot_run" => bots::run(ctx, args),
+        "bot_stop" => bots::stop(ctx, args),
         "routines" => routines::list(ctx, &scope),
         "routine_save" => routines::save(ctx, &scope, args),
         "send_session" => conversations::send_session(ctx, &scope, args),

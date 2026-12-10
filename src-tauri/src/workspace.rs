@@ -239,6 +239,21 @@ fn execute_agent(
                         });
                     }
                     tools::Effect::Routines => crate::routines::start(app, root),
+                    tools::Effect::Start {
+                        thread,
+                        request,
+                        text,
+                    } => {
+                        let turn = Turn {
+                            id: thread.to_owned(),
+                            request: request.to_owned(),
+                            text: text.to_owned(),
+                        };
+                        let (app, root, options) = (app.clone(), root.to_owned(), options.clone());
+                        std::thread::spawn(move || {
+                            let _ = run_locally(&app, &root, &turn, options, true);
+                        });
+                    }
                 }
             },
         },
