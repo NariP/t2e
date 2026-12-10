@@ -472,7 +472,7 @@ pub fn run(
     let mut transcript = Transcript::default();
     let mut usage = Meter::default();
     let mut stopping: Option<Instant> = None;
-    loop {
+    let outcome = (|| loop {
         if stopping.is_none() && super::cancel::check().is_err() {
             let _ = send(&input, &json!({"type":"stop"}));
             stopping = Some(Instant::now() + Duration::from_secs(5));
@@ -535,7 +535,7 @@ pub fn run(
                 return match event["status"].as_str() {
                     Some("completed") => Ok(Finished {
                         reply: transcript.text(),
-                        meter: usage,
+                        meter: std::mem::take(&mut usage),
                     }),
                     Some("stopped") => Err("사용자가 작업을 중단했어요.".into()),
                     _ if event["code"] == "usage_limit" => {
@@ -552,7 +552,18 @@ pub fn run(
             }
             _ => {}
         }
+    })();
+    if outcome.is_err() {
+        let partial = transcript.text();
+        if !partial.is_empty() {
+            db.execute(
+                "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+                params![request.thread, partial],
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
+    outcome
 }
 
 #[cfg(test)]

@@ -380,6 +380,30 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(seen.as_array().unwrap().len(), 2);
 }
 #[test]
+fn text_written_before_a_failure_stays_in_the_conversation() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"message","id":"a","text":"Half of the analysis"}'
+printf '%s\n' '{"type":"done","status":"failed","error":"The runner crashed"}'
+"#,
+    );
+    let agent = agent("allow");
+    let failed = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {});
+    assert_eq!(failed.err().unwrap(), "The runner crashed");
+    let db = database(fixture.profile.path()).unwrap();
+    let kept: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread=? AND role='assistant'",
+            [&fixture.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, "Half of the analysis");
+}
+#[test]
 fn a_long_korean_reply_is_not_a_failure() {
     let fixture = fixture();
     let out = tempdir().unwrap();
