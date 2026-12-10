@@ -3,7 +3,11 @@ import { ORGS } from "./orgs";
 import { isProvider } from "./providers";
 export async function startConversation(assistant: boolean, args: Record<string, unknown>) {
   const runner = args.provider;
-  const text = args.prompt;
+  const files = Array.isArray(args.attachments) && args.attachments.length > 0;
+  const text =
+    typeof args.prompt === "string" && !args.prompt.trim() && files
+      ? "첨부 파일을 확인해 주세요."
+      : args.prompt;
   const request = args.clientMessageId;
   if (
     !isProvider(runner) ||
