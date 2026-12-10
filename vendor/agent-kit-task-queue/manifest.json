@@ -2,11 +2,16 @@
   "repository": "https://github.com/NariP/agent-kit",
   "sourceDirectory": "packages/task-queue",
   "commit": "e7ef131b1cf8c7785fc85ec84a76e3e54f161d88",
-  "localChanges": [],
+  "localChanges": {
+    "src/lib.rs": {
+      "upstream": "d79271156f2b2b5a99c22598ce3d829fcda36debaad591e813db156e013fffc9",
+      "reason": "Add renew so a host can extend the lease of a job it is still running."
+    }
+  },
   "files": {
     "Cargo.toml": "336b11e884cca720872339d35489d137841668fc9f907b18d17b04a1fc5b9e2e",
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "NOTICE": "c3f38ef5fcc0569b0a1ab6d76202cb954573e50e7473e76d6dae18cd279fe6ac",
-    "src/lib.rs": "d79271156f2b2b5a99c22598ce3d829fcda36debaad591e813db156e013fffc9"
+    "src/lib.rs": "09d8813ec9ae9b9c9a1c5a298f0ba7176eece72e95addafeb9a44f3470adb50e"
   }
 }

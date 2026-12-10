@@ -38,6 +38,11 @@ pub fn claim(store:&dyn Store,now:i64,lease_ms:i64)->Result<Option<Job>,String>{
  }
  Ok(None)
 }
+/// Extends the lease of a job the caller is still running. A stale or finished record is refused.
+pub fn renew(store:&dyn Store,held:&Job,lease_until:i64)->Result<Job,String>{
+ if held.state!=State::Running{return Err("not_running".into())}
+ let mut next=held.clone();next.lease_until=lease_until;next.revision+=1;store.put(&next,Some(held.revision))?;Ok(next)
+}
 pub fn finish(store:&dyn Store,claimed:&Job,state:State,result:Value,next_at:i64)->Result<(),String>{
  let mut next=claimed.clone();next.state=state;next.result=Some(result);next.next_at=next_at;next.lease_until=0;next.revision+=1;store.put(&next,Some(claimed.revision))
 }
@@ -50,5 +55,6 @@ pub fn acknowledge(store:&dyn Store,job:&Job)->Result<(),String>{let mut next=jo
  fn job(id:&str)->Job{Job{id:id.into(),scope:"chat-a".into(),kind:"generate".into(),payload:Value::Null,fingerprint:id.into(),state:State::Queued,dependencies:vec![],revision:0,next_at:0,lease_until:0,result:None,notification_id:format!("notice-{id}"),notified:false}}
  #[test]fn waiting_does_not_block_independent_work_and_survives_restart(){let s=DiskLike::default();enqueue(&s,job("a")).unwrap();enqueue(&s,job("b")).unwrap();let a=claim(&s,1,100).unwrap().unwrap();finish(&s,&a,State::Waiting,Value::Null,1000).unwrap();let restored=DiskLike(Mutex::new(s.0.lock().unwrap().clone()));assert_eq!(claim(&restored,2,100).unwrap().unwrap().id,"b");assert!(claim(&restored,3,100).unwrap().is_none());}
  #[test]fn interrupted_write_is_not_replayed_and_notice_waits_for_ack(){let s=DiskLike::default();enqueue(&s,job("a")).unwrap();claim(&s,1,10).unwrap();assert!(claim(&s,12,10).unwrap().is_none());let j=&s.list().unwrap()[0];assert_eq!(j.state,State::Uncertain);assert!(!j.notified);acknowledge(&s,j).unwrap();assert!(s.list().unwrap()[0].notified);}
+ #[test]fn a_live_run_extends_its_lease_and_finishes_from_the_renewed_record(){let s=DiskLike::default();enqueue(&s,job("a")).unwrap();let held=claim(&s,1,10).unwrap().unwrap();assert!(renew(&s,&job("a"),50).is_err());let renewed=renew(&s,&held,50).unwrap();assert_eq!(renewed.lease_until,50);assert!(claim(&s,20,10).unwrap().is_none());assert_eq!(s.list().unwrap()[0].state,State::Running);assert!(finish(&s,&held,State::Succeeded,Value::Null,0).is_err());finish(&s,&renewed,State::Succeeded,Value::Null,0).unwrap();assert!(renew(&s,&renewed,90).is_err());}
  #[test]fn duplicate_and_dependencies_are_bounded(){let s=DiskLike::default();enqueue(&s,job("a")).unwrap();enqueue(&s,job("a")).unwrap();assert_eq!(s.list().unwrap().len(),1);let mut bad=job("a");bad.fingerprint="other".into();assert!(enqueue(&s,bad).is_err());let mut b=job("b");b.dependencies=vec!["a".into()];enqueue(&s,b).unwrap();let a=claim(&s,0,10).unwrap().unwrap();assert!(claim(&s,1,10).unwrap().is_none());finish(&s,&a,State::Succeeded,Value::Null,0).unwrap();assert_eq!(claim(&s,2,10).unwrap().unwrap().id,"b");}
 }
