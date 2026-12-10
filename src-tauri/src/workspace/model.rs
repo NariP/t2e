@@ -519,6 +519,42 @@ pub struct RunContext {
     pub cwd: Option<String>,
     pub agent: Option<crate::workspace::bridge::Agent>,
 }
+const NOTE_BUDGET: usize = 8000;
+const NOTE_LIMIT: usize = 2000;
+fn saved_notes(db: &Connection, thread: &str) -> Result<String> {
+    let mut stmt = db
+        .prepare("SELECT id,category,body FROM memories WHERE space=(SELECT space FROM threads WHERE id=?) AND category!='run' ORDER BY id")
+        .map_err(error)?;
+    let notes = stmt
+        .query_map([thread], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(error)?;
+    let mut budget = NOTE_BUDGET;
+    let mut text = String::new();
+    for (id, kind, body) in notes {
+        if budget < 100 {
+            break;
+        }
+        let entry = format!(
+            "\n[{id} | {kind}]\n{}\n",
+            body.chars().take(NOTE_LIMIT).collect::<String>()
+        );
+        let entry: String = entry.chars().take(budget).collect();
+        budget -= entry.chars().count();
+        text.push_str(&entry);
+    }
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!("Saved project notes (excerpt). Results of other conversations are not attached; read a full note or a run record with memory_list.{text}"))
+}
 pub const RESUME_PROMPT: &str = "앱이 다시 시작되면서 실행이 끊겼어요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 파일 상태를 확인해서 남은 일을 이어서 해 주세요.";
 const RESUME_NOTE: &str = "앱을 다시 켜서 하던 일을 이어서 진행해요.";
 const RESUME_WINDOW: i64 = 30 * 60;
@@ -696,11 +732,11 @@ pub fn turn_with_options(
     }
     let (cwd,memory):(Option<String>,String)=tx.query_row("SELECT s.path,s.memory FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.connected=1 AND t.archived=0",[&request.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?.ok_or("Conversation unavailable.")?;
     let cwd = crate::organizations::project_git::run_directory(&tx, &request.id, cwd)?;
-    let project_memory:String=tx.query_row("SELECT coalesce(group_concat(entry,char(10)), '') FROM (SELECT json_object('category',category,'text',body) AS entry FROM memories WHERE space=(SELECT space FROM threads WHERE id=?) ORDER BY id DESC LIMIT 16)",[&request.id],|r|r.get(0)).map_err(error)?;
+    let project_memory = saved_notes(&tx, &request.id)?;
     let memory = format!(
         "{memory}\n{}\n{}",
         crate::today::bots::prompt(&tx, &request.id)?,
-        project_memory.chars().take(16000).collect::<String>()
+        project_memory
     );
     let compact = text == "/compact";
     let history = history::context(&tx, &request.id, compact)?;

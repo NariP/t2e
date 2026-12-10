@@ -986,3 +986,63 @@ fn an_unpicked_model_comes_from_the_tier_table() {
     let plain = blank.with_tier(empty.path(), "light");
     assert_eq!((plain.model(), plain.effort_name()), ("", None));
 }
+
+#[test]
+fn a_run_gets_saved_notes_within_budget_and_no_run_records() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    let project = mutate(
+        &mut db,
+        serde_json::from_value(
+            json!({"kind":"connectProject","path":folder.path(),"org":"personal"}),
+        )
+        .unwrap(),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let thread = mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"newThread","space":project,"title":"Notes"}))
+            .unwrap(),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute(
+        "INSERT INTO memories(space,category,body) VALUES(?,'decision','Ship on Thursdays')",
+        [&project],
+    )
+    .unwrap();
+    for n in 0..20 {
+        db.execute(
+            "INSERT INTO memories(space,category,body) VALUES(?,'run',?)",
+            params![project, format!("Run record {n}")],
+        )
+        .unwrap();
+    }
+    for _ in 0..6 {
+        db.execute(
+            "INSERT INTO memories(space,category,body) VALUES(?,'note',?)",
+            params![project, "x".repeat(3000)],
+        )
+        .unwrap();
+    }
+    let request = Turn {
+        id: thread,
+        request: "55555555-5555-4555-8555-555555555555".into(),
+        text: "What did we decide?".into(),
+    };
+    turn(&mut db, &request, |ctx| {
+        let memory = &ctx.agent.as_ref().unwrap().memory;
+        assert!(memory.contains("Ship on Thursdays"));
+        assert!(!memory.contains("Run record"));
+        assert!(memory.chars().count() < 9000);
+        assert!(!memory.contains(&"x".repeat(2001)));
+        Ok("Thursdays.".into())
+    })
+    .unwrap();
+}
