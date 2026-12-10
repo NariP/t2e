@@ -131,13 +131,14 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
         }
       : {},
   );
-  const [firstPage, queue, decisions] = await Promise.all([
+  const [firstPage, queue, decisions, reported] = await Promise.all([
     pageRequest,
     query<{ id: number; text: string; state: string; error: string }[]>({ kind: "followups", id }),
     query<{ id: string; prompt: string; kind: string; choices: string[] }[]>({
       kind: "pendingDecisions",
       thread: id,
     }),
+    query<{ id: number; text: string; detail: string }[]>({ kind: "activities", id }),
   ]);
   let page = firstPage;
   const followUps = queue.map((row) => ({
@@ -162,7 +163,13 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
         }
       : {}),
   }));
-  const controlVersion = JSON.stringify([followUps, approvals]);
+  const activities = reported.map((row) => ({ text: row.text, detail: row.detail }));
+  const controlVersion = JSON.stringify([
+    followUps,
+    approvals,
+    reported.at(-1)?.id ?? 0,
+    reported.length,
+  ]);
   let cursor = page.cursor;
   const chunks = [page.messages];
   while (page.more && page.messages.length) {
@@ -198,7 +205,7 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
   history.controls = controlVersion;
   return {
     id,
-    metadata: { ...metadata, followUps, approvals },
+    metadata: { ...metadata, followUps, approvals, activities },
     reset: !prior,
     messageCount: history.messages.length,
     messages: [...changes].map(([index, message]) => ({ index, message })),

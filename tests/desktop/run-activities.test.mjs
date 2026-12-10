@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { Script, createContext } from "node:vm";
+import { build } from "esbuild";
+import { makeWorkspaceHost } from "./fixture-host.mjs";
+
+async function adapter(backend) {
+  const out = await build({
+    stdin: {
+      contents: `
+        import { setOrganizations } from "./desktop-ui/src/lib/orgs";
+        import { readWorkspace } from "./desktop-ui/src/lib/host-workspace";
+        globalThis.adapter = { setOrganizations, readWorkspace };
+      `,
+      resolveDir: process.cwd(),
+      loader: "ts",
+    },
+    alias: { "@": resolve("desktop-ui/src") },
+    bundle: true,
+    write: false,
+    format: "iife",
+    logLevel: "error",
+    loader: { ".css": "empty" },
+  });
+  const window = { __TAURI_INTERNALS__: { invoke: (cmd, args) => backend.invoke(cmd, args) } };
+  const context = createContext({ window, crypto, console, setTimeout, clearTimeout });
+  context.globalThis = context;
+  new Script(out.outputFiles[0].text).runInContext(context);
+  return context.adapter;
+}
+
+test("an opened conversation shows the tool activity its runs reported, oldest first, and updates when a new one arrives", async (t) => {
+  const backend = await makeWorkspaceHost(t);
+  const act = (request) => backend.invoke("workspace_mutate", { request });
+  const { id: project } = await act({
+    kind: "connectProject",
+    org: "personal",
+    path: backend.root,
+  });
+  const { id: thread } = await act({ kind: "newThread", space: project, title: "Report" });
+  const db = new DatabaseSync(join(backend.root, "workspace.sqlite3"));
+  t.after(() => db.close());
+  const add = db.prepare(
+    "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
+  );
+  add.run(thread, "r1", "Read package.json", '{"path":"package.json"}');
+  add.run(thread, "r1", "Ran tests", "48 passed");
+  const { setOrganizations, readWorkspace } = await adapter(backend);
+  setOrganizations([{ id: "personal", name: "Personal" }], "personal");
+  const first = await readWorkspace({ details: { [thread]: null } });
+  const detail = first.details.find((d) => d.id === thread);
+  assert.deepEqual(
+    detail.metadata.activities.map((a) => [a.text, a.detail]),
+    [
+      ["Read package.json", '{"path":"package.json"}'],
+      ["Ran tests", "48 passed"],
+    ],
+  );
+  const unchanged = await readWorkspace({ epoch: first.epoch, details: { [thread]: 1 } });
+  assert.equal(unchanged.details.length, 0);
+  add.run(thread, "r2", "Opened a pull request", "#12");
+  const next = await readWorkspace({ epoch: first.epoch, details: { [thread]: 1 } });
+  assert.deepEqual(
+    next.details[0].metadata.activities.map((a) => a.text),
+    ["Read package.json", "Ran tests", "Opened a pull request"],
+  );
+});

@@ -1012,5 +1012,13 @@
     "ids": [
       "static-checks"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/run-activities.test.mjs",
+    "name": "an opened conversation shows the tool activity its runs reported, oldest first, and updates when a new one arrives",
+    "ids": [
+      "F01-02"
+    ]
   }
 ]
