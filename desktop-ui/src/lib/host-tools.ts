@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { library } from "../../../src/features/artifacts/client";
-import { selectConnectorKey } from "../../../src/features/organizations/connector-keys";
-import { readDirectory } from "../../../src/features/organizations/store";
+import { library } from "../features/artifacts/client";
+import { selectConnectorKey } from "../features/organizations/connector-keys";
+import { readDirectory } from "../features/organizations/store";
 import { ORGS } from "./orgs";
 
 type Args = Record<string, unknown>;

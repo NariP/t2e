@@ -3,8 +3,8 @@ import {
   type Organization,
   addOrganization,
   changeOrganization,
-} from "../../../src/features/organizations/policy";
-import { updateDirectory, useDirectory } from "../../../src/features/organizations/store";
+} from "../features/organizations/policy";
+import { updateDirectory, useDirectory } from "../features/organizations/store";
 import { attempt } from "../lib/attempt";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";

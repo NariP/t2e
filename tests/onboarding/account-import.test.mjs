@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptDirectory, initialAccountScope } from "../../src/features/onboarding/mapping.ts";
+import {
+  acceptDirectory,
+  initialAccountScope,
+} from "../../desktop-ui/src/features/onboarding/mapping.ts";
 import {
   addOrganization,
   decideKey,
   emptyDirectory,
-} from "../../src/features/organizations/policy.ts";
+} from "../../desktop-ui/src/features/organizations/policy.ts";
 
 test("one shared account retains the reviewed set, reconnect gate and identity on repeat import", () => {
   const s = emptyDirectory();

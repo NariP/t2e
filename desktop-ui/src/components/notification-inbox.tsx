@@ -1,8 +1,8 @@
 import { attempt } from "@/lib/attempt";
 import { type Notice, useInbox } from "@/lib/inbox-store";
 import { useState } from "react";
-import { Sources } from "../../../src/features/inbox/InboxPanel";
-import { useDirectory } from "../../../src/features/organizations/store";
+import { Sources } from "../features/inbox/InboxPanel";
+import { useDirectory } from "../features/organizations/store";
 import { GoogleConnect } from "./google-connect";
 import { NoticeGroups } from "./today-notices";
 export { useInbox } from "@/lib/inbox-store";

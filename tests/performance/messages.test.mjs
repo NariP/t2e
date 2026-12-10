@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readOnce, reconcileMessages } from "../../src/features/workspace/message-feed.ts";
+import {
+  readOnce,
+  reconcileMessages,
+} from "../../desktop-ui/src/features/workspace/message-feed.ts";
 
 test("an unchanged refresh retains all 500 objects; a new reply adds one reference and an edited rating replaces one", () => {
   const existing = Array.from({ length: 500 }, (_, i) => ({
@@ -47,7 +50,7 @@ test("simultaneous identical list reads share transport; a failed read is retrya
 });
 
 test("consecutive workspace summary queries retain equal arrays and replace just the changed conversation out of forty", async () => {
-  const { readSummaries } = await import("../../src/features/workspace/message-feed.ts");
+  const { readSummaries } = await import("../../desktop-ui/src/features/workspace/message-feed.ts");
   let rows = Array.from({ length: 40 }, (_, id) => ({ id: String(id), title: `Thread ${id}` }));
   let calls = 0;
   const read = readSummaries(async () => {
@@ -66,7 +69,7 @@ test("consecutive workspace summary queries retain equal arrays and replace just
   assert.equal(reordered[0], next.at(-1));
 });
 test("same-value settings do not wake subscribers or send a cross-window invalidation", async (t) => {
-  const { liveStore } = await import("../../src/features/organizations/live-store.ts");
+  const { liveStore } = await import("../../desktop-ui/src/features/organizations/live-store.ts");
   const original = globalThis.BroadcastChannel;
   const notices = [];
   globalThis.BroadcastChannel = class {

@@ -2,4 +2,4 @@ export {
   documentFor,
   readDocument,
   record,
-} from "../../src/features/browser/procedure-document.mjs";
+} from "../../desktop-ui/src/features/browser/procedure-document.mjs";

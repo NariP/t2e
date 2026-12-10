@@ -2,25 +2,33 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Script } from "node:vm";
+import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { build } from "vite";
-import { reactCompiler } from "../../scripts/react-compiler.mjs";
 export async function buildDesktop() {
   if (process.env.T2E_TEST_UI_BUNDLE) return readFile(process.env.T2E_TEST_UI_BUNDLE, "utf8");
   const bundle = await build({
-    plugins: [reactCompiler()],
-    configFile: false,
+    entryPoints: [resolve("desktop-ui/src/bootstrap.ts")],
+    alias: { "@": resolve("desktop-ui/src") },
+    bundle: true,
+    write: false,
+    format: "iife",
+    jsx: "automatic",
     logLevel: "error",
-    define: { "process.env.NODE_ENV": '"production"' },
-    build: {
-      write: false,
-      lib: { entry: resolve("src/main.tsx"), name: "Desktop", formats: ["iife"] },
+    loader: {
+      ".css": "empty",
+      ".webp": "dataurl",
+      ".png": "dataurl",
+      ".svg": "dataurl",
+      ".woff2": "empty",
+      ".md": "text",
+    },
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      "import.meta.env.MODE": '"test"',
+      "import.meta.env.DEV": "false",
     },
   });
-  const code = (Array.isArray(bundle) ? bundle[0] : bundle).output.find(
-    (x) => x.type === "chunk",
-  ).code;
-  return code;
+  return bundle.outputFiles[0].text;
 }
 async function until(read, description, doc) {
   for (let i = 0; i < 160; i++) {
@@ -90,7 +98,20 @@ export function mountDesktop(code, profile, { events = false, path = "/" } = {})
       ports.push(this.port1, this.port2);
     }
   }
-  Object.assign(w, { MessageChannel: LocalChannel, TextEncoder, TextDecoder, structuredClone });
+  class Observer {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  Object.assign(w, {
+    MessageChannel: LocalChannel,
+    TextEncoder,
+    TextDecoder,
+    structuredClone,
+    ResizeObserver: Observer,
+    IntersectionObserver: Observer,
+  });
+  w.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   new Script(code).runInContext(dom.getInternalVMContext());
   const doc = w.document;
   const find = (fn, name) => until(fn, name, doc);

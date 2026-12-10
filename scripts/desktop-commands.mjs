@@ -54,7 +54,7 @@ export async function inspectCommandRoutes() {
   const unresolved = [];
   const payloads = [];
   const contracts = await argumentContracts();
-  for (const root of ["desktop-ui/src", "src"]) {
+  for (const root of ["desktop-ui/src"]) {
     const files = (await readdir(root, { recursive: true })).filter(
       (file) => /\.tsx?$/.test(file) && !/\.(test|d)\.tsx?$/.test(file),
     );

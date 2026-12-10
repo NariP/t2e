@@ -1,16 +1,6 @@
-import {
-  type Preferences,
-  setTier,
-  tierNames,
-} from "../../../src/features/organizations/preferences";
-import {
-  loadPreferences,
-  updatePreferences,
-} from "../../../src/features/organizations/preferences-store";
-import {
-  preferenceValue,
-  setPreferenceValue,
-} from "../../../src/features/organizations/settings-catalog";
+import { type Preferences, setTier, tierNames } from "../features/organizations/preferences";
+import { loadPreferences, updatePreferences } from "../features/organizations/preferences-store";
+import { preferenceValue, setPreferenceValue } from "../features/organizations/settings-catalog";
 import type { TierTable } from "./model-tiers";
 import { PROVIDERS } from "./providers";
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { useDirectory } from "../../../src/features/organizations/store";
-import { ReadConsole } from "../../../src/features/usage/Billing";
-import { Balances } from "../../../src/features/usage/Panel";
+import { useDirectory } from "../features/organizations/store";
+import { ReadConsole } from "../features/usage/Billing";
+import { Balances } from "../features/usage/Panel";
 import { Select } from "./ui/select";
 export function ProviderBalances({
   org,

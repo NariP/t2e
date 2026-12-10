@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { decideKey, emptyDirectory } from "../../src/features/organizations/policy.ts";
+import { decideKey, emptyDirectory } from "../../desktop-ui/src/features/organizations/policy.ts";
 
 test("selection examples sent to Lean match the actual organization account resolver", async () => {
   const cases = JSON.parse(

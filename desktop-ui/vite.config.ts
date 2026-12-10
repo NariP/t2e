@@ -20,7 +20,6 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
-        host: fileURLToPath(new URL("./host.html", import.meta.url)),
         remote: fileURLToPath(new URL("./remote/index.html", import.meta.url)),
       },
     },

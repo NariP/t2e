@@ -1,4 +1,4 @@
-import { Compose } from "../../../src/features/deployments/Compose";
+import { Compose } from "../features/deployments/Compose";
 export function ServerDeployment({
   org,
   target,

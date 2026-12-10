@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planStack, repositoryFromOrigin } from "../src/features/organizations/pr-stack.ts";
+import {
+  planStack,
+  repositoryFromOrigin,
+} from "../desktop-ui/src/features/organizations/pr-stack.ts";
 const pr = (number, head, base, merged = false) => ({
   number,
   title: head,

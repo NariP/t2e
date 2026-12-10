@@ -1,4 +1,4 @@
-import { EnvImport as CredentialImport } from "../../../src/features/organizations/EnvImport";
+import { EnvImport as CredentialImport } from "../features/organizations/EnvImport";
 import { nativeWorkspace, remoteWorkspace } from "../lib/workspace";
 export function PasswordImport({ org, onImported }: { org: string; onImported?: () => void }) {
   if (!nativeWorkspace || remoteWorkspace || !org || org === "all")

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addOrganization } from "../src/features/organizations/policy.ts";
-import { makeRepository } from "../src/features/organizations/repository.ts";
+import { addOrganization } from "../desktop-ui/src/features/organizations/policy.ts";
+import { makeRepository } from "../desktop-ui/src/features/organizations/repository.ts";
 
 const fakeProfile = () => {
   let json = null;
@@ -56,7 +56,7 @@ test("corrupt data is reported without overwriting; rejected writes are recovera
 });
 
 test("invalid persisted Git routing is reported before any mutation", async () => {
-  const { emptyDirectory } = await import("../src/features/organizations/policy.ts");
+  const { emptyDirectory } = await import("../desktop-ui/src/features/organizations/policy.ts");
   const db = { ...emptyDirectory(), git: { profiles: "damaged", bindings: [] } };
   const repo = makeRepository({
     read: async () => db,

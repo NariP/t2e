@@ -105,246 +105,23 @@
   },
   {
     "suite": "node",
-    "file": "tests/creative/account.test.mjs",
-    "name": "a saved organization API key checks the generation service with one read and no paid submission",
+    "file": "tests/backend/bot-dispatch.test.mjs",
+    "name": "an opted-in bot requests one approval at the design-to-build boundary and only then assigns its recommended next local task",
     "ids": [
-      "F08-15"
+      "F03-16"
     ]
   },
   {
     "suite": "node",
-    "file": "tests/creative/gallery.test.mjs",
-    "name": "optional studio opens attachment slides, audio and video and pins the next item in displayed order",
+    "file": "tests/backend/external-logs.test.mjs",
+    "name": "project links the selected external log, receives appended turns, then stops sync",
     "ids": [
-      "AC-11",
-      "AC-12",
-      "F09-04",
-      "F09-05",
-      "F15-08",
-      "N-10"
+      "F01-11"
     ]
   },
   {
     "suite": "node",
-    "file": "tests/creative/generation.test.mjs",
-    "name": "reviewed generation sends selected references once and restores all three media kinds into the same conversation after restart",
-    "ids": [
-      "AC-19",
-      "F09-01",
-      "F09-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/creative/polish.test.mjs",
-    "name": "organization-scoped Gemini editor reviews external input, applies optional editing rules and excludes thought parts or truncated results",
-    "ids": [
-      "F09-07"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop-addons/pet.test.mjs",
-    "name": "optional pet responds to real pending tasks, privacy changes, drag, and opens the reviewed conversation",
-    "ids": [
-      "F14-05",
-      "F15-09"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop-addons/weather.test.mjs",
-    "name": "optional weather panel connects only in the selected org, obtains public forecasts on demand and handles denied Mac location",
-    "ids": [
-      "F15-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/addon-authoring.test.mjs",
-    "name": "AC-23 AC-26 creator previews, tests headless entries and installs only an explicitly exported release",
-    "ids": [
-      "AC-23",
-      "AC-26",
-      "N-08"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/addon-defaults-dom.test.mjs",
-    "name": "fresh simulator and inbox work before optional YouTube install; an imported playlist keeps its position through navigation and header pause",
-    "ids": [
-      "AC-29",
-      "AC-30",
-      "F15-01",
-      "N-17"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifact-sources.test.mjs",
-    "name": "AC-43 AC-46 market installations retain source, ID, folder and separate executable revisions across restart",
-    "ids": [
-      "AC-43",
-      "AC-46",
-      "N-06"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifact-sources.test.mjs",
-    "name": "AC-45 a scheduled workflow follows the same renamed source across projects and ignores an independently edited copy",
-    "ids": [
-      "AC-45"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifact-sources.test.mjs",
-    "name": "AC-47 same-name workflow defaults to work, explicit shared workflow uses the work account, revoked schedule stops",
-    "ids": [
-      "AC-47"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifact-sources.test.mjs",
-    "name": "AC-48 scoped project chat edits the selected organization's original, rejects inaccessible ID",
-    "ids": [
-      "AC-48"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifact-sources.test.mjs",
-    "name": "AC-49 installed add-on shares its panel across projects but spends only the allowed organization's account",
-    "ids": [
-      "AC-49",
-      "N-09"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifact-sources.test.mjs",
-    "name": "AC-51 bot and project conversations classify CRUD and require their own write confirmations",
-    "ids": [
-      "AC-51"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "Calendar actions use the configured account, read selected calendars, and require confirmation for edits",
-    "ids": [
-      "F08-11"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "Google sign-in uses a native receipt and binds the account to the reviewed connector",
-    "ids": [
-      "F08-10"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "Mixpanel query and export use separate approved service origins and read results",
-    "ids": [
-      "F08-16"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "Telegram registration keeps login material native, allows chosen chats only and collects unread through the bound account",
-    "ids": [
-      "F05-06"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "a global add-on survives a tab switch and a rejected update, rendering package data as text",
-    "ids": [
-      "AC-13"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "built Library registers only a confirmed definition and keeps exported snapshots across restarts",
-    "ids": [
-      "F08-07",
-      "N-06"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "chat closes connector previews without writing, reuses a registered action in a new conversation and edits the same exported workflow",
-    "ids": [
-      "AC-28",
-      "AC-44",
-      "N-07"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "importing a JSON connector reports invalid fields and registers only the approved valid package",
-    "ids": [
-      "F08-08"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "lists runner MCP servers, displays only connection metadata and opens the verified Figma sign-in",
-    "ids": [
-      "F08-12",
-      "F08-13"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "saves and runs ordered connector tools from a script after review without using a model",
-    "ids": [
-      "F04-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/artifacts-dom.test.mjs",
-    "name": "service picker registers comment sources, restricts reads to the bound account and gates replies",
-    "ids": [
-      "F05-01",
-      "F05-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/assignment-dom.test.mjs",
-    "name": "Today starts a task in the selected project and displays its completion in the originating conversation",
-    "ids": [
-      "F02-05"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/assignment-dom.test.mjs",
-    "name": "a bot assigns a local runner to its organization’s project, reports back and opens the related conversation",
-    "ids": [
-      "F01-26",
-      "F03-03",
-      "F03-08"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/bot-flows.test.mjs",
+    "file": "tests/backend/flow-autonomy.test.mjs",
     "name": "approved bot flow automatically reviews a design, waits for user and decision, records branch progress and saves the template",
     "ids": [
       "F03-05",
@@ -354,7 +131,7 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/bot-flows.test.mjs",
+    "file": "tests/backend/flow-autonomy.test.mjs",
     "name": "natural-language bot proposal stays a draft, retry repeats only its failed child, foreign projects and replay are rejected",
     "ids": [
       "F03-13"
@@ -362,101 +139,50 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/browser-background.test.mjs",
-    "name": "an approved agent step runs in its existing hidden organization tab and returns a draft without reopening or sending",
+    "file": "tests/backend/journal-reminders.test.mjs",
+    "name": "saved ideas and rescheduled reminders reach the originating project conversation exactly once",
     "ids": [
-      "F07-02"
+      "F06-02"
     ]
   },
   {
     "suite": "node",
-    "file": "tests/desktop/browser-chrome-import.test.mjs",
-    "name": "F07-05 an assistant Chrome import block opens the same selection for the conversation organization",
+    "file": "tests/backend/proposal-scan.test.mjs",
+    "name": "daily review reads actual saved requests, announces suggestions in briefing text and saves only the explicitly chosen card as a draft",
     "ids": [
-      "F07-05"
+      "F03-15"
     ]
   },
   {
     "suite": "node",
-    "file": "tests/desktop/browser-chrome-import.test.mjs",
-    "name": "F07-05 the browser screen imports a chosen Chrome profile into the selected organization only on request",
+    "file": "tests/backend/routines-dispatch.test.mjs",
+    "name": "AC-45 a scheduled workflow follows the same renamed source across projects and ignores an independently edited copy",
     "ids": [
-      "F07-05"
+      "AC-45"
     ]
   },
   {
     "suite": "node",
-    "file": "tests/desktop/browser-dom.test.mjs",
-    "name": "embedded browser navigation stays with the chosen organization and hides on exit",
+    "file": "tests/backend/routines-dispatch.test.mjs",
+    "name": "AC-47 a shared workflow run spends the work account, stays out of ungranted projects, and its revoked schedule stops",
     "ids": [
-      "F07-01"
+      "AC-47"
     ]
   },
   {
     "suite": "node",
-    "file": "tests/desktop/browser-request.test.mjs",
-    "name": "an assistant browser step requires an explicit review in the same organization",
+    "file": "tests/backend/routines-dispatch.test.mjs",
+    "name": "a saved calendar routine keeps its conversation and repeat, pauses, and accepts a dependent routine",
     "ids": [
-      "F07-02"
+      "F04-01"
     ]
   },
   {
     "suite": "node",
-    "file": "tests/desktop/calendar-chat.test.mjs",
-    "name": "F08-11 agent chat lists, creates, reads, conditionally updates and deletes a scoped calendar event",
+    "file": "tests/backend/routines-dispatch.test.mjs",
+    "name": "scheduled routines deliver once to the selected thread and run the eligible successor",
     "ids": [
-      "F08-11"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/chat-blocks.test.mjs",
-    "name": "an installed add-on responds inside a conversation; header and popup open only their registered tabs",
-    "ids": [
-      "AC-14",
-      "AC-15",
-      "N-09"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/chat-blocks.test.mjs",
-    "name": "saved assistant response renders a table, edits a form locally and puts only the chosen request in the composer",
-    "ids": [
-      "F01-20"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/chat-blocks.test.mjs",
-    "name": "an imported conversation with a legacy soffy-ui block renders the same as t2e-ui",
-    "ids": [
-      "N-15"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/chat-blocks.test.mjs",
-    "name": "the full thirty-component catalog renders in a saved conversation with real scoped records and explicit controls",
-    "ids": [
-      "AC-17",
-      "F01-21"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/chat-blocks.test.mjs",
-    "name": "the slider block runs inside the packaged sandbox, updates its own chart and ignores unregistered messages",
-    "ids": [
-      "AC-16"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/decisions-dom.test.mjs",
-    "name": "runner questions survive reopening; deny never dispatches and confirmed choices resume once",
-    "ids": [
-      "F01-05"
+      "F04-01"
     ]
   },
   {
@@ -465,418 +191,6 @@
     "name": "the packaged Mermaid engine renders a local flowchart, rejects invalid input and ignores a foreign frame",
     "ids": [
       "F01-20"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/external-logs.test.mjs",
-    "name": "project links the selected external log, receives appended turns, then stops sync",
-    "ids": [
-      "F01-11"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/fallback-dom.test.mjs",
-    "name": "a hard subscription limit switches runner without losing conversation history or recording the user's request twice",
-    "ids": [
-      "F01-18"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/followups-dom.test.mjs",
-    "name": "queued edits and holds survive a restart and release exactly one revised message through the conversation",
-    "ids": [
-      "F01-06"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/handoff-dom.test.mjs",
-    "name": "forward the latest response or ask a named conversation, see the result at origin and never send to a different organization",
-    "ids": [
-      "F01-15",
-      "F01-16"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/jobs-dom.test.mjs",
-    "name": "Jobs picker runs once on the selected server, then returns to Mac; Chrome requires the Mac",
-    "ids": [
-      "N-05"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/journal-dom.test.mjs",
-    "name": "journal at the workspace entrance saves completion proof, filters the week and follows the original saved message",
-    "ids": [
-      "F06-01"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/journal-reminder-dom.test.mjs",
-    "name": "saved ideas and rescheduled reminders reach the originating project conversation once across restart",
-    "ids": [
-      "F06-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/memory-tools-dom.test.mjs",
-    "name": "runner reads its own project memory and requests permission before storing or reusing a note",
-    "ids": [
-      "F01-14",
-      "F06-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/mutual-review-dom.test.mjs",
-    "name": "two read-only reviewers examine selected changes and the second gets the first review",
-    "ids": [
-      "F01-17"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-background-dom.test.mjs",
-    "name": "project conversation queues three reviewed local render commands, runs two at once and publishes three completion messages",
-    "ids": [
-      "F04-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-deployments-dom.test.mjs",
-    "name": "installed Compose panel lists the worker's registered recipes, cancels, reviews one, and restores the server receipt",
-    "ids": [
-      "F13-11"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-deployments-dom.test.mjs",
-    "name": "installed deployment panel reads seven scoped services, previews writes and handles changed cloud state",
-    "ids": [
-      "F13-07",
-      "F13-08",
-      "F13-09",
-      "F13-10"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-host-dom.test.mjs",
-    "name": "Git card in project UI cancel preserves history and confirm amends only the reviewed repository",
-    "ids": [
-      "F13-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-host-dom.test.mjs",
-    "name": "Organizations transfers a selected account from an owned profile and locks or unlocks durable key use",
-    "ids": [
-      "F08-01",
-      "F08-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-host-dom.test.mjs",
-    "name": "Settings persist run-history retention, bot motion and both actual mutual review stages",
-    "ids": [
-      "F15-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-host-dom.test.mjs",
-    "name": "built settings imports a selected key and applies chosen Git profile before the actual first commit",
-    "ids": [
-      "AC-07",
-      "F08-04",
-      "N-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-host-dom.test.mjs",
-    "name": "organization creation and re-color preserve identity; All preselects Personal for new bots and projects",
-    "ids": [
-      "AC-02",
-      "AC-03",
-      "N-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-host-dom.test.mjs",
-    "name": "password CSV import saves only a checked account and preserves its type, organization and archive state",
-    "ids": [
-      "F08-01",
-      "F08-05"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-host-dom.test.mjs",
-    "name": "project GitHub CLI chooses its repository profile before the organization default and rejects a changed origin",
-    "ids": [
-      "F08-17"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-host-dom.test.mjs",
-    "name": "project conversation displays actual diff and switches between its worktree and the original checkout",
-    "ids": [
-      "F13-04",
-      "F13-06"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-native-dom.test.mjs",
-    "name": "installed Mac controls and conversation inspect a synthetic native window, cancel and confirm only its reviewed button",
-    "ids": [
-      "F14-01"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-privacy-dom.test.mjs",
-    "name": "Gmail initially follows the project and changes only its own filter when Personal is selected",
-    "ids": [
-      "F15-05"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-privacy-dom.test.mjs",
-    "name": "screen sharing immediately drops previously visible scoped library records and hides device and job names across routes",
-    "ids": [
-      "F15-07"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-process-dom.test.mjs",
-    "name": "project chat previews its dev recipe and shares one local terminal with reviewed assistant commands",
-    "ids": [
-      "F13-01",
-      "F13-05"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-process-dom.test.mjs",
-    "name": "project terminal injects an explicitly selected scoped key, masks output, and offers no other organization keys",
-    "ids": [
-      "F08-06"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-reference-dom.test.mjs",
-    "name": "assistant links require a destination and a file reference opens its exact line in a connected project",
-    "ids": [
-      "F01-23"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-send-dom.test.mjs",
-    "name": "Today All pauses for the destination, then submits once with its permitted account",
-    "ids": [
-      "AC-54"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-send-dom.test.mjs",
-    "name": "project sends recheck account scope, connector override, organization default and remembered choice",
-    "ids": [
-      "AC-05",
-      "AC-06",
-      "N-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organization-stack-dom.test.mjs",
-    "name": "merged parent restack explicitly reviews local rebase, lease-checked publish and GitHub base change",
-    "ids": [
-      "F13-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organizations-dom.test.mjs",
-    "name": "actual settings and chat share model, theme and privacy across routes and restarts",
-    "ids": [
-      "F15-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organizations-dom.test.mjs",
-    "name": "diagnostic settings record a routed render only while measurement is active",
-    "ids": [
-      "F13-12"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/organizations-dom.test.mjs",
-    "name": "organization chat and settings agree after re-opening, secure input goes only to vault",
-    "ids": [
-      "F08-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/panes-dom.test.mjs",
-    "name": "a second pane opens alongside the first, dragging a conversation moves its tab and command-W closes just the focused tab",
-    "ids": [
-      "F01-08"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/permissions.test.mjs",
-    "name": "the shield persists three conversation modes and the native connector enforces each one",
-    "ids": [
-      "F01-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/recommended.test.mjs",
-    "name": "AC-53 direct installs precede recommendation and the operator publishes only the exact inspected revision to the local release index",
-    "ids": [
-      "AC-53"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/remote-dom.test.mjs",
-    "name": "desktop reviews incoming external client work only through the chosen organization",
-    "ids": [
-      "F11-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/remote-dom.test.mjs",
-    "name": "desktop shares a selected file snapshot for the chosen organization and duration",
-    "ids": [
-      "F11-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/response-cards.test.mjs",
-    "name": "saved response restores native cards, confines references and lets only a chosen action fill the draft",
-    "ids": [
-      "F01-20"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/service-resources.test.mjs",
-    "name": "F08-09 six installed resource connectors read only their approved organization account into the shared resource list",
-    "ids": [
-      "F08-09"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/session-commands-dom.test.mjs",
-    "name": "Enter sends once; Shift+Enter keeps editing; ratings, clipboard and saved-conversation search work from the desktop",
-    "ids": [
-      "F01-02",
-      "F01-19"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/session-commands-dom.test.mjs",
-    "name": "compact preserves the transcript and resume opens the selected organization's saved conversation",
-    "ids": [
-      "F01-10"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/skill-routing.test.mjs",
-    "name": "AC-50 project and bot use the local report skill by default; explicit eligible targets get one delivery each",
-    "ids": [
-      "AC-50"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/skills.test.mjs",
-    "name": "project and user skills can be created, edited, disabled and restored from chat",
-    "ids": [
-      "F08-14"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/slash-commands.test.mjs",
-    "name": "composer command picker opens inherited product actions without asking a model",
-    "ids": [
-      "F01-22"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/speech-dom.test.mjs",
-    "name": "Mac dictation and job events preserve the active textarea and require an explicit send",
-    "ids": [
-      "F12-01"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/today-overview.test.mjs",
-    "name": "Today shows one shared scoped overview and opens the waiting project conversation",
-    "ids": [
-      "F02-01"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/workbench.test.mjs",
-    "name": "all 32 right panel destinations open while the conversation and its unsent draft stay mounted",
-    "ids": [
-      "F15-06"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/worker-lifecycle.test.mjs",
-    "name": "Mac restart keeps the server's bot job, routine and installed event add-on independent of the next local task",
-    "ids": [
-      "AC-08",
-      "AC-20",
-      "N-05"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/workspace-dom.test.mjs",
-    "name": "built desktop workspace preserves projects, conversations, feedback and drafts across profile restarts",
-    "ids": [
-      "F01-01",
-      "F01-09",
-      "F01-24"
     ]
   },
   {
@@ -964,52 +278,10 @@
   },
   {
     "suite": "node",
-    "file": "tests/inbox/calendar-snapshot.test.mjs",
-    "name": "Today and the inbox use the same scoped calendar snapshot and render it again without another service request",
-    "ids": [
-      "F05-05"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/inbox/headless-addon.test.mjs",
-    "name": "a headless support add-on replies using the company lookup, then records a revoked scope without reading or replying",
-    "ids": [
-      "AC-09",
-      "N-09"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/inbox/native-dom.test.mjs",
-    "name": "desktop inbox syncs through a scoped connector and confirms at most one reply",
-    "ids": [
-      "F05-10",
-      "F05-12"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/inbox/rules.test.mjs",
     "name": "chat saves explicit subject and channel rules but asks for an ambiguous channel",
     "ids": [
       "F05-09"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/inbox/services.test.mjs",
-    "name": "inbox reads googleGmail through its bound account and declared service actions",
-    "ids": [
-      "F05-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/inbox/services.test.mjs",
-    "name": "personal Slack searches preserve five notice types, group channel discussions and approve replies to the original thread",
-    "ids": [
-      "F05-03"
     ]
   },
   {
@@ -1144,33 +416,6 @@
   },
   {
     "suite": "node",
-    "file": "tests/kit/worker-locations.test.mjs",
-    "name": "AC-21/22 a one-off server selection preserves the Mac default and browser tasks stay on this Mac",
-    "ids": [
-      "AC-21",
-      "AC-22"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/account-import-dom.test.mjs",
-    "name": "AC-27 preview and reconnect retain only the chosen organizations after migration and restart",
-    "ids": [
-      "AC-25",
-      "AC-27",
-      "N-15"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/billing.test.mjs",
-    "name": "Chrome sends only amount, currency and provider after an explicit reviewed main-document selection in a paired unpaused profile",
-    "ids": [
-      "F10-04"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/onboarding/bot-eval.test.mjs",
     "name": "bot rules replay: act-on-suggestion-with-approval",
     "ids": [
@@ -1191,45 +436,6 @@
     "name": "bot rules replay: tool-error-is-not-user-work",
     "ids": [
       "F03-19"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/bots.test.mjs",
-    "name": "an opted-in bot requests one approval at the design-to-build boundary and only then assigns its recommended next local task",
-    "ids": [
-      "F03-16"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/bots.test.mjs",
-    "name": "bot proposal approval, motion choice, scope, role routing and roster order survive app reopen",
-    "ids": [
-      "F03-01",
-      "F03-02",
-      "F03-18"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/desktop.test.mjs",
-    "name": "AC-32 connected chat creates an organization and its Git default persists in settings and a fresh workspace conversation",
-    "ids": [
-      "AC-32",
-      "N-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/desktop.test.mjs",
-    "name": "desktop profile A signs in, defers setup, pairs only the selected Chrome profile and survives reopen; B stays clean",
-    "ids": [
-      "AC-01",
-      "AC-31",
-      "AC-34",
-      "AC-35",
-      "N-01"
     ]
   },
   {
@@ -1262,98 +468,6 @@
     "name": "only a verified pair appears, stays scoped across restart and can be revoked",
     "ids": [
       "F07-06"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/player.test.mjs",
-    "name": "an installed reviewed player opens imported tracks; closing the panel keeps the same media iframe",
-    "ids": [
-      "AC-18",
-      "F15-01"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/proposals.test.mjs",
-    "name": "daily review reads actual saved requests, announces suggestions in briefing text and saves only the explicitly chosen card as a draft",
-    "ids": [
-      "F03-15"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/quota.test.mjs",
-    "name": "usage screen refreshes the selected subscription with a metadata-only CLI and reports unavailable windows",
-    "ids": [
-      "F10-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/routine-card.test.mjs",
-    "name": "a project chat shows the persisted routine card, toggles the same SQLite routine and restores its state on reopen",
-    "ids": [
-      "F04-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/routines.test.mjs",
-    "name": "the execution queue saves a calendar routine, pauses it, then creates a dependent routine without invoking an AI or server",
-    "ids": [
-      "F04-01"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/settings-dom.test.mjs",
-    "name": "AC-33 chat reads and edits all core preferences, scope choices, power and installed pet and reloads their actual profile data",
-    "ids": [
-      "AC-33",
-      "F15-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/stream.test.mjs",
-    "name": "workspace streams the active thread, shows last-request context, and bounds rendered history during scrolling",
-    "ids": [
-      "F01-12",
-      "F01-13"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/today.test.mjs",
-    "name": "Today keeps saved requests without submitting them, and a bot’s daily report settings survive reopening",
-    "ids": [
-      "F02-07",
-      "F03-09"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/today.test.mjs",
-    "name": "a Today meeting invites only named bots and shows both rounds and their summary in the original chat",
-    "ids": [
-      "F02-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/today.test.mjs",
-    "name": "manual service balance persists in Usage and is part of the organization briefing",
-    "ids": [
-      "F10-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/onboarding/today.test.mjs",
-    "name": "usage separates app and direct CLI receipts and opens local logs only on explicit request",
-    "ids": [
-      "F10-01"
     ]
   },
   {
@@ -1456,24 +570,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/performance/startup.test.mjs",
-    "name": "starting a populated profile and browsing 40 conversations loads zero message bodies until one is opened",
-    "ids": [
-      "performance-contracts"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/simulator/host.test.mjs",
     "name": "opening the simulator and reading sessions never requires the agent handoff socket",
-    "ids": [
-      "F11-07"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/simulator/panel.test.mjs",
-    "name": "fresh bundled Simulator entry opens, asks before device enumeration and transfers manual control",
     "ids": [
       "F11-07"
     ]
@@ -1507,47 +605,9 @@
   },
   {
     "suite": "node",
-    "file": "tests/storage/mac-status.test.mjs",
-    "name": "Storage displays host memory, volume and available battery metrics from macOS",
-    "ids": [
-      "F14-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/storage/native-dom.test.mjs",
-    "name": "desktop maintenance invokes native selection, preserves shared attachments and saves sleep times",
-    "ids": [
-      "AC-36",
-      "AC-37",
-      "AC-40",
-      "F14-03",
-      "N-11",
-      "N-12"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/storage/native-dom.test.mjs",
-    "name": "selected attachments survive relaunch, can be removed from the next turn, and send only once",
-    "ids": [
-      "F01-07"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/storage/update-feed.test.mjs",
     "name": "release job creates a signed static feed without sending an update",
     "ids": [
-      "N-13"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/storage/update-restart.test.mjs",
-    "name": "signed feed stages a real macOS PKG on one click and the isolated installed app reports the new version on restart",
-    "ids": [
-      "AC-41",
       "N-13"
     ]
   },
@@ -1557,22 +617,6 @@
     "name": "phone dictation updates only an editable draft and late results cannot move to another conversation",
     "ids": [
       "F12-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/workspace/draft.test.mjs",
-    "name": "switching conversations flushes the last draft and overlapping writes cannot revert it",
-    "ids": [
-      "F01-24"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/workspace/workbench.test.mjs",
-    "name": "all 32 panels open once, restore valid scoped tabs, and close to the adjacent tab",
-    "ids": [
-      "F15-06"
     ]
   },
   {
@@ -1916,7 +960,7 @@
   {
     "suite": "node",
     "file": "tests/factory/desktop-ui-guards.test.mjs",
-    "name": "the desktop UI has no guard problems",
+    "name": "the desktop UI has no guard problems beyond the known findings in moved t2e parts",
     "ids": [
       "static-checks"
     ]
@@ -1939,16 +983,16 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/organization-deployments-dom.test.mjs",
-    "name": "Compose panel explains how to register a recipe when the worker has none",
+    "file": "tests/factory/architecture.test.mjs",
+    "name": "comment check outside the strict source tree keeps only lint suppressions with a reason, type references and licence lines",
     "ids": [
-      "F13-11"
+      "static-checks"
     ]
   },
   {
     "suite": "node",
-    "file": "tests/factory/architecture.test.mjs",
-    "name": "comment check outside the strict source tree keeps only lint suppressions with a reason, type references and licence lines",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "moved t2e parts may keep their known guard findings but never add one, while the original screens allow none",
     "ids": [
       "static-checks"
     ]

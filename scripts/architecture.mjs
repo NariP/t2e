@@ -133,14 +133,14 @@ async function filesOutsideStrictSource() {
     .filter(
       (name) =>
         /\.(?:[cm]?[jt]sx?|css)$/u.test(name) &&
-        !(name.startsWith("src/") && !name.endsWith(".css")) &&
+        !(name.startsWith("desktop-ui/src/features/") && !name.endsWith(".css")) &&
         !/(?:^|\/)vendor\//u.test(name),
     );
 }
 
 if (import.meta.main) {
   const issues = [
-    ...(await inspectSources(resolve("src"))),
+    ...(await inspectSources(resolve("desktop-ui/src/features"))),
     ...(await inspectComments(await filesOutsideStrictSource())),
   ];
   if (issues.length) {

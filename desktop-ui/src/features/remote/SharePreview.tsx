@@ -1,0 +1,92 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useState } from "react";
+import { attempt } from "../attempt";
+import { Button } from "../ui/button";
+type Link = { id: string; url: string; minutes: number };
+export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: boolean }) {
+  const [minutes, setMinutes] = useState("15");
+  const [link, setLink] = useState<Link | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  async function publish() {
+    setBusy(true);
+    setNotice("");
+    await attempt(
+      async () => {
+        const result = await invoke<Link | null>("remote_share_preview", {
+          org,
+          tab: tab ?? null,
+          minutes: Number(minutes),
+        });
+        if (result) setLink(result);
+      },
+      async (cause) => {
+        setNotice(String(cause));
+      },
+      async () => {
+        setBusy(false);
+      },
+    );
+  }
+  async function revoke() {
+    if (!link) return;
+    setBusy(true);
+    await attempt(
+      async () => {
+        await invoke("remote_control", { action: { kind: "revokePreview", id: link.id } });
+        setLink(null);
+        setNotice("");
+      },
+      async (cause) => {
+        setNotice(String(cause));
+      },
+      async () => {
+        setBusy(false);
+      },
+    );
+  }
+  return (
+    <div>
+      <label>
+        {ko ? "링크 유효 시간(분)" : "Link lifetime (minutes)"}
+        <input
+          type="number"
+          min={1}
+          max={60}
+          step={1}
+          value={minutes}
+          onChange={(e) => setMinutes(e.target.value)}
+        />
+      </label>
+      <Button
+        variant="outline"
+        disabled={
+          busy ||
+          !!link ||
+          !org ||
+          !Number.isInteger(Number(minutes)) ||
+          Number(minutes) < 1 ||
+          Number(minutes) > 60
+        }
+        onClick={() => void publish()}
+      >
+        {tab
+          ? ko
+            ? "로컬 페이지 스냅숏 공유"
+            : "Share local page snapshot"
+          : ko
+            ? "파일 스냅숏 공유"
+            : "Share a file snapshot"}
+      </Button>
+      {link && (
+        <p>
+          <code>{link.url}</code>{" "}
+          <Button variant="ghost" disabled={busy} onClick={() => void revoke()}>
+            {ko ? "공유 취소" : "Revoke preview"}
+          </Button>
+        </p>
+      )}
+      {notice && <p role="alert">{notice}</p>}
+    </div>
+  );
+}

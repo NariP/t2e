@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseInboxRule } from "../../src/features/inbox/rules.ts";
+import { parseInboxRule } from "../../desktop-ui/src/features/inbox/rules.ts";
 test("chat saves explicit subject and channel rules but asks for an ambiguous channel", () => {
   assert.deepEqual(parseInboxRule("채용 메일은 항상 중요"), {
     field: "subject",

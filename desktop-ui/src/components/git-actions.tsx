@@ -1,7 +1,7 @@
 import { showInCodeView } from "@/lib/code-view";
 import type { SessionGit } from "@/lib/session-git";
 import { Code2 } from "lucide-react";
-import { GitCards } from "../../../src/features/organizations/GitCards";
+import { GitCards } from "../features/organizations/GitCards";
 import { Button } from "./ui/button";
 import { useWorkbench } from "./workbench";
 export function GitActions({

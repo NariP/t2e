@@ -18,7 +18,7 @@ import {
   Unplug,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { pickFolder } from "../../../src/features/workspace/api";
+import { pickFolder } from "../features/workspace/api";
 import { AgentMark } from "./agent-mark";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
 import { OrganizationTagSelect } from "./organization-tag-select";

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type Proposal, botAction } from "../../../src/features/bots/controls";
+import { type Proposal, botAction } from "../features/bots/controls";
 import { visibleOrganizations, workspaceSnapshot } from "./host-workspace";
 
 type Args = Record<string, unknown>;

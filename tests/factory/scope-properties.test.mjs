@@ -8,7 +8,7 @@ import {
   emptyDirectory,
   rememberKey,
   saveAccount,
-} from "../../src/features/organizations/policy.ts";
+} from "../../desktop-ui/src/features/organizations/policy.ts";
 
 const ids = ["a", "b", "c"];
 const organizations = ["personal", "work"];

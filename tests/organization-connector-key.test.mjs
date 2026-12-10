@@ -4,13 +4,13 @@ import {
   bindConnector,
   forgetBinding,
   resolveConnectorKey,
-} from "../src/features/organizations/connector-policy.ts";
+} from "../desktop-ui/src/features/organizations/connector-policy.ts";
 import {
   emptyDirectory,
   rememberKey,
   saveAccount,
   setArchived,
-} from "../src/features/organizations/policy.ts";
+} from "../desktop-ui/src/features/organizations/policy.ts";
 const ref = {
   connectorId: "library-item",
   organization: "personal",

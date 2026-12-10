@@ -30,9 +30,9 @@ async function mount() {
     !location.pathname.startsWith("/remote") &&
     !new URLSearchParams(location.search).has("pet")
   ) {
-    const { directoryStore } = await import("../../src/features/organizations/store");
-    const { preferencesStore } = await import("../../src/features/organizations/preferences-store");
-    const { visibleDirectory } = await import("../../src/features/organizations/preferences");
+    const { directoryStore } = await import("./features/organizations/store");
+    const { preferencesStore } = await import("./features/organizations/preferences-store");
+    const { visibleDirectory } = await import("./features/organizations/preferences");
     const refresh = () => {
       const raw = directoryStore.getSnapshot().value;
       const preferences = preferencesStore.getSnapshot().value;

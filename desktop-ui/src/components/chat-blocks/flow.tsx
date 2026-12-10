@@ -1,7 +1,7 @@
 import { type BotRow, refreshBots, useWorkspacePart } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { remoteWorkspace } from "@/lib/workspace";
-import { BotFlows as Plans } from "../../../../src/features/workspace/BotFlows";
+import { BotFlows as Plans } from "../../features/workspace/BotFlows";
 type Props = {
   thread: string;
   id?: string;

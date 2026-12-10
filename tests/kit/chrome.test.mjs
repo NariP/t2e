@@ -122,7 +122,7 @@ test("AC-58 isolated source snapshot produces identical extension ZIP bytes with
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const item of [
     "integrations/chrome-extension",
-    "src/features/browser/procedure-document.mjs",
+    "desktop-ui/src/features/browser/procedure-document.mjs",
     "vendor/agent-kit",
     "LICENSE",
     "NOTICE",
@@ -151,7 +151,7 @@ test("AC-58 isolated source snapshot produces identical extension ZIP bytes with
   );
   assert.deepEqual(
     execFileSync("/usr/bin/unzip", ["-p", archive, "procedure.mjs"]),
-    await readFile(join(root, "src/features/browser/procedure-document.mjs")),
+    await readFile(join(root, "desktop-ui/src/features/browser/procedure-document.mjs")),
   );
   const listing = execFileSync("/usr/bin/unzip", ["-Z1", archive], { encoding: "utf8" });
   assert.match(listing, /agent-kit\/manifest.json/);

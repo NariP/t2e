@@ -5,7 +5,7 @@ import {
   matchingReadActions,
   parseArtifactMessage,
   template,
-} from "../src/features/artifacts/author.ts";
+} from "../desktop-ui/src/features/artifacts/author.ts";
 
 test("read requests match registered actions of the current organization only", () => {
   const product = parseArtifactMessage("connect API https://catalog.example.invalid/products");

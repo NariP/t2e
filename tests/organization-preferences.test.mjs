@@ -4,14 +4,14 @@ import {
   addOrganization,
   emptyDirectory,
   saveAccount,
-} from "../src/features/organizations/policy.ts";
+} from "../desktop-ui/src/features/organizations/policy.ts";
 import {
   applyPreferenceCommand,
   defaults,
   readPreferences,
   visibleDirectory,
   visibleResource,
-} from "../src/features/organizations/preferences.ts";
+} from "../desktop-ui/src/features/organizations/preferences.ts";
 test("existing profiles get defaults, preference utterances change native settings without an AI call", () => {
   let s = readPreferences(null);
   assert.deepEqual(s, defaults());
@@ -62,7 +62,7 @@ test("privacy removes hidden entries from presentation alone, stable identities 
 
 test("all five bot grades resolve model and effort per runner with an independent fallback", async () => {
   const { modelForTier, setTier, tierNames } = await import(
-    "../src/features/organizations/preferences.ts"
+    "../desktop-ui/src/features/organizations/preferences.ts"
   );
   let s = defaults();
   assert.deepEqual(tierNames, ["lead", "design", "review", "build", "light"]);

@@ -4,7 +4,7 @@ import { gitOp } from "@/lib/session-git";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
 import { z } from "zod";
-import { GitCards } from "../../../../src/features/organizations/GitCards";
+import { GitCards } from "../../features/organizations/GitCards";
 import { ChatLink } from "../chat-link";
 import { Button } from "../ui/button";
 import { MenuButton } from "../ui/rows";

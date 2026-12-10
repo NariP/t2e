@@ -47,7 +47,7 @@ export async function buildExtension(output = join(root, ".out")) {
     ])
       await copyFile(join(source, file), join(folder, file));
     await copyFile(
-      join(root, "src/features/browser/procedure-document.mjs"),
+      join(root, "desktop-ui/src/features/browser/procedure-document.mjs"),
       join(folder, "procedure.mjs"),
     );
     await cp(kit, join(folder, "agent-kit"), { recursive: true });

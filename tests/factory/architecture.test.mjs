@@ -64,8 +64,8 @@ test("domain policies reject ambiguous nested selections and the type gate rejec
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { copyFile } = await import("node:fs/promises");
   await copyFile("biome.json", join(dir, "biome.json"));
-  await mkdir(join(dir, "src/features/organizations"), { recursive: true });
-  await mkdir(join(dir, "src/features/workspace"), { recursive: true });
+  await mkdir(join(dir, "desktop-ui/src/features/organizations"), { recursive: true });
+  await mkdir(join(dir, "desktop-ui/src/features/workspace"), { recursive: true });
   spawnSync("git", ["init", "--quiet"], { cwd: dir });
   const lint = async (file, body) => {
     await writeFile(join(dir, file), body);
@@ -74,14 +74,14 @@ test("domain policies reject ambiguous nested selections and the type gate rejec
       encoding: "utf8",
     });
   };
-  const domain = "src/features/organizations/policy.ts";
+  const domain = "desktop-ui/src/features/organizations/policy.ts";
   const input = "export const select=(a:boolean,b:boolean)=>a?1:b?2:3;";
   const good = "export const select=(a:boolean,b:boolean)=>{if(a)return 1;return b?2:3;};";
   assert.equal((await lint(domain, good)).status, 0);
   const bad = await lint(domain, input);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /noNestedTernary/);
-  const ui = await lint("src/features/workspace/Thread.tsx", input);
+  const ui = await lint("desktop-ui/src/features/workspace/Thread.tsx", input);
   assert.equal(ui.status, 0);
   assert.match(ui.stderr, /noNestedTernary/);
   await writeFile(

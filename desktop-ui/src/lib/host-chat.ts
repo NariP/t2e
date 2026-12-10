@@ -59,7 +59,7 @@ export async function queueConversation(args: Record<string, unknown>) {
 async function selectedFiles(id: string, files: unknown) {
   const attachments: { name: string; digest: string }[] = [];
   if (Array.isArray(files) && files.length) {
-    const { transfer } = await import("../../../src/features/storage/transfer");
+    const { transfer } = await import("../features/storage/transfer");
     for (const attachment of files) {
       if (
         typeof attachment.name !== "string" ||

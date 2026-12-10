@@ -11,7 +11,7 @@ import {
   rememberKey,
   resolveTargets,
   saveAccount,
-} from "../src/features/organizations/policy.ts";
+} from "../desktop-ui/src/features/organizations/policy.ts";
 
 const scope = ["personal", "work"];
 const context = { current: "work", actorScope: scope, connectorScope: scope, service: "mail" };
@@ -127,7 +127,7 @@ test("a shared resource is only discoverable for an explicit request", () => {
 
 test("AC-07 assigned repository identity precedes organization default", async () => {
   const { addGitProfile, routeGitProfile, bindGitProfile } = await import(
-    "../src/features/organizations/git-policy.ts"
+    "../desktop-ui/src/features/organizations/git-policy.ts"
   );
   let d = directory();
   d = addGitProfile(d, { id: "a", name: "One", email: "a@example.invalid", org: "work" });
@@ -140,7 +140,7 @@ test("AC-07 assigned repository identity precedes organization default", async (
 });
 
 test("archiving an account revokes grants, forgets default and retains owner metadata for restore", async () => {
-  const { setArchived } = await import("../src/features/organizations/policy.ts");
+  const { setArchived } = await import("../desktop-ui/src/features/organizations/policy.ts");
   let d = rememberKey(directory(), "work", "mail", "a");
   d = setArchived(d, "a", true);
   assert.equal(d.accounts[0].owner, "personal");
@@ -159,7 +159,7 @@ test("imported pending credentials remain visible for reconnect but cannot be in
 });
 
 test("editing a visible account preserves hidden organizations and rejects concurrent credential changes", async () => {
-  const { applyAccountEdit } = await import("../src/features/organizations/policy.ts");
+  const { applyAccountEdit } = await import("../desktop-ui/src/features/organizations/policy.ts");
   const d = directory();
   const actual = d.accounts[0];
   const visible = { ...actual, scope: ["work"] };
@@ -177,7 +177,7 @@ test("editing a visible account preserves hidden organizations and rejects concu
 });
 
 test("editing a provider session allows scopes and labels but keeps the provider-managed secret and type", async () => {
-  const { applyAccountEdit } = await import("../src/features/organizations/policy.ts");
+  const { applyAccountEdit } = await import("../desktop-ui/src/features/organizations/policy.ts");
   const stored = saveAccount(emptyDirectory(), {
     ...account("telegram", "personal", ["personal"]),
     kind: "session",

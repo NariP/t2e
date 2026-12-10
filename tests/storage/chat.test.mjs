@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatBytes, parseMaintenanceRequest } from "../../src/features/storage/chat.ts";
+import {
+  formatBytes,
+  parseMaintenanceRequest,
+} from "../../desktop-ui/src/features/storage/chat.ts";
 test("maintenance chat routes storage and overnight schedule without external calls", () => {
   assert.deepEqual(parseMaintenanceRequest("앱 저장 공간 용량 확인해 줘"), { kind: "storage" });
   assert.deepEqual(parseMaintenanceRequest("매일 23시부터 다음 날 7시까지 깨워 둬"), {

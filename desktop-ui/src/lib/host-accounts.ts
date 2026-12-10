@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type Account, saveAccount, setArchived } from "../../../src/features/organizations/policy";
-import { readDirectory, updateDirectory } from "../../../src/features/organizations/store";
+import { type Account, saveAccount, setArchived } from "../features/organizations/policy";
+import { readDirectory, updateDirectory } from "../features/organizations/store";
 import { ORGS } from "./orgs";
 
 type Input = {

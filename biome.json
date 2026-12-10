@@ -2,7 +2,6 @@
   "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
   "files": {
     "include": [
-      "src/**",
       "desktop-ui/**",
       "scripts/**",
       "quality/browser/**",
@@ -77,7 +76,7 @@
   },
   "overrides": [
     {
-      "include": ["src/**/*.tsx"],
+      "include": ["desktop-ui/src/**/*.tsx"],
       "linter": {
         "rules": {
           "nursery": {
@@ -87,7 +86,7 @@
       }
     },
     {
-      "include": ["src/**/policy.ts", "src/**/*-policy.ts"],
+      "include": ["desktop-ui/src/features/**/policy.ts", "desktop-ui/src/features/**/*-policy.ts"],
       "linter": {
         "rules": {
           "nursery": {

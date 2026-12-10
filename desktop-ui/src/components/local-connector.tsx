@@ -1,7 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useState } from "react";
-import { useDirectory } from "../../../src/features/organizations/store";
+import { useDirectory } from "../features/organizations/store";
 import { EnergyControl } from "./energy-control";
 import { Button } from "./ui/button";
 type SystemStatus = {

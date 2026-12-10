@@ -8,7 +8,7 @@ import {
   useEffect,
   useState,
 } from "react";
-import { readProfileSection } from "../../../src/bridge/profile";
+import { readProfileSection } from "../features/bridge/profile";
 import { signals } from "../lib/signals";
 import { useWindowEvent } from "../lib/use-event";
 import { AgentMark } from "./agent-mark";

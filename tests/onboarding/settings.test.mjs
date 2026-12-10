@@ -4,13 +4,13 @@ import {
   defaults,
   modelForTier,
   readPreferences,
-} from "../../src/features/organizations/preferences.ts";
+} from "../../desktop-ui/src/features/organizations/preferences.ts";
 import {
   parseSettingCommand,
   preferenceNames,
   preferenceValue,
   setPreferenceValue,
-} from "../../src/features/organizations/settings-catalog.ts";
+} from "../../desktop-ui/src/features/organizations/settings-catalog.ts";
 test("localized settings commands and the typed profile catalog round-trip every cell in saved profiles", () => {
   assert.deepEqual(parseSettingCommand("설정 변경 봇 움직임 끄기"), {
     key: "bot.motion",

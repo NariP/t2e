@@ -1,7 +1,7 @@
 import { type OrganizationTag, PERSONAL, tagLabel } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
-import { pickFolder } from "../../../src/features/workspace/api";
+import { pickFolder } from "../features/workspace/api";
 import { OrganizationTagSelect } from "./organization-tag-select";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { organizationCommand } from "../src/features/organizations/chat.ts";
-import { emptyDirectory } from "../src/features/organizations/policy.ts";
+import { organizationCommand } from "../desktop-ui/src/features/organizations/chat.ts";
+import { emptyDirectory } from "../desktop-ui/src/features/organizations/policy.ts";
 
 test("create, rename, change color, select and list through the same settings", () => {
   const create = organizationCommand(emptyDirectory(), "스튜디오 조직 만들어줘", "new");

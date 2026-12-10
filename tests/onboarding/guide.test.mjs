@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createGuide, runnerChoices } from "../../src/features/onboarding/model.ts";
+import { createGuide, runnerChoices } from "../../desktop-ui/src/features/onboarding/model.ts";
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), "t2e-guide-"));

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { GoogleAccount } from "../../../src/features/artifacts/GoogleAccount";
-import { TelegramAccount } from "../../../src/features/artifacts/TelegramAccount";
-import { type Artifact, serviceBundle } from "../../../src/features/artifacts/author";
-import { library } from "../../../src/features/artifacts/client";
+import { GoogleAccount } from "../features/artifacts/GoogleAccount";
+import { TelegramAccount } from "../features/artifacts/TelegramAccount";
+import { type Artifact, serviceBundle } from "../features/artifacts/author";
+import { library } from "../features/artifacts/client";
 import { attempt } from "../lib/attempt";
 import { nativeWorkspace, remoteWorkspace } from "../lib/workspace";
 import { Button } from "./ui/button";

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import polish from "../../../integrations/gemini-polish/artifact.json";
 import forecast from "../../../integrations/weather-forecast/artifact.json";
 import places from "../../../integrations/weather-places/artifact.json";
-import { type InstalledBundle, reviewedAddon } from "../../../src/features/artifacts/reviewed";
+import { type InstalledBundle, reviewedAddon } from "../features/artifacts/reviewed";
 import { ORGS, PERSONAL, currentOrg } from "./orgs";
 
 type Installed = InstalledBundle & { id: string; revision: string };
