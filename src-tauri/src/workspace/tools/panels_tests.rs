@@ -61,6 +61,16 @@ fn every_screen_panel_opens_for_this_conversations_account_tag() {
         );
     }
     assert!(PANELS.contains(&"vault-add"));
+    assert!(PANELS.contains(&"vault-import"));
+    assert!(PANELS.contains(&"vault-transfer"));
+    assert!(PANELS.contains(&"figma-login"));
+    for panel in ["vault-import", "vault-transfer", "figma-login"] {
+        assert_eq!(
+            open(&f, json!({"panel":panel})).unwrap(),
+            json!({"panel":panel,"targetOrg":"personal","ui":null}),
+            "{panel}"
+        );
+    }
     for unknown in ["storage", "", "addon:missing:list", "../settings"] {
         assert!(open(&f, json!({"panel":unknown})).is_err(), "{unknown}");
     }

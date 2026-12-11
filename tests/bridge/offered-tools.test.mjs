@@ -128,6 +128,9 @@ test("the key-entry form is one open_panel call, not a second tool", () => {
   assert.equal(isAction("request_secret"), false);
   const openPanel = toolHelp("open_panel").instructions;
   assert.match(openPanel, /vault-add/);
+  assert.match(openPanel, /vault-import/);
+  assert.match(openPanel, /vault-transfer/);
+  assert.match(openPanel, /figma-login/);
   assert.match(openPanel, /\.env.*CSV|CSV.*\.env/);
   assert.match(openPanel, /another T2E profile|profile transfer|transfer/i);
   assert.match(description(), /vault-add[^.\n]*(import|transfer)/i);

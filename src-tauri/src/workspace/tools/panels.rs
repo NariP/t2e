@@ -2,13 +2,16 @@ use super::{Context, Result, Scope};
 use crate::renderer::terminals::Terminals;
 use serde_json::{json, Map, Value};
 
-pub(super) const PANELS: [&str; 28] = [
+pub(super) const PANELS: [&str; 31] = [
     "deployments",
     "terminal",
     "chrome",
     "gmail",
     "google-calendar",
     "vault-add",
+    "vault-import",
+    "vault-transfer",
+    "figma-login",
     "browser",
     "usage",
     "agents",
