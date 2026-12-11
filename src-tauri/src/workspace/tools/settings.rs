@@ -1,6 +1,11 @@
 use super::{error, Context, Result};
+use crate::artifacts::manifest::{Content, SettingKind};
 use crate::profile::ProfileRoot;
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+
+const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS settings_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM settings_approvals WHERE expires<unixepoch()";
 
 const RUNNERS: [(&str, &str); 3] = [
     ("claude", "Claude"),
@@ -25,7 +30,74 @@ fn item(key: &str, label: &str, choices: &'static str) -> Item {
         choices,
     }
 }
-fn catalog(pet: bool) -> Vec<Item> {
+struct AddonField {
+    full_key: String,
+    package_id: String,
+    setting_key: String,
+    label: String,
+    kind: SettingKind,
+    choices: Vec<String>,
+    min: Option<i64>,
+    max: Option<i64>,
+    default: Value,
+}
+
+fn addon_choices(
+    kind: &SettingKind,
+    choices: &[String],
+    min: Option<i64>,
+    max: Option<i64>,
+) -> String {
+    match kind {
+        SettingKind::Boolean => "on | off".into(),
+        SettingKind::Enum => choices.join(" | "),
+        SettingKind::Integer => match (min, max) {
+            (Some(lo), Some(hi)) => format!("{lo}-{hi}"),
+            (Some(lo), None) => format!("{lo} 이상"),
+            (None, Some(hi)) => format!("{hi} 이하"),
+            (None, None) => "정수".into(),
+        },
+        SettingKind::String => "텍스트".into(),
+    }
+}
+
+fn installed_addon_fields(root: &std::path::Path) -> Result<Vec<AddonField>> {
+    let listed = crate::artifacts::handle(root, json!({"op":"list","context":null}))?;
+    let mut fields = Vec::new();
+    let mut seen = BTreeSet::new();
+    for item in listed.as_array().into_iter().flatten() {
+        let Ok(manifest) = serde_json::from_value::<crate::artifacts::manifest::Manifest>(
+            item["bundle"]["manifest"].clone(),
+        ) else {
+            continue;
+        };
+        let Content::Addon { settings, .. } = manifest.content else {
+            continue;
+        };
+        let addon_name = manifest.name.trim().to_owned();
+        let package_id = manifest.package_id;
+        for spec in settings {
+            let full_key = format!("addon.{package_id}.{}", spec.key);
+            if !seen.insert(full_key.clone()) {
+                continue;
+            }
+            fields.push(AddonField {
+                full_key,
+                package_id: package_id.clone(),
+                setting_key: spec.key,
+                label: format!("{addon_name} · {}", spec.label),
+                kind: spec.kind,
+                choices: spec.choices,
+                min: spec.min,
+                max: spec.max,
+                default: spec.default,
+            });
+        }
+    }
+    Ok(fields)
+}
+
+fn catalog(pet: bool, orgs_doc: &Value, addon_fields: &[AddonField]) -> Vec<Item> {
     let mut items = vec![
         item("ui.theme", "테마", "light | dark"),
         item("sidebar.collapsed", "사이드바 접기", "on | off"),
@@ -79,17 +151,55 @@ fn catalog(pet: bool) -> Vec<Item> {
             "on | off",
         ),
         item("language", "언어", "en | ko"),
+        item("remote.enabled", "원격 연결", "on | off"),
         item("remote.restore", "원격 연결 자동 시작", "on | off"),
         item("sleep.during-work", "작업 중 잠자기 방지", "on | off"),
         item("sleep.window", "잠자기 방지 시간", "HH:MM-HH:MM | off"),
         item("jobs.stall-minutes", "멈춤 경고 (분)", "1-1440"),
     ]);
+    for org in orgs_doc["organizations"].as_array().into_iter().flatten() {
+        let Some(id) = org["id"].as_str() else {
+            continue;
+        };
+        let name = org["name"].as_str().unwrap_or(id);
+        items.push(Item {
+            key: format!("org.{id}.name"),
+            label: format!("조직 이름 ({name})"),
+            choices: "텍스트 (1-120자)",
+        });
+        items.push(Item {
+            key: format!("org.{id}.color"),
+            label: format!("조직 색 ({name})"),
+            choices: "#RRGGBB",
+        });
+    }
+    for account in orgs_doc["accounts"].as_array().into_iter().flatten() {
+        if account["archived"] == true {
+            continue;
+        }
+        let Some(id) = account["id"].as_str() else {
+            continue;
+        };
+        let label = account["label"].as_str().unwrap_or(id);
+        items.push(Item {
+            key: format!("account.{id}.organizations"),
+            label: format!("계정 사용 조직 ({label})"),
+            choices: "조직 ID 목록 (쉼표) | all | none",
+        });
+    }
     if pet {
         items.push(item(
             "addon.pet.window",
             "티투이 펫 창 (데스크톱 펫 애드온)",
             "on | off",
         ));
+    }
+    for field in addon_fields {
+        items.push(Item {
+            key: field.full_key.clone(),
+            label: field.label.clone(),
+            choices: "",
+        });
     }
     items
 }
@@ -103,10 +213,16 @@ fn alias(key: &str) -> String {
         "t2e.run-records.days" => "history.days".into(),
         "t2e.bot-motion" => "bot.motion".into(),
         "t2e.debug" => "debug.stalls".into(),
-        _ => match key.strip_prefix("my-agent.") {
-            Some(rest) => rest.into(),
-            None => key.to_lowercase(),
-        },
+        _ => {
+            if key.starts_with("org.") || key.starts_with("account.") || key.starts_with("addon.") {
+                key.into()
+            } else {
+                match key.strip_prefix("my-agent.") {
+                    Some(rest) => rest.into(),
+                    None => key.to_lowercase(),
+                }
+            }
+        }
     }
 }
 
@@ -192,25 +308,86 @@ fn parse_clock(raw: &str) -> Result<u16> {
     Ok(h * 60 + m)
 }
 
-struct Store<'a> {
+fn default_organizations() -> Value {
+    json!({
+        "organizations": [{"id": "personal", "name": "Personal", "color": "#487b69"}],
+        "accounts": [],
+        "defaults": [],
+        "current": null
+    })
+}
+
+fn load_organizations(profile: &ProfileRoot) -> Result<Value> {
+    let mut doc = profile
+        .read("organizations")
+        .map_err(error)?
+        .unwrap_or_else(default_organizations);
+    if !doc.is_object() {
+        return Err("Saved organizations directory is not readable.".into());
+    }
+    if !doc["organizations"].is_array() {
+        doc["organizations"] = json!([{"id": "personal", "name": "Personal", "color": "#487b69"}]);
+    }
+    if !doc["accounts"].is_array() {
+        doc["accounts"] = json!([]);
+    }
+    if !doc["defaults"].is_array() {
+        doc["defaults"] = json!([]);
+    }
+    Ok(doc)
+}
+
+fn org_key(key: &str) -> Option<(&str, &str)> {
+    let rest = key.strip_prefix("org.")?;
+    let (id, field) = rest.rsplit_once('.')?;
+    (!id.is_empty() && matches!(field, "name" | "color")).then_some((id, field))
+}
+
+fn account_key(key: &str) -> Option<&str> {
+    let rest = key.strip_prefix("account.")?;
+    let id = rest.strip_suffix(".organizations")?;
+    (!id.is_empty()).then_some(id)
+}
+
+struct Store<'a, F, G>
+where
+    F: Fn() -> bool,
+    G: FnMut(&std::path::Path, bool) -> Result<()>,
+{
     ctx: &'a Context<'a>,
     profile: ProfileRoot,
     preferences: Value,
     onboarding: Value,
+    organizations: Value,
+    addon_settings: Value,
+    addon_fields: Vec<AddonField>,
     pet: bool,
     sleep: (bool, Option<(u16, u16)>),
     remote: Option<bool>,
+    remote_live: Option<bool>,
+    remote_status: F,
+    remote_set: G,
     stall: Option<i64>,
-    dirty: std::collections::BTreeSet<&'static str>,
+    dirty: BTreeSet<&'static str>,
 }
-impl<'a> Store<'a> {
-    fn open(ctx: &'a Context<'a>) -> Result<Self> {
+impl<'a, F, G> Store<'a, F, G>
+where
+    F: Fn() -> bool,
+    G: FnMut(&std::path::Path, bool) -> Result<()>,
+{
+    fn open(ctx: &'a Context<'a>, remote_status: F, remote_set: G) -> Result<Self> {
         let profile = ProfileRoot(ctx.root.to_path_buf());
         let preferences = merged(profile.read("preferences").map_err(error)?)?;
         let onboarding = profile
             .read("onboarding")
             .map_err(error)?
             .unwrap_or(json!({}));
+        let organizations = load_organizations(&profile)?;
+        let addon_settings = profile
+            .read("addon-settings")
+            .map_err(error)?
+            .unwrap_or_else(|| json!({}));
+        let addon_fields = installed_addon_fields(ctx.root)?;
         let pet = profile
             .read("desktop-pet")
             .map_err(error)?
@@ -221,14 +398,62 @@ impl<'a> Store<'a> {
             profile,
             preferences,
             onboarding,
+            organizations,
+            addon_settings,
+            addon_fields,
             pet,
             sleep,
             remote: None,
+            remote_live: None,
+            remote_status,
+            remote_set,
             stall: None,
             dirty: Default::default(),
         })
     }
+    fn remote_connected(&self) -> bool {
+        self.remote_live.unwrap_or_else(|| (self.remote_status)())
+    }
     fn get(&self, key: &str) -> Result<String> {
+        if let Some((org_id, field)) = org_key(key) {
+            let org = self.organizations["organizations"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|r| r["id"] == org_id))
+                .ok_or_else(|| format!("Unknown setting: {key}"))?;
+            return Ok(match field {
+                "name" => org["name"].as_str().unwrap_or(org_id).to_owned(),
+                _ => org["color"].as_str().unwrap_or("#487b69").to_owned(),
+            });
+        }
+        if let Some(acc_id) = account_key(key) {
+            let acc = self.organizations["accounts"]
+                .as_array()
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|r| r["id"] == acc_id && r["archived"] != true)
+                })
+                .ok_or_else(|| format!("Unknown setting: {key}"))?;
+            return Ok(list_text(&acc["scope"]));
+        }
+        if key != "addon.pet.window" {
+            if let Some(field) = self.addon_fields.iter().find(|f| f.full_key == key) {
+                let stored = &self.addon_settings[&field.package_id][&field.setting_key];
+                let val = if stored.is_null() {
+                    &field.default
+                } else {
+                    stored
+                };
+                return Ok(match field.kind {
+                    SettingKind::Boolean => on(val.as_bool().unwrap_or(false)),
+                    SettingKind::Integer => val
+                        .as_i64()
+                        .map_or_else(|| field.default.to_string(), |n| n.to_string()),
+                    SettingKind::Enum | SettingKind::String => {
+                        val.as_str().unwrap_or("").to_owned()
+                    }
+                });
+            }
+        }
         let p = &self.preferences;
         Ok(match key {
             "ui.theme" => if p["theme"] == "dark" {
@@ -257,9 +482,14 @@ impl<'a> Store<'a> {
                 _ => "en".into(),
             },
             "addon.pet.window" => on(self.pet),
+            "remote.enabled" => on(self.remote_connected()),
             "remote.restore" => on(match self.remote {
                 Some(value) => value,
-                None => crate::remote::restore_on_launch(self.ctx.db, None)?,
+                None => crate::remote::restore_on_launch_with(
+                    self.ctx.db,
+                    None,
+                    self.remote_connected(),
+                )?,
             }),
             "sleep.during-work" => on(self.sleep.0),
             "sleep.window" => match self.sleep.1 {
@@ -286,15 +516,142 @@ impl<'a> Store<'a> {
     }
     fn set(&mut self, key: &str, raw: &str) -> Result<&'static str> {
         let raw = raw.trim();
+        if let Some((org_id, field)) = org_key(key) {
+            if field == "name" {
+                if raw.is_empty() || raw.chars().count() > 120 || raw.chars().any(char::is_control)
+                {
+                    return Err("조직 이름은 1자 이상 120자 이하로 알려 주세요.".into());
+                }
+                let duplicate = self.organizations["organizations"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|r| {
+                        r["id"] != org_id
+                            && r["name"]
+                                .as_str()
+                                .is_some_and(|n| n.trim().eq_ignore_ascii_case(raw))
+                    });
+                if duplicate {
+                    return Err("이미 사용 중인 조직 이름이에요.".into());
+                }
+            } else {
+                let lower = raw.to_ascii_lowercase();
+                if lower.len() != 7
+                    || !lower.starts_with('#')
+                    || !lower[1..].bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err("색상은 #RRGGBB 형식으로 알려 주세요.".into());
+                }
+            }
+            let row = self.organizations["organizations"]
+                .as_array_mut()
+                .and_then(|rows| rows.iter_mut().find(|r| r["id"] == org_id))
+                .ok_or_else(|| format!("Unknown setting: {key}"))?;
+            row[field] = json!(if field == "color" {
+                raw.to_ascii_lowercase()
+            } else {
+                raw.to_owned()
+            });
+            self.dirty.insert("organizations");
+            return Ok(SCREEN);
+        }
+        if let Some(acc_id) = account_key(key) {
+            let valid_orgs: Vec<String> = self.organizations["organizations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|o| o["id"].as_str().map(str::to_owned))
+                .collect();
+            let mut next_scope: Vec<String> = Vec::new();
+            if raw.eq_ignore_ascii_case("all") {
+                next_scope = valid_orgs.clone();
+            } else if !matches!(raw.to_ascii_lowercase().as_str(), "none" | "없음" | "") {
+                for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    if !valid_orgs.iter().any(|o| o == entry) {
+                        return Err(format!("알 수 없는 조직 ID예요: {entry}"));
+                    }
+                    if !next_scope.iter().any(|o| o == entry) {
+                        next_scope.push(entry.to_owned());
+                    }
+                }
+            }
+            let service = {
+                let acc = self.organizations["accounts"]
+                    .as_array_mut()
+                    .and_then(|rows| {
+                        rows.iter_mut()
+                            .find(|r| r["id"] == acc_id && r["archived"] != true)
+                    })
+                    .ok_or_else(|| format!("Unknown setting: {key}"))?;
+                acc["scope"] = json!(next_scope);
+                acc["service"].as_str().unwrap_or("").to_owned()
+            };
+            if let Some(defaults) = self.organizations["defaults"].as_array_mut() {
+                defaults.retain(|item| {
+                    item["account"] != acc_id
+                        || (item["service"] == service
+                            && item["org"]
+                                .as_str()
+                                .is_some_and(|org| next_scope.iter().any(|s| s == org)))
+                });
+            }
+            self.dirty.insert("organizations");
+            return Ok("공용 계정 사용 조직과 커넥터 선택에 바로 반영");
+        }
+        if key != "addon.pet.window" {
+            if let Some(spec) = self.addon_fields.iter().find(|f| f.full_key == key) {
+                let value = match spec.kind {
+                    SettingKind::Boolean => json!(truth(raw)?),
+                    SettingKind::Enum => {
+                        let matched =
+                            spec.choices
+                                .iter()
+                                .find(|c| c.as_str() == raw)
+                                .ok_or_else(|| {
+                                    format!(
+                                        "다음 중 하나로 알려 주세요: {}",
+                                        spec.choices.join(", ")
+                                    )
+                                })?;
+                        json!(matched)
+                    }
+                    SettingKind::Integer => {
+                        let n: i64 = raw.parse().map_err(|_| "정수로 알려 주세요.".to_owned())?;
+                        if spec.min.is_some_and(|m| n < m) || spec.max.is_some_and(|m| n > m) {
+                            return Err("허용 범위를 벗어난 숫자예요.".into());
+                        }
+                        json!(n)
+                    }
+                    SettingKind::String => {
+                        if raw.len() > 512 || raw.chars().any(char::is_control) {
+                            return Err("텍스트는 512자 이하로 알려 주세요.".into());
+                        }
+                        json!(raw)
+                    }
+                };
+                if !self.addon_settings.is_object() {
+                    self.addon_settings = json!({});
+                }
+                if !self.addon_settings[&spec.package_id].is_object() {
+                    self.addon_settings[&spec.package_id] = json!({});
+                }
+                self.addon_settings[&spec.package_id][&spec.setting_key] = value;
+                self.dirty.insert("addon-settings");
+                return Ok("설치된 애드온 설정에 바로 반영");
+            }
+        }
         let store = match key {
             "language" => "onboarding",
             "addon.pet.window" => "pet",
+            "remote.enabled" => "remote_live",
             "remote.restore" => "remote",
             "sleep.during-work" | "sleep.window" => "sleep",
             "jobs.stall-minutes" => "stall",
             _ => "preferences",
         };
         self.dirty.insert(store);
+        let connected = self.remote_connected();
         let p = &mut self.preferences;
         match key {
             "ui.theme" => match raw {
@@ -344,9 +701,16 @@ impl<'a> Store<'a> {
                 self.pet = truth(raw)?;
                 return Ok("바탕화면의 티투이 펫 창에 바로 반영");
             }
+            "remote.enabled" => {
+                self.remote_live = Some(truth(raw)?);
+                return Ok("원격 연결 상태에 바로 반영");
+            }
             "remote.restore" => {
                 let enabled = truth(raw)?;
-                if enabled && !crate::remote::restore_on_launch(self.ctx.db, None)? {
+                if enabled
+                    && !crate::remote::restore_on_launch_with(self.ctx.db, None, connected)?
+                    && !connected
+                {
                     return Err("원격 연결을 먼저 켠 뒤에 자동 시작을 켤 수 있어요.".into());
                 }
                 self.remote = Some(enabled);
@@ -417,7 +781,13 @@ impl<'a> Store<'a> {
         }
         Ok(SCREEN)
     }
-    fn save(&self) -> Result<()> {
+    fn save(&mut self) -> Result<()> {
+        if self.dirty.contains("remote_live") {
+            if let Some(enabled) = self.remote_live {
+                (self.remote_set)(self.ctx.root, enabled)?;
+            }
+        }
+        let connected = self.remote_connected();
         for store in &self.dirty {
             match *store {
                 "preferences" => self
@@ -428,13 +798,22 @@ impl<'a> Store<'a> {
                     .profile
                     .write("onboarding", &self.onboarding)
                     .map_err(error)?,
+                "organizations" => self
+                    .profile
+                    .write("organizations", &self.organizations)
+                    .map_err(error)?,
+                "addon-settings" => self
+                    .profile
+                    .write("addon-settings", &self.addon_settings)
+                    .map_err(error)?,
                 "pet" => crate::desktop_pet::save_window_preference(&self.profile, self.pet)?,
                 "sleep" => {
                     crate::storage::sleep_preference(self.ctx.root, Some(self.sleep))?;
                 }
                 "remote" => {
-                    crate::remote::restore_on_launch(self.ctx.db, self.remote)?;
+                    crate::remote::restore_on_launch_with(self.ctx.db, self.remote, connected)?;
                 }
+                "remote_live" => (),
                 _ => {
                     crate::jobs::stall_policy(self.ctx.db, self.stall)?;
                 }
@@ -461,9 +840,15 @@ fn requested(args: &Value) -> Vec<(String, String)> {
         })
         .collect()
 }
-pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
+pub(super) fn call_with_remote(
+    ctx: &Context,
+    args: &Value,
+    remote_status: impl Fn() -> bool,
+    remote_set: impl FnMut(&std::path::Path, bool) -> Result<()>,
+) -> Result<Value> {
     let installed = crate::desktop_pet::require(&ProfileRoot(ctx.root.to_path_buf())).is_ok();
-    let items = catalog(installed);
+    let mut store = Store::open(ctx, remote_status, remote_set)?;
+    let items = catalog(installed, &store.organizations, &store.addon_fields);
     let label = |key: &str| {
         items
             .iter()
@@ -473,7 +858,14 @@ pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
                 format!("Unknown setting: {key}. Call settings with {{}} to list every key.")
             })
     };
-    let mut store = Store::open(ctx)?;
+    let choices_for = |key: &str, fallback: &str| -> String {
+        store
+            .addon_fields
+            .iter()
+            .find(|f| f.full_key == key)
+            .map(|f| addon_choices(&f.kind, &f.choices, f.min, f.max))
+            .unwrap_or_else(|| fallback.to_owned())
+    };
     let changes = requested(args);
     if changes.is_empty() {
         let only = args["key"].as_str().map(alias);
@@ -484,13 +876,17 @@ pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
             .filter(|i| only.as_deref().is_none_or(|k| k == i.key))
         {
             let value = store.get(&i.key)?;
+            let choices = choices_for(&i.key, i.choices);
             show.push_str(&format!("\n- {} ({}): {}", i.label, i.key, value));
-            rows.push(json!({"key":i.key,"label":i.label,"value":value,"choices":i.choices}));
+            rows.push(json!({"key":i.key,"label":i.label,"value":value,"choices":choices}));
         }
         if rows.is_empty() {
             label(only.as_deref().unwrap_or(""))?;
         }
         return Ok(json!({"settings":rows,"show":show}));
+    }
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot change settings.".into());
     }
     let before: Vec<String> = changes
         .iter()
@@ -503,18 +899,65 @@ pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
             .map_err(|e| format!("{}: {e}", label(key).unwrap_or_default()))?;
         applied.push(scope);
     }
-    store.save()?;
+    let needs_approval = changes
+        .iter()
+        .any(|(key, _)| key == "remote.enabled" || account_key(key).is_some());
     let mut rows = vec![];
     let mut show = String::from("바꾼 설정");
+    let mut preview = Vec::new();
     let mut seen = Map::new();
     for (((key, _), old), scope) in changes.iter().zip(before).zip(applied) {
         let value = store.get(key)?;
         let name = label(key)?;
         show.push_str(&format!("\n- {name} ({key}): {old} → {value} · {scope}"));
+        preview.push(format!("{name} ({key}): {old} → {value}"));
         seen.insert(key.clone(), json!(value));
         rows.push(json!({"key":key,"label":name,"before":old,"value":value,"applied":scope}));
     }
+    if needs_approval {
+        ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
+        let call_key = json!({"changes": changes}).to_string();
+        if let Some(token) = args["confirmToken"].as_str() {
+            let used: Option<String> = ctx
+                .db
+                .query_row(
+                    "DELETE FROM settings_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
+                    params![token, ctx.thread, call_key],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(error)?;
+            if used.is_none() {
+                return Err(
+                    "This approval expired or does not match the request. Ask again.".into(),
+                );
+            }
+        } else {
+            let token = uuid::Uuid::new_v4().to_string();
+            ctx.db
+                .execute(
+                    "INSERT INTO settings_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
+                    params![token, ctx.thread, call_key],
+                )
+                .map_err(error)?;
+            return Ok(json!({"approvalRequired": {
+                "title": "티투이 설정 변경",
+                "details": preview.join("\n"),
+                "operation": "update",
+                "token": token,
+            }}));
+        }
+    }
+    store.save()?;
     Ok(json!({"changed":rows,"values":seen,"show":show}))
+}
+pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
+    call_with_remote(
+        ctx,
+        args,
+        crate::remote::is_enabled,
+        crate::remote::set_enabled,
+    )
 }
 #[cfg(test)]
 #[path = "settings_tests.rs"]

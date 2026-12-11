@@ -940,3 +940,41 @@ fn basic_credentials_and_line_delimited_responses_are_checked() {
     let many = "{}\n".repeat(1001);
     assert!(execution::parse(&manifest::ResponseFormat::Ndjson, &many).is_err());
 }
+
+#[test]
+fn addon_manifest_validates_declared_settings_schema() {
+    let base = |settings: Value| {
+        let mut b = bundle("addon", "Monitor");
+        b["manifest"]["packageId"] = json!("monitor");
+        b["manifest"]["settings"] = settings;
+        serde_json::from_value::<manifest::Bundle>(b)
+    };
+    let good = base(json!([
+        {"key": "enabled", "label": "Enabled", "kind": "boolean", "default": true},
+        {"key": "mode", "label": "Mode", "kind": "enum", "choices": ["fast", "deep"], "default": "fast"},
+        {"key": "interval", "label": "Interval", "kind": "integer", "min": 5, "max": 60, "default": 15},
+        {"key": "webhook", "label": "Webhook", "kind": "string", "default": ""}
+    ]))
+    .unwrap();
+    good.validate().unwrap();
+    let manifest::Content::Addon { settings, .. } = &good.manifest.content else {
+        panic!("expected addon");
+    };
+    assert_eq!(settings.len(), 4);
+    for bad in [
+        json!([
+            {"key": "dup", "label": "One", "kind": "boolean", "default": false},
+            {"key": "dup", "label": "Two", "kind": "boolean", "default": true}
+        ]),
+        json!([{"key": "bad key", "label": "Bad", "kind": "boolean", "default": false}]),
+        json!([{"key": "mode", "label": "Mode", "kind": "enum", "choices": ["a", "b"], "default": "c"}]),
+        json!([{"key": "interval", "label": "Interval", "kind": "integer", "min": 5, "max": 10, "default": 11}]),
+        json!([{"key": "flag", "label": "Flag", "kind": "boolean", "choices": ["yes"], "default": true}]),
+    ] {
+        let parsed = base(bad.clone());
+        assert!(
+            parsed.map(|b| b.validate().is_err()).unwrap_or(true),
+            "{bad}"
+        );
+    }
+}

@@ -150,3 +150,22 @@ test("bot_run help comes from the app declaration without stale steered claims a
   assert.match(handoff, /bot_handoff/);
   assert.doesNotMatch(handoff, /bot_run:|steered/);
 });
+
+test("settings skips duplicate bridge approval for read queries and backend-approved changes", () => {
+  offerAsApp(["settings"]);
+  assert.equal(needsAppToolApproval("settings", {}), false);
+  assert.equal(
+    needsAppToolApproval("settings", { changes: [{ key: "ui.theme", value: "dark" }] }),
+    true,
+  );
+  assert.equal(
+    needsAppToolApproval("settings", {
+      changes: [{ key: "account.a1.organizations", value: "personal,work" }],
+    }),
+    false,
+  );
+  assert.equal(
+    needsAppToolApproval("settings", { changes: [{ key: "remote.enabled", value: "on" }] }),
+    false,
+  );
+});

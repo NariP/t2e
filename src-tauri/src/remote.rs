@@ -19,12 +19,18 @@ use serde_json::{json, Value};
 use std::{
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 use tauri::{Manager, State};
 
-#[derive(Default)]
-pub struct Remote(Arc<Mutex<Option<Active>>>, Mutex<Option<Resume>>);
+#[derive(Clone, Default)]
+pub struct Remote(Arc<Mutex<Option<Active>>>, Arc<Mutex<Option<Resume>>>);
+impl Remote {
+    pub fn shared() -> &'static Self {
+        static SHARED: OnceLock<Remote> = OnceLock::new();
+        SHARED.get_or_init(Remote::default)
+    }
+}
 pub(super) type Resume = Arc<dyn Fn(String) + Send + Sync>;
 struct Active {
     previews: previews::Shared,
@@ -170,12 +176,40 @@ fn control(
         json!({"pendingCodeId":store::pending_code(&db,store::unix_now())?,"url":session.as_ref().map(|s|s.proxy.origin.clone()),"devices":store::devices(&db)?,"restoreOnLaunch":restore,"restoreError":error}),
     )
 }
-pub(crate) fn restore_on_launch(
+pub(crate) fn is_enabled() -> bool {
+    let shared = Remote::shared();
+    let Ok(mut session) = shared.0.lock() else {
+        return false;
+    };
+    if session
+        .as_mut()
+        .is_some_and(|a| a.task.is_finished() || !a.proxy.active())
+    {
+        session.take();
+    }
+    session.is_some()
+}
+pub(crate) fn set_enabled(root: &Path, enabled: bool) -> Result<(), String> {
+    let shared = Remote::shared();
+    let resume = shared
+        .1
+        .lock()
+        .map_err(|_| "Remote service unavailable")?
+        .clone();
+    let action = if enabled {
+        Action::Enable
+    } else {
+        Action::Disable
+    };
+    control(resume, &shared.0, root.to_path_buf(), action).map(|_| ())
+}
+pub(crate) fn restore_on_launch_with(
     db: &rusqlite::Connection,
     enabled: Option<bool>,
+    connected: bool,
 ) -> Result<bool, String> {
     if let Some(enabled) = enabled {
-        preference::set(db, enabled, false)?;
+        preference::set(db, enabled, connected)?;
     }
     Ok(preference::read(db)?.0)
 }

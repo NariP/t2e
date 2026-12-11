@@ -53,6 +53,8 @@ pub enum Content {
         scripts: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pages: Vec<Page>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        settings: Vec<AddonSetting>,
     },
     Workflow {
         steps: Vec<String>,
@@ -144,6 +146,30 @@ impl ResponseFormat {
     fn is_json(&self) -> bool {
         *self == Self::Json
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum SettingKind {
+    Boolean,
+    Enum,
+    Integer,
+    String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AddonSetting {
+    pub key: String,
+    pub label: String,
+    pub kind: SettingKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<i64>,
+    pub default: serde_json::Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -531,11 +557,106 @@ impl Manifest {
                 headers,
                 scripts,
                 pages,
+                settings,
             } => {
                 if pages.len() > 32 || !pages.iter().all(Page::valid) {
                     return Err(
                         "Declare each page as a service name, a host and absolute paths".into(),
                     );
+                }
+                if settings.len() > 32 {
+                    return Err("Declare at most 32 add-on settings".into());
+                }
+                let mut setting_keys = BTreeSet::new();
+                for setting in settings {
+                    if setting.key.len() > 64
+                        || setting.key.contains('.')
+                        || !identifier(&setting.key)
+                        || !setting_keys.insert(&setting.key)
+                    {
+                        return Err(format!("Invalid setting key: {}", setting.key));
+                    }
+                    let label = setting.label.trim();
+                    if label.is_empty()
+                        || label.len() > 120
+                        || setting.label.chars().any(char::is_control)
+                    {
+                        return Err(format!("Invalid setting label: {}", setting.key));
+                    }
+                    match setting.kind {
+                        SettingKind::Boolean => {
+                            if !setting.choices.is_empty()
+                                || setting.min.is_some()
+                                || setting.max.is_some()
+                                || !setting.default.is_boolean()
+                            {
+                                return Err(format!("Invalid boolean setting: {}", setting.key));
+                            }
+                        }
+                        SettingKind::Enum => {
+                            if setting.min.is_some()
+                                || setting.max.is_some()
+                                || setting.choices.is_empty()
+                                || setting.choices.len() > 64
+                            {
+                                return Err(format!("Invalid enum setting: {}", setting.key));
+                            }
+                            let mut seen = BTreeSet::new();
+                            for choice in &setting.choices {
+                                let trimmed = choice.trim();
+                                if trimmed.is_empty()
+                                    || trimmed.len() > 120
+                                    || choice != trimmed
+                                    || choice.chars().any(char::is_control)
+                                    || !seen.insert(choice)
+                                {
+                                    return Err(format!("Invalid enum choice in: {}", setting.key));
+                                }
+                            }
+                            if setting
+                                .default
+                                .as_str()
+                                .is_none_or(|d| !setting.choices.iter().any(|c| c == d))
+                            {
+                                return Err(format!("Invalid enum default in: {}", setting.key));
+                            }
+                        }
+                        SettingKind::Integer => {
+                            if !setting.choices.is_empty() {
+                                return Err(format!("Invalid integer setting: {}", setting.key));
+                            }
+                            if let (Some(min), Some(max)) = (setting.min, setting.max) {
+                                if min > max {
+                                    return Err(format!("Invalid integer bounds: {}", setting.key));
+                                }
+                            }
+                            let Some(default) = setting.default.as_i64() else {
+                                return Err(format!("Invalid integer default: {}", setting.key));
+                            };
+                            if setting.min.is_some_and(|m| default < m)
+                                || setting.max.is_some_and(|m| default > m)
+                            {
+                                return Err(format!(
+                                    "Integer default out of range: {}",
+                                    setting.key
+                                ));
+                            }
+                        }
+                        SettingKind::String => {
+                            if !setting.choices.is_empty()
+                                || setting.min.is_some()
+                                || setting.max.is_some()
+                            {
+                                return Err(format!("Invalid string setting: {}", setting.key));
+                            }
+                            let Some(default) = setting.default.as_str() else {
+                                return Err(format!("Invalid string default: {}", setting.key));
+                            };
+                            if default.len() > 512 || default.chars().any(char::is_control) {
+                                return Err(format!("Invalid string default: {}", setting.key));
+                            }
+                        }
+                    }
                 }
                 let mut ids = BTreeSet::new();
                 if panels.len() + headers.len() + scripts.len() > 256 {

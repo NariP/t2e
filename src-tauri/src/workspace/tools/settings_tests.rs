@@ -97,3 +97,292 @@ fn legacy_keys_change_the_same_setting_and_review_runners_stay_distinct() {
         .unwrap();
     assert_eq!(saved["theme"], "dark");
 }
+
+#[test]
+fn org_name_and_color_can_be_read_and_updated_with_policy_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = crate::profile::ProfileRoot(dir.path().into());
+    profile
+        .write(
+            "organizations",
+            &json!({
+                "organizations": [
+                    {"id": "personal", "name": "Personal", "color": "#487b69"},
+                    {"id": "work", "name": "Work", "color": "#5971a7"}
+                ],
+                "accounts": [],
+                "defaults": [],
+                "current": "personal"
+            }),
+        )
+        .unwrap();
+    assert_eq!(value(dir.path(), "org.personal.name"), "Personal");
+    assert_eq!(value(dir.path(), "org.personal.color"), "#487b69");
+
+    let changed = run(
+        dir.path(),
+        json!({"changes": [
+            {"key": "org.personal.name", "value": "Home"},
+            {"key": "org.personal.color", "value": "#AA5500"}
+        ]}),
+    );
+    assert_eq!(changed["values"]["org.personal.name"], "Home");
+    assert_eq!(changed["values"]["org.personal.color"], "#aa5500");
+
+    let dup = run(
+        dir.path(),
+        json!({"changes": [
+            {"key": "org.personal.name", "value": "work"},
+            {"key": "org.personal.color", "value": "#112233"}
+        ]}),
+    );
+    assert!(dup.get("error").is_some());
+    assert_eq!(value(dir.path(), "org.personal.name"), "Home");
+    assert_eq!(value(dir.path(), "org.personal.color"), "#aa5500");
+
+    let bad_color = run(
+        dir.path(),
+        json!({"changes": [{"key": "org.personal.color", "value": "blue"}]}),
+    );
+    assert!(bad_color.get("error").is_some());
+    assert_eq!(value(dir.path(), "org.personal.color"), "#aa5500");
+
+    let saved = profile.read("organizations").unwrap().unwrap();
+    assert_eq!(saved["organizations"][0]["name"], "Home");
+    assert_eq!(saved["organizations"][0]["color"], "#aa5500");
+    assert_eq!(saved["current"], "personal");
+}
+
+#[test]
+fn account_organization_scope_change_requires_approval_and_prunes_stale_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = crate::profile::ProfileRoot(dir.path().into());
+    profile
+        .write(
+            "organizations",
+            &json!({
+                "organizations": [
+                    {"id": "personal", "name": "Personal", "color": "#487b69"},
+                    {"id": "work", "name": "Work", "color": "#5971a7"}
+                ],
+                "accounts": [
+                    {"id": "acc-1", "label": "GitHub", "service": "github", "owner": "personal", "scope": ["personal"]}
+                ],
+                "defaults": [
+                    {"org": "personal", "service": "github", "account": "acc-1"}
+                ],
+                "connectorBindings": [
+                    {"connectorId": "c1", "organization": "work", "origin": "https://api.github.com", "service": "github", "keyId": "acc-1"}
+                ]
+            }),
+        )
+        .unwrap();
+
+    let mut db = database(dir.path()).unwrap();
+    let project = model::mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"connectProject","path":dir.path(),"org":"personal"}))
+            .unwrap(),
+    )
+    .unwrap();
+    let thread = model::mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"newThread","space":project["id"],"title":"Account"}))
+            .unwrap(),
+    )
+    .unwrap();
+    let thread_id = thread["id"].as_str().unwrap().to_owned();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let invoke = |args: Value| {
+        crate::workspace::tools::call(
+            &crate::workspace::tools::Context {
+                db: &db,
+                root: dir.path(),
+                thread: &thread_id,
+                options: &options,
+                notify: &|_| {},
+                read_only: false,
+            },
+            "settings",
+            &args,
+        )
+    };
+
+    let unknown =
+        invoke(json!({"changes": [{"key": "account.acc-1.organizations", "value": "missing"}]}));
+    assert!(unknown.get("error").is_some());
+    assert!(unknown.get("approvalRequired").is_none());
+
+    let args = json!({"changes": [{"key": "account.acc-1.organizations", "value": "work"}]});
+    let asked = invoke(args.clone());
+    let token = asked["approvalRequired"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(asked["approvalRequired"]["operation"], "update");
+    assert_eq!(value(dir.path(), "account.acc-1.organizations"), "personal");
+
+    let mismatched = invoke(
+        json!({"changes": [{"key": "account.acc-1.organizations", "value": "personal,work"}], "confirmToken": token}),
+    );
+    assert!(mismatched.get("error").is_some());
+    assert_eq!(value(dir.path(), "account.acc-1.organizations"), "personal");
+
+    let mut approved = args.clone();
+    approved["confirmToken"] = json!(token);
+    let done = invoke(approved.clone());
+    assert_eq!(done["values"]["account.acc-1.organizations"], "work");
+
+    let saved = profile.read("organizations").unwrap().unwrap();
+    assert_eq!(saved["accounts"][0]["scope"], json!(["work"]));
+    assert_eq!(saved["defaults"], json!([]));
+    assert_eq!(saved["connectorBindings"][0]["keyId"], "acc-1");
+
+    let reused = invoke(approved);
+    assert!(reused.get("error").is_some());
+}
+
+#[test]
+fn remote_enabled_toggle_requires_approval_and_allows_restore_on_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let project = model::mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"connectProject","path":dir.path(),"org":"personal"}))
+            .unwrap(),
+    )
+    .unwrap();
+    let thread = model::mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"newThread","space":project["id"],"title":"Remote"}))
+            .unwrap(),
+    )
+    .unwrap();
+    let thread_id = thread["id"].as_str().unwrap().to_owned();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let enabled = std::cell::Cell::new(false);
+    let call_remote = |args: Value| {
+        let ctx = crate::workspace::tools::Context {
+            db: &db,
+            root: dir.path(),
+            thread: &thread_id,
+            options: &options,
+            notify: &|_| {},
+            read_only: false,
+        };
+        super::call_with_remote(
+            &ctx,
+            &args,
+            || enabled.get(),
+            |_, next| {
+                enabled.set(next);
+                Ok(())
+            },
+        )
+    };
+
+    assert_eq!(
+        call_remote(json!({"key": "remote.enabled"})).unwrap()["settings"][0]["value"],
+        "off"
+    );
+    let asked =
+        call_remote(json!({"changes": [{"key": "remote.enabled", "value": "on"}]})).unwrap();
+    let token = asked["approvalRequired"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!enabled.get());
+
+    let turned_on = call_remote(json!({
+        "changes": [{"key": "remote.enabled", "value": "on"}],
+        "confirmToken": token
+    }))
+    .unwrap();
+    assert_eq!(turned_on["values"]["remote.enabled"], "on");
+    assert!(enabled.get());
+
+    let restore =
+        call_remote(json!({"changes": [{"key": "remote.restore", "value": "on"}]})).unwrap();
+    assert_eq!(restore["values"]["remote.restore"], "on");
+}
+
+#[test]
+fn installed_addon_declared_settings_are_listed_validated_and_persisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = json!({
+        "manifest": {
+            "schemaVersion": 1,
+            "packageId": "monitor",
+            "name": "Monitor",
+            "version": "1.0.0",
+            "kind": "addon",
+            "panels": [],
+            "headers": [],
+            "scripts": [],
+            "settings": [
+                {"key": "enabled", "label": "Enabled", "kind": "boolean", "default": true},
+                {"key": "mode", "label": "Mode", "kind": "enum", "choices": ["fast", "deep"], "default": "fast"},
+                {"key": "interval", "label": "Interval", "kind": "integer", "min": 5, "max": 60, "default": 15},
+                {"key": "note", "label": "Note", "kind": "string", "default": "ok"}
+            ]
+        },
+        "files": {}
+    });
+    crate::artifacts::handle(
+        dir.path(),
+        json!({"op":"create","requestId":uuid::Uuid::new_v4(),"bundle":bundle,"context":{"organization":"personal","project":Value::Null}}),
+    )
+    .unwrap();
+
+    let all = run(dir.path(), json!({}));
+    let rows = all["settings"].as_array().unwrap();
+    assert!(rows
+        .iter()
+        .any(|r| r["key"] == "addon.monitor.enabled" && r["value"] == "on"));
+    assert!(rows
+        .iter()
+        .any(|r| r["key"] == "addon.monitor.mode" && r["value"] == "fast"));
+    assert!(rows
+        .iter()
+        .any(|r| r["key"] == "addon.monitor.interval" && r["value"] == "15"));
+    assert!(rows
+        .iter()
+        .any(|r| r["key"] == "addon.monitor.note" && r["value"] == "ok"));
+
+    let bad = run(
+        dir.path(),
+        json!({"changes": [
+            {"key": "addon.monitor.enabled", "value": "off"},
+            {"key": "addon.monitor.interval", "value": "2"}
+        ]}),
+    );
+    assert!(bad.get("error").is_some());
+    assert_eq!(value(dir.path(), "addon.monitor.enabled"), "on");
+
+    let ok = run(
+        dir.path(),
+        json!({"changes": [
+            {"key": "addon.monitor.enabled", "value": "off"},
+            {"key": "addon.monitor.mode", "value": "deep"},
+            {"key": "addon.monitor.interval", "value": "30"},
+            {"key": "addon.monitor.note", "value": "custom"}
+        ]}),
+    );
+    assert_eq!(ok["values"]["addon.monitor.enabled"], "off");
+    assert_eq!(ok["values"]["addon.monitor.mode"], "deep");
+    assert_eq!(ok["values"]["addon.monitor.interval"], "30");
+    assert_eq!(ok["values"]["addon.monitor.note"], "custom");
+    let saved = crate::profile::ProfileRoot(dir.path().into())
+        .read("addon-settings")
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved["monitor"]["interval"], 30);
+
+    let missing = run(
+        dir.path(),
+        json!({"changes": [{"key": "addon.missing.enabled", "value": "on"}]}),
+    );
+    assert!(missing.get("error").is_some());
+}

@@ -34,7 +34,7 @@ fn main() {
         .manage(t2e::simulator::Simulator::default())
         .manage(t2e::external_logs::Monitor::default())
         .manage(t2e::desktop_pet::Pet::default())
-        .manage(remote::Remote::default())
+        .manage(remote::Remote::shared().clone())
         .setup(|app| {
             let path = dev::profile_path(
                 &app.path().app_data_dir()?,

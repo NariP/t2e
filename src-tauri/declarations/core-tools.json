@@ -142,7 +142,7 @@
   {
     "name": "settings",
     "mutating": true,
-    "description": "settings:{} lists every T2E user setting (app and installed add-ons) with key, label, current value and allowed values; {key} reads one; {changes:[{key,value}]} changes them and returns where each change applied. Use it whenever the user asks about or wants to change a setting in chat, instead of pointing to the settings screen. Call settings:{} first for exact keys; put the returned show block in your answer."
+    "description": "settings:{} lists every T2E user setting (app, organizations, shared account org scopes, remote access, and installed add-ons) with key, label, current value and allowed values; {key} reads one; {changes:[{key,value}]} changes them and returns where each change applied. Supports org.<id>.name, org.<id>.color, account.<id>.organizations (asks user approval), remote.enabled (asks user approval), and addon.<packageId>.<key>. Use it whenever the user asks about or wants to change a setting in chat, instead of pointing to the settings screen. Call settings:{} first for exact keys; put the returned show block in your answer."
   },
   {
     "name": "script_list",

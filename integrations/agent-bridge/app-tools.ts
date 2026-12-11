@@ -22,7 +22,7 @@ export function onlyOffered(text: string): string{
   return line.split(/(?<=[.!?])\s+/).filter(sentence=>named(sentence).every(a=>a===owner||offeredList.includes(a))).join(' ');
  }).filter(line=>line.trim()!=='').join('\n');
 }
-interface ToolInput { action?: unknown; id?: unknown; kind?: unknown; done?: unknown; status?: unknown; projectId?: unknown }
+interface ToolInput { action?: unknown; id?: unknown; kind?: unknown; done?: unknown; status?: unknown; projectId?: unknown; changes?: unknown; confirmToken?: unknown }
 type AppToolCall = (args: {action: string; input: string}) => Promise<unknown>;
 export const fullDescription=`For cross-project questions or notifications explicitly requested by the user, use session_inquiry with real user message evidence. Use T2E app data/tools, scoped to the current project's organization. action and input (JSON string) required.
 mobile:{operation:status|list|heartbeat|request,id?,action?:frame|observe|find|execute|apps|tap|swipe|touch|text|key|home|back|launch,epoch?,requestId?,query?,role?,within?,limit?,observationId?,targetRef?,steps?,x?,y?,toX?,toY?,text?,key?,appId?}. iOS and Android simulator control without host focus or pointer movement. User connects a device and grants agent control in /simulator. status returns session IDs, epoch and capabilities. Every mutation requires current epoch and a unique requestId. Use find with query/role/within and bounded candidates rather than dumping the whole screen. Reuse observationId/targetRef; targets are revalidated locally. execute takes 1–20 JSON steps (find/observe/wait_for/click/tap/text/key/swipe/home/back/launch), max 30 seconds. Click uses target:{query,role?,within?} or targetRef:"selected" from the latest find. wait_for uses goal and timeoutMs<=10000. Recipes are data; reuse existing saved skills instead of writing app-specific driver code. Missing UI tree means request frame and inspect the image; a visual batch tap supplies frameId,x,y and must be recaptured after navigation. If a target is absent, use native app search, scroll the relevant region, or inspect the screenshot; do not repeat an unchanged failed lookup. Respect capability gaps. Unknown/partial delivery includes completedSteps: inspect and resume only remaining work, never replay the whole batch. A completed input is not proof the requested task is finished. User can revoke control at any time. Never open the panel automatically.
@@ -80,6 +80,17 @@ export function needsAppToolApproval(action: string,input: ToolInput): boolean{
  if(action==='browser' && ['captcha_request','captcha_snapshot','captcha_click'].includes(op))return false;
  if(action==='browser' && ['list','snapshot','login_accounts'].includes(op))return false;
  if(action==='terminal' && ['list','keys','read','show'].includes(op))return false;
+ if(action==='settings'){
+  if(typeof input.confirmToken==='string' && input.confirmToken.trim()!=='')return false;
+  const changes=Array.isArray(input)?input:Array.isArray(input.changes)?input.changes:[];
+  if(changes.length===0)return false;
+  const backendApproved=changes.some(item=>{
+   const key=typeof (item as {key?: unknown}|null)?.key==='string'?(item as {key: string}).key.trim():'';
+   return key==='remote.enabled' || (key.startsWith('account.') && key.endsWith('.organizations'));
+  });
+  if(backendApproved)return false;
+  return true;
+ }
  return declared.get(action)?.mutating ?? mutating.has(action);
 }
 const dedicatedNames=['desktop','playwright_browser'] as const;
