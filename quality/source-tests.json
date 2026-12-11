@@ -2760,5 +2760,31 @@
       "F02-03",
       "F05-12"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/settings-chat.test.mjs",
+    "name": "AC-33 chat settings tool updates org name/color, shared account scope with approval, and declared add-on settings across restart",
+    "ids": [
+      "AC-33",
+      "F15-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/confirm-cards.test.mjs",
+    "name": "AC-48 artifact_share renders a t2e-confirm card, cancelling keeps scope untouched, and confirming shares the same original artifact ID with the target org and project",
+    "ids": [
+      "AC-48"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/migration-screens.test.mjs",
+    "name": "project_reconnect lists disconnected imported projects, requires approval card confirmation, keeps project disconnected on deny, and preserves ID and history on approve",
+    "ids": [
+      "AC-25",
+      "N-15"
+    ]
   }
 ]
