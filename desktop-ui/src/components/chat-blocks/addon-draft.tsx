@@ -2,13 +2,13 @@ import { AddonFrame } from "@/features/addons/AddonFrame";
 import { isAddonView } from "@/features/addons/frame-document";
 import { library } from "@/features/artifacts/client";
 import { type AddonDraftReview, KIND_NAMES, draftChanges, draftRows } from "@/lib/addon-draft";
-import { attempt } from "@/lib/attempt";
 import { call } from "@/lib/workspace";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { requestSettingsTab } from "../settings-panel";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
 import { StatusBadge, type StatusTone } from "../ui/status-badge";
+import { reviewBadge, useReviewCard } from "./use-review-card";
 import "./addon-draft.css";
 
 const STATES: Record<AddonDraftReview["state"], { tone: StatusTone; label: string }> = {
@@ -23,78 +23,44 @@ function failurePrefix(loadError: unknown, exportError: unknown) {
   return "초안을 저장하지 못했어요.";
 }
 
+const readDraft = (id: string) => call<AddonDraftReview>("addon_draft_review", { id });
+
 export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boolean }) {
-  const [review, setReview] = useState<AddonDraftReview | null>(null);
-  const [loadError, setLoadError] = useState<unknown>(null);
-  const [decideError, setDecideError] = useState<unknown>(null);
-  const [exportError, setExportError] = useState<unknown>(null);
+  const { review, loadError, failure, busy, update, run, live } = useReviewCard<
+    AddonDraftReview,
+    "decide" | "export"
+  >(readDraft, id);
   const [exported, setExported] = useState("");
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
-  const live = useRef(true);
-  const load = useCallback(async () => {
-    await attempt(
-      async () => {
-        const next = await call<AddonDraftReview>("addon_draft_review", { id });
-        if (!live.current) return;
-        setReview(next);
-        setLoadError(null);
-      },
-      (e) => {
-        if (live.current) setLoadError(e);
-      },
-    );
-  }, [id]);
-  useEffect(() => {
-    live.current = true;
-    void load();
-    return () => {
-      live.current = false;
-    };
-  }, [load]);
-  async function run(work: () => Promise<void>, fail: (e: unknown) => void) {
-    if (lock.current || !review || !canExecute) return;
-    lock.current = true;
-    setBusy(true);
-    setDecideError(null);
-    setExportError(null);
-    await attempt(
-      work,
-      (e) => {
-        if (live.current) fail(e);
-      },
-      () => {
-        lock.current = false;
-        if (live.current) setBusy(false);
-      },
-    );
-  }
-  const decide = (decision: "save" | "discard") =>
-    run(async () => {
-      if (!review) return;
+  const decide = (decision: "save" | "discard") => {
+    if (!review || !canExecute) return;
+    return run("decide", async () => {
       const next = await call<AddonDraftReview>("addon_draft_decide", {
         id,
         decision,
         context: review.context,
       });
-      if (live.current) setReview(next);
-    }, setDecideError);
-  const exportIt = () =>
-    run(async () => {
-      if (!review?.artifactId) return;
+      update(next);
+    });
+  };
+  const exportIt = () => {
+    if (!review || !canExecute) return;
+    return run("export", async () => {
+      if (!review.artifactId) return;
       const context = review.context.project
         ? { organization: review.context.organization, project: review.context.project }
         : { organization: review.context.organization };
       const folder = await library.export(review.artifactId, context);
-      if (live.current) setExported(folder);
-    }, setExportError);
+      if (live()) setExported(folder);
+    });
+  };
   const openInstall = () => {
     requestSettingsTab("addons");
   };
-  const failed = loadError ?? decideError ?? exportError;
+  const exportError = failure?.action === "export" ? failure.error : null;
+  const failed = loadError ?? failure?.error ?? null;
   const manifest = review?.bundle.manifest;
   const drafting = review?.state === "draft";
-  const state = review ? STATES[review.state] : null;
+  const badge = reviewBadge(failed != null, review ? STATES[review.state] : null);
   const kind = review ? KIND_NAMES[review.kind] : "제작물";
   const rows = review ? draftRows(review.bundle) : [];
   const changes = review?.previous ? draftChanges(review.previous, review.bundle) : [];
@@ -105,11 +71,7 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
       <header className="addon-draft-title">
         <strong>{manifest ? `${manifest.name} ${manifest.version}` : kind}</strong>
         {review && <StatusBadge tone="neutral">{kind}</StatusBadge>}
-        {failed != null ? (
-          <StatusBadge tone="error">다시 확인 필요</StatusBadge>
-        ) : (
-          state && <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
-        )}
+        {badge && <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>}
       </header>
       {!review && !loadError && <output>초안을 확인하는 중…</output>}
       {review?.base && (

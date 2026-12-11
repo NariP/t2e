@@ -1,10 +1,11 @@
 import { attempt } from "@/lib/attempt";
 import { type StorageItem, type StorageReview, storageItemLabel, storageSize } from "@/lib/storage";
 import { call } from "@/lib/workspace";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
-import { StatusBadge, type StatusTone } from "../ui/status-badge";
+import { StatusBadge } from "../ui/status-badge";
+import { reviewBadge, useReviewCard } from "./use-review-card";
 import "./storage.css";
 
 const REVIEW_AGAIN = "정리할 저장 공간 항목을 다시 확인해서 새 미리보기 카드로 보여 줘.";
@@ -27,33 +28,23 @@ function Rows({ items, label }: { items: StorageItem[]; label: string }) {
   );
 }
 
+const readStorage = (ticket: string) => call<StorageReview>("storage_review", { ticket });
+
 export function ChatStorage({
   ticket,
   sessionId,
   canExecute,
 }: { ticket: string; sessionId: string; canExecute: boolean }) {
-  const [review, setReview] = useState<StorageReview | null>(null);
-  const [loadError, setLoadError] = useState<unknown>(null);
-  const [cleanError, setCleanError] = useState<unknown>(null);
-  const [cleaning, setCleaning] = useState(false);
+  const {
+    review,
+    loadError,
+    failure,
+    busy: cleaning,
+    run,
+    fail,
+  } = useReviewCard<StorageReview, "clean" | "ask">(readStorage, ticket);
   const [done, setDone] = useState(false);
   const [asked, setAsked] = useState(false);
-  const lock = useRef(false);
-  useEffect(() => {
-    let live = true;
-    void attempt(
-      async () => {
-        const next = await call<StorageReview>("storage_review", { ticket });
-        if (live) setReview(next);
-      },
-      (e) => {
-        if (live) setLoadError(e);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [ticket]);
   const chosen = review?.items.filter((i) => !i.busy && !i.id.startsWith("attachments/")) ?? [];
   const along = review?.items.filter((i) => !i.busy && i.id.startsWith("attachments/")) ?? [];
   const busy = review?.items.filter((i) => i.busy) ?? [];
@@ -64,23 +55,12 @@ export function ChatStorage({
         minute: "2-digit",
       })
     : "";
-  async function clean() {
-    if (lock.current || !canExecute) return;
-    lock.current = true;
-    setCleaning(true);
-    setCleanError(null);
-    await attempt(
-      async () => {
-        await call("storage_clean_reviewed", { ticket });
-        setDone(true);
-      },
-      (e) => {
-        setCleanError(e);
-      },
-      () => {
-        setCleaning(false);
-      },
-    );
+  function clean() {
+    if (!canExecute) return;
+    return run("clean", async () => {
+      await call("storage_clean_reviewed", { ticket });
+      setDone(true);
+    });
   }
   async function reviewAgain() {
     if (asked || !sessionId) return;
@@ -97,15 +77,15 @@ export function ChatStorage({
       },
       (e) => {
         setAsked(false);
-        setCleanError(e);
+        fail("ask", e);
       },
     );
   }
   const again = canExecute && sessionId && !asked ? reviewAgain : undefined;
-  const failed = loadError ?? cleanError;
-  let state = { tone: "warning" as StatusTone, label: "승인 대기" };
-  if (failed) state = { tone: "error", label: "다시 확인 필요" };
-  if (done) state = { tone: "success", label: "정리함" };
+  const failed = loadError ?? failure?.error ?? null;
+  const state = done
+    ? { tone: "success" as const, label: "정리함" }
+    : (reviewBadge(!!failed, null) ?? { tone: "warning" as const, label: "승인 대기" });
   return (
     <section className="chat-block storage-card" aria-label="저장 공간 정리">
       <header className="storage-card-title">

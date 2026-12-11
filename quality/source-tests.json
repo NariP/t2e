@@ -2967,5 +2967,45 @@
     "ids": [
       "F03-20"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/review-card-hook.test.mjs",
+    "name": "review card hook sends one decision for a double click and allows the next one only after it settles",
+    "ids": [
+      "F01-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/review-card-hook.test.mjs",
+    "name": "review card hook rereads on its signal only while the record is still open",
+    "ids": [
+      "F01-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/review-card-hook.test.mjs",
+    "name": "review card hook keeps a load failure apart from action failures and stops updating after unmount",
+    "ids": [
+      "F01-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/chat-card-registry.test.mjs",
+    "name": "F01-21 every registered chat card draws a card for a valid block and keeps its old answer for an invalid one",
+    "ids": [
+      "F01-21"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/chat-card-registry.test.mjs",
+    "name": "F01-21 unregistered languages and legacy prefixes follow the registry",
+    "ids": [
+      "F01-21"
+    ]
   }
 ]

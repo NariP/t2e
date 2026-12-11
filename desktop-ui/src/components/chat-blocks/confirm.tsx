@@ -1,23 +1,17 @@
-import { attempt } from "@/lib/attempt";
 import {
   CONFIRM_STATES,
   type ConfirmOutcome,
   type ConfirmTicket,
   applyTicketOutcome,
 } from "@/lib/confirm-ticket";
-import { errorMessage, optionalRead } from "@/lib/error-text";
+import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { call } from "@/lib/workspace";
-import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
-import { StatusBadge, type StatusTone } from "../ui/status-badge";
+import { StatusBadge } from "../ui/status-badge";
+import { reviewBadge, useReviewCard } from "./use-review-card";
 import "./confirm.css";
-
-function badgeOf(review: ConfirmTicket | null, loadError: unknown) {
-  if (loadError != null) return { tone: "error" as StatusTone, label: "다시 확인 필요" };
-  return review ? CONFIRM_STATES[review.state] : null;
-}
 
 function failurePrefix(loadError: unknown, actionError: unknown) {
   if (loadError != null) return "확인 카드를 불러오지 못했어요.";
@@ -25,62 +19,29 @@ function failurePrefix(loadError: unknown, actionError: unknown) {
   return "작업을 완료하지 못했어요.";
 }
 
+const readTicket = (ticket: string) => call<ConfirmTicket>("ticket_review", { ticket });
+
 export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute: boolean }) {
-  const [review, setReview] = useState<ConfirmTicket | null>(null);
-  const [loadError, setLoadError] = useState<unknown>(null);
-  const [actionError, setActionError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
-  const live = useRef(true);
+  const { review, loadError, failure, busy, update, refresh, run } = useReviewCard(
+    readTicket,
+    ticket,
+  );
+  const actionError = failure?.error ?? null;
 
-  const load = useCallback(async () => {
-    await attempt(
-      async () => {
-        const next = await call<ConfirmTicket>("ticket_review", { ticket });
-        if (!live.current) return;
-        setReview(next);
-        setLoadError(null);
-      },
-      (e) => {
-        if (live.current) setLoadError(e);
-      },
-    );
-  }, [ticket]);
-
-  useEffect(() => {
-    live.current = true;
-    void load();
-    return () => {
-      live.current = false;
-    };
-  }, [load]);
-
-  async function act(command: "ticket_commit" | "ticket_cancel") {
-    if (lock.current || !review || review.state !== "pending" || !canExecute) return;
-    lock.current = true;
-    setBusy(true);
-    setActionError(null);
-    await attempt(
+  function act(command: "ticket_commit" | "ticket_cancel") {
+    if (!review || review.state !== "pending" || !canExecute) return;
+    return run(
+      "decide",
       async () => {
         const outcome = await call<ConfirmOutcome>(command, { ticket });
-        if (live.current) {
-          setReview((prev) => (prev ? applyTicketOutcome(prev, outcome) : prev));
-        }
+        update((prev) => (prev ? applyTicketOutcome(prev, outcome) : prev));
         if (outcome.state === "done") signals.workspaceChange.send();
       },
-      async (e) => {
-        if (live.current) setActionError(e);
-        const refreshed = await optionalRead(call<ConfirmTicket>("ticket_review", { ticket }));
-        if (refreshed && live.current) setReview(refreshed);
-      },
-      () => {
-        lock.current = false;
-        if (live.current) setBusy(false);
-      },
+      refresh,
     );
   }
 
-  const badge = badgeOf(review, loadError);
+  const badge = reviewBadge(loadError != null, review ? CONFIRM_STATES[review.state] : null);
   const pending = review?.state === "pending";
   const shownError =
     loadError ??

@@ -1,14 +1,14 @@
-import { attempt } from "@/lib/attempt";
 import { type DraftReview, isOperation } from "@/lib/connector-actions";
 import { signals } from "@/lib/signals";
 import { call } from "@/lib/workspace";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { OperationBadge } from "../operation-badge";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
 import { Select } from "../ui/select";
 import { StatusBadge, type StatusTone } from "../ui/status-badge";
 import { useWorkbench } from "../workbench";
+import { reviewBadge, useReviewCard } from "./use-review-card";
 import "./connector-draft.css";
 
 const STATES: Record<DraftReview["state"], { tone: StatusTone; label: string }> = {
@@ -17,78 +17,41 @@ const STATES: Record<DraftReview["state"], { tone: StatusTone; label: string }> 
   discarded: { tone: "neutral", label: "닫음" },
 };
 
+const readDraft = (id: string) => call<DraftReview>("connector_draft_review", { id });
+
 export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute: boolean }) {
   const { open } = useWorkbench();
-  const [review, setReview] = useState<DraftReview | null>(null);
-  const [loadError, setLoadError] = useState<unknown>(null);
-  const [decideError, setDecideError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
+  const { review, loadError, failure, busy, update, run } = useReviewCard(readDraft, id, {
+    reloadOn: signals.vaultChange,
+    reloadWhile: (r) => r.state === "draft",
+  });
   const [account, setAccount] = useState("");
-  const lock = useRef(false);
-  const live = useRef(true);
-  const load = useCallback(async () => {
-    await attempt(
-      async () => {
-        const next = await call<DraftReview>("connector_draft_review", { id });
-        if (!live.current) return;
-        setReview(next);
-        setLoadError(null);
-      },
-      (e) => {
-        if (live.current) setLoadError(e);
-      },
-    );
-  }, [id]);
-  useEffect(() => {
-    live.current = true;
-    void load();
-    return () => {
-      live.current = false;
-    };
-  }, [load]);
-  signals.vaultChange.useOn(() => void load(), review?.state === "draft");
-  async function decide(decision: "register" | "discard") {
-    if (lock.current || !review || !canExecute) return;
-    lock.current = true;
-    setBusy(true);
-    setDecideError(null);
-    await attempt(
-      async () => {
-        const next = await call<DraftReview>("connector_draft_decide", {
-          id,
-          decision,
-          account: decision === "register" && account ? account : null,
-          context: review.context,
-        });
-        if (live.current) setReview(next);
-        if (next.state === "registered") {
-          signals.connectorsChange.send();
-          signals.vaultChange.send();
-        }
-      },
-      (e) => {
-        if (live.current) setDecideError(e);
-      },
-      () => {
-        lock.current = false;
-        if (live.current) setBusy(false);
-      },
-    );
+  function decide(decision: "register" | "discard") {
+    if (!review || !canExecute) return;
+    return run("decide", async () => {
+      const next = await call<DraftReview>("connector_draft_decide", {
+        id,
+        decision,
+        account: decision === "register" && account ? account : null,
+        context: review.context,
+      });
+      update(next);
+      if (next.state === "registered") {
+        signals.connectorsChange.send();
+        signals.vaultChange.send();
+      }
+    });
   }
-  const failed = loadError ?? decideError;
+  const failed = loadError ?? failure?.error ?? null;
   const manifest = review?.bundle.manifest;
   const drafting = review?.state === "draft";
   const chosen = review?.accounts.some((a) => a.id === account) ? account : "";
-  const state = review ? STATES[review.state] : null;
+  const badge = reviewBadge(failed != null, review ? STATES[review.state] : null);
   return (
     <section className="chat-block connector-draft-card" aria-label="커넥터 미리보기">
       <header className="connector-draft-title">
         <strong>{manifest?.name ?? "커넥터"}</strong>
-        {failed != null ? (
-          <StatusBadge tone="error">다시 확인 필요</StatusBadge>
-        ) : (
-          state && <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
-        )}
+        {badge && <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>}
       </header>
       {!review && !loadError && <output>커넥터 내용을 확인하는 중…</output>}
       {review && manifest && (
