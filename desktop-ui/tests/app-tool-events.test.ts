@@ -6,6 +6,11 @@ test("isOpenablePanel accepts built-in, extended and installed addon panels and 
   for (const id of [
     "terminal",
     "vault-add",
+    "vault-import",
+    "vault-transfer",
+    "figma-login",
+    "gmail",
+    "google-calendar",
     "simulator",
     "mcp",
     "remote-control",

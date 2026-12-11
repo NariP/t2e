@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { installDirect, sampleAddon } from "./addon-helpers.mjs";
 import {
@@ -129,5 +131,63 @@ test("open_panel opens built-in panels like vault-add and installed addon panels
 
   await ui.send("보드 애드온 열어줘");
   await until(() => tabs().includes("Sample board"), "addon panel tab opened");
+  assert.deepEqual(problems(app), []);
+});
+
+test("open_panel tool events open vault-import, vault-transfer and figma-login panels in the workbench", async (t) => {
+  const app = await conversationApp(t);
+  const { id: project } = await projectWith(app);
+  const thread = (await act(app, { kind: "newThread", space: project, title: "Open dialogs" })).id;
+  await act(app, { kind: "localExchange", id: thread, text: "Start", answer: "Ready" });
+  const emitOpenPanel = (panel) => {
+    const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
+    const id = randomUUID();
+    const detail = JSON.stringify({
+      event: "t2e-tool",
+      id,
+      action: "open_panel",
+      result: { panel, targetOrg: "personal", ui: {} },
+    });
+    db.prepare(
+      "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
+    ).run(thread, id, "open_panel", detail);
+    db.close();
+  };
+
+  const view = await app.restart();
+  const ui = dom(view);
+  const panel = () => view.doc.getElementById("workbench-panel");
+  const tabs = () =>
+    [...(panel()?.querySelectorAll('[role="tab"]') ?? [])].map((el) => el.textContent.trim());
+
+  await ui.openProjects();
+  await ui.openSession("Open dialogs");
+  await ui.shows("Ready");
+
+  emitOpenPanel("vault-import");
+  await until(
+    () =>
+      tabs().includes("키·비밀번호 가져오기") &&
+      panel()?.textContent.includes(".env 가져오기…") &&
+      panel()?.textContent.includes("비밀번호 CSV 가져오기…"),
+    "vault-import panel opened",
+  );
+
+  emitOpenPanel("vault-transfer");
+  await until(
+    () =>
+      tabs().includes("금고 이전") &&
+      panel()?.textContent.includes("다른 티투이 프로필에서 계정 이전…"),
+    "vault-transfer panel opened",
+  );
+
+  emitOpenPanel("figma-login");
+  await until(
+    () =>
+      tabs().includes("Figma 로그인") &&
+      panel()?.querySelector(".figma-connection") &&
+      panel()?.textContent.includes("연결 상태 확인"),
+    "figma-login panel opened",
+  );
   assert.deepEqual(problems(app), []);
 });

@@ -10,13 +10,13 @@ import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { ALL, tagLabel } from "@/lib/orgs";
-import { PROVIDERS, providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, ChevronRight, KeyRound, Plus, RefreshCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import builtin from "../../connectors/registry.json";
 import { EnvImport } from "./env-import";
+import { FigmaConnectionPanel } from "./figma-connection";
 import { GoogleConnect } from "./google-connect";
 import { LocalConnector } from "./local-connector";
 import { PasswordImport } from "./password-import";
@@ -66,7 +66,6 @@ export function VaultPanel({
 }) {
   const [connectors, setConnectors] = useState<Connector[]>(builtin as Connector[]);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [figmaStatus, setFigmaStatus] = useState<Record<string, string> | null>(null);
   const [service, setService] = useState(
     initialService || (mode === "secrets" ? "minimax" : "github"),
   );
@@ -335,64 +334,7 @@ export function VaultPanel({
               </Button>
             </div>
           </div>
-          {service === "figma" && (
-            <div className="figma-connection">
-              <h3>에이전트 연결</h3>
-              <p>
-                이 Mac의 Claude Code·Codex에 등록된 Figma 연결을 사용합니다. 태그 전환으로 Figma
-                로그인 계정이 바뀌지는 않아요.
-              </p>
-              <Button
-                variant="outline"
-                disabled={!nativeWorkspace || busy}
-                onClick={() =>
-                  void action(async () => {
-                    setFigmaStatus(await call<Record<string, string>>("figma_connection_status"));
-                  })
-                }
-              >
-                연결 상태 확인
-              </Button>
-              {PROVIDERS.map((provider) => (
-                <div className="figma-provider" key={provider}>
-                  <strong>{providerName(provider, true)}</strong>
-                  <span>
-                    {(
-                      {
-                        connected: "연결 확인",
-                        authenticated: "로그인 확인 · 도구 호출 미검증",
-                        login_required: "로그인 필요",
-                        configured: "등록됨 · 인증 확인 필요",
-                        disabled: "연결 꺼짐",
-                        missing: "미등록",
-                        unknown: "확인하지 못함",
-                      } as Record<string, string>
-                    )[figmaStatus?.[provider] || ""] || "확인 전"}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!nativeWorkspace || busy}
-                    onClick={() =>
-                      void action(async () => {
-                        setFigmaStatus(
-                          await call<Record<string, string>>("login_figma", {
-                            provider,
-                          }),
-                        );
-                      })
-                    }
-                  >
-                    로그인
-                  </Button>
-                </div>
-              ))}
-              <p>
-                로그인을 누르면 브라우저에서 계정과 접근 권한을 확인합니다. 연결 후 새 프로젝트
-                대화에서 Figma 링크를 붙여 넣어 요청하세요.
-              </p>
-            </div>
-          )}
+          {service === "figma" && <FigmaConnectionPanel />}
           {error && (
             <p role="alert" className="workspace-error">
               {error}

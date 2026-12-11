@@ -3,6 +3,7 @@ import { TasksPage, UsageHistory, UsageInfo } from "@/app/pages";
 import { CodeViewPanel } from "@/components/code-view/panel";
 import { ConnectorPanel } from "@/components/connector-panel";
 import { EnergyPopover } from "@/components/energy-control";
+import { FigmaConnectionPanel } from "@/components/figma-connection";
 import { GoogleConnect } from "@/components/google-connect";
 import { JournalPanel } from "@/components/journal-panel";
 import { NotificationInbox } from "@/components/notification-inbox";
@@ -31,9 +32,11 @@ import {
   useBuiltinInstalled,
   useInstalledAddons,
 } from "@/features/addons/model";
+import { EnvImport } from "@/features/organizations/EnvImport";
+import { OrganizationLanguage } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
-import { errorMessage } from "@/lib/error-text";
+import { displayLanguage, errorMessage } from "@/lib/error-text";
 import { hidesOrg, setHide, useHide } from "@/lib/hide-mode";
 import {
   ALL,
@@ -381,9 +384,17 @@ export default function App() {
         const scopedOrg = isScope(scopeOrg) ? scopeOrg : org;
         const chooseAccount =
           scopedOrg === "all" &&
-          ["browser", "chrome", "youtube", "create", "polish", "gmail", "google-calendar"].includes(
-            id,
-          );
+          [
+            "browser",
+            "chrome",
+            "youtube",
+            "create",
+            "polish",
+            "gmail",
+            "google-calendar",
+            "vault-import",
+            "vault-transfer",
+          ].includes(id);
         const panelOrg = chooseAccount
           ? (panelTags[id] ?? (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL)))
           : scopedOrg;
@@ -455,6 +466,25 @@ export default function App() {
             </div>,
           );
         if (id === "vault-add") return <SecretEntry org={panelOrg} active={active} />;
+        if (id === "vault-import" || id === "vault-transfer")
+          return accountTool(
+            <div className="tool-pane">
+              <OrganizationLanguage.Provider value={displayLanguage()}>
+                <EnvImport
+                  key={`${id}:${panelOrg}`}
+                  organization={panelOrg}
+                  only={id === "vault-transfer" ? "transfer" : undefined}
+                  onImported={() => signals.vaultChange.send()}
+                />
+              </OrganizationLanguage.Provider>
+            </div>,
+          );
+        if (id === "figma-login")
+          return (
+            <div className="tool-pane">
+              <FigmaConnectionPanel />
+            </div>
+          );
         if (id === "simulator") return <SimulatorPanel scope={scope} active={active} />;
         if (id === "chrome")
           return accountTool(

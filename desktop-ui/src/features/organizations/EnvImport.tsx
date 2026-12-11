@@ -19,7 +19,11 @@ export function EnvImport({
   organization,
   only,
   onImported,
-}: { organization: string; only?: "api-key" | "password"; onImported?: () => void }) {
+}: {
+  organization: string;
+  only?: "api-key" | "password" | "transfer";
+  onImported?: () => void;
+}) {
   const t = useText();
   const [preview, setPreview] = useState<Summary | null>(null);
   const [format, setFormat] = useState<"api-key" | "password" | "transfer">("api-key");
@@ -73,7 +77,7 @@ export function EnvImport({
           {t("Import password CSV…", "비밀번호 CSV 가져오기…")}
         </Button>
       )}
-      {!only && (
+      {(!only || only === "transfer") && (
         <Button disabled={busy} onClick={() => void choose("transfer")}>
           {t("Transfer from a T2E profile…", "다른 티투이 프로필에서 계정 이전…")}
         </Button>

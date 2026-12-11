@@ -33,6 +33,9 @@ export type PanelId =
   | "gmail"
   | "google-calendar"
   | "vault-add"
+  | "vault-import"
+  | "vault-transfer"
+  | "figma-login"
   | "rename"
   | "resume"
   | "status"
@@ -66,6 +69,9 @@ const names: Record<Exclude<PanelId, AddonPanelId>, string> = {
   gmail: "Gmail 연결",
   "google-calendar": "Google 캘린더 연결",
   "vault-add": "키 등록",
+  "vault-import": "키·비밀번호 가져오기",
+  "vault-transfer": "금고 이전",
+  "figma-login": "Figma 로그인",
   rename: "이름 변경",
   resume: "대화 이어하기",
   status: "사용량",

@@ -1606,6 +1606,14 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/conversation-relay.test.mjs",
+    "name": "asked in chat, the agent uses session_inquiry to ask another conversation with live progress and return its answer, and to leave a notice without starting a run",
+    "ids": [
+      "F01-16"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/conversation-sent-bubble.test.mjs",
     "name": "a sent message appears once: its placeholder leaves when the conversation holds the message or queues it, and a repeated text is not mistaken for the earlier one",
     "ids": [
@@ -1623,7 +1631,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/conversation-slash.test.mjs",
-    "name": "typing / also lists the runner's own skills for the chosen runner, picking one fills the composer, and sending it with arguments reaches the runner as typed while an unknown command is stopped",
+    "name": "typing / also lists the runner's own skills and commands for the chosen runner, picking one fills the composer, and sending it with arguments reaches the runner as typed while an unknown command is stopped",
     "ids": [
       "F01-22"
     ]
@@ -2702,6 +2710,14 @@
     "name": "Gmail notice cards show distinct relation labels for important and normal mail",
     "ids": [
       "F05-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/workbench-panels.test.mjs",
+    "name": "open_panel tool events open vault-import, vault-transfer and figma-login panels in the workbench",
+    "ids": [
+      "F15-06"
     ]
   }
 ]
