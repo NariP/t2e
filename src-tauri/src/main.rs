@@ -47,6 +47,11 @@ fn main() {
                     .resource_dir()?
                     .join("agent-desktop/agent-desktop"),
             );
+            t2e::workspace::dev_servers::use_helper(
+                app.path()
+                    .resource_dir()?
+                    .join("agent-bridge/dev-servers.mjs"),
+            );
             let templates = app.path().resource_dir()?.join("connector-templates");
             if let Err(e) = t2e::artifacts::replace_retired(&root.0, &templates) {
                 eprintln!("connector templates: {e}");

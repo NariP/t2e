@@ -28,7 +28,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 52] = [
+pub const AVAILABLE: [&str; 53] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -81,6 +81,7 @@ pub const AVAILABLE: [&str; 52] = [
     "addon_draft",
     "artifact_share",
     "git",
+    "dev_servers",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -211,6 +212,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "addon_draft" => addon_drafts::call(ctx, &scope, args),
         "artifact_share" => tickets::share(ctx, &scope, args),
         "git" => git::call(ctx, args),
+        "dev_servers" => crate::workspace::dev_servers::chat(ctx.root, thread, ctx.read_only, args),
         "session_manage" => tickets::manage(ctx, &scope, args),
         "ticket" => tickets::read(ctx, args),
         "deployments" | "usage" | "system_status" | "notices" => {

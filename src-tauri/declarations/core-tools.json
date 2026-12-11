@@ -258,5 +258,10 @@
     "name": "git",
     "description": "git:{operation:state|diff|rebase|restack|amend|reset|continue|abort|pull|push,target?,message?,upstream?} works on THIS conversation's repository. state (branch, base, ahead/behind, changed files, rebase in progress, conflicts, undo point) and diff (status and diff against HEAD) read directly. The other operations change the repository: rebase = rebase onto target (default base); restack = move only this branch's commits onto target after the lower branch merged (upstream = old base); amend = commit --amend (message optional); reset = back to the undo point; continue/abort an ongoing rebase; pull = pull --rebase; push = push --force-with-lease. A changing step asks the user for approval with the reviewed plan and runs that plan once only if approved; then put the returned show block in your reply exactly. On conflict resolve the listed files, git add them, then continue (or abort). Prefer this over shell git for these steps; never retry a step whose result is unknown.",
     "mutating": false
+  },
+  {
+    "name": "dev_servers",
+    "description": "dev_servers:{action:list|start|stop|remove,id?,command?} manages only this conversation's development servers. start runs one dev-server shell command in this conversation's project folder and keeps it running after the answer finishes; list shows them so you can reuse one; stop ends one (id); remove clears stopped entries. start, stop and remove ask the user for approval; a read-only conversation can only list. Never leave a dev server in an ordinary background shell task; finite builds and tests stay ordinary tasks.",
+    "mutating": true
   }
 ]
