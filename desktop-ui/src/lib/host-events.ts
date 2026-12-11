@@ -1,6 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useState } from "react";
+import type { LoginEvent } from "../features/onboarding/model";
 import { ignoreOptional } from "./error-text";
 import { useVisibleInterval } from "./use-event";
 
@@ -13,6 +14,7 @@ export type HostEvents = {
   "t2e:workspace-changed": null;
   "t2e:inbox-changed": null;
   "t2e:records-changed": { keys?: string[] } | null;
+  "t2e:onboarding-login": LoginEvent;
   "external-log-changed": unknown;
 };
 export type HostEventName = keyof HostEvents;

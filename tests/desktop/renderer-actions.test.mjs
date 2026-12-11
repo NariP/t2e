@@ -141,14 +141,12 @@ test("a finished guide stays open and changes language immediately and after reo
   const open = () => w.dispatchEvent(new w.Event("t2e:open-guide"));
   open();
   await ui.button("Close");
-  await ui.field("Message", "language");
-  await ui.click("Send");
   await ui.click("한국어");
   await ui.button("닫기");
   assert.equal(saved.language, "ko");
   assert.match(
     ui.doc.querySelector('[role="dialog"]').textContent,
-    /티투이 연결 가이드.*메시지.*보내기/,
+    /티투이 연결 가이드.*가이드를 마쳤어요/,
   );
   await ui.click("닫기");
   open();
@@ -211,7 +209,9 @@ test("an open guide reloads the language saved in a second settings tab", async 
   w.dispatchEvent(new w.StorageEvent("storage", { key: "t2e.profile.onboarding" }));
   await ui.button("닫기");
   await ui.find(
-    () => ui.doc.querySelector('[role="dialog"] input')?.placeholder.includes("크롬"),
+    () =>
+      ui.doc.querySelector('[role="dialog"]')?.lang === "ko" &&
+      ui.doc.querySelector('[role="dialog"]')?.textContent.includes("가이드를 마쳤어요"),
     "Korean guide content",
   );
 });
@@ -230,12 +230,11 @@ test("organizations are created in Settings without AI and never by the connecti
   };
   const guideUi = mountDesktop(await bundle, profile);
   t.after(guideUi.close);
-  await guideUi.field("Message", "create organization Studio");
-  await guideUi.click("Send");
   await guideUi.find(
-    () => guideUi.doc.body.textContent.includes("Ask to connect"),
+    () => guideUi.doc.body.textContent.includes("Which AI subscription"),
     "connection guidance",
   );
+  assert.equal(guideUi.doc.body.textContent.includes("새 조직"), false);
   assert.equal(values.has("organizations"), false);
   const ui = mountDesktop(await bundle, profile, { path: "/#settings" });
   t.after(ui.close);

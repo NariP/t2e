@@ -7,9 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { type Copy, errorMessage, ignoreOptional } from "@/lib/error-text";
+import { useHostEvent } from "@/lib/host-events";
 import { signals } from "@/lib/signals";
-import { isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { useDirectory } from "../organizations/store";
@@ -469,26 +468,18 @@ export function Onboarding({
     setLogin(next);
   });
 
-  useEffect(() => {
-    if (!isTauri()) return;
-    let active = true;
-    const subscription = listen<LoginEvent>("t2e:onboarding-login", ({ payload }) => {
-      if (!active || !payload) return;
-      if (
-        startingRef.current &&
-        startingRef.current.runner === payload.runner &&
-        !activeLoginRef.current
-      ) {
-        startingRef.current.events.push(payload);
-        return;
-      }
-      if (activeLoginRef.current?.id === payload.id) applyLoginEvent(payload);
-    });
-    return () => {
-      active = false;
-      void subscription.then((unlisten) => unlisten());
-    };
-  }, []);
+  useHostEvent("t2e:onboarding-login", (payload) => {
+    if (!payload) return;
+    if (
+      startingRef.current &&
+      startingRef.current.runner === payload.runner &&
+      !activeLoginRef.current
+    ) {
+      startingRef.current.events.push(payload);
+      return;
+    }
+    if (activeLoginRef.current?.id === payload.id) applyLoginEvent(payload);
+  });
 
   if (error != null)
     return (
@@ -672,11 +663,31 @@ export function Onboarding({
         </div>
       )}
       {state.guideFinished && (
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {ko
-            ? "가이드를 마쳤어요. 연결은 여기서 언제든 변경할 수 있어요."
-            : "Setup complete. You can change your connections here at any time."}
-        </p>
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            {ko
+              ? "가이드를 마쳤어요. 연결은 여기서 언제든 변경할 수 있어요."
+              : "Setup complete. You can change your connections here at any time."}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Action
+              variant={state.language === "en" ? "default" : "outline"}
+              size="sm"
+              disabled={task.busy}
+              onClick={() => task.run(() => language("en"))}
+            >
+              English
+            </Action>
+            <Action
+              variant={state.language === "ko" ? "default" : "outline"}
+              size="sm"
+              disabled={task.busy}
+              onClick={() => task.run(() => language("ko"))}
+            >
+              한국어
+            </Action>
+          </div>
+        </div>
       )}
       {task.busy && !login && (
         <output className="text-[13px] text-muted-foreground">
