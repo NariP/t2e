@@ -91,6 +91,27 @@ const HINTS: [RegExp, Copy][] = [
     },
   ],
   [
+    /connector draft not found/iu,
+    {
+      ko: "커넥터 초안을 찾을 수 없어요. 커넥터를 다시 요청해 주세요.",
+      en: "This connector draft can't be found. Ask for the connector again.",
+    },
+  ],
+  [
+    /draft was discarded/iu,
+    {
+      ko: "닫은 초안이에요. 커넥터를 다시 요청해 주세요.",
+      en: "This draft was closed. Ask for the connector again.",
+    },
+  ],
+  [
+    /account available in this organization/iu,
+    {
+      ko: "이 조직에서 쓸 수 있는 계정을 골라 주세요.",
+      en: "Choose an account this organization can use.",
+    },
+  ],
+  [
     /storage changed/iu,
     {
       ko: "그사이 파일이 바뀌었어요. 정리할 항목을 다시 확인해 주세요.",

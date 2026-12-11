@@ -1,6 +1,7 @@
 import type { Provider } from "@/lib/providers";
 import { isTauri } from "@tauri-apps/api/core";
 import type { BotRow, Suggestion } from "./bots";
+import type { Operation } from "./connector-actions";
 import { useHide, withoutHiddenOrgs } from "./hide-mode";
 import { hostCommand } from "./host-commands";
 import { mark } from "./jank-probe";
@@ -22,6 +23,7 @@ export type Approval = {
   kind: string;
   title: string;
   details: string;
+  operation?: Operation;
   questions?: {
     id?: string;
     question: string;

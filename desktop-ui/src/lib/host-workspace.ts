@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BotRow } from "./bots";
+import { classifiedPrompt } from "./connector-actions";
 import { optionalRead } from "./error-text";
 import { ORGS, currentOrg } from "./orgs";
 import type { Provider } from "./providers";
@@ -214,7 +215,15 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
   const [firstPage, queue, decisions, reported] = await Promise.all([
     pageRequest,
     query<{ id: number; text: string; state: string; error: string }[]>({ kind: "followups", id }),
-    query<{ id: string; prompt: string; kind: string; choices: string[] }[]>({
+    query<
+      {
+        id: string;
+        prompt: string;
+        kind: string;
+        choices: string[];
+        options?: { operation?: unknown } | null;
+      }[]
+    >({
       kind: "pendingDecisions",
       thread: id,
     }),
@@ -228,18 +237,21 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
     immediate: false,
     error: row.error,
   }));
-  const approvals = decisions.map((d) => ({
-    id: d.id,
-    kind: d.kind,
-    ...approvalText(d.kind, d.prompt),
-    ...(d.kind === "question"
-      ? {
-          questions: [
-            { id: d.id, question: d.prompt, options: d.choices.map((label) => ({ label })) },
-          ],
-        }
-      : {}),
-  }));
+  const approvals = decisions.map((d) => {
+    const classified = d.kind === "approval" ? classifiedPrompt(d.prompt, d.options) : null;
+    return {
+      id: d.id,
+      kind: d.kind,
+      ...(classified?.operation ? classified : approvalText(d.kind, d.prompt)),
+      ...(d.kind === "question"
+        ? {
+            questions: [
+              { id: d.id, question: d.prompt, options: d.choices.map((label) => ({ label })) },
+            ],
+          }
+        : {}),
+    };
+  });
   const activities = reported.map((row) => ({ text: row.text, detail: row.detail }));
   const meter = firstPage.context;
   const usage = meter

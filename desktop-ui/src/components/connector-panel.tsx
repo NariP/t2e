@@ -1,10 +1,14 @@
+import type { Artifact } from "@/features/artifacts/author";
+import { library } from "@/features/artifacts/client";
 import { attempt } from "@/lib/attempt";
+import { connectorSource } from "@/lib/connector-actions";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
 import { ORGS } from "@/lib/orgs";
+import { signals } from "@/lib/signals";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Plus, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import builtin from "../../connectors/registry.json";
 import { ConnectorImport, exportConnectors } from "./connector-import";
 import { TelegramConnect } from "./telegram-connect";
@@ -44,6 +48,40 @@ export function ConnectorPanel({
       live = false;
     };
   }, []);
+  const [made, setMade] = useState<Artifact[]>([]);
+  const loadMade = useCallback(async () => {
+    if (!nativeWorkspace) return;
+    await attempt(
+      async () => {
+        const owners = org === "all" ? ORGS.map((o) => o.id) : [org];
+        const lists = await Promise.all(
+          owners.map((organization) => library.list({ organization })),
+        );
+        const seen = new Set<string>();
+        setMade(
+          lists.flat().filter((item) => {
+            const manifest = item.bundle.manifest;
+            if (manifest.kind !== "connector" || manifest.provider || seen.has(item.id))
+              return false;
+            seen.add(item.id);
+            return true;
+          }),
+        );
+      },
+      (e) => {
+        setError(errorMessage(e, "커넥터 목록을 불러오지 못했어요."));
+      },
+    );
+  }, [org]);
+  useEffect(() => {
+    void loadMade();
+  }, [loadMade]);
+  signals.connectorsChange.useOn(() => void loadMade());
+  const shownMade = made.filter(
+    (item) =>
+      ["all", "api"].includes(type) &&
+      item.bundle.manifest.name.toLowerCase().includes(search.toLowerCase()),
+  );
   const visible = items.filter(
     (c) =>
       (type === "all" ||
@@ -138,8 +176,16 @@ export function ConnectorPanel({
             )}
           </article>
         ))}
+        {shownMade.map((item) => (
+          <article key={item.id}>
+            <div>
+              <strong>{item.bundle.manifest.name}</strong>
+              <small>{connectorSource(item.origin)}</small>
+            </div>
+          </article>
+        ))}
       </div>
-      {!visible.length && <p className="utility-empty">검색 결과가 없어요.</p>}
+      {!visible.length && !shownMade.length && <p className="utility-empty">검색 결과가 없어요.</p>}
       {org === "all" && (
         <p className="muted">브라우저를 열려면 이 화면에서 계정 태그를 선택하세요.</p>
       )}
