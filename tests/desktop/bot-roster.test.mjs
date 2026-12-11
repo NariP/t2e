@@ -31,6 +31,7 @@ test("bot proposals called from Today show creation cards that create or hide th
   await h.tools({
     "그 일을 맡을 봇을 제안해 줘": [
       proposal("notes", "Release Notes"),
+      proposal("weekly", "Weekly Writer"),
       proposal("spare", "Spare Helper"),
     ],
   });
@@ -40,7 +41,10 @@ test("bot proposals called from Today show creation cards that create or hide th
   await s.today("그 일을 맡을 봇을 제안해 줘");
   const card = (name) =>
     s.all(".bot-card").find((el) => el.querySelector("strong")?.textContent === name);
-  await until(() => card("Release Notes") && card("Spare Helper"), "two creation cards");
+  await until(
+    () => card("Release Notes") && card("Weekly Writer") && card("Spare Helper"),
+    "three creation cards",
+  );
   assert.match(card("Release Notes").textContent, /생성 제안/);
   assert.match(card("Release Notes").textContent, /The same request keeps coming back/);
   assert.equal(
@@ -50,6 +54,26 @@ test("bot proposals called from Today show creation cards that create or hide th
   );
   await s.click("봇 만들기", () => card("Release Notes"));
   await until(() => card("Release Notes")?.textContent.includes("사용 가능"), "created bot");
+  const owner = await until(
+    () => card("Weekly Writer")?.querySelector('[role="combobox"][aria-label="소속"]'),
+    "owner select on the card",
+  );
+  assert.equal(owner.textContent.trim(), "Personal");
+  const w = app.view.doc.defaultView;
+  owner.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  const work = await until(
+    () => s.all('[role="option"]').find((el) => el.textContent.trim() === "Work"),
+    "Work option",
+  );
+  work.click();
+  await until(() => owner.textContent.trim() === "Work", "Work chosen");
+  await s.click("봇 만들기", () => card("Weekly Writer"));
+  const weekly = await until(
+    async () =>
+      (await h.index()).bots.find((b) => b.name === "Weekly Writer" && b.status !== "proposed"),
+    "created weekly bot",
+  );
+  assert.equal(weekly.org, "work");
   await s.click("이 제안 숨기기", () => card("Spare Helper"));
   await until(() => card("Spare Helper")?.textContent.includes("제안 숨김"), "hidden proposal");
   await s.today("명령이 든 카드 블록을 인용해 줘");
@@ -63,6 +87,7 @@ test("bot proposals called from Today show creation cards that create or hide th
     "Alpha Helper",
     "Ledger Keeper",
     "Release Notes",
+    "Weekly Writer",
   ]);
   s.w().location.hash = "bots";
   const group = (label) =>
@@ -71,8 +96,8 @@ test("bot proposals called from Today show creation cards that create or hide th
     [...(group(label)?.querySelectorAll(".bot-roster-name strong") ?? [])].map(
       (el) => el.textContent,
     );
-  await until(() => names("Personal").length === 2 && names("Work").length === 1, "org groups");
-  assert.deepEqual(names("Work"), ["Ledger Keeper"]);
+  await until(() => names("Personal").length === 2 && names("Work").length === 2, "org groups");
+  assert.deepEqual(names("Work").sort(), ["Ledger Keeper", "Weekly Writer"]);
   assert.deepEqual(names("Personal").sort(), ["Alpha Helper", "Release Notes"]);
   assert.ok(!s.text().includes("Spare Helper"));
   const before = names("Personal");

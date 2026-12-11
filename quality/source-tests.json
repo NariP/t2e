@@ -89,34 +89,10 @@
   },
   {
     "suite": "node",
-    "file": "tests/artifact-chat.test.ts",
-    "name": "a connector proposal has a visible endpoint and never guesses credentials",
-    "ids": [
-      "N-07"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/artifact-chat.test.ts",
-    "name": "creates editable workflow, script and panel add-on drafts in chat",
-    "ids": [
-      "N-08"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/backend/bot-dispatch.test.mjs",
     "name": "an opted-in bot requests one approval at the design-to-build boundary and only then assigns its recommended next local task",
     "ids": [
       "F03-16"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/backend/external-logs.test.mjs",
-    "name": "project links the selected external log, receives appended turns, then stops sync",
-    "ids": [
-      "F01-11"
     ]
   },
   {
@@ -532,14 +508,6 @@
     "suite": "node",
     "file": "tests/organization-git-routing.test.mjs",
     "name": "F08-17 the Claude bridge lets normal git push, fetch, pull, clone and gh commands run",
-    "ids": [
-      "F08-17"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/organization-git-routing-startup.test.mjs",
-    "name": "F08-17 opening a profile removes run credential folders left by a crashed run",
     "ids": [
       "F08-17"
     ]
@@ -1293,7 +1261,8 @@
     "file": "tests/desktop/organization-scope.test.mjs",
     "name": "in All, a new project starts tagged Personal and can be tagged with another organization",
     "ids": [
-      "F01-01"
+      "F01-01",
+      "N-02"
     ]
   },
   {
@@ -1599,14 +1568,6 @@
   {
     "suite": "node",
     "file": "tests/desktop/conversation-relay.test.mjs",
-    "name": "a question recorded for another conversation shows its progress in the asking conversation, the other conversation answers it and the answer comes back, while a notice is only left there",
-    "ids": [
-      "F01-16"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/conversation-relay.test.mjs",
     "name": "asked in chat, the agent uses session_inquiry to ask another conversation with live progress and return its answer, and to leave a notice without starting a run",
     "ids": [
       "F01-16"
@@ -1673,6 +1634,7 @@
     "file": "tests/desktop/bot-roster.test.mjs",
     "name": "bot proposals called from Today show creation cards that create or hide the bot, the roster groups bots per organization and keeps a dragged order",
     "ids": [
+      "AC-03",
       "F03-01",
       "F03-02"
     ]
@@ -1933,14 +1895,6 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/today-header.test.mjs",
-    "name": "Today opens without the record shortcuts or an inbox link and T2E speaks with the app character above its line",
-    "ids": [
-      "F02-01"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/factory/desktop-ui-guards.test.mjs",
     "name": "a toast raised while handling a failure is an error toast",
     "ids": [
@@ -1977,15 +1931,6 @@
     "name": "a failed connector credential change is told next to the form in plain words and never as a success toast",
     "ids": [
       "N-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/bot-card-org.test.mjs",
-    "name": "a bot proposed from all of Today defaults to Personal on its card and is created in the organization chosen there",
-    "ids": [
-      "AC-03",
-      "F03-01"
     ]
   },
   {
@@ -2635,7 +2580,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/weather.test.mjs",
-    "name": "the weather panel finds a place by name and shows its current weather and three-day forecast from the chosen coordinates",
+    "name": "on a new install with nothing added, the weather panel finds a place by name and shows its current weather and three-day forecast from the chosen coordinates",
     "ids": [
       "F15-02"
     ]
@@ -2922,7 +2867,8 @@
     "file": "tests/desktop/addon-chat-lifecycle.test.mjs",
     "name": "AC-23 a list add-on asked for in chat is saved, exported, installed from that exported folder through the add-on install flow, and its header menu item opens the one tab that shows the list",
     "ids": [
-      "AC-23"
+      "AC-23",
+      "N-08"
     ]
   },
   {
@@ -2947,6 +2893,79 @@
     "name": "AC-26 a chat-made Muse tab is previewed, exported and installed from the private Git stand-in; a menu rename asked in chat shows on the card while the exported and installed copies keep the old name until export and update, and a later version without its entry file fails on update while the tab still opens",
     "ids": [
       "AC-26"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-blocks.test.mjs",
+    "name": "a simulator block redraws its graph when its slider moves, and a request for another add-on's action does nothing",
+    "ids": [
+      "AC-16",
+      "N-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/formal-refinement.test.mjs",
+    "name": "selection examples sent to Lean match the actual organization account resolver",
+    "ids": [
+      "formal-contracts"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::tests::a_saved_script_runs_its_tool_steps_without_the_model_and_stops_at_the_failed_step",
+    "ids": [
+      "F04-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::inbox::tests::notice_rules_are_listed_added_and_removed_only_in_this_organization",
+    "ids": [
+      "F05-09"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "agent_desktop::tests::refuses_unknown_refs_extra_flags_and_readonly_mutation",
+    "ids": [
+      "F14-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "agent_desktop::tests::text_stays_a_single_literal_argument",
+    "ids": [
+      "F14-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "agent_desktop::tests::only_refs_from_snapshot_are_registered",
+    "ids": [
+      "F14-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "agent_desktop::tests::root_only_is_unknown_but_static_content_and_native_errors_are_preserved",
+    "ids": [
+      "F14-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::autonomy::tests::a_paused_bot_does_not_hand_off_work_or_report",
+    "ids": [
+      "F03-20"
     ]
   }
 ]

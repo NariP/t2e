@@ -28,7 +28,8 @@ try {
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) {
-      await route.fulfill({ status: 204, body: "" });
+      errors.push(`unexpected external request: ${url.href}`);
+      await route.abort();
       return;
     }
     if (url.pathname === "/api/usage") {

@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { inspectCommandRoutes } from "../../scripts/desktop-commands.mjs";
 
+const inspection = inspectCommandRoutes();
+
 test("every desktop UI call reaches a registered native command or an explicit adapter", async () => {
-  const { routes, unresolved, incomplete } = await inspectCommandRoutes();
+  const { routes, unresolved, incomplete } = await inspection;
   assert.deepEqual(unresolved, []);
   assert.deepEqual(incomplete, []);
   assert.deepEqual(
@@ -13,7 +15,7 @@ test("every desktop UI call reaches a registered native command or an explicit a
 });
 
 test("the audit includes direct, polled, conditional and forwarded commands", async () => {
-  const { routes } = await inspectCommandRoutes();
+  const { routes } = await inspection;
   const sites = (name) =>
     routes.filter((route) => route.name === name).flatMap((route) => route.sites);
   for (const [id, file] of [

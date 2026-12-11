@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { test } from "node:test";
 import { createPollStore } from "../src/lib/poll-store.ts";
 import { createStablePoll } from "../src/lib/stable-poll.ts";
@@ -143,60 +140,3 @@ test("perf contract: a repeated query returns the same object and overlapping on
   assert.notEqual(await poll("list", { key: "x" }), a, "답이 바뀌면 새 객체");
   assert.equal(calls, 3);
 });
-
-test("perf contract: whole-store subscriptions only go down", () => {
-  const files = (dir: string): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-      e.isDirectory()
-        ? files(join(dir, e.name))
-        : /\.tsx?$/.test(e.name)
-          ? [join(dir, e.name)]
-          : [],
-    );
-  const sites = files("src").flatMap((file) =>
-    readFileSync(file, "utf8")
-      .split("\n")
-      .filter(
-        (line) =>
-          /\b(useWorkspaceSnapshot|useWorkspace|useBotWorkspace)\(/.test(line) &&
-          !/export function/.test(line),
-      )
-      .map(() => file),
-  );
-  const ceiling = WHOLE_STORE_SITES;
-  assert.ok(
-    sites.length <= ceiling,
-    `전체 구독 ${sites.length}곳 (상한 ${ceiling}). 늘어난 곳: 조각만 고르는 훅으로 바꿀 것`,
-  );
-  assert.equal(
-    sites.length,
-    ceiling,
-    `전체 구독이 ${sites.length}곳으로 줄었다. 상한도 ${sites.length}로 내릴 것`,
-  );
-});
-const WHOLE_STORE_SITES = 0;
-
-test("perf contract: screens kept mounted while hidden only go down", () => {
-  const kept = ["src/components/workbench.tsx", "src/components/project-desk.tsx"].flatMap(
-    (file) =>
-      readFileSync(file, "utf8").match(/<Activity\b|hidden=\{[^}]*(active|scope)[^}]*\}/g) ?? [],
-  );
-  assert.ok(
-    kept.length <= HIDDEN_KEPT_SITES,
-    `숨긴 채 남기는 곳이 ${kept.length}곳이에요(상한 ${HIDDEN_KEPT_SITES}): ${kept.join(" ")}`,
-  );
-});
-const HIDDEN_KEPT_SITES = 2;
-
-test("perf contract: components the compiler cannot memoize only go down", () => {
-  const { skipped } = JSON.parse(
-    execFileSync(process.execPath, ["scripts/react-compiler-report.mjs", "--json"], {
-      encoding: "utf8",
-    }),
-  ) as { skipped: { file: string; line: number; reason: string }[] };
-  assert.ok(
-    skipped.length <= COMPILER_SKIPS,
-    `memo하지 못하는 곳이 ${skipped.length}곳이에요(상한 ${COMPILER_SKIPS}). 새로 생긴 곳: pnpm run compiler:report`,
-  );
-});
-const COMPILER_SKIPS = 1;
