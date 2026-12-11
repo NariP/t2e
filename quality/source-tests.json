@@ -2786,5 +2786,13 @@
       "AC-25",
       "N-15"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-chat-git.test.mjs",
+    "name": "F13-02 chat git tool reads state and diff without approval and amends only after approving the reviewed plan, rendering t2e-git",
+    "ids": [
+      "F13-02"
+    ]
   }
 ]
