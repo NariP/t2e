@@ -2,35 +2,12 @@ import type { PanelId } from "@/components/workbench";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { type MediaItem, mediaReference } from "./creative-media";
 import { optionalSync } from "./error-text.ts";
+import { isOpenablePanel } from "./open-panel";
 import { type Preference, applyPreferences } from "./settings";
 import { signals } from "./signals";
 import { readSession, readStored, writeSession, writeStored } from "./stored";
 import { requestTerminalFocus } from "./terminal-focus";
 import type { Session } from "./workspace";
-const panels = new Set([
-  "deployments",
-  "terminal",
-  "chrome",
-  "gmail",
-  "google-calendar",
-  "vault-add",
-  "browser",
-  "usage",
-  "agents",
-  "media",
-  "polish",
-  "skills",
-  "review",
-  "weather",
-  "youtube",
-  "changes",
-  "memory",
-  "artifacts",
-  "settings",
-  "todo",
-  "journal",
-  "create",
-]);
 type ToolEventContext = {
   session: Session | undefined;
   historical: boolean;
@@ -65,7 +42,7 @@ function applyToolEvent(
       active &&
       !["journal_save", "todo_update", "routine_save"].includes(event.action) &&
       (event.result.panel !== "agents" || (event.action === "open_panel" && !firstObservation)) &&
-      panels.has(event.result.panel)
+      isOpenablePanel(event.result.panel)
     ) {
       const media =
         event.result.panel === "media" && session && ui.media

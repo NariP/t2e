@@ -33,6 +33,9 @@ fn runner_tools(
     let mut shown = String::new();
     let started = std::cell::RefCell::new(vec![]);
     for item in calls.as_array().into_iter().flatten() {
+        let action = item["action"]
+            .as_str()
+            .ok_or("Fixture tool action required")?;
         let result = t2e::workspace::tools::call(
             &t2e::workspace::tools::Context {
                 db: &db,
@@ -59,11 +62,28 @@ fn runner_tools(
                 },
                 read_only: false,
             },
-            item["action"]
-                .as_str()
-                .ok_or("Fixture tool action required")?,
+            action,
             &item["args"],
         );
+        if result["panel"].is_string() {
+            let id = uuid::Uuid::new_v4().to_string();
+            let detail = json!({
+                "event": "t2e-tool",
+                "id": id,
+                "action": action,
+                "result": result,
+            });
+            db.execute(
+                "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
+                rusqlite::params![
+                    thread,
+                    id,
+                    format!("t2e · {action}"),
+                    detail.to_string(),
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         if let Some(request) = result.get("approvalRequired") {
             hold_for_approval(root, &db, thread, options, item, request)?;
         }

@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
+import { installDirect, sampleAddon } from "./addon-helpers.mjs";
 import {
   act,
   conversationApp,
   dom,
   organizations,
-  pause,
+  problems,
   projectWith,
   until,
 } from "./conversation-helpers.mjs";
@@ -96,6 +99,35 @@ test("panels open as tabs beside each conversation, each conversation keeps its 
   await until(() => account()?.includes("Home writer"), "personal account again");
   await ui.openSession("Studio launch");
   await until(() => draft()?.value === "Poster copy", "second conversation's draft kept");
-  await pause(20);
-  assert.ok(account().includes("Studio writer"));
+  await until(() => account()?.includes("Studio writer"), "company account again");
+});
+
+test("open_panel opens built-in panels like vault-add and installed addon panels in the workbench", async (t) => {
+  const app = await conversationApp(t);
+  const installed = await installDirect(app, sampleAddon());
+  await projectWith(app);
+  await writeFile(
+    join(app.root, "fixture-runner-tools.json"),
+    JSON.stringify({
+      "키 등록 열어줘": [{ action: "open_panel", args: { panel: "vault-add" } }],
+      "보드 애드온 열어줘": [
+        { action: "open_panel", args: { panel: `addon:${installed.id}:board` } },
+      ],
+    }),
+  );
+  const view = await app.restart();
+  const ui = dom(view);
+  const tabs = () =>
+    [...(view.doc.getElementById("workbench-panel")?.querySelectorAll('[role="tab"]') ?? [])].map(
+      (el) => el.textContent.trim(),
+    );
+
+  await ui.openProjects();
+  await ui.click("sample-app");
+  await ui.send("키 등록 열어줘");
+  await until(() => tabs().includes("키 등록"), "vault-add tab opened");
+
+  await ui.send("보드 애드온 열어줘");
+  await until(() => tabs().includes("Sample board"), "addon panel tab opened");
+  assert.deepEqual(problems(app), []);
 });
