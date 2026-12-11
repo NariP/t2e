@@ -96,6 +96,17 @@ fn runner_tools(
         if let Some(card) = result["card"].as_str() {
             shown.push_str(&format!("\n{card}"));
         }
+        let mut log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(root.join("fixture-runner-tool-results.jsonl"))
+            .map_err(|e| e.to_string())?;
+        writeln!(
+            log,
+            "{}",
+            json!({"action": action, "args": &item["args"], "result": &result})
+        )
+        .map_err(|e| e.to_string())?;
         results.push(result);
         for (turn, options) in started.borrow_mut().drain(..) {
             conversation_fixture::delegated(root, turn, options)?;
@@ -166,18 +177,18 @@ fn hold_for_question(
     held[&id] = json!({"thread": thread, "options": options, "action": item["action"], "args": item["args"], "field": request["field"], "choices": request["choices"]});
     std::fs::write(&file, held.to_string()).map_err(|e| e.to_string())
 }
-fn release_approval(root: &std::path::Path, mutation: &Value) -> Result<(), String> {
+fn release_approval(root: &std::path::Path, mutation: &Value) -> Result<String, String> {
     if mutation["kind"] != "answerDecision" {
-        return Ok(());
+        return Ok(String::new());
     }
     let file = root.join("fixture-tool-approvals.json");
     let Ok(bytes) = std::fs::read(&file) else {
-        return Ok(());
+        return Ok(String::new());
     };
     let mut held: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let id = mutation["id"].as_str().unwrap_or("");
     let Some(mut entry) = held.as_object_mut().and_then(|m| m.remove(id)) else {
-        return Ok(());
+        return Ok(String::new());
     };
     std::fs::write(&file, held.to_string()).map_err(|e| e.to_string())?;
     if let Some(field) = entry["field"].as_str().map(str::to_owned) {
@@ -188,11 +199,11 @@ fn release_approval(root: &std::path::Path, mutation: &Value) -> Result<(), Stri
             .find(|c| c["label"] == mutation["answer"])
             .map(|c| c["value"].clone())
         else {
-            return Ok(());
+            return Ok(String::new());
         };
         entry["args"][field] = value;
     } else if mutation["answer"] != "approve" {
-        return Ok(());
+        return Ok(String::new());
     }
     let options: t2e::workspace::Options =
         serde_json::from_value(entry["options"].clone()).map_err(|e| e.to_string())?;
@@ -202,7 +213,7 @@ fn release_approval(root: &std::path::Path, mutation: &Value) -> Result<(), Stri
         &options,
         &json!([{"action": entry["action"], "args": entry["args"]}]),
     )
-    .map(|_| ())
+    .map(|(_, shown)| shown)
 }
 fn answer_held(
     root: &std::path::Path,
@@ -231,7 +242,21 @@ fn answer_held(
         rusqlite::params![state, answer, id],
     )
     .map_err(|e| e.to_string())?;
-    release_approval(root, mutation)?;
+    let shown = release_approval(root, mutation)?;
+    if !shown.trim().is_empty() {
+        let thread: String = db
+            .query_row(
+                "SELECT thread FROM thread_decisions WHERE id=?",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        db.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+            rusqlite::params![thread, shown.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(Some(json!({"state": state})))
 }
 #[derive(Deserialize)]
