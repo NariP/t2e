@@ -39,6 +39,7 @@ fn runner_tools(
                 thread,
                 options,
                 notify: &|_| {},
+                read_only: false,
             },
             item["action"]
                 .as_str()

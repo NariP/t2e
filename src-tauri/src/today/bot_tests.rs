@@ -14,6 +14,7 @@ fn tool(root: &std::path::Path, thread: &str, action: &str, args: Value) -> Valu
             thread,
             options: &options,
             notify: &|_| {},
+            read_only: false,
         },
         action,
         &args,

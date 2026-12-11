@@ -1,3 +1,4 @@
+pub mod agent_desktop;
 pub mod artifacts;
 pub mod browser;
 pub mod chrome;

@@ -15,6 +15,16 @@ fn call_noting(
     args: &Value,
     notify: &dyn Fn(Effect),
 ) -> Value {
+    call_as(db, thread, action, args, notify, false)
+}
+fn call_as(
+    db: &Connection,
+    thread: &str,
+    action: &str,
+    args: &Value,
+    notify: &dyn Fn(Effect),
+    read_only: bool,
+) -> Value {
     let root = db.path().map(std::path::PathBuf::from).unwrap();
     super::call(
         &Context {
@@ -23,6 +33,7 @@ fn call_noting(
             thread,
             options: &options(),
             notify,
+            read_only,
         },
         action,
         args,
@@ -816,4 +827,76 @@ fn every_tool_the_app_handles_is_declared_once_with_its_own_description() {
             .unwrap()
             .mutating
     );
+}
+
+fn fake_desktop() -> std::sync::MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("t2e-desktop-double-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agent-desktop");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\ncase \" $* \" in\n *' snapshot '*) printf '{\"ok\":true,\"data\":{\"ref_count\":1,\"tree\":{\"role\":\"window\",\"children\":[{\"role\":\"button\",\"name\":\"Go\",\"ref_id\":\"@s1:e1\"}]}}}' ;;\n *) printf '{\"ok\":true,\"data\":{\"argv\":\"%s\"}}' \"$*\" ;;\nesac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::agent_desktop::use_binary(path);
+    });
+    ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[test]
+fn desktop_acts_only_on_a_ref_from_this_conversations_latest_snapshot() {
+    let _one = fake_desktop();
+    let f = fixture();
+    let press = json!({"action":"click","ref":"@s1:e1"});
+    let status = call(&f.db, &f.thread, "desktop", &json!({"action":"status"}));
+    assert_eq!(status["ok"], true, "{status}");
+    assert!(status["data"]["argv"]
+        .as_str()
+        .unwrap()
+        .ends_with(" status"));
+    assert!(call(&f.db, &f.thread, "desktop", &press)["error"].is_string());
+    let snapshot = call(
+        &f.db,
+        &f.thread,
+        "desktop",
+        &json!({"action":"snapshot","app":"Notes"}),
+    );
+    assert_eq!(snapshot["data"]["tree"]["children"][0]["ref_id"], "@s1:e1");
+    assert!(
+        call(&f.db, &f.sibling, "desktop", &press)["error"].is_string(),
+        "another conversation cannot use this snapshot's refs"
+    );
+    let pressed = call(&f.db, &f.thread, "desktop", &press);
+    assert!(
+        pressed["data"]["argv"]
+            .as_str()
+            .unwrap()
+            .contains("click @s1:e1"),
+        "{pressed}"
+    );
+    assert!(
+        call(&f.db, &f.thread, "desktop", &press)["error"].is_string(),
+        "every action needs a fresh snapshot"
+    );
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "desktop",
+        &json!({"action":"snapshot","app":"Keychain Access"})
+    )["error"]
+        .is_string());
+}
+
+#[test]
+fn a_read_only_run_can_look_at_an_app_but_not_press() {
+    let _one = fake_desktop();
+    let f = fixture();
+    let look = |args: Value| call_as(&f.db, &f.thread, "desktop", &args, &|_| {}, true);
+    assert_eq!(look(json!({"action":"snapshot","app":"Notes"}))["ok"], true);
+    assert!(look(json!({"action":"click","ref":"@s1:e1"}))["error"].is_string());
 }

@@ -565,6 +565,7 @@ pub fn run(
                         thread: request.thread,
                         options: request.options,
                         notify: request.notify,
+                        read_only: request.agent.read_only,
                     },
                     event["action"].as_str().unwrap_or(""),
                     &event["args"],

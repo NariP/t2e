@@ -23,6 +23,7 @@ fn call(db: &Connection, thread: &str, action: &str, args: Value) -> Value {
             thread,
             options: &options,
             notify: &|_| {},
+            read_only: false,
         },
         action,
         &args,

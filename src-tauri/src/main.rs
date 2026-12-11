@@ -44,6 +44,11 @@ fn main() {
             )?;
             let root = ProfileRoot::start(path)?;
             t2e::simulator::install(&root.0).map_err(std::io::Error::other)?;
+            t2e::agent_desktop::use_binary(
+                app.path()
+                    .resource_dir()?
+                    .join("agent-desktop/agent-desktop"),
+            );
             let store = root.webview_id();
             if !dev::isolated() {
                 chrome::resume_if_registered(&root.0).map_err(std::io::Error::other)?;

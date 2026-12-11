@@ -26,6 +26,7 @@ fn run(root: &std::path::Path, args: Value) -> Value {
             thread: thread["id"].as_str().unwrap(),
             options: &options,
             notify: &|_| {},
+            read_only: false,
         },
         "settings",
         &args,

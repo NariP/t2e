@@ -16,7 +16,7 @@ mod storage;
 mod tests;
 mod waits;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 33] = [
+pub const AVAILABLE: [&str; 34] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -50,6 +50,7 @@ pub const AVAILABLE: [&str; 33] = [
     "script_save",
     "script_run",
     "storage",
+    "desktop",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -67,6 +68,7 @@ pub struct Context<'a> {
     pub thread: &'a str,
     pub options: &'a super::Options,
     pub notify: &'a dyn Fn(Effect),
+    pub read_only: bool,
 }
 pub(super) const TEXT_PAGE: usize = 4000;
 pub(super) const SUMMARY: usize = 200;
@@ -159,6 +161,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "script_save" => scripts::save(db, &scope, args),
         "script_run" => scripts::run(ctx, &scope, args),
         "storage" => storage::call(ctx, args),
+        "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, thread, ctx.read_only, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",
             AVAILABLE.join(", ")
