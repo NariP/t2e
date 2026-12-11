@@ -1,9 +1,8 @@
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { attempt } from "@/lib/attempt";
-import { isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { errorMessage, ignoreOptional } from "./error-text.ts";
+import { useHostEvent } from "./host-events";
 import { useDocumentEvent, useInterval, useWindowEvent } from "./use-event";
 import { type Session, call, nativeWorkspace } from "./workspace";
 
@@ -82,20 +81,7 @@ export function useExternalSessionSync(session: Session | undefined, onUpdated: 
     },
     { on },
   );
-  useEffect(() => {
-    const bridge = (window as Window & { __TAURI_INTERNALS__?: { transformCallback?: unknown } })
-      .__TAURI_INTERNALS__;
-    if (!on || !isTauri() || typeof bridge?.transformCallback !== "function") return;
-    let active = true;
-    const stop = listen("external-log-changed", () => {
-      if (active) void updated.current();
-    });
-    ignoreOptional(stop);
-    return () => {
-      active = false;
-      ignoreOptional(stop.then((unsubscribe) => unsubscribe()));
-    };
-  }, [on]);
+  useHostEvent("external-log-changed", () => void updated.current(), on);
   useInterval(
     () => {
       void sync();

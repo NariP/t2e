@@ -3218,5 +3218,61 @@
       "F01-03",
       "F01-17"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/event-subscriptions.test.mjs",
+    "name": "a live poll store reads 60 times a minute before any change event and 2 times a minute after one, and each event costs exactly one read",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/event-subscriptions.test.mjs",
+    "name": "change events during an in-flight read are coalesced into exactly one follow-up read",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/event-subscriptions.test.mjs",
+    "name": "the conversation list stops its one-second poll once change events flow and a write shows after exactly one extra list read",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/event-subscriptions.test.mjs",
+    "name": "the pet window re-reads exactly once per pet update and stops its two-second poll once events flow",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/event-subscriptions.test.mjs",
+    "name": "bot flows do not reload on a timer while idle and reload once per job update",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "changes::tests::performance_contract_one_change_event_per_committed_transaction_and_none_while_idle",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "changes::tests::performance_contract_writes_from_another_process_connection_are_seen",
+    "ids": [
+      "performance-contracts"
+    ]
   }
 ]

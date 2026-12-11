@@ -1,5 +1,6 @@
 import type { Provider } from "@/lib/providers";
 import { useSyncExternalStore } from "react";
+import { onHostEvent } from "./host-events";
 import type { JournalEntry } from "./journal-view";
 import { readRecords, watchRecords } from "./records";
 import { signals } from "./signals";
@@ -72,9 +73,13 @@ function subscribe(fn: () => void) {
     const b = signals.recordsChange.on((kind) => {
       if (kind === "routines") void refreshCapture();
     });
+    const routineChanges = (["t2e:routines", "t2e:routine-error", "t2e:jobs"] as const).map(
+      (name) => onHostEvent(name, () => void refreshCapture()),
+    );
     unwatch = () => {
       a();
       b();
+      for (const stop of routineChanges) stop();
     };
   }
   return () => {

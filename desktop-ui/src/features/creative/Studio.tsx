@@ -2,9 +2,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { useHostEvent } from "@/lib/host-events";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useJobUpdates } from "../jobs/useJobUpdates";
 import { usePreferences } from "../organizations/preferences-store";
 import { useDirectory } from "../organizations/store";
 import { type Asset, Gallery, Preview } from "../storage/WorkspaceMedia";
@@ -61,7 +61,7 @@ export function Studio({ org, ko }: { org: string; ko: boolean }) {
       if (run.current === id) fail(String(e));
     }
   }, [org, search, offset]);
-  useJobUpdates(() => {
+  useHostEvent("t2e:jobs", () => {
     void reload();
   });
   useEffect(() => {

@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { useHostEvent } from "@/lib/host-events";
 import type { Provider } from "@/lib/providers";
 import { useNow } from "@/lib/use-now";
 import { useOrgSessionRows, useWorkspaceProjects } from "@/lib/use-workspace";
@@ -90,6 +91,9 @@ export function RoutinesPanel({
     if (nativeWorkspace)
       void refreshNow().catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")));
   }, []);
+  useHostEvent(["t2e:routines", "t2e:routine-error", "t2e:jobs"], () => {
+    void refreshNow().catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")));
+  });
   const localTime = (iso: string) => {
     const d = new Date(iso);
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);

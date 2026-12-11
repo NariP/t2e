@@ -1,6 +1,7 @@
 pub mod agent_desktop;
 pub mod artifacts;
 pub mod browser;
+pub mod changes;
 pub mod chrome;
 pub mod dev;
 pub mod flows;

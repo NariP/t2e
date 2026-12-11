@@ -4,6 +4,7 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/error-text";
+import { useHostEvent } from "@/lib/host-events";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import byte from "../../../../integrations/byteplus-video/artifact.json";
@@ -13,7 +14,6 @@ import seed from "../../../../integrations/seedance-video/artifact.json";
 import type { Artifact, Manifest } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import { attempt } from "../attempt";
-import { useJobUpdates } from "../jobs/useJobUpdates";
 import { ConnectorKeySettings } from "../organizations/ConnectorKeySettings";
 import { selectConnectorKey } from "../organizations/connector-keys";
 import { useDirectory } from "../organizations/store";
@@ -73,7 +73,7 @@ export function Generation({ org, ko, threads }: Props) {
   useEffect(() => {
     void load().catch((e) => fail(String(e)));
   }, [load]);
-  useJobUpdates(() => {
+  useHostEvent("t2e:jobs", () => {
     void load().catch((e) => fail(String(e)));
   });
   async function perform(fn: () => Promise<void>) {

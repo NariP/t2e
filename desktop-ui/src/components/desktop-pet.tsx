@@ -1,9 +1,9 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
-import { useVisibleInterval } from "@/lib/use-event";
+import { useLiveInterval } from "@/lib/host-events";
 import { call } from "@/lib/workspace";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable } from "./ui/rows";
 import "./desktop-pet.css";
 type Waiting = { sessionId: string; title: string; botId?: string | null; org?: string | null };
@@ -15,13 +15,17 @@ export function DesktopPet() {
   const [error, setError] = useState("");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const inflight = useRef(false);
+  const again = useRef(false);
   const hide = useHide();
   useEffect(() => {
     document.documentElement.classList.add("pet-window");
     return () => document.documentElement.classList.remove("pet-window");
   }, []);
-  useVisibleInterval(() => {
-    if (inflight.current) return;
+  const read = () => {
+    if (inflight.current) {
+      again.current = true;
+      return;
+    }
     inflight.current = true;
     void attempt(
       async () => {
@@ -35,9 +39,21 @@ export function DesktopPet() {
       },
       () => {
         inflight.current = false;
+        if (again.current) {
+          again.current = false;
+          read();
+        }
       },
     );
-  }, 2000);
+  };
+  useLiveInterval(read, ["t2e:pet-update", "t2e:jobs", "t2e:workspace-changed"], 2000, 30000);
+  const reread = useEffectEvent(read);
+  const shown = useRef(hide);
+  useEffect(() => {
+    if (shown.current === hide) return;
+    shown.current = hide;
+    reread();
+  }, [hide]);
   const asks = waiting.filter(
     (item) =>
       !(

@@ -1,0 +1,213 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import test, { mock } from "node:test";
+import { createPollStore } from "../../desktop-ui/src/lib/poll-store.ts";
+import { desktopCode, openApp } from "../desktop/app.mjs";
+import { botApp, screen } from "../desktop/bot-helpers.mjs";
+import { mountDesktop } from "../desktop/dom-fixture.mjs";
+import { cleanup } from "../desktop/fixture-host.mjs";
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const idle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function liveStore() {
+  let reads = 0;
+  let release;
+  let held = false;
+  const listeners = new Set();
+  const store = createPollStore(
+    0,
+    () => {
+      reads++;
+      if (!held) return Promise.resolve(reads);
+      return new Promise((resolve) => {
+        release = () => resolve(reads);
+      });
+    },
+    () => 1000,
+    false,
+    {
+      on: (changed) => {
+        listeners.add(changed);
+        return () => listeners.delete(changed);
+      },
+      slow: () => 30000,
+    },
+  );
+  return {
+    store,
+    reads: () => reads,
+    listeners,
+    emit: () => {
+      for (const fn of listeners) fn();
+    },
+    hold: (on) => {
+      held = on;
+    },
+    release: () => release?.(),
+  };
+}
+
+async function minute() {
+  for (let i = 0; i < 60; i++) {
+    mock.timers.tick(1000);
+    await settle();
+  }
+}
+
+test("a live poll store reads 60 times a minute before any change event and 2 times a minute after one, and each event costs exactly one read", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
+  const live = liveStore();
+  const off = live.store.subscribe(() => {});
+  await settle();
+  assert.equal(live.reads(), 1);
+  await minute();
+  assert.equal(live.reads(), 61);
+  live.emit();
+  await settle();
+  assert.equal(live.reads(), 62);
+  const before = live.reads();
+  await minute();
+  assert.equal(live.reads() - before, 2);
+  const next = live.reads();
+  live.emit();
+  await settle();
+  assert.equal(live.reads() - next, 1);
+  off();
+  assert.equal(live.listeners.size, 0);
+  live.emit();
+  await minute();
+  assert.equal(live.reads() - next, 1);
+});
+
+test("change events during an in-flight read are coalesced into exactly one follow-up read", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
+  const live = liveStore();
+  const off = live.store.subscribe(() => {});
+  t.after(off);
+  await settle();
+  live.hold(true);
+  live.emit();
+  await settle();
+  const started = live.reads();
+  for (let i = 0; i < 5; i++) live.emit();
+  await settle();
+  assert.equal(live.reads(), started);
+  live.hold(false);
+  live.release();
+  await settle();
+  await settle();
+  assert.equal(live.reads(), started + 1);
+});
+
+const indexReads = (calls) =>
+  calls.filter((c) => c.command === "workspace_query" && c.args.request.kind === "rendererIndex")
+    .length;
+
+test("the conversation list stops its one-second poll once change events flow and a write shows after exactly one extra list read", async (t) => {
+  const calls = [];
+  const app = await openApp(t, {
+    language: "ko",
+    visible: true,
+    commands: {
+      workspace_query(args, forward) {
+        calls.push({ command: "workspace_query", args });
+        return forward();
+      },
+    },
+  });
+  const view = app.view;
+  await view.click("프로젝트");
+  const polled = indexReads(calls);
+  await idle(3200);
+  assert.ok(indexReads(calls) - polled >= 2, "polls every second before any event");
+  view.emit("t2e:workspace-changed", null);
+  await view.find(() => indexReads(calls) > polled, "read after the first event");
+  await idle(300);
+  const quiet = indexReads(calls);
+  await idle(3200);
+  assert.equal(indexReads(calls), quiet);
+  await app.backend.invoke("workspace_mutate", {
+    request: { kind: "connectProject", org: "personal", path: app.root },
+  });
+  const name = basename(app.root);
+  await idle(1200);
+  assert.equal(indexReads(calls), quiet);
+  assert.ok(!view.doc.body.textContent.includes(name));
+  view.emit("t2e:workspace-changed", null);
+  await view.find(() => view.doc.body.textContent.includes(name), "new project listed");
+  await idle(300);
+  assert.equal(indexReads(calls), quiet + 1);
+});
+
+async function installPet(backend) {
+  const read = async (path) => JSON.parse(await readFile(join("addons/desktop-pet", path), "utf8"));
+  await backend.invoke("artifact_library", {
+    request: {
+      op: "install",
+      origin: "local:desktop-pet",
+      bundle: {
+        manifest: await read("artifact.json"),
+        files: { "panels/pet.json": await read("panels/pet.json") },
+      },
+      context: null,
+    },
+  });
+}
+
+test("the pet window re-reads exactly once per pet update and stops its two-second poll once events flow", async (t) => {
+  const app = await openApp(t, { language: "ko" });
+  await installPet(app.backend);
+  const calls = [];
+  const pet = mountDesktop(
+    await desktopCode(),
+    {
+      invoke: (command, args) => {
+        calls.push(command);
+        return app.backend.invoke(command, args);
+      },
+    },
+    { events: true, path: "/?pet=1" },
+  );
+  cleanup(t, () => pet.close());
+  const reads = () => calls.filter((c) => c === "pet_status").length;
+  await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "T2E", "pet");
+  const polled = reads();
+  await idle(4200);
+  assert.ok(reads() - polled >= 1, "polls before any event");
+  pet.emit("t2e:pet-update", null);
+  await pet.find(() => reads() > polled + 1, "read after the event");
+  await idle(300);
+  const quiet = reads();
+  for (const name of ["t2e:pet-update", "t2e:jobs", "t2e:workspace-changed"]) {
+    pet.emit(name, null);
+    await idle(300);
+  }
+  assert.equal(reads(), quiet + 3);
+  await idle(4200);
+  assert.equal(reads(), quiet + 3);
+});
+
+test("bot flows do not reload on a timer while idle and reload once per job update", async (t) => {
+  const app = await botApp(t);
+  const s = screen(app);
+  await app.backend.invoke("workspace_mutate", {
+    request: { kind: "newBot", org: "personal", name: "Flow Watcher" },
+  });
+  await s.openBot("Flow Watcher");
+  const lists = () =>
+    app.backend.calls.filter((c) => c.command === "bot_flow" && c.args.action?.op === "list")
+      .length;
+  await s.view().find(() => lists() > 0, "flows listed");
+  await idle(300);
+  const quiet = lists();
+  await idle(3200);
+  assert.equal(lists(), quiet);
+  s.view().emit("t2e:jobs", null);
+  await s.view().find(() => lists() > quiet, "reload after a job update");
+  await idle(300);
+  assert.equal(lists(), quiet + 1);
+});

@@ -6,17 +6,22 @@ export type PollStore<T> = StoreApi<Polled<T>> & {
   getSnapshot: () => Polled<T>;
   refresh: () => Promise<void>;
 };
+export type LiveSource = { on: (changed: () => void) => () => void; slow: () => number };
 export function createPollStore<T>(
   initial: T,
   read: () => Promise<T>,
   interval: () => number,
   identityOnly = false,
+  live?: LiveSource,
 ): PollStore<T> {
   const store = createStore<Polled<T>>(() => ({ data: initial, error: "" }));
   let serialized = identityOnly ? "" : JSON.stringify(initial);
   let pending: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let watchers = 0;
+  let heard = false;
+  let again = false;
+  let stop: (() => void) | undefined;
   function publish(next: Polled<T>) {
     const started = performance.now();
     store.setState(next, true);
@@ -25,10 +30,18 @@ export function createPollStore<T>(
   function schedule() {
     if (timer) clearTimeout(timer);
     if (watchers)
-      timer = setTimeout(() => {
-        timer = undefined;
-        void refresh();
-      }, interval());
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          void refresh();
+        },
+        heard && live ? live.slow() : interval(),
+      );
+  }
+  function changed() {
+    heard = true;
+    if (pending) again = true;
+    else void refresh();
   }
   function refresh(): Promise<void> {
     if (pending) return pending;
@@ -49,19 +62,28 @@ export function createPollStore<T>(
       })
       .finally(() => {
         pending = undefined;
-        schedule();
+        if (again && watchers) {
+          again = false;
+          void refresh();
+        } else schedule();
       });
     return pending;
   }
   const subscribe: typeof store.subscribe = (listener) => {
     const off = store.subscribe(listener);
     watchers += 1;
-    if (watchers === 1) void refresh();
+    if (watchers === 1) {
+      stop = live?.on(changed);
+      void refresh();
+    }
     return () => {
       off();
       watchers -= 1;
-      if (!watchers && timer) {
-        clearTimeout(timer);
+      if (!watchers) {
+        stop?.();
+        stop = undefined;
+        again = false;
+        if (timer) clearTimeout(timer);
         timer = undefined;
       }
     };

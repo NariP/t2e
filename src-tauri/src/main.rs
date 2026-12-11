@@ -65,6 +65,7 @@ fn main() {
             storage::creative::start(app.handle(), &root.0);
             t2e::jobs::start_wakes(app.handle(), &root.0);
             t2e::routines::start(app.handle(), &root.0);
+            t2e::changes::start(app.handle(), &root.0);
             {
                 use tauri::Listener;
                 let handle = app.handle().clone();
