@@ -1,4 +1,4 @@
-import { create } from "zustand";
+import { create } from "../../../desktop-ui/src/features/addons/store.ts";
 export type Playback = {
   ready: boolean;
   ended?: boolean;

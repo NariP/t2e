@@ -37,7 +37,7 @@ export const signals = {
   captureOpen: signal<unknown>("t2e-capture-open"),
   botHandoff: signal("t2e-bot-handoff"),
   uiRequest: signal<unknown>("t2e-ui-request"),
-  youtubeRequest: signal("t2e-youtube-request"),
+  addonRequest: signal<string>("t2e-addon-request"),
   terminalFocus: signal("t2e-terminal-focus"),
   navigate: signal<string>("t2e:navigate"),
   botSeen: signal("t2e-bot-seen"),

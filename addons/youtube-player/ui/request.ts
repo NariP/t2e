@@ -1,4 +1,6 @@
-import { signals } from "./signals";
+import { signals } from "../../../desktop-ui/src/lib/signals.ts";
+
+export const ADDON_KEY = "youtube-player";
 export type YoutubeRequest = {
   action: "open" | "search" | "play" | "pause" | "next" | "mute";
   query?: string;
@@ -7,7 +9,7 @@ export type YoutubeRequest = {
 const pending = new Map<string, YoutubeRequest>();
 export function queueYoutube(org: string, request: YoutubeRequest) {
   pending.set(org, request);
-  signals.youtubeRequest.send();
+  signals.addonRequest.send(ADDON_KEY);
 }
 export function takeYoutube(org: string) {
   const request = pending.get(org);
@@ -31,4 +33,10 @@ export function parseYoutube(text: string): YoutubeRequest | null {
   return cleaned
     ? { action: "search", query: cleaned, autoplay: /틀어|켜줘|재생/.test(query) }
     : { action: "open" };
+}
+export function claim(text: string, org: string) {
+  const request = parseYoutube(text);
+  if (!request) return false;
+  queueYoutube(org, request);
+  return true;
 }

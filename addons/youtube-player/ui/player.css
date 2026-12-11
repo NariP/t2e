@@ -580,3 +580,19 @@ button.youtube-playlist-row:hover {
 .youtube-current-track svg {
   color: var(--brand);
 }
+.youtube-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  height: 100%;
+}
+.youtube-panel > .tool-pane {
+  flex-shrink: 0;
+  gap: 10px;
+}
+.youtube-panel .browser-workspace {
+  min-height: 300px !important;
+}
+.youtube-panel details > form {
+  margin-top: 10px;
+}

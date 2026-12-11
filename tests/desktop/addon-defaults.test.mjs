@@ -98,6 +98,39 @@ test("a new install opens the bundled simulator and notification settings, colle
   assert.ok(player);
   await view.click("오늘");
   assert.ok((await composerMenu(view)).includes("YouTube"));
+  const ask = async (text) => {
+    const box = await view.find(
+      () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
+      "composer",
+    );
+    h.type(box, text);
+    await view.click("요청 보내기");
+  };
+  const runs = () => app.backend.calls.filter((c) => c.command === "workspace_run").length;
+  const before = runs();
+  const playerPanels = () => view.doc.querySelectorAll(".youtube-panel");
+  await ask("/youtube");
+  await view.find(() => h.tabs().includes("YouTube"), "player tab from the slash command");
+  const panel = await view.find(() => view.doc.querySelector(".youtube-panel"), "player panel");
+  assert.ok(!panel.closest("[hidden]"), "the player panel is shown in its tab");
+  player.click();
+  const mini = await view.find(
+    () => view.doc.querySelector('.youtube-mini-popover[aria-label="음악 플레이어"]'),
+    "header mini player",
+  );
+  assert.match(mini.textContent, /재생할 영상을 선택하세요|재생할 음악을 선택해 주세요/);
+  h.key(mini, "Escape");
+  await view.find(() => !view.doc.querySelector(".youtube-mini-popover"), "mini player closed");
+  await view.click("YouTube 닫기");
+  await view.find(() => !h.tabs().includes("YouTube"), "player tab closed");
+  assert.equal(playerPanels().length, 1, "the player stays alive after its tab closes");
+  assert.equal(playerPanels()[0], panel);
+  assert.ok(panel.closest("[hidden]"), "the closed player is hidden, not removed");
+  await ask("유튜브");
+  await view.find(() => h.tabs().includes("YouTube"), "player tab from a typed request");
+  assert.equal(playerPanels()[0], panel);
+  assert.ok(!panel.closest("[hidden]"));
+  assert.equal(runs(), before, "player requests never reach the runner");
   const manager = await h.openSettingsTab("애드온");
   assert.match(manager.textContent, /Device simulator 1\.0\.0/);
   assert.match(manager.textContent, /YouTube player \(unofficial\) 1\.0\.0/);

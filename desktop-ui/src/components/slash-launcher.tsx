@@ -1,3 +1,4 @@
+import { addonSlashCommands, useInstalledAddons } from "@/features/addons/model";
 import {
   type EngineCommand,
   filterEngineCommands,
@@ -54,15 +55,17 @@ export function useSlashLauncher({
     setError("");
   }
   const searching = /^[/\$]/.test(value.trimStart());
+  const installedAddons = useInstalledAddons().items;
+  const addonCommands = useMemo(() => addonSlashCommands(installedAddons), [installedAddons]);
   const catalog = useEngineCommands(provider, projectId, searching);
   const engineCommands = useMemo(
-    () => catalog.commands.filter((c) => !matchSlash(`/${c.name}`)),
-    [catalog.commands],
+    () => catalog.commands.filter((c) => !matchSlash(`/${c.name}`, addonCommands)),
+    [catalog.commands, addonCommands],
   );
   const invocation = searching ? resolveEngineCommand(value, engineCommands) : null;
   const matches: (SlashCommand | EngineCommand)[] = searching
     ? [
-        ...(value.trimStart().startsWith("$") ? [] : filterSlash(value)),
+        ...(value.trimStart().startsWith("$") ? [] : filterSlash(value, addonCommands)),
         ...filterEngineCommands(value, engineCommands),
       ]
     : [];
@@ -117,7 +120,7 @@ export function useSlashLauncher({
     }
     if (!/^[/\$]/.test(text.trimStart())) return false;
     if (slashRequest(text) || resolveEngineCommand(text, engineCommands)) return false;
-    const command = matchSlash(text);
+    const command = matchSlash(text, addonCommands);
     if (command) choose(command);
     else {
       setDismissed(false);
@@ -148,7 +151,7 @@ export function useSlashLauncher({
     if (visible && e.key === "Enter" && !e.shiftKey && slashRequest(value)) return false;
     if (visible && ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab")) {
       e.preventDefault();
-      const exact = matchSlash(value);
+      const exact = matchSlash(value, addonCommands);
       if (exact) choose(exact);
       else if (matches[selected]) choose(matches[selected]);
       else execute(value);

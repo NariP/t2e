@@ -23,6 +23,7 @@ import { VoiceInput } from "./voice-input";
 const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
+import { claimAddonText, readInstalledAddons } from "@/features/addons/model";
 import {
   mentionOf,
   perWorkspace,
@@ -50,7 +51,6 @@ import {
   remoteWorkspace,
 } from "@/lib/workspace";
 import { workspaceStore } from "@/lib/workspace-store";
-import { parseYoutube, queueYoutube } from "@/lib/youtube";
 import { ArrowRight, ArrowUp, FolderOpen, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
@@ -470,10 +470,11 @@ export function TodayWorkspace({
       open("weather");
       return;
     }
-    const youtube = attachment.files.length ? null : parseYoutube(text);
-    if (youtube) {
-      queueYoutube(org, youtube);
-      open("youtube");
+    const claimed = attachment.files.length
+      ? null
+      : claimAddonText(readInstalledAddons(), text, org);
+    if (claimed) {
+      open(claimed);
       setPrompt("");
       return;
     }

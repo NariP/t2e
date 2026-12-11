@@ -13,14 +13,7 @@ import {
 } from "../artifacts/client";
 import { addonPanelId, builtinOf, useInstalledAddons } from "./model";
 
-const panelBuiltins: string[] = [
-  "youtube",
-  "simulator",
-  "deployments",
-  "create",
-  "polish",
-  "usage",
-];
+const panelBuiltins: string[] = ["simulator", "deployments", "create", "polish", "usage"];
 function openTargets(item: Artifact): { id: PanelId; title: string }[] {
   const m = item.bundle.manifest;
   const builtin = builtinOf(item);

@@ -1,4 +1,5 @@
-import type { Playback } from "@/lib/youtube-player-state";
+import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider";
 import {
   Music2,
   Pause,
@@ -10,10 +11,9 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
-} from "lucide-react";
-import { Button } from "./ui/button";
-import { Slider } from "./ui/slider";
-import "@/youtube-player.css";
+} from "@/features/addons/icons";
+import type { Playback } from "./state.ts";
+import "./player.css";
 const clock = (seconds = 0) =>
   `${Math.floor(seconds / 60)}:${Math.floor(seconds % 60)
     .toString()

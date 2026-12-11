@@ -33,6 +33,7 @@ const DeploymentChatCard = deferred<
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
 import { AgentMark } from "@/components/agent-mark";
 import { Select } from "@/components/ui/select";
+import { claimAddonText, readInstalledAddons } from "@/features/addons/model";
 import {
   currentWorkspace,
   perWorkspace,
@@ -46,7 +47,6 @@ import { useAppToolEvents } from "@/lib/use-app-tool-events";
 import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { workspaceStore } from "@/lib/workspace-store";
-import { parseYoutube, queueYoutube } from "@/lib/youtube";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
 import { type DraftAttachment, useComposerAttachments } from "./composer-attachments";
@@ -583,10 +583,11 @@ export function ProjectWorkspace({
     if (submission.sending() || (!prompt.trim() && !attachment.files.length)) return;
     if (slash.execute(prompt)) return;
     if (!active && !session?.followUps?.length) {
-      const yt = attachment.files.length ? null : parseYoutube(prompt);
-      if (yt) {
-        queueYoutube(project?.org || org, yt);
-        openPanel("youtube");
+      const claimed = attachment.files.length
+        ? null
+        : claimAddonText(readInstalledAddons(), prompt, project?.org || org);
+      if (claimed) {
+        openPanel(claimed);
         setPrompt("");
         return;
       }

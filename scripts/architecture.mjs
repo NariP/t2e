@@ -58,7 +58,7 @@ export async function inspectSources(root) {
       const target = options.find((p) => all.has(p));
       if (target) targets.push(target);
       else if (
-        path.startsWith("../vendor/") &&
+        (path.startsWith("../vendor/") || /^(?:\.\.\/)+addons\//u.test(path)) &&
         (await stat(join(root, path)).catch(() => null))?.isFile()
       )
         continue;

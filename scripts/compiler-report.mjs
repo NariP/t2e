@@ -2,7 +2,10 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compileReact } from "./react-compiler.mjs";
 
-export const BUDGETS = [{ root: "desktop-ui/src", skips: 1 }];
+export const BUDGETS = [
+  { root: "desktop-ui/src", skips: 1 },
+  { root: "addons", skips: 0 },
+];
 
 export async function compilerReport(roots = BUDGETS) {
   const results = [];

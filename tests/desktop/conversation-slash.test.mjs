@@ -35,7 +35,6 @@ const panels = {
   media: "소재 뷰어",
   polish: "윤문",
   weather: "날씨",
-  youtube: "YouTube",
   settings: "설정",
   todo: "할 일",
   journal: "일지",
@@ -76,7 +75,7 @@ test("typing / lists every built-in command and each one opens its panel, page o
     return names.length >= expected.length ? names : null;
   }, "slash menu");
   assert.deepEqual([...listed].sort(), [...expected].sort());
-  assert.equal(builtIn.length, 38);
+  assert.equal(builtIn.length, 37);
   ui.type(box, "");
 
   const tab = () =>
@@ -193,7 +192,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
     ["/release-notes", "스킬"],
     ["/security-review", "실행기 명령"],
   ]);
-  assert.equal(options().length, 47, "38 T2E commands, 2 skills, and 7 runner commands");
+  assert.equal(options().length, 46, "37 T2E commands, 2 skills, and 7 runner commands");
 
   ui.type(box, "/check-api");
   const customOption = await until(() => {

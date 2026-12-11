@@ -34,9 +34,6 @@ export const SessionCommandPanel = deferred<
 export const ProjectDesk = deferred<
   React.ComponentProps<typeof import("@/components/project-desk")["ProjectDesk"]>
 >(() => import("@/components/project-desk").then((m) => ({ default: m.ProjectDesk })));
-export const YoutubePanel = deferred<
-  React.ComponentProps<typeof import("@/components/youtube-panel")["YoutubePanel"]>
->(() => import("@/components/youtube-panel").then((m) => ({ default: m.YoutubePanel })));
 export const SkillManager = deferred<
   React.ComponentProps<typeof import("@/components/skill-manager")["SkillManager"]>
 >(() => import("@/components/skill-manager").then((m) => ({ default: m.SkillManager })));

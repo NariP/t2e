@@ -3,6 +3,9 @@
   "files": {
     "include": [
       "desktop-ui/**",
+      "addons/**/*.ts",
+      "addons/**/*.tsx",
+      "addons/**/*.css",
       "scripts/**",
       "quality/browser/**",
       "public/diagrams/*.js",
@@ -76,7 +79,7 @@
   },
   "overrides": [
     {
-      "include": ["desktop-ui/src/**/*.tsx"],
+      "include": ["desktop-ui/src/**/*.tsx", "addons/**/*.tsx"],
       "linter": {
         "rules": {
           "nursery": {
@@ -96,7 +99,7 @@
       }
     },
     {
-      "include": ["desktop-ui/tests/**"],
+      "include": ["desktop-ui/tests/**", "addons/*/tests/**"],
       "linter": {
         "rules": {
           "style": {

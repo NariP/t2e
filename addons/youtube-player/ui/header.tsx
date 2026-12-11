@@ -1,15 +1,12 @@
-import "@/youtube-player.css";
-import { useNowPlayingYoutubePlayer } from "@/lib/youtube-player-state";
-import { Music2, Settings2 } from "lucide-react";
+import "./player.css";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Music2, Settings2 } from "@/features/addons/icons";
+import type { AddonHeaderProps } from "@/features/addons/native-types";
 import { useState } from "react";
-import { Button } from "./ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { YoutubePlayerControls } from "./youtube-player-controls";
-export function YoutubePopover({
-  org,
-  onOpen,
-  onVisibilityChange,
-}: { org: string; onOpen: () => void; onVisibilityChange: (open: boolean) => void }) {
+import { YoutubePlayerControls } from "./controls.tsx";
+import { useNowPlayingYoutubePlayer } from "./state.ts";
+export function YoutubePopover({ org, onOpen, onVisibilityChange }: AddonHeaderProps) {
   const [open, setOpen] = useState(false);
   const changeOpen = (value: boolean) => {
     setOpen(value);

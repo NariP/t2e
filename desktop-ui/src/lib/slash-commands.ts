@@ -1,3 +1,5 @@
+import type { AddonSlash } from "../features/addons/model";
+
 export const STORAGE_REQUEST =
   "저장 공간을 유형별로 확인해 줘. 정리할 항목을 고르면 미리보기 카드로 보여 주고, 내가 카드에서 승인하기 전에는 아무것도 지우지 마.";
 export const slashCommands = [
@@ -64,7 +66,6 @@ export const slashCommands = [
   { name: "media", label: "소재", description: "이미지·영상·카드뉴스 보기", panel: "media" },
   { name: "polish", label: "윤문", description: "글 다듬기", panel: "polish" },
   { name: "weather", label: "날씨", description: "날씨 확인", panel: "weather" },
-  { name: "youtube", label: "유튜브", description: "검색·재생목록·재생 제어", panel: "youtube" },
   { name: "settings", label: "설정", description: "앱 설정 열기", panel: "settings" },
   { name: "projects", label: "프로젝트", description: "프로젝트 목록으로 이동", page: "projects" },
   { name: "todo", label: "할 일", description: "할 일 기록·관리", panel: "todo" },
@@ -95,19 +96,24 @@ export const slashCommands = [
   { name: "attach", label: "파일 첨부", description: "파일 선택 창 열기", action: "attach" },
   { name: "help", label: "명령어 안내", description: "지원하는 명령어 목록", action: "help" },
 ] as const;
-export type SlashCommand = (typeof slashCommands)[number];
+export type SlashCommand = (typeof slashCommands)[number] | AddonSlash;
 export function slashRequest(text: string) {
   const command = matchSlash(text);
   return command && "prompt" in command ? command.prompt : null;
 }
-export function matchSlash(text: string) {
+export function matchSlash(text: string, extra: readonly AddonSlash[] = []) {
   const value = text.trim();
   if (!value.startsWith("/")) return null;
-  return slashCommands.find((c) => `/${c.name}` === value.toLowerCase()) || undefined;
+  const name = value.toLowerCase();
+  return (
+    slashCommands.find((c) => `/${c.name}` === name) ||
+    extra.find((c) => `/${c.name}` === name) ||
+    undefined
+  );
 }
-export function filterSlash(text: string) {
+export function filterSlash(text: string, extra: readonly AddonSlash[] = []): SlashCommand[] {
   const q = text.trim().slice(1).toLowerCase();
-  return slashCommands.filter(
+  return [...slashCommands, ...extra].filter(
     (c) => c.name.includes(q) || c.label.includes(q) || c.description.includes(q),
   );
 }

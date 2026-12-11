@@ -6,6 +6,7 @@ import {
   THEME_FILE,
   classScope,
   errorBudgetProblems,
+  inspectAddonNames,
   inspectClasses,
   inspectColors,
   inspectDesktopUi,
@@ -60,7 +61,10 @@ test("the shared homes and safe forms pass", () => {
   assert.deepEqual(messages("components/panel.tsx", safe), []);
   assert.deepEqual(messages("lib/stored.ts", "localStorage.getItem('x')"), []);
   assert.deepEqual(messages("lib/session-git.ts", "call('session_git',{})"), []);
-  assert.deepEqual(messages("components/youtube-panel.tsx", "setInterval(()=>{},400)"), []);
+  assert.deepEqual(
+    messages("../../addons/youtube-player/ui/panel.tsx", "setInterval(()=>{},400)"),
+    [],
+  );
   assert.deepEqual(messages("components/ui/button.tsx", "export const B=()=> <button/>"), []);
 });
 
@@ -321,6 +325,24 @@ test("raw error renderings and silent swallows only go down from their stored bu
   assert.equal(over.length, 2, over.join(" | "));
   assert.match(over[0], /raw error/);
   assert.match(over[1], /silent/);
+});
+
+test("core screen code may not name an add-on, while the add-on's own files may", () => {
+  const named = inspectAddonNames(
+    "components/workbench.tsx",
+    'const a = 1;\nopen("youtube");\nconst label = "YouTube";',
+  );
+  assert.deepEqual(
+    named.map((p) => p.line),
+    [2, 3],
+  );
+  assert.match(named[0].message, /belongs to an add-on/);
+  assert.deepEqual(inspectAddonNames("workbench.css", ".youtube-panel{display:flex}").length, 1);
+  assert.deepEqual(
+    inspectAddonNames("../../addons/youtube-player/ui/panel.tsx", 'open("youtube")'),
+    [],
+  );
+  assert.deepEqual(inspectAddonNames("components/workbench.tsx", "open(addonPanel)"), []);
 });
 
 test("the desktop UI has no guard problems", async () => {

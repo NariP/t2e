@@ -1,19 +1,8 @@
-import { attempt } from "@/lib/attempt";
-import { errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
-import { isShared } from "@/lib/orgs";
-import { mutateRecord, readRecords, watchRecords } from "@/lib/records";
-import { withSharedRecords } from "@/lib/shared-records";
-import { signals } from "@/lib/signals";
-import { readStored, writeStored } from "@/lib/stored";
-import { useWindowVisible } from "@/lib/use-event";
-import { call, nativeWorkspace } from "@/lib/workspace";
-import { takeYoutube } from "@/lib/youtube";
-import {
-  type Playback,
-  publishYoutubePlayer,
-  removeYoutubePlayer,
-} from "@/lib/youtube-player-state";
-import { type YoutubeTrack, sameYoutubeCatalog, youtubeQueue } from "@/lib/youtube-queue";
+import { type BrowserSeed, BrowserWorkspace } from "@/components/browser-workspace";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Item, MenuButton } from "@/components/ui/rows";
+import { Select } from "@/components/ui/select";
 import {
   ArrowLeft,
   AudioLines,
@@ -26,7 +15,16 @@ import {
   Search,
   Settings2,
   Trash2,
-} from "lucide-react";
+} from "@/features/addons/icons";
+import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
+import { isShared } from "@/lib/orgs";
+import { mutateRecord, readRecords, watchRecords } from "@/lib/records";
+import { withSharedRecords } from "@/lib/shared-records";
+import { signals } from "@/lib/signals";
+import { readStored, writeStored } from "@/lib/stored";
+import { useWindowVisible } from "@/lib/use-event";
+import { call, nativeWorkspace } from "@/lib/workspace";
 import {
   type Dispatch,
   type ReactNode,
@@ -37,14 +35,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { type BrowserSeed, BrowserWorkspace } from "./browser-workspace";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { MenuButton } from "./ui/rows";
-import { Item } from "./ui/rows";
-import { Select } from "./ui/select";
-import { YoutubePlayerControls } from "./youtube-player-controls";
-import "@/youtube-player.css";
+import { YoutubePlayerControls } from "./controls.tsx";
+import { type YoutubeTrack, sameYoutubeCatalog, youtubeQueue } from "./queue.ts";
+import { ADDON_KEY, takeYoutube } from "./request.ts";
+import { type Playback, publishYoutubePlayer, removeYoutubePlayer } from "./state.ts";
+import "./player.css";
 const withoutSharedMark = <T extends { id: string }>(row: T): T => {
   const { shared: _shared, ...rest } = row as T & { shared?: boolean };
   return rest as T;
@@ -554,7 +549,9 @@ function YoutubePanelBody({
   useEffect(() => {
     if (active && ready) onRequest();
   }, [active, ready, profile, playTab, playlists, org, queue, cursor]);
-  signals.youtubeRequest.useOn(receive, active && ready);
+  signals.addonRequest.useOn((key) => {
+    if (key === ADDON_KEY) receive();
+  }, active && ready);
   async function addProfile() {
     const row = { id: crypto.randomUUID(), name: accountName.trim() };
     if (!row.name) return;

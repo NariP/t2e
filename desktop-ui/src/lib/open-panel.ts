@@ -19,7 +19,6 @@ const panels = new Set<string>([
   "skills",
   "review",
   "weather",
-  "youtube",
   "changes",
   "memory",
   "artifacts",

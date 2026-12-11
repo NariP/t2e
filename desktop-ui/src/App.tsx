@@ -23,13 +23,12 @@ import { AgentActivity, TodayWorkspace } from "@/components/today-workspace";
 import { notify } from "@/components/ui/toast";
 import { WeatherPanel } from "@/components/weather-panel";
 import { type PanelId, Workbench, WorkbenchScope } from "@/components/workbench";
-import { YoutubePopover } from "@/components/youtube-popover";
 import { AddonTabView } from "@/features/addons/AddonTab";
+import { NativeAddonHeader, NativeAddonPanel } from "@/features/addons/NativeAddon";
 import {
   addonHeaders,
   findAddonTab,
   isAddonPanel,
-  useBuiltinInstalled,
   useInstalledAddons,
 } from "@/features/addons/model";
 import { EnvImport } from "@/features/organizations/EnvImport";
@@ -118,7 +117,6 @@ import {
   SkillManager,
   TerminalPanel,
   WorkerLocations,
-  YoutubePanel,
 } from "@/app/panels";
 export default function App() {
   const ORGS = useOrganizations();
@@ -126,10 +124,9 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState("general");
   const [vaultTab, setVaultTab] = useState("accounts");
   const [connectorService, setConnectorService] = useState<string | undefined>();
-  const [youtubeMiniOpen, setYoutubeMiniOpen] = useState(false);
+  const [addonHeaderOpen, setAddonHeaderOpen] = useState(false);
   const addons = useInstalledAddons().items;
   const headerItems = addonHeaders(addons);
-  const youtubeInstalled = useBuiltinInstalled("youtube");
   const [panelRequest, setPanelRequest] = useState<{
     id: PanelId;
     nonce: number;
@@ -382,19 +379,20 @@ export default function App() {
       render={(id, active, scope) => {
         const scopeOrg = scope.split(":")[0] ?? "";
         const scopedOrg = isScope(scopeOrg) ? scopeOrg : org;
+        const addonTab = isAddonPanel(id) ? findAddonTab(addons, id) : null;
         const chooseAccount =
           scopedOrg === "all" &&
-          [
-            "browser",
-            "chrome",
-            "youtube",
-            "create",
-            "polish",
-            "gmail",
-            "google-calendar",
-            "vault-import",
-            "vault-transfer",
-          ].includes(id);
+          (!!addonTab?.native?.chooseAccount ||
+            [
+              "browser",
+              "chrome",
+              "create",
+              "polish",
+              "gmail",
+              "google-calendar",
+              "vault-import",
+              "vault-transfer",
+            ].includes(id));
         const panelOrg = chooseAccount
           ? (panelTags[id] ?? (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL)))
           : scopedOrg;
@@ -417,9 +415,37 @@ export default function App() {
             body
           );
         if (isAddonPanel(id)) {
-          const tab = findAddonTab(addons, id);
-          return tab ? (
-            <AddonTabView tab={tab} scope={scope} />
+          if (addonTab?.native)
+            return (
+              <NativeAddonPanel
+                native={addonTab.native}
+                org={panelOrg}
+                accountTag={
+                  chooseAccount ? (
+                    <OrganizationTagSelect
+                      onOpenChange={setAccountTagOpen}
+                      label="계정 태그"
+                      value={panelOrg}
+                      onChange={(tag) => {
+                        if (tag !== "all") setPanelTags((prev) => ({ ...prev, [id]: tag }));
+                      }}
+                    />
+                  ) : undefined
+                }
+                active={
+                  active &&
+                  !accountTagOpen &&
+                  !sidebarOpen &&
+                  !searchOpen &&
+                  !selectedTask &&
+                  !selectedIntegration &&
+                  !addonHeaderOpen &&
+                  !overflowMenu
+                }
+              />
+            );
+          return addonTab ? (
+            <AddonTabView tab={addonTab} scope={scope} />
           ) : (
             <p className="tool-pane muted">설치한 애드온에서 이 탭을 찾을 수 없어요.</p>
           );
@@ -504,34 +530,6 @@ export default function App() {
                 setWorkSeed(seed);
                 navigate("projects");
               }}
-            />
-          );
-        if (id === "youtube")
-          return (
-            <YoutubePanel
-              org={panelOrg}
-              accountTag={
-                chooseAccount ? (
-                  <OrganizationTagSelect
-                    onOpenChange={setAccountTagOpen}
-                    label="계정 태그"
-                    value={panelOrg}
-                    onChange={(tag) => {
-                      if (tag !== "all") setPanelTags((prev) => ({ ...prev, [id]: tag }));
-                    }}
-                  />
-                ) : undefined
-              }
-              active={
-                active &&
-                !accountTagOpen &&
-                !sidebarOpen &&
-                !searchOpen &&
-                !selectedTask &&
-                !selectedIntegration &&
-                !youtubeMiniOpen &&
-                !overflowMenu
-              }
             />
           );
         if (id === "weather") return <WeatherPanel />;
@@ -816,26 +814,30 @@ export default function App() {
               <ReleaseButton />
               {headerItems
                 .filter((item) => item.placement === "button")
-                .map((item) => (
-                  <Button
-                    key={item.key}
-                    variant="ghost"
-                    size="sm"
-                    className="addon-header-button"
-                    onClick={() => openPanel(item.target)}
-                  >
-                    {item.title}
-                  </Button>
-                ))}
-              {youtubeInstalled && (
-                <YoutubePopover
-                  org={
-                    panelTags.youtube ?? (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL))
-                  }
-                  onVisibilityChange={setYoutubeMiniOpen}
-                  onOpen={() => openPanel("youtube")}
-                />
-              )}
+                .map((item) =>
+                  item.native ? (
+                    <NativeAddonHeader
+                      key={item.key}
+                      native={item.native}
+                      org={
+                        panelTags[item.target] ??
+                        (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL))
+                      }
+                      onVisibilityChange={setAddonHeaderOpen}
+                      onOpen={() => openPanel(item.target)}
+                    />
+                  ) : (
+                    <Button
+                      key={item.key}
+                      variant="ghost"
+                      size="sm"
+                      className="addon-header-button"
+                      onClick={() => openPanel(item.target)}
+                    >
+                      {item.title}
+                    </Button>
+                  ),
+                )}
               <EnergyPopover />
               <DropdownMenu
                 open={overflowMenu === "header"}

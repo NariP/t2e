@@ -52,7 +52,6 @@ export type PanelId =
   | "skills"
   | "review"
   | "weather"
-  | "youtube"
   | "changes"
   | "memory"
   | "artifacts"
@@ -88,7 +87,6 @@ const names: Record<Exclude<PanelId, AddonPanelId>, string> = {
   skills: "도구·스킬",
   review: "상호 리뷰",
   weather: "날씨",
-  youtube: "YouTube",
   changes: "변경 파일",
   memory: "메모리",
   artifacts: "결과물",
@@ -177,11 +175,15 @@ export function Workbench({
   const [scope, setScope] = useState("today");
   const [windows, setWindows] = useState<Record<string, WindowState>>(savedWindows);
   const host = useRef<HTMLDivElement>(null);
-  const [youtubeMounted, setYoutubeMounted] = useState(() =>
-    Object.values(windows).some((w) => w.tabs.includes("youtube")),
+  const [kept, setKept] = useState<PanelId[]>([]);
+  const lasting = addonTabs(installed)
+    .filter((tab) => tab.native?.keepMounted)
+    .map((tab) => tab.id);
+  const opened = lasting.filter(
+    (id) => !kept.includes(id) && Object.values(windows).some((w) => w.tabs.includes(id)),
   );
-  if (!youtubeMounted && Object.values(windows).some((w) => w.tabs.includes("youtube")))
-    setYoutubeMounted(true);
+  if (opened.length) setKept([...kept, ...opened]);
+  const mounted = kept.filter((id) => lasting.includes(id as (typeof lasting)[number]));
   const [expanded, setExpanded] = useState(false);
   const [bounds, setBounds] = useState({ width: 1100, sidebar: 200 });
   useEffect(() => {
@@ -371,7 +373,7 @@ export function Workbench({
               {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
             </Button>
           </div>
-          {active && active !== "youtube" && tabs.includes(active) && (
+          {active && !mounted.includes(active) && tabs.includes(active) && (
             <div
               className="workbench-tab-body"
               key={`${scope}:${active}`}
@@ -395,17 +397,17 @@ export function Workbench({
               )}
             </div>
           )}
-          {youtubeMounted && (
+          {mounted.map((id) => (
             <div
               className="workbench-tab-body"
-              key="youtube-player"
-              hidden={active !== "youtube"}
+              key={id}
+              hidden={active !== id}
               role="tabpanel"
-              aria-label="YouTube"
+              aria-label={label(id)}
             >
-              {render("youtube", active === "youtube", "all:youtube")}
+              {render(id, active === id, "all:addon")}
             </div>
-          )}
+          ))}
         </aside>
       </div>
     </Context.Provider>

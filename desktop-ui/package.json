@@ -8,7 +8,7 @@
   "scripts": {
     "build": "pnpm --workspace-root build",
     "dev": "vite",
-    "test": "node --import ../tests/fixtures/network-guard.mjs --test tests/*.test.ts src/lib/*.test.mjs"
+    "test": "node --import ../tests/fixtures/network-guard.mjs --test tests/*.test.ts src/lib/*.test.mjs ../addons/*/tests/*.test.ts"
   },
   "dependencies": {
     "@agent-kit/chat-core": "file:vendor/agent-kit/chat-core",

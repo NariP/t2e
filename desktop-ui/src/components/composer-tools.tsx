@@ -1,4 +1,4 @@
-import { addonTabs, useBuiltinInstalled, useInstalledAddons } from "@/features/addons/model";
+import { addonTabs, useInstalledAddons } from "@/features/addons/model";
 import {
   Brain,
   Cloud,
@@ -9,7 +9,6 @@ import {
   Image,
   ListChecks,
   Paperclip,
-  Play,
   Plus,
   Puzzle,
   WandSparkles,
@@ -30,13 +29,11 @@ const tools = [
   ["polish", "윤문", WandSparkles],
   ["agents", "실행 현황", ListChecks],
   ["weather", "날씨", CloudSun],
-  ["youtube", "YouTube", Play],
 ] as const;
 
 export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
   const { open } = useWorkbench();
   const [expanded, setExpanded] = useState(false);
-  const youtube = useBuiltinInstalled("youtube");
   const extra = addonTabs(useInstalledAddons().items);
   function choose(id: PanelId) {
     open(id);
@@ -75,14 +72,12 @@ export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
             <span>파일 첨부</span>
           </MenuButton>
         )}
-        {tools
-          .filter(([id]) => id !== "youtube" || youtube)
-          .map(([id, label, Icon]) => (
-            <MenuButton key={id} type="button" onClick={() => choose(id)}>
-              <Icon size={15} />
-              <span>{label}</span>
-            </MenuButton>
-          ))}
+        {tools.map(([id, label, Icon]) => (
+          <MenuButton key={id} type="button" onClick={() => choose(id)}>
+            <Icon size={15} />
+            <span>{label}</span>
+          </MenuButton>
+        ))}
         {extra.map((tab) => (
           <MenuButton key={tab.id} type="button" onClick={() => choose(tab.id)}>
             <Puzzle size={15} />

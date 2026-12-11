@@ -5,7 +5,7 @@ import {
   readYoutubePlayer,
   removeYoutubePlayer,
   subscribeYoutubePlayer,
-} from "../src/lib/youtube-player-state.ts";
+} from "../ui/state.ts";
 test("header uses the same player and account switching cannot retain an old controller", () => {
   const owner = Symbol();
   const newOwner = Symbol();
@@ -40,7 +40,7 @@ test("header uses the same player and account switching cannot retain an old con
 });
 
 test("header follows playing account across tags and retains it on pause", async () => {
-  const { readNowPlayingYoutubePlayer } = await import("../src/lib/youtube-player-state.ts");
+  const { readNowPlayingYoutubePlayer } = await import("../ui/state.ts");
   const hobby = Symbol("hobby");
   const shared = Symbol("shared");
   const calls: string[] = [];

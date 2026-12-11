@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 import { parseSync, traverse } from "@babel/core";
 
 const ROOT = "desktop-ui/src";
+const ADDONS = "addons";
+const ADDON_NAMES = /youtube/giu;
 export const THEME_FILE = "theme.css";
 const COLOR_FILES = {
   "features/organizations/policy.ts":
@@ -42,7 +44,7 @@ const EFFECT_FILES = new Set([
   "components/browser-workspace.tsx",
   "components/bot-avatar.tsx",
   "components/remote-settings.tsx",
-  "components/youtube-panel.tsx",
+  "../../addons/youtube-player/ui/panel.tsx",
   "components/simulator-panel.tsx",
 ]);
 const RAW_FIELDS = {
@@ -505,8 +507,26 @@ export function inspectLayout(file, code) {
   return problems;
 }
 
-export async function errorTallyOf(root = ROOT) {
+async function sourceEntries(root) {
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  if (root !== ROOT) return entries;
+  const addons = await readdir(ADDONS, { recursive: true, withFileTypes: true });
+  return entries.concat(
+    addons.filter((entry) => relative(ADDONS, entry.parentPath).split(sep).slice(1).includes("ui")),
+  );
+}
+
+export function inspectAddonNames(file, code) {
+  if (file.startsWith("../")) return [];
+  return [...code.matchAll(ADDON_NAMES)].map((match) => ({
+    file,
+    line: code.slice(0, match.index).split("\n").length,
+    message: `"${match[0]}" belongs to an add-on. Keep its name and code under addons/ and reach it through features/addons.`,
+  }));
+}
+
+export async function errorTallyOf(root = ROOT) {
+  const entries = await sourceEntries(root);
   const tally = { raw: [], silent: [] };
   for (const entry of entries) {
     if (!entry.isFile() || /\.(test|d)\.tsx?$/u.test(entry.name) || !/\.tsx?$/u.test(entry.name))
@@ -521,7 +541,7 @@ export async function errorTallyOf(root = ROOT) {
 }
 
 export async function inspectDesktopUi(root = ROOT) {
-  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  const entries = await sourceEntries(root);
   const problems = [];
   const styled = new Set();
   const scoped = [];
@@ -535,7 +555,7 @@ export async function inspectDesktopUi(root = ROOT) {
     if (script) problems.push(...inspectSource(file, code));
     else for (const name of stylesheetClasses(code)) styled.add(name);
     if (classScope(file)) scoped.push([file, code]);
-    problems.push(...inspectColors(file, code));
+    problems.push(...inspectColors(file, code), ...inspectAddonNames(file, code));
   }
   const utilities = await tailwindClasses(root);
   for (const [file, code] of scoped)

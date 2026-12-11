@@ -10,18 +10,17 @@ import petManifest from "../../../../addons/desktop-pet/artifact.json";
 import petPanel from "../../../../addons/desktop-pet/panels/pet.json";
 import nativeManifest from "../../../../addons/native-controls/artifact.json";
 import nativePanel from "../../../../addons/native-controls/panels/native.json";
+import { nativeAddons } from "../../../../addons/native.ts";
 import simulatorManifest from "../../../../addons/simulator/artifact.json";
 import simulatorPanel from "../../../../addons/simulator/panels/devices.json";
 import editorManifest from "../../../../addons/text-editor/artifact.json";
 import editorPanel from "../../../../addons/text-editor/panels/edit.json";
-import youtubeManifest from "../../../../addons/youtube-player/artifact.json";
-import youtubePanel from "../../../../addons/youtube-player/panels/player.json";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import { reviewedAddon } from "../artifacts/reviewed";
+import type { NativeAddon } from "./native-types";
 
 export type BuiltinPanel =
-  | "youtube"
   | "simulator"
   | "deployments"
   | "create"
@@ -35,7 +34,6 @@ const builtins: [BuiltinPanel, (item: Artifact) => boolean][] = [
   ["usage", reviewedAddon(billingManifest, { "panels/balance.json": billingPanel })],
   ["pet", reviewedAddon(petManifest, { "panels/pet.json": petPanel })],
   ["native", reviewedAddon(nativeManifest, { "panels/native.json": nativePanel })],
-  ["youtube", reviewedAddon(youtubeManifest, { "panels/player.json": youtubePanel })],
   ["simulator", reviewedAddon(simulatorManifest, { "panels/devices.json": simulatorPanel })],
   [
     "deployments",
@@ -50,17 +48,25 @@ export const addonPanelId = (addon: string, panel: string): AddonPanelId =>
   `addon:${addon}:${panel}`;
 export const isAddonPanel = (id: string): id is AddonPanelId => /^addon:[^:]+:[^:]+$/.test(id);
 
+const natives = nativeAddons.map(
+  (native) => [native, reviewedAddon(native.manifest, native.files)] as const,
+);
+export const nativeOf = (item: Artifact): NativeAddon | null =>
+  natives.find(([, matches]) => matches(item))?.[0] ?? null;
+
 export type AddonTab = {
   id: AddonPanelId;
   title: string;
   addon: Artifact;
   panel: { id: string; title: string; entry: string };
+  native: NativeAddon | null;
 };
 export type AddonHeader = {
   key: string;
   title: string;
   placement: "button" | "menu";
   target: AddonPanelId;
+  native: NativeAddon | null;
 };
 
 type Installed = { items: Artifact[]; ready: boolean; error: string };
@@ -112,26 +118,45 @@ export function addonTabs(items: Artifact[]): AddonTab[] {
   return items
     .filter((item) => !builtinOf(item))
     .flatMap((addon) =>
-      (addon.bundle.manifest.panels ?? []).map((panel) => ({
-        id: addonPanelId(addon.id, panel.id),
-        title: panel.title,
-        addon,
-        panel,
-      })),
+      (addon.bundle.manifest.panels ?? []).map((panel) => {
+        const native = nativeOf(addon);
+        return {
+          id: addonPanelId(addon.id, panel.id),
+          title: panel.title,
+          addon,
+          panel,
+          native: native?.panel === panel.id ? native : null,
+        };
+      }),
     );
 }
 export function addonHeaders(items: Artifact[]): AddonHeader[] {
   return items
     .filter((item) => !builtinOf(item))
     .flatMap((addon) =>
-      (addon.bundle.manifest.headers ?? []).map((header) => ({
-        key: `${addon.id}:${header.id}`,
-        title: header.title,
-        placement: header.placement ?? "button",
-        target: addonPanelId(addon.id, header.panel),
-      })),
+      (addon.bundle.manifest.headers ?? []).map((header) => {
+        const native = nativeOf(addon);
+        return {
+          key: `${addon.id}:${header.id}`,
+          title: header.title,
+          placement: header.placement ?? "button",
+          target: addonPanelId(addon.id, header.panel),
+          native: native?.header === header.id ? native : null,
+        };
+      }),
     );
 }
 export function findAddonTab(items: Artifact[], id: string) {
   return addonTabs(items).find((tab) => tab.id === id) ?? null;
+}
+export function claimAddonText(items: Artifact[], text: string, org: string) {
+  for (const tab of addonTabs(items)) if (tab.native?.claim?.(text, org)) return tab.id;
+  return null;
+}
+export const readInstalledAddons = () => useInstalled.getState().items;
+export type AddonSlash = { name: string; label: string; description: string; panel: AddonPanelId };
+export function addonSlashCommands(items: Artifact[]): AddonSlash[] {
+  return addonTabs(items).flatMap((tab) =>
+    tab.native?.slash ? [{ ...tab.native.slash, panel: tab.id }] : [],
+  );
 }
