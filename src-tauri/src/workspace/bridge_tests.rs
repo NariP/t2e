@@ -193,7 +193,7 @@ fn an_approval_raised_during_the_run_is_answered_from_the_conversation() {
     let cmd = fake(
         out.path(),
         r#"IFS= read -r start
-printf '%s\n' '{"type":"approval","id":"11111111-1111-4111-8111-111111111111","kind":"permission","title":"Bash","details":"rm -rf build"}'
+printf '%s\n' '{"type":"approval","id":"11111111-1111-4111-8111-111111111111","kind":"permission","title":"Bash","details":"rm -rf build","operation":"delete"}'
 IFS= read -r answer
 printf '%s' "$answer" > "$OUT/answer"
 printf '%s\n' '{"type":"resolved","id":"11111111-1111-4111-8111-111111111111"}' '{"type":"message","id":"a","text":"Removed"}' '{"type":"done","status":"completed"}'
@@ -241,6 +241,14 @@ printf '%s\n' '{"type":"resolved","id":"11111111-1111-4111-8111-111111111111"}' 
         )
         .unwrap();
     assert_eq!(left, 0);
+    let options: String = db
+        .query_row(
+            "SELECT options FROM thread_decisions WHERE id='11111111-1111-4111-8111-111111111111'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(options, r#"{"operation":"delete"}"#);
     let queued: i64 = db
         .query_row("SELECT count(*) FROM followups", [], |r| r.get(0))
         .unwrap();

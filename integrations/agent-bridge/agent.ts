@@ -63,8 +63,19 @@ async function appTool(args: {action: string; input: string}): Promise<ToolResul
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,outward:true,allowed:config.allowActions});
   if(risk.risk==='high'){const approval=await ask('permission','T2E '+args.action,JSON.stringify({reason:risk.reason,input:parsed}));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
  } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await ask('permission','T2E '+args.action,JSON.stringify(parsed));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
- const result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed))));
+ let result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed))));
+ const required=approvalRequired(result);
+ if(required){
+  const approval=await ask('permission',required.title,required.details,undefined,undefined,undefined,required.operation);
+  if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};
+  result=await appRequest(args.action,{...parsed,confirmToken:required.token});
+ }
  return approveCaptchaResult(result,ask);
+}
+function approvalRequired(result: ToolResult): {title: string; details: string; token: string; operation?: string} | null{
+ const value=(result as {approvalRequired?: unknown} | null)?.approvalRequired as Record<string, unknown> | undefined;
+ if(!value||typeof value.title!=='string'||typeof value.token!=='string')return null;
+ return {title:value.title,details:typeof value.details==='string'?value.details:'',token:value.token,operation:typeof value.operation==='string'?value.operation:undefined};
 }
 async function appRequest(action: string,parsed: unknown,timeoutMs=120000): Promise<ToolResult>{
  const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'도구 응답 시간 초과. 변경 요청을 자동 재시도하지 마세요.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});
@@ -97,14 +108,14 @@ const finish: Finish = async (status, error) => {
   } catch {}
   input.close();
 }
-function ask(kind: 'permission' | 'question' | 'captcha', title: string, details?: string, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal): Promise<AskReply> {
+function ask(kind: 'permission' | 'question' | 'captcha', title: string, details?: string, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal, operation?: string): Promise<AskReply> {
   if(signal.aborted)return Promise.resolve({allow:false});
   return new Promise<AskReply>(resolve=>{
     const abort=()=>{pending.delete(id);emit({type:'resolved',id});settle({allow:false});};
     const settle=(value: AskReply)=>{signal.removeEventListener('abort',abort);resolve(value);};
     pending.set(id,settle);
     signal.addEventListener('abort',abort,{once:true});
-    emit({ type: "approval", id, kind, title:kind==='question'?'확인이 필요해요':title, details:kind==='question'?undefined:details, questions });
+    emit({ type: "approval", id, kind, title:kind==='question'?'확인이 필요해요':title, details:kind==='question'?undefined:details, questions, ...(operation?{operation}:{}) });
   });
 }
 input.on("line", async (line) => {

@@ -278,7 +278,13 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
     } else {
         prompt
     };
-    db.execute("INSERT OR IGNORE INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,'{}')",params![id,request.thread,format!("live:{id}"),request.request,if question {"question"} else {"approval"},prompt,json!(choices).to_string()]).map_err(|e| e.to_string())?;
+    let options = match event["operation"].as_str() {
+        Some(op @ ("read" | "create" | "update" | "delete")) if !question => {
+            json!({"operation": op})
+        }
+        _ => json!({}),
+    };
+    db.execute("INSERT OR IGNORE INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?)",params![id,request.thread,format!("live:{id}"),request.request,if question {"question"} else {"approval"},prompt,json!(choices).to_string(),options.to_string()]).map_err(|e| e.to_string())?;
     db.execute(
         "INSERT OR IGNORE INTO live_decisions(decision,thread,questions) VALUES(?,?,?)",
         params![id, request.thread, Value::Array(questions).to_string()],
