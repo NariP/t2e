@@ -23,10 +23,10 @@ try {
   const bins = Object.fromEntries(
     ["workspace-fixture", "maintenance-fixture", "artifact_fixture"].map((name) => [
       name,
-      buildFixtureBinary(name),
+      buildFixtureBinary(name, root),
     ]),
   );
-  buildWorkerBinary();
+  bins["t2e-worker"] = buildWorkerBinary(root);
   const result = spawnSync(
     process.execPath,
     [

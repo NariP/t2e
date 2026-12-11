@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 const cleanups = new WeakMap();
 export function cleanup(t, task) {
@@ -73,9 +74,26 @@ export function cleanupProfile(t, directory) {
     return bridge;
   };
 }
-export function buildFixtureBinary(name) {
-  const prepared = process.env.T2E_TEST_BINARIES && JSON.parse(process.env.T2E_TEST_BINARIES)[name];
-  if (prepared) return prepared;
+let copies;
+const copied = new Map();
+export function privateCopy(binary, folder) {
+  const key = `${folder ?? ""}\0${binary}`;
+  if (copied.has(key)) return copied.get(key);
+  if (!folder && !copies) {
+    copies = mkdtempSync(join(tmpdir(), "t2e-test-binaries-"));
+    process.on("exit", () => rmSync(copies, { recursive: true, force: true }));
+  }
+  const copy = join(folder ?? copies, basename(binary));
+  copyFileSync(binary, copy);
+  copied.set(key, copy);
+  return copy;
+}
+function prepared(name) {
+  return process.env.T2E_TEST_BINARIES && JSON.parse(process.env.T2E_TEST_BINARIES)[name];
+}
+export function buildFixtureBinary(name, folder) {
+  const ready = prepared(name);
+  if (ready) return ready;
   const run = spawnSync(
     "cargo",
     [
@@ -113,7 +131,7 @@ export function buildFixtureBinary(name) {
     );
   const binary = messages.find((v) => v.target?.name === name && v.executable)?.executable;
   assert.ok(binary);
-  return binary;
+  return privateCopy(binary, folder);
 }
 export async function makeWorkspaceHost(t, env = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-dom-fixture-"));
@@ -126,7 +144,9 @@ export async function makeWorkspaceHost(t, env = {}) {
   return { ...bridge, root };
 }
 
-export function buildWorkerBinary() {
+export function buildWorkerBinary(folder) {
+  const ready = prepared("t2e-worker");
+  if (ready) return ready;
   const lines = execFileSync(
     "cargo",
     [
@@ -152,5 +172,7 @@ export function buildWorkerBinary() {
     .trim()
     .split("\n")
     .map(JSON.parse);
-  return lines.find((x) => x.executable)?.executable;
+  const binary = lines.find((x) => x.executable)?.executable;
+  assert.ok(binary);
+  return privateCopy(binary, folder);
 }
