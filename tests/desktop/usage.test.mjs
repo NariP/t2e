@@ -50,7 +50,7 @@ async function writeRunnerLogs(root) {
   const assistant = (session, request, id, usage) =>
     JSON.stringify({
       type: "assistant",
-      timestamp: iso(1),
+      timestamp: iso(0),
       sessionId: session,
       requestId: request,
       message: { id, model: "claude-sonnet-4-5", usage },
@@ -101,7 +101,7 @@ function recordAppRun(root) {
       "app-session:claude-sonnet-4-5",
       "app-session",
       "claude-sonnet-4-5",
-      Math.floor(Date.now() / 1000) - 3600,
+      Math.floor(Date.now() / 1000),
       1_100_000,
       4.5,
     );
