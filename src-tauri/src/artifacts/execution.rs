@@ -58,6 +58,7 @@ pub struct Call {
     #[serde(default)]
     body: Option<Value>,
 }
+pub const NEEDS_CONFIRMATION: &str = "This action needs confirmation in the current conversation";
 #[derive(Clone)]
 pub struct HttpAction {
     pub oracle_cli: bool,
@@ -140,7 +141,7 @@ pub fn execute(
         Mode::Allow => false,
     };
     if confirm && !call.confirmed {
-        return Err("This action needs confirmation in the current conversation".into());
+        return Err(NEEDS_CONFIRMATION.into());
     }
     if provider.is_none()
         && action.inputs.is_empty()
