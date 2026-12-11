@@ -46,10 +46,7 @@ test("background_run inspects the package.json script body instead of only the s
       classifyAppTool("background_run", { command: "deploy" }, { cwd: dir }).risk,
       "high",
     );
-    assert.equal(
-      classifyAppTool("background_run", { command: "lint" }, { cwd: dir }).risk,
-      "low",
-    );
+    assert.equal(classifyAppTool("background_run", { command: "lint" }, { cwd: dir }).risk, "low");
     assert.equal(
       classifyAppTool("background_run", { command: "git push origin main" }, { cwd: dir }).risk,
       "high",
@@ -72,7 +69,7 @@ test("ensureGeminiProxy writes inside T2E_PROFILE_ROOT when isolated", () => {
     const parsed = JSON.parse(readFileSync(isolated, "utf8"));
     assert.equal(parsed.mcpServers.t2e.args[0], proxyPath);
   } finally {
-    if (previous === undefined) delete process.env.T2E_PROFILE_ROOT;
+    if (previous === undefined) Reflect.deleteProperty(process.env, "T2E_PROFILE_ROOT");
     else process.env.T2E_PROFILE_ROOT = previous;
     rmSync(dir, { recursive: true, force: true });
   }
