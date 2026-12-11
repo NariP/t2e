@@ -8,6 +8,7 @@ import {
   projectWith,
   release,
   runs,
+  steerAck,
   until,
 } from "./conversation-helpers.mjs";
 
@@ -69,7 +70,11 @@ test("messages sent during a run wait in order and can be edited, sent first, he
   await ui.shows("수정 중 · 보내지 않고 기다려요");
 
   (await inside("Queued C", "지금 반영")).click();
-  await until(async () => (await queue())[0]?.text === "Queued C", "sent first");
+  await until(async () => (await queue())[0]?.state === "sending", "passed to the running agent");
+  assert.equal((await queue())[0].text, "Queued C");
+  await steerAck(app, "defer");
+  await until(async () => (await queue())[0]?.state === "ready", "kept at the front");
+  assert.equal((await queue())[0].text, "Queued C");
   (await inside("Queued D", "대기 메시지 삭제")).click();
   await until(async () => !(await queue()).some((row) => row.text === "Queued D"), "deleted");
 

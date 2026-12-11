@@ -1,3 +1,4 @@
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -94,11 +95,54 @@ pub fn reply(root: &Path, text: &str) -> Result<String, String> {
     Ok(format!("Local runner response to: {text}"))
 }
 
+fn acknowledge(root: &Path, thread: &str, status: &str) -> Result<Option<String>, String> {
+    let db = model::database(root)?;
+    match status {
+        "received" => {
+            let text: Option<String> = db
+                .query_row(
+                    "DELETE FROM followups WHERE thread=? AND state='sending' RETURNING text",
+                    [thread],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(error)?;
+            if let Some(text) = &text {
+                db.execute(
+                    "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
+                    [thread, text],
+                )
+                .map_err(error)?;
+            }
+            Ok(text)
+        }
+        "defer" => {
+            db.execute(
+                "UPDATE followups SET state='ready' WHERE thread=? AND state='sending'",
+                [thread],
+            )
+            .map_err(error)?;
+            Ok(None)
+        }
+        _ => Err("Unknown fixture steer acknowledgement".into()),
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Held(Arc<Mutex<HashSet<String>>>);
 impl Held {
     pub fn holds(&self, thread: &str) -> bool {
         self.0.lock().is_ok_and(|set| set.contains(thread))
+    }
+    pub fn steer(&self, db: &rusqlite::Connection, thread: &str, id: i64) -> Result<(), String> {
+        if self.holds(thread) {
+            db.execute(
+                "UPDATE followups SET state='sending' WHERE thread=?1 AND id=?2 AND state='ready' AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state='sending')",
+                rusqlite::params![thread, id],
+            )
+            .map_err(error)?;
+        }
+        Ok(())
     }
     pub fn start(&self, root: &Path, turn: model::Turn, options: Options) -> Result<(), String> {
         let profile: PathBuf = root.to_owned();
@@ -111,17 +155,36 @@ impl Held {
             if let Ok(mut db) = model::database(&profile) {
                 let _ = model::turn_with_options(&mut db, &turn, &options, |ctx| {
                     record(&profile, &turn.id, &turn.text, &ctx, &options);
+                    let ack = profile.join("fixture-steer-ack");
+                    let mut read = vec![];
                     while !release.is_file() {
+                        let status = std::fs::read_to_string(&ack).unwrap_or_default();
+                        if !status.trim().is_empty() {
+                            let _ = std::fs::remove_file(&ack);
+                            if let Some(text) = acknowledge(&profile, &turn.id, status.trim())? {
+                                read.push(text);
+                            }
+                        }
                         std::thread::sleep(Duration::from_millis(20));
                     }
-                    Ok("Long run finished".into())
+                    Ok(if read.is_empty() {
+                        "Long run finished".into()
+                    } else {
+                        format!("Long run finished after reading: {}", read.join(", "))
+                    })
                 });
+                let _ = model::followups::recover(&db, &thread);
                 let _ = model::followups::drain(
                     &mut db,
                     &thread,
                     |db, next, opts| {
                         model::turn_with_options(db, next, &opts, |ctx| {
                             record(&profile, &next.id, &next.text, &ctx, &opts);
+                            let gate = profile.join("fixture-release-followup");
+                            while next.text.starts_with("Fixture slow follow-up") && !gate.is_file()
+                            {
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
                             reply(&profile, &next.text)
                         })
                     },

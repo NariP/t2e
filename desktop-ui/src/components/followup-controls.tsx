@@ -7,6 +7,7 @@ import { useState } from "react";
 import { MessageAttachments } from "./composer-attachments";
 import { useFollowupComposerContext } from "./followup-composer";
 import { Button } from "./ui/button";
+import { ErrorLine } from "./ui/error-line";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 export function FollowupControls({ disabled }: { disabled: boolean }) {
@@ -34,6 +35,13 @@ export function FollowupControls({ disabled }: { disabled: boolean }) {
   );
 }
 type QueuedMessage = NonNullable<Session["followUps"]>[number];
+const HEADINGS: Record<string, string> = {
+  editing: "수정 중 · 보내지 않고 기다려요",
+  pending: "대기 중",
+  sending: "전달 중…",
+  running: "보내는 중…",
+  uncertain: "전달 확인 필요",
+};
 function FollowupIconAction({
   label,
   disabled,
@@ -67,7 +75,14 @@ function FollowupMessage({
   q,
   canExecute,
   variant,
-}: { session: Session; q: QueuedMessage; canExecute: boolean; variant: "desktop" | "remote" }) {
+  passing,
+}: {
+  session: Session;
+  q: QueuedMessage;
+  canExecute: boolean;
+  variant: "desktop" | "remote";
+  passing: boolean;
+}) {
   const composer = useFollowupComposerContext();
   const saved = composer?.saved[`${session.id}:${q.message.id}`];
   const [busy, setBusy] = useState(false);
@@ -100,17 +115,7 @@ function FollowupMessage({
   return (
     <div className={`followup-message ${variant}${editing ? " is-editing" : ""}`}>
       <div className="followup-heading">
-        <span>
-          {held
-            ? "수정 중 · 보내지 않고 기다려요"
-            : pending
-              ? "대기 중"
-              : q.state === "sending"
-                ? "전달 중…"
-                : q.state === "uncertain"
-                  ? "전달 확인 필요"
-                  : "전송 실패"}
-        </span>
+        <span>{HEADINGS[q.state] ?? "전송 실패"}</span>
         {canExecute && pending && !held && !editing && (
           <div className="followup-heading-actions">
             <Button
@@ -160,7 +165,11 @@ function FollowupMessage({
           {error}
         </p>
       )}
-      {q.error && <p className="followup-error">{q.error}</p>}
+      <ErrorLine
+        className="followup-error"
+        error={q.error}
+        failed="메시지를 보내지 못했어요. 대화를 확인한 뒤 다시 보내 주세요."
+      />
       {canExecute && !editing && (
         <div className="followup-actions">
           {held && (
@@ -179,7 +188,7 @@ function FollowupMessage({
               variant="outline"
               size="xs"
               type="button"
-              disabled={busy}
+              disabled={busy || passing}
               onClick={() => void act("prioritize_followup", {})}
             >
               지금 반영
@@ -222,6 +231,7 @@ export function FollowupList({
       (q) => !q.message.internal || ["failed", "uncertain"].includes(q.state),
     ) ?? [];
   if (!visible.length) return null;
+  const passing = !!session.followUps?.some((q) => q.state === "sending");
   return (
     <div className="followup-list">
       {visible.map((q) => (
@@ -231,6 +241,7 @@ export function FollowupList({
           q={q}
           canExecute={canExecute}
           variant={variant}
+          passing={passing}
         />
       ))}
     </div>

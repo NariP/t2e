@@ -914,12 +914,24 @@ fn main() -> Result<(), String> {
                 ),
                 "journal_fixture_tick"=>t2e::workspace::model::reminders::tick(&mut db,args["now"].as_i64().ok_or("Missing fixture time")?).map(|next|json!(next)),
                 "workspace_mutate" => {
-                    let done = processes.mutate(
+                    let first = match component["kind"].as_str() {
+                        Some("queueControl") => component["op"] == "first",
+                        Some("queueSubmission") => component["first"] == true,
+                        _ => false,
+                    };
+                    let thread = component["thread"].as_str().map(str::to_owned);
+                    let id = component["id"].as_i64();
+                    let value = processes.mutate(
                         &mut db,
                         serde_json::from_value(component.clone()).map_err(|e| e.to_string())?,
                     )?;
                     release_approval(&root.0, &component)?;
-                    Ok(done)
+                    if let (true, Some(thread), Some(id)) =
+                        (first, thread, id.or_else(|| value["id"].as_i64()))
+                    {
+                        held.steer(&db, &thread, id)?;
+                    }
+                    Ok(value)
                 }
                 "workspace_drain" if held.holds(args["id"].as_str().unwrap_or("")) => Ok(Value::Null),
                 "workspace_drain" => {

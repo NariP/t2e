@@ -202,3 +202,6 @@ export async function projectWith(app, name = "sample-app", org = "personal") {
   return act(app, { kind: "connectProject", org, path });
 }
 export const release = (app) => writeFile(join(app.root, "fixture-release"), "1");
+export const hold = (app) => rm(join(app.root, "fixture-release"), { force: true });
+export const releaseFollowup = (app) => writeFile(join(app.root, "fixture-release-followup"), "1");
+export const steerAck = (app, status) => writeFile(join(app.root, "fixture-steer-ack"), status);

@@ -1500,6 +1500,38 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/conversation-send-first.test.mjs",
+    "name": "a message sent first during a run shows as being passed on, joins the conversation once the runner confirms it, and the other messages wait for the run to end",
+    "ids": [
+      "F01-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-send-first.test.mjs",
+    "name": "a message the runner cannot take right now goes back to the front of the queue and is sent when the run ends",
+    "ids": [
+      "F01-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-send-first.test.mjs",
+    "name": "a message sent first that the runner never confirms is kept as failed with the reason and can be deleted or sent again",
+    "ids": [
+      "F01-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-send-first.test.mjs",
+    "name": "a waiting message that is being sent after the run reads as being sent, not as being passed to the running agent",
+    "ids": [
+      "F01-06"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/settings-chat.test.mjs",
     "name": "chat reports every user setting, changes each one, and the settings screen and a reopened app show the saved values",
     "ids": [

@@ -165,9 +165,7 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
   const followUps = queue.map((row) => ({
     message: { id: String(row.id), text: row.text, role: "user" },
     state:
-      ({ ready: "pending", held: "editing", running: "sending" } as Record<string, string>)[
-        row.state
-      ] ?? row.state,
+      ({ ready: "pending", held: "editing" } as Record<string, string>)[row.state] ?? row.state,
     immediate: false,
     error: row.error,
   }));
