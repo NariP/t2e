@@ -1,7 +1,36 @@
 import type { Session } from "./workspace";
-export function hasSubmittedMessage(sessions: Session[], clientMessageId: string) {
-  const id = `remote-${clientMessageId}`;
+export type SubmittedMark = {
+  clientMessageId: string;
+  text: string;
+  files: unknown[];
+  sessionId?: string;
+  seen: string[];
+};
+const messageKey = (id: string) => `message:${id}`;
+const queueKey = (id: string) => `queue:${id}`;
+export function sessionEntries(session?: Session) {
+  if (!session) return [];
+  return [
+    ...session.messages.map((m) => messageKey(m.id)),
+    ...(session.followUps ?? []).map((q) => queueKey(q.message.id)),
+  ];
+}
+export function hasSubmittedMessage(sessions: Session[], item: SubmittedMark) {
+  const id = `remote-${item.clientMessageId}`;
+  const seen = new Set(item.seen);
+  const wanted = item.text.trim();
+  const matches = (text: string) =>
+    wanted ? text.trim() === wanted : item.files.length > 0 || !text.trim();
   return sessions.some(
-    (s) => s.messages.some((m) => m.id === id) || s.followUps?.some((q) => q.message.id === id),
+    (s) =>
+      s.messages.some((m) => m.id === id) ||
+      s.followUps?.some((q) => q.message.id === id) ||
+      (s.id === item.sessionId &&
+        (s.messages.some(
+          (m) => m.role === "user" && !seen.has(messageKey(m.id)) && matches(m.text),
+        ) ||
+          !!s.followUps?.some(
+            (q) => !seen.has(queueKey(q.message.id)) && matches(q.message.text),
+          ))),
   );
 }

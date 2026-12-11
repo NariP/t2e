@@ -84,6 +84,13 @@ function readable(line: string, lang: Language) {
 
 const HINTS: [RegExp, Copy][] = [
   [
+    /request expired because the run has ended/iu,
+    {
+      ko: "실행이 이미 끝나서 이 요청에는 더 답할 수 없어요.",
+      en: "The run already ended, so this request can no longer be answered.",
+    },
+  ],
+  [
     /storage changed/iu,
     {
       ko: "그사이 파일이 바뀌었어요. 정리할 항목을 다시 확인해 주세요.",

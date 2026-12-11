@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BotRow } from "./bots";
+import { optionalRead } from "./error-text";
 import { ORGS, currentOrg } from "./orgs";
 import type { Provider } from "./providers";
 import type { Project, Session } from "./workspace";
@@ -74,14 +75,52 @@ export function setHiddenBots(rows: string[]) {
   hiddenBots = new Set(rows);
 }
 
+type Relation = { request: string; parent: string; child: string };
+type Lineage = Map<string, { bot: string; parent?: string; request: string }>;
+const relations = new Map<string, { key: string; rows: Relation[] }>();
+async function relationsOf(row: Thread, roster: string) {
+  const key = JSON.stringify([row.status, row.updatedAt, row.runId, roster]);
+  const known = relations.get(row.id);
+  if (known?.key === key) return known.rows;
+  const rows = await optionalRead(query<Relation[]>({ kind: "relations", id: row.id }));
+  if (rows) relations.set(row.id, { key, rows });
+  return rows ?? known?.rows ?? [];
+}
+async function taskLineage(threads: Thread[]): Promise<Lineage> {
+  const byId = new Map(threads.map((row) => [row.id, row]));
+  const lineage: Lineage = new Map();
+  const roster = `${threads.length}:${threads[0]?.id ?? ""}`;
+  let frontier = threads.filter((row) => row.botId && row.spaceKind !== "bot" && !row.archived);
+  for (const row of frontier) lineage.set(row.id, { bot: row.botId ?? "", request: "" });
+  for (let depth = 0; frontier.length && depth < 6; depth++) {
+    const found = await Promise.all(
+      frontier.map(async (row) => ({ row, rows: await relationsOf(row, roster) })),
+    );
+    frontier = [];
+    for (const { row, rows } of found) {
+      const own = lineage.get(row.id);
+      if (!own) continue;
+      for (const link of rows) {
+        if (link.child === row.id) own.request = link.request;
+        const child = link.parent === row.id ? byId.get(link.child) : undefined;
+        if (!child || lineage.has(child.id) || child.spaceKind === "bot") continue;
+        lineage.set(child.id, { bot: own.bot, parent: row.id, request: link.request });
+        if (!child.archived) frontier.push(child);
+      }
+    }
+  }
+  for (const id of relations.keys()) if (!lineage.has(id)) relations.delete(id);
+  return lineage;
+}
 const taskStatus: Record<string, string> = {
   ready: "queued",
   done: "completed",
   archived: "completed",
   cancelled: "stopped",
 };
-function session(row: Thread): Session {
-  const botId = row.spaceKind === "bot" ? row.projectId : (row.botId ?? undefined);
+function session(row: Thread, lineage?: Lineage): Session {
+  const botId =
+    row.spaceKind === "bot" ? row.projectId : (row.botId ?? lineage?.get(row.id)?.bot ?? undefined);
   return {
     id: row.id,
     projectId: row.projectId,
@@ -109,8 +148,9 @@ function session(row: Thread): Session {
     error: null,
   };
 }
-function bot(row: NativeBot, sessions: Session[], order: number): BotRow {
+function bot(row: NativeBot, sessions: Session[], order: number, lineage?: Lineage): BotRow {
   const chats = sessions.filter((s) => s.kind === "bot-chat");
+  const tasks = sessions.filter((s) => s.kind === "bot-task");
   return {
     id: row.id,
     key: row.id,
@@ -127,10 +167,24 @@ function bot(row: NativeBot, sessions: Session[], order: number): BotRow {
     reason: "",
     skills: row.definition?.skills ?? [],
     revision: row.revision ?? 0,
-    sessionIds: sessions.filter((s) => s.kind === "bot-task").map((s) => s.id),
+    sessionIds: tasks.map((s) => s.id),
     chatSessionId: chats[0]?.id,
     chatHistory: chats.map((s) => s.id),
-    taskInfo: {},
+    taskInfo: Object.fromEntries(
+      tasks.map((s) => {
+        const link = lineage?.get(s.id);
+        return [
+          s.id,
+          {
+            projectId: s.projectId,
+            requestId: link?.request ?? "",
+            createdAt: "",
+            origin: "",
+            parent: link?.parent,
+          },
+        ];
+      }),
+    ),
     dailyReport: row.dailyReport ?? { enabled: false, time: "18:00" },
     autonomy: row.meta?.autonomy ?? "quiet",
     avatar: row.meta?.avatar,
@@ -139,6 +193,11 @@ function bot(row: NativeBot, sessions: Session[], order: number): BotRow {
     order,
     plans: row.plans ?? [],
   };
+}
+function approvalText(kind: string, prompt: string) {
+  if (kind === "question") return { title: prompt, details: "" };
+  const [title = "", ...rest] = prompt.split("\n");
+  return { title, details: rest.join("\n").trim() };
 }
 async function readDetail(metadata: Session, reset: boolean, metaChanged: boolean) {
   const id = metadata.id;
@@ -172,8 +231,7 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
   const approvals = decisions.map((d) => ({
     id: d.id,
     kind: d.kind,
-    title: d.prompt,
-    details: "",
+    ...approvalText(d.kind, d.prompt),
     ...(d.kind === "question"
       ? {
           questions: [
@@ -265,9 +323,10 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
         !hiddenBots.has(row.projectId) &&
         !hiddenBots.has(row.botId ?? ""),
     );
+    const lineage = await taskLineage(threads);
     const mapped = new Map<string, Session>();
     for (const row of threads) {
-      const item = session(row);
+      const item = session(row, lineage);
       const old = summaries.get(row.id);
       if (reset || !old || JSON.stringify(item) !== JSON.stringify(old)) {
         next.sessions.push(item);
@@ -306,7 +365,7 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
     next.projects = spaces.filter((p) => reset || oldProjects.get(p.id) !== JSON.stringify(p));
     next.order = { projects: spaces.map((p) => p.id), sessions: threads.map((t) => t.id) };
     next.orderKey = list.revision;
-    next.bots = bots.map((b, order) => bot(b, byBot.get(b.id) ?? [], order));
+    next.bots = bots.map((b, order) => bot(b, byBot.get(b.id) ?? [], order, lineage));
     next.botsRevision = revision + 1;
     summaries = mapped;
     index = { projects: spaces, bots, sessions: threads };
@@ -336,7 +395,7 @@ export async function workspaceSnapshot() {
         !hiddenBots.has(t.projectId) &&
         !hiddenBots.has(t.botId ?? ""),
     )
-    .map(session);
+    .map((row) => session(row));
   const bots = rows.bots
     .filter((b) => orgs.has(b.org) && !hiddenBots.has(b.id))
     .map((b, order) =>

@@ -1,4 +1,4 @@
-import { hasSubmittedMessage } from "@/lib/submitted-message";
+import { hasSubmittedMessage, sessionEntries } from "@/lib/submitted-message";
 import type { Session } from "@/lib/workspace";
 import { X } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -7,7 +7,12 @@ import { AttachmentChip } from "./composer-attachments";
 import type { DraftAttachment } from "./composer-attachments";
 import { Button } from "./ui/button";
 type Draft = { text: string; files: DraftAttachment[] };
-type Submitted = Draft & { scope: string; clientMessageId: string };
+type Submitted = Draft & {
+  scope: string;
+  clientMessageId: string;
+  sessionId?: string;
+  seen: string[];
+};
 const failureKey = (session: Session) => JSON.stringify([session.id, session.runId, session.error]);
 export function useSubmittedDraft(scope: string, sessions: Session[]) {
   const inFlight = useRef(false);
@@ -28,7 +33,7 @@ export function useSubmittedDraft(scope: string, sessions: Session[]) {
   );
   const [submitted, setSubmitted] = useState<Submitted[]>([]);
   const acknowledged = submitted
-    .filter((item) => hasSubmittedMessage(sessions, item.clientMessageId))
+    .filter((item) => hasSubmittedMessage(sessions, item))
     .map((item) => item.clientMessageId)
     .join(",");
   if (acknowledged) {
@@ -53,8 +58,16 @@ export function useSubmittedDraft(scope: string, sessions: Session[]) {
       ),
     }));
     const clientMessageId = crypto.randomUUID();
-    setSubmitted((old) => [...old, { ...draft, scope, clientMessageId }]);
+    setSubmitted((old) => [
+      ...old,
+      { ...draft, scope, clientMessageId, sessionId: session?.id, seen: sessionEntries(session) },
+    ]);
     return clientMessageId;
+  }
+  function landed(clientMessageId: string, sessionId: string) {
+    setSubmitted((old) =>
+      old.map((item) => (item.clientMessageId === clientMessageId ? { ...item, sessionId } : item)),
+    );
   }
   function accepted(clientMessageId: string, nextScope = scope) {
     setSubmitted((old) =>
@@ -84,6 +97,7 @@ export function useSubmittedDraft(scope: string, sessions: Session[]) {
     setFailed,
     pending,
     begin,
+    landed,
     accepted,
     reject,
     isPreviousFailure,

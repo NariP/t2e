@@ -393,6 +393,7 @@ export function TodayWorkspace({
           if (council.council) {
             const meeting =
               council.sessionId && council.sessionId !== assistantId ? council.sessionId : "";
+            if (council.sessionId) submission.landed(clientMessageId, council.sessionId);
             submission.accepted(clientMessageId, meeting ? `today:${meeting}` : undefined);
             if (meeting) setHistoryId(meeting);
             void workspaceStore.refresh();
@@ -407,8 +408,8 @@ export function TodayWorkspace({
             immediate,
             attachments,
           });
-        } else
-          await call<string>("start_assistant", {
+        } else {
+          const started = await call<string>("start_assistant", {
             clientMessageId,
             org: assistantProject?.org || org,
             provider: engine,
@@ -420,6 +421,8 @@ export function TodayWorkspace({
             permissionMode: permission,
             attachments,
           });
+          if (typeof started === "string") submission.landed(clientMessageId, started);
+        }
         submission.accepted(clientMessageId);
         void workspaceStore.refresh();
       },

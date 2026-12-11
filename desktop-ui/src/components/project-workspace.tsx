@@ -635,6 +635,7 @@ export function ProjectWorkspace({
             model: model || null,
             effort: effort || null,
           });
+          submission.landed(clientMessageId, sid);
           if (currentDraftKey.current === draftKey) {
             const nextKey = `t2e.draft:${project.id}:${sid}`;
             submission.accepted(clientMessageId, nextKey);

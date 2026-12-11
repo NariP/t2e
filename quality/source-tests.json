@@ -1550,6 +1550,102 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/bot-task-relations.test.mjs",
+    "name": "a bot's chat lists the tasks it handed off, a task started from another task sits under its parent, and the open row shows the chain",
+    "ids": [
+      "F01-26"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-decisions.test.mjs",
+    "name": "a question and an approval raised by the runner show as cards in that conversation, and each answer goes back to the same request",
+    "ids": [
+      "F01-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-decisions.test.mjs",
+    "name": "an approval raised by a tool shows its action as the title with the details below, and a card left from a run that already ended says it expired when answered",
+    "ids": [
+      "F01-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-panes.test.mjs",
+    "name": "two conversations sit side by side, each pane sends to its own conversation, the split is resized and reordered, and ⌘W closes the focused pane",
+    "ids": [
+      "F01-08"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-panes.test.mjs",
+    "name": "with the pointer, dragging a pane title onto another pane moves it there, a short press does not, and dragging the divider sets the width within 25–75%",
+    "ids": [
+      "F01-08"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-relay.test.mjs",
+    "name": "asked in chat, the agent passes this conversation's answer to another conversation of the project, which receives it as a request and answers in its own pane",
+    "ids": [
+      "F01-15"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-relay.test.mjs",
+    "name": "a question recorded for another conversation shows its progress in the asking conversation, the other conversation answers it and the answer comes back, while a notice is only left there",
+    "ids": [
+      "F01-16"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-sent-bubble.test.mjs",
+    "name": "a sent message appears once: its placeholder leaves when the conversation holds the message or queues it, and a repeated text is not mistaken for the earlier one",
+    "ids": [
+      "F01-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-slash.test.mjs",
+    "name": "typing / lists every built-in command and each one opens its panel, page or action in place without asking the runner",
+    "ids": [
+      "F01-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-slash.test.mjs",
+    "name": "typing / also lists the runner's own skills for the chosen runner, picking one fills the composer, and sending it with arguments reaches the runner as typed while an unknown command is stopped",
+    "ids": [
+      "F01-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-ui-blocks.test.mjs",
+    "name": "a t2e-ui block in a reply draws a card, table and form; its button puts the filled request in the composer for the user to send, and an unknown element is refused",
+    "ids": [
+      "F01-21"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-ui-blocks.test.mjs",
+    "name": "the remaining t2e-ui components draw in a reply: layout and text, tabs and choices that respond, and the todo, routine, bot and bot-task blocks read saved data",
+    "ids": [
+      "F01-21"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/settings-chat.test.mjs",
     "name": "chat reports every user setting, changes each one, and the settings screen and a reopened app show the saved values",
     "ids": [

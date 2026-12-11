@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
-import { conversationApp, dom, projectWith, runs, until } from "./conversation-helpers.mjs";
+import {
+  conversationApp,
+  dom,
+  folder,
+  problems,
+  projectWith,
+  runs,
+  until,
+} from "./conversation-helpers.mjs";
 
 const panels = {
   simulator: "시뮬레이터",
@@ -38,6 +48,7 @@ const pages = {
   projects: "projects",
 };
 const actions = ["remote-control", "new", "model", "effort", "attach", "help"];
+const requests = ["storage"];
 
 test("typing / lists every built-in command and each one opens its panel, page or action in place without asking the runner", async (t) => {
   const app = await conversationApp(t);
@@ -56,11 +67,13 @@ test("typing / lists every built-in command and each one opens its panel, page o
     const names = ui
       .all('[role="listbox"][aria-label="명령어 선택"] [role="option"] strong')
       .map((el) => el.textContent);
-    return names.length >= 37 ? names : null;
+    return names.length >= 38 ? names : null;
   }, "slash menu");
-  const builtIn = [...Object.keys(panels), ...Object.keys(pages), ...actions].map((n) => `/${n}`);
-  assert.deepEqual([...listed].filter((n) => builtIn.includes(n)).sort(), [...builtIn].sort());
-  assert.equal(builtIn.length, 37);
+  const builtIn = [...Object.keys(panels), ...Object.keys(pages), ...actions, ...requests].map(
+    (n) => `/${n}`,
+  );
+  assert.deepEqual([...listed].sort(), [...builtIn].sort());
+  assert.equal(builtIn.length, 38);
   ui.type(box, "");
 
   const tab = () =>
@@ -115,5 +128,106 @@ test("typing / lists every built-in command and each one opens its panel, page o
       `/${name} navigates`,
     );
   }
+  await ui.openProjects();
+  await pick("storage");
+  await until(async () => (await ui.composer()).value === "/storage", "/storage waits to be sent");
   assert.equal((await runs(app)).length, 1, "no command reaches the runner");
+});
+
+const skill = (name, description) =>
+  `---\nname: ${name}\ndescription: ${description}\n---\n\nFollow the ${name} steps.\n`;
+
+test("typing / also lists the runner's own skills for the chosen runner, picking one fills the composer, and sending it with arguments reaches the runner as typed while an unknown command is stopped", async (t) => {
+  const app = await conversationApp(t);
+  const path = await folder(app, "sample-app", {
+    "README.md": "sample project\n",
+    ".claude/skills/release-notes/SKILL.md": skill("release-notes", "Write release notes"),
+    ".claude/skills/old-steps/SKILL.disabled.md": skill("old-steps", "Retired steps"),
+    ".agents/skills/ship-check/SKILL.md": skill("ship-check", "Check before shipping"),
+  });
+  await mkdir(join(app.root, "runner-home", ".claude", "skills", "daily-digest"), {
+    recursive: true,
+  });
+  await writeFile(
+    join(app.root, "runner-home", ".claude", "skills", "daily-digest", "SKILL.md"),
+    skill("daily-digest", "Summarize the day"),
+  );
+  await app.backend.invoke("workspace_mutate", {
+    request: { kind: "connectProject", org: "personal", path },
+  });
+  const view = await app.restart();
+  const ui = dom(view);
+  await ui.openProjects();
+  await ui.click("sample-app");
+  const options = () =>
+    ui.all('[role="listbox"][aria-label="명령어 선택"] [role="option"]').map((el) => ({
+      el,
+      name: el.querySelector("strong")?.textContent,
+      kind: el.querySelector("small")?.textContent,
+    }));
+  const builtIn = [...Object.keys(panels), ...Object.keys(pages), ...actions, ...requests].map(
+    (n) => `/${n}`,
+  );
+  const skills = () =>
+    options()
+      .filter((o) => !builtIn.includes(o.name))
+      .map((o) => [o.name, o.kind])
+      .sort();
+  let box = await ui.composer();
+  ui.type(box, "/");
+  await until(() => skills().length === 2, "Claude skills listed");
+  assert.deepEqual(skills(), [
+    ["/daily-digest", "스킬"],
+    ["/release-notes", "스킬"],
+  ]);
+  assert.equal(options().length, 40, "38 built-in commands and two skills");
+
+  ui.type(box, "/rel");
+  const found = await until(() => {
+    const rows = options();
+    return rows.length === 1 && rows[0].name === "/release-notes" ? rows[0] : null;
+  }, "filtered to the skill");
+  found.el.click();
+  await until(async () => (await ui.composer()).value === "/release-notes", "skill in composer");
+  assert.equal((await runs(app)).length, 0, "picking a skill does not send");
+  box = await ui.composer();
+  ui.type(box, "/release-notes for v2");
+  ui.key(box, "Enter");
+  const sent = await until(
+    async () => (await runs(app)).find((row) => row.text === "/release-notes for v2"),
+    "skill request reaches the runner",
+  );
+  assert.equal(sent.options.runner, "claude");
+  await ui.shows("Local runner response");
+
+  box = await ui.composer();
+  ui.type(box, "/old-steps now");
+  ui.key(box, "Enter");
+  await ui.shows("일치하는 명령어나 스킬이 없어요");
+  ui.type(box, "/daily digest today");
+  ui.key(box, "Enter");
+  await until(
+    async () => (await runs(app)).some((row) => row.text === "/daily-digest today"),
+    "a skill typed with spaces is sent under its own name",
+  );
+  assert.equal((await runs(app)).length, 2, "the disabled skill was not sent");
+
+  await ui.choose("실행기 선택", "Codex");
+  box = await ui.composer();
+  ui.type(box, "$");
+  await until(() => skills().length === 1, "Codex skills listed");
+  assert.deepEqual(
+    options().map((o) => o.name),
+    ["$ship-check"],
+    "$ lists only the Codex runner's skills",
+  );
+  options()[0].el.click();
+  await until(async () => (await ui.composer()).value === "$ship-check", "Codex skill in composer");
+  ui.key(await ui.composer(), "Enter");
+  const codex = await until(
+    async () => (await runs(app)).find((row) => row.text === "$ship-check"),
+    "Codex skill request reaches the runner",
+  );
+  assert.equal(codex.options.runner, "codex");
+  assert.deepEqual(problems(app), []);
 });
