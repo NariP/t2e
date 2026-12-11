@@ -2,6 +2,28 @@ use crate::{organizations::vault, profile::ProfileRoot};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use zeroize::Zeroizing;
+
+static WRAPPING_KEY: OnceLock<&'static (dyn vault::WrappingKey + Sync)> = OnceLock::new();
+
+pub fn use_wrapping_key(key: &'static (dyn vault::WrappingKey + Sync)) {
+    let _ = WRAPPING_KEY.set(key);
+}
+
+fn live_allowed(isolated: bool) -> bool {
+    !isolated || WRAPPING_KEY.get().is_some()
+}
+
+struct ProfileKey;
+impl vault::WrappingKey for ProfileKey {
+    fn load(&self, root: &std::path::Path, create: bool) -> Result<Zeroizing<Vec<u8>>, String> {
+        match WRAPPING_KEY.get() {
+            Some(key) => key.load(root, create),
+            None => vault::Keychain.load(root, create),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +44,7 @@ pub struct Vault {
 }
 impl Vault {
     pub fn deployments(root: &ProfileRoot, org: &str) -> Result<Self, String> {
-        if crate::dev::isolated() {
+        if !live_allowed(crate::dev::isolated()) {
             return Err("Live deployment access is disabled in isolated profiles.".into());
         }
         let manifest: Value = serde_json::from_str(include_str!(
@@ -42,6 +64,9 @@ impl Vault {
             root: root.0.clone(),
             organization: org.into(),
         })
+    }
+    fn secret(&self, reference: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+        vault::read_secret(&self.root, &ProfileKey, reference)
     }
     fn directory(&self) -> Result<Value, String> {
         ProfileRoot(self.root.clone())
@@ -151,9 +176,13 @@ impl Vault {
             })
             .next()
             .ok_or("배포 커넥터에서 이 조직의 Vercel 계정을 먼저 연결해 주세요.")?;
-        let bytes = vault::read_secret(&self.root, &vault::Keychain, &reference)?;
+        let bytes = self.secret(&reference)?;
         std::str::from_utf8(&bytes)
             .map(str::to_owned)
             .map_err(|_| "유효한 배포 서비스 키를 연결해 주세요.".into())
     }
 }
+
+#[cfg(test)]
+#[path = "vault_tests.rs"]
+mod tests;

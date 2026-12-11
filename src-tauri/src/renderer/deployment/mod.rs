@@ -8,3 +8,4 @@ mod github_actions;
 pub mod http;
 mod local_data;
 mod vault;
+pub use vault::use_wrapping_key;
