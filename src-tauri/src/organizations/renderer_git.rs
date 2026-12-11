@@ -412,6 +412,24 @@ fn session_status_with(
         json!({"repo":dir,"branch":branch,"worktree":(dir!=&loc.source).then_some(dir),"changed":changed,"upstream":line(dir,&["rev-parse","--abbrev-ref","@{upstream}"]).ok(),"mergeInto":merge_into,"base":base,"ahead":counts.next(),"behind":counts.next(),"inProgress":progress,"conflicts":conflicts,"undo":commit(dir,&format!("refs/t2e/recovery/{id}")),"pr":pr}),
     )
 }
+pub(crate) fn chat_state(root: &Path, thread: &str) -> Result<Value, String> {
+    let profile = ProfileRoot(root.to_path_buf());
+    let mut state = session_status_with(&profile, thread, false, |_, _, _, _| None)?;
+    let loc = super::git_actions::location(root, thread)?;
+    state["head"] = json!(commit(&loc.cwd, "HEAD"));
+    Ok(state)
+}
+pub(crate) fn chat_diff(root: &Path, thread: &str) -> Result<Value, String> {
+    let dir = super::git_actions::location(root, thread)?.cwd;
+    let status = command(&dir, &["status", "--short", "--", "."], LIMIT)?;
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--relative"];
+    if commit(&dir, "HEAD").is_some() {
+        args.push("HEAD");
+    }
+    args.extend(["--", "."]);
+    let diff = command(&dir, &args, LIMIT)?;
+    Ok(json!({"status":String::from_utf8_lossy(&status),"diff":String::from_utf8_lossy(&diff)}))
+}
 #[tauri::command(async)]
 pub fn session_git(
     root: State<ProfileRoot>,

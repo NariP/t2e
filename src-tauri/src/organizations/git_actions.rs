@@ -107,6 +107,12 @@ struct Plan {
 pub struct Cards {
     plans: Mutex<HashMap<String, Plan>>,
 }
+impl Cards {
+    pub fn shared() -> &'static Cards {
+        static SHARED: std::sync::OnceLock<Cards> = std::sync::OnceLock::new();
+        SHARED.get_or_init(Cards::default)
+    }
+}
 fn oid(cwd: &Path, input: &str) -> Result<String> {
     line(cwd, &["rev-parse", "--verify", "--end-of-options", input])
 }
@@ -340,7 +346,7 @@ impl Cards {
             );
         }
         let mut plans = self.plans.lock().map_err(err)?;
-        plans.retain(|_, p| p.at.elapsed() < Duration::from_secs(180));
+        plans.retain(|_, p| p.at.elapsed() < Duration::from_secs(600));
         if let Action::Preview {
             operation,
             target,
@@ -437,18 +443,83 @@ impl Cards {
 }
 #[tauri::command]
 pub async fn project_git_action(
-    app: tauri::AppHandle,
     root: tauri::State<'_, ProfileRoot>,
     thread: String,
     action: Action,
 ) -> Result<Value> {
-    use tauri::Manager;
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        app.state::<Cards>().handle(&root, &thread, action, |r| {
+        Cards::shared().handle(&root, &thread, action, |r| {
             send(&ProfileRoot(root.clone()), r)
         })
     })
     .await
     .map_err(err)?
+}
+
+const CHANGING: [&str; 8] = [
+    "rebase", "restack", "amend", "reset", "continue", "abort", "pull", "push",
+];
+
+pub(crate) fn chat_step(root: &Path, thread: &str, name: &str, args: &Value) -> Result<Value> {
+    if !CHANGING.contains(&name) {
+        return Err("git operation is state, diff, rebase, restack, amend, reset, continue, abort, pull or push.".into());
+    }
+    let operation: Operation = serde_json::from_value(json!(name)).map_err(err)?;
+    let cards = Cards::shared();
+    let text = |key: &str| args[key].as_str().unwrap_or("").to_owned();
+    let Some(token) = args["confirmToken"].as_str() else {
+        let preview = cards.handle(
+            root,
+            thread,
+            Action::Preview {
+                operation,
+                target: text("target"),
+                message: text("message"),
+                upstream: text("upstream"),
+            },
+            |_| Err("Preview does not transfer.".into()),
+        )?;
+        let details: String = serde_json::to_string_pretty(&preview["subject"])
+            .map_err(err)?
+            .chars()
+            .take(1500)
+            .collect();
+        return Ok(json!({"approvalRequired": {
+            "title": format!("Git · {name}"),
+            "details": details,
+            "operation": "update",
+            "token": preview["token"],
+        }}));
+    };
+    let token =
+        Uuid::parse_str(token).map_err(|_| "Review this action again before applying it.")?;
+    let before = super::renderer_git::chat_state(root, thread)?;
+    let applied = cards.handle(root, thread, Action::Apply { token }, |r| {
+        send(&ProfileRoot(root.to_owned()), r)
+    })?;
+    let after = super::renderer_git::chat_state(root, thread)?;
+    let count = |v: &Value| v.as_i64().map(Value::from).unwrap_or(Value::Null);
+    let card = json!({
+        "op": name,
+        "result": if applied["conflict"] == true { "conflict" } else { "done" },
+        "before": before["head"],
+        "head": applied["head"],
+        "was": {"ahead": count(&before["ahead"]), "behind": count(&before["behind"]), "head": before["head"]},
+        "state": {
+            "branch": after["branch"].as_str().unwrap_or(""),
+            "base": after["base"].as_str().or(after["mergeInto"].as_str()).unwrap_or(""),
+            "ahead": count(&after["ahead"]),
+            "behind": count(&after["behind"]),
+            "head": after["head"],
+            "undo": after["undo"],
+            "inProgress": after["inProgress"],
+            "conflicts": after["conflicts"],
+        },
+    });
+    Ok(json!({
+        "result": applied,
+        "show": format!("```t2e-git\n{card}\n```"),
+        "instruction": "Put the show block in your reply exactly as given.",
+    }))
 }

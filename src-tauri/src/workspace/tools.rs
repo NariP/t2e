@@ -9,6 +9,7 @@ pub mod connector_drafts;
 mod connectors;
 mod conversations;
 mod flow_calls;
+mod git;
 mod inquiries;
 mod journal;
 mod memory;
@@ -27,7 +28,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 51] = [
+pub const AVAILABLE: [&str; 52] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -79,6 +80,7 @@ pub const AVAILABLE: [&str; 51] = [
     "project_reconnect",
     "addon_draft",
     "artifact_share",
+    "git",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -208,6 +210,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "connector_draft" => connector_drafts::call(ctx, &scope, args),
         "addon_draft" => addon_drafts::call(ctx, &scope, args),
         "artifact_share" => tickets::share(ctx, &scope, args),
+        "git" => git::call(ctx, args),
         "session_manage" => tickets::manage(ctx, &scope, args),
         "ticket" => tickets::read(ctx, args),
         "deployments" | "usage" | "system_status" | "notices" => {

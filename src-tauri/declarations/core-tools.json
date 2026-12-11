@@ -253,5 +253,10 @@
     "name": "artifact_share",
     "description": "artifact_share:{artifactId,targets:[{org,project?}]} prepares sharing an original that this conversation's organization owns (workflow, script or connector) with other organizations or projects; project is a project id or exact name. The original keeps its id and is not copied; the target can then use and change it. It returns a confirmation card show block: put it in your reply exactly. Nothing is shared until the user confirms on the card; read the outcome later with ticket:{ticket}.",
     "mutating": false
+  },
+  {
+    "name": "git",
+    "description": "git:{operation:state|diff|rebase|restack|amend|reset|continue|abort|pull|push,target?,message?,upstream?} works on THIS conversation's repository. state (branch, base, ahead/behind, changed files, rebase in progress, conflicts, undo point) and diff (status and diff against HEAD) read directly. The other operations change the repository: rebase = rebase onto target (default base); restack = move only this branch's commits onto target after the lower branch merged (upstream = old base); amend = commit --amend (message optional); reset = back to the undo point; continue/abort an ongoing rebase; pull = pull --rebase; push = push --force-with-lease. A changing step asks the user for approval with the reviewed plan and runs that plan once only if approved; then put the returned show block in your reply exactly. On conflict resolve the listed files, git add them, then continue (or abort). Prefer this over shell git for these steps; never retry a step whose result is unknown.",
+    "mutating": false
   }
 ]

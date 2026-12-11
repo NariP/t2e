@@ -27,7 +27,6 @@ fn main() {
         return;
     }
     tauri::Builder::default()
-        .manage(organizations::git_actions::Cards::default())
         .manage(t2e::renderer::replies::Replies::default())
         .manage(organizations::process::Processes::default())
         .manage(storage::Maintenance::default())
