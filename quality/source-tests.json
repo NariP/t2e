@@ -2629,5 +2629,29 @@
     "ids": [
       "F15-06"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/confirm-cards.test.mjs",
+    "name": "F01-09 session_manage archives and restores a project conversation only after explicit confirmation on the t2e-confirm card",
+    "ids": [
+      "F01-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/confirm-cards.test.mjs",
+    "name": "F01-09 cancelling a danger delete ticket keeps the archived conversation and confirming delete removes it permanently",
+    "ids": [
+      "F01-09"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/confirm-cards.test.mjs",
+    "name": "F01-09 expired, unconfirmed crash, changed target, unknown ticket and extra-field blocks render safely",
+    "ids": [
+      "F01-09"
+    ]
   }
 ]
