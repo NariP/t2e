@@ -29,7 +29,7 @@ fn main() {
         .manage(t2e::renderer::replies::Replies::default())
         .manage(organizations::process::Processes::default())
         .manage(storage::Maintenance::default())
-        .manage(t2e::simulator::Simulator::default())
+        .manage(t2e::simulator::Simulator::shared().clone())
         .manage(t2e::external_logs::Monitor::default())
         .manage(t2e::desktop_pet::Pet::default())
         .manage(remote::Remote::shared().clone())
@@ -41,6 +41,8 @@ fn main() {
             )?;
             let root = ProfileRoot::start(path)?;
             t2e::simulator::install(&root.0).map_err(std::io::Error::other)?;
+            t2e::simulator::use_resources(app.path().resource_dir()?.join("simulator"));
+            t2e::browser::attach(app.handle().clone());
             t2e::agent_desktop::use_binary(
                 app.path()
                     .resource_dir()?

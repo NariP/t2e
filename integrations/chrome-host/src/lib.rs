@@ -204,6 +204,40 @@ pub fn last_origin(root: &Path, org: &str, profile: &str) -> Result<Option<Strin
         ))
     })
 }
+pub fn profiles(root: &Path, org: &str, time: u64) -> Result<Vec<Value>> {
+    with_state(root, |state| {
+        let mut items: Vec<Value> = state
+            .profiles
+            .iter()
+            .filter(|p| p.organization == org)
+            .map(|p| {
+                json!({
+                    "profileId": p.profile,
+                    "status": if p.paused { "paused" } else { "paired" },
+                    "lastOrigin": p.origin,
+                })
+            })
+            .collect();
+        for p in state
+            .pending
+            .iter()
+            .filter(|p| p.organization == org && p.expires > time)
+        {
+            if !state
+                .profiles
+                .iter()
+                .any(|existing| existing.organization == org && existing.profile == p.profile)
+            {
+                items.push(json!({
+                    "profileId": p.profile,
+                    "status": "waiting",
+                    "lastOrigin": Value::Null,
+                }));
+            }
+        }
+        Ok((items, false))
+    })
+}
 
 pub fn exchange(root: &Path, request: Value, time: u64) -> Result<Value> {
     if request["protocol"].as_u64() != Some(1) {

@@ -289,6 +289,23 @@ fn apply(app: &AppHandle, org: String, action: Action) -> Result<Value, String> 
         }
     }
 }
+pub(crate) fn preview_metadata(app: &AppHandle, org: &str, tab: Uuid) -> Result<Value, String> {
+    let raw = apply(app, org.to_owned(), Action::Preview { tab })?;
+    let fields: Vec<Value> = raw["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| json!({"ref": f["ref"], "kind": f["key"]}))
+        .collect();
+    Ok(json!({
+        "tabId": tab.to_string(),
+        "url": raw["url"],
+        "ticket": raw["ticket"],
+        "fieldCount": fields.len(),
+        "fields": fields,
+        "awaitingUserReview": true,
+    }))
+}
 #[tauri::command]
 pub async fn browser_form(app: AppHandle, org: String, action: Action) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || apply(&app, org, action))

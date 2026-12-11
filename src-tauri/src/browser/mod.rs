@@ -9,7 +9,7 @@ use crate::profile::ProfileRoot;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{path::Path, sync::OnceLock};
 use tauri::{
     webview::{NewWindowResponse, WebviewBuilder},
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl,
@@ -259,7 +259,7 @@ fn history(view: Webview, back: bool) -> Result<(), String> {
         Err("Browser history requires macOS".into())
     }
 }
-fn apply(app: &AppHandle, request: Request) -> Result<(), String> {
+pub(crate) fn apply(app: &AppHandle, request: Request) -> Result<(), String> {
     let (org, tab) = match &request {
         Request::Hide => return hide(app),
         Request::Show {
@@ -292,6 +292,44 @@ fn apply(app: &AppHandle, request: Request) -> Result<(), String> {
         _ => unreachable!(),
     }
     .map_err(|e| e.to_string())
+}
+static APP: OnceLock<AppHandle> = OnceLock::new();
+pub fn attach(app: AppHandle) {
+    let _ = APP.set(app);
+}
+pub(crate) fn app_handle() -> Option<AppHandle> {
+    APP.get().cloned()
+}
+pub(crate) fn default_bounds() -> Bounds {
+    Bounds {
+        x: 0.0,
+        y: 0.0,
+        width: 1024.0,
+        height: 768.0,
+    }
+}
+pub(crate) fn list_tabs(app: &AppHandle, org: &str) -> Result<Vec<serde_json::Value>, String> {
+    let prefix = format!("{PREFIX}{}-", Uuid::from_bytes(scope(app, org)?).simple());
+    let mut tabs = Vec::new();
+    for (label, view) in app.webviews() {
+        let Some(id_part) = label.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Ok(tab) = Uuid::parse_str(id_part) else {
+            continue;
+        };
+        let url = view
+            .url()
+            .ok()
+            .map(|u| serde_json::Value::String(u.to_string()))
+            .unwrap_or(serde_json::Value::Null);
+        tabs.push((tab.to_string(), url));
+    }
+    tabs.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(tabs
+        .into_iter()
+        .map(|(tab_id, url)| json!({"tabId": tab_id, "url": url}))
+        .collect())
 }
 #[tauri::command]
 pub async fn browser_control(app: AppHandle, request: Request) -> Result<(), String> {

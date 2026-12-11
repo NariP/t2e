@@ -5,6 +5,8 @@ mod background;
 mod bot_calls;
 mod bots;
 mod briefing;
+mod browser;
+mod chrome;
 pub mod connector_drafts;
 mod connectors;
 mod conversations;
@@ -16,6 +18,7 @@ mod inbox;
 mod inquiries;
 mod journal;
 mod memory;
+mod mobile;
 mod panels;
 mod reads;
 mod reconnect;
@@ -32,7 +35,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 65] = [
+pub const AVAILABLE: [&str; 68] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -98,6 +101,9 @@ pub const AVAILABLE: [&str; 65] = [
     "telegram_read",
     "memory_delete",
     "routine_manage",
+    "browser",
+    "chrome_profile",
+    "mobile",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -254,6 +260,9 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "terminal" => terminals::call(ctx, &scope, args),
         "session_inquiry" => inquiries::call(ctx, &scope, args),
         "project_reconnect" => reconnect::call(ctx, &scope, args),
+        "browser" => browser::call(ctx, &scope, args),
+        "chrome_profile" => chrome::call(ctx, &scope, args),
+        "mobile" => mobile::call(ctx, &scope, args),
         "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, thread, ctx.read_only, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",

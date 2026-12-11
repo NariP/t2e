@@ -116,7 +116,11 @@ pub fn chrome_pair_revoke(
     host::revoke(&root.0, &organization_id, &profile_id)
 }
 
-fn conversation_group(root: &Path, org: &str, thread: &str) -> Result<(String, String), String> {
+pub(crate) fn conversation_group(
+    root: &Path,
+    org: &str,
+    thread: &str,
+) -> Result<(String, String), String> {
     use sha2::{Digest, Sha256};
     let hidden = crate::today::dialogue::privacy(root, org)?;
     let db = crate::workspace::model::database(root)?;

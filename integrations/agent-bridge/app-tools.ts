@@ -22,7 +22,7 @@ export function onlyOffered(text: string): string{
   return line.split(/(?<=[.!?])\s+/).filter(sentence=>named(sentence).every(a=>a===owner||offeredList.includes(a))).join(' ');
  }).filter(line=>line.trim()!=='').join('\n');
 }
-interface ToolInput { action?: unknown; id?: unknown; kind?: unknown; done?: unknown; status?: unknown; projectId?: unknown; changes?: unknown; confirmToken?: unknown }
+interface ToolInput { action?: unknown; operation?: unknown; id?: unknown; kind?: unknown; done?: unknown; status?: unknown; projectId?: unknown; changes?: unknown; confirmToken?: unknown }
 type AppToolCall = (args: {action: string; input: string}) => Promise<unknown>;
 export const fullDescription=`For cross-project questions or notifications explicitly requested by the user, use session_inquiry with real user message evidence. Use T2E app data/tools, scoped to the current project's organization. action and input (JSON string) required.
 mobile:{operation:status|list|heartbeat|request,id?,action?:frame|observe|find|execute|apps|tap|swipe|touch|text|key|home|back|launch,epoch?,requestId?,query?,role?,within?,limit?,observationId?,targetRef?,steps?,x?,y?,toX?,toY?,text?,key?,appId?}. iOS and Android simulator control without host focus or pointer movement. User connects a device and grants agent control in /simulator. status returns session IDs, epoch and capabilities. Every mutation requires current epoch and a unique requestId. Use find with query/role/within and bounded candidates rather than dumping the whole screen. Reuse observationId/targetRef; targets are revalidated locally. execute takes 1–20 JSON steps (find/observe/wait_for/click/tap/text/key/swipe/home/back/launch), max 30 seconds. Click uses target:{query,role?,within?} or targetRef:"selected" from the latest find. wait_for uses goal and timeoutMs<=10000. Recipes are data; reuse existing saved skills instead of writing app-specific driver code. Missing UI tree means request frame and inspect the image; a visual batch tap supplies frameId,x,y and must be recaptured after navigation. If a target is absent, use native app search, scroll the relevant region, or inspect the screenshot; do not repeat an unchanged failed lookup. Respect capability gaps. Unknown/partial delivery includes completedSteps: inspect and resume only remaining work, never replay the whole batch. A completed input is not proof the requested task is finished. User can revoke control at any time. Never open the panel automatically.
@@ -62,7 +62,7 @@ export function toolHelp(action?: string): {actions?: readonly string[]; action?
  return {action,instructions:onlyOffered((action==='playwright_browser'?browserQuickStart:'')+(lines.join('\n')||'Use this action only for explicit user intent; inspect the returned result.'))};
 }
 export const dynamicTool=()=>({type:'function',name:'t2e',description:description(),inputSchema:{type:'object',properties:{action:{type:'string',enum:[...offeredList]},input:{type:'string',description:'JSON encoded arguments'}},required:['action','input'],additionalProperties:false}});
-export const mutating=new Set<string>(['background_run','background_stop','git','secret_archive','script_save','script_run','bot_suggest_change','mobile','dev_servers','playwright_browser','agent_browser','google_calendar','desktop','terminal','desktop_pet','workspace_isolation','execution_policy','browser','start_project','generate','creative_register','journal_save','todo_update','journal_delete','memory_save','memory_delete','send_session','routine_save','routine_manage','settings']);
+export const mutating=new Set<string>(['background_run','background_stop','git','secret_archive','script_save','script_run','bot_suggest_change','mobile','dev_servers','playwright_browser','agent_browser','google_calendar','desktop','terminal','desktop_pet','workspace_isolation','execution_policy','browser','chrome_profile','start_project','generate','creative_register','journal_save','todo_update','journal_delete','memory_save','memory_delete','send_session','routine_save','routine_manage','settings']);
 export function browserEnvironmentError(action: string,_input?: unknown): string | null{
  if(action==='chrome')
   return '별도 티투이 Chrome은 더 이상 사용하지 않습니다. 일반 자동화는 browser를 사용하세요. 기존 로그인이 필요하면 chrome_profile로 프로젝트 태그를 확인하고 playwright_browser 도구를 사용하세요.';
@@ -73,8 +73,9 @@ export function needsAppToolApproval(action: string,input: ToolInput): boolean{
  if(action==='dev_servers' && op==='list')return false;
  if(action==='skills' && ['list','read'].includes(op))return false;
  if(['playwright_browser','agent_browser'].includes(action) && ['status','tabs','snapshot','find','inspect','read','screen','publication_status','skills'].includes(op))return false;
- if(action==='browser' && ['captcha_request','captcha_snapshot','captcha_click'].includes(op))return false;
- if(action==='browser' && ['list','snapshot','login_accounts'].includes(op))return false;
+ if(action==='browser' && ['','list','snapshot','inspect','receipts','login_accounts','captcha_request','captcha_snapshot','captcha_click'].includes(op))return false;
+ if(action==='chrome_profile' && ['','status','receipts'].includes(op))return false;
+ if(action==='mobile'){const mobOp=typeof input.operation==='string'?input.operation:'';return !(mobOp===''||mobOp==='status'||mobOp==='list'||(mobOp==='request'&&op==='frame'));}
  if(action==='terminal' && ['list','keys','read','show'].includes(op))return false;
  if(['notice_rules','notification_sources'].includes(action) && ['','list'].includes(op))return false;
  if(action==='settings'){

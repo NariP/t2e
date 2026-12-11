@@ -245,6 +245,53 @@ fn control(app: &AppHandle, org: String, tab: Uuid, action: Action) -> Result<Va
         _ => Err("The login page changed".into()),
     }
 }
+pub(crate) fn accounts_for_tab(app: &AppHandle, org: &str, tab: Uuid) -> Result<Value> {
+    let list = control(app, org.to_owned(), tab, Action::List {})?;
+    let label = tab_label(scope(app, org)?, tab);
+    let url = app
+        .get_webview(&label)
+        .and_then(|v| v.url().ok())
+        .map(|u| u.to_string())
+        .unwrap_or_default();
+    Ok(json!({
+        "org": org,
+        "tabId": tab.to_string(),
+        "url": url,
+        "origin": list["origin"],
+        "accounts": list["accounts"],
+    }))
+}
+pub(crate) fn fill_for_tab(
+    app: &AppHandle,
+    org: &str,
+    tab: Uuid,
+    account_id: Uuid,
+    expected_url: &str,
+) -> Result<Value> {
+    let label = tab_label(scope(app, org)?, tab);
+    let view = app
+        .get_webview(&label)
+        .ok_or("Open the selected organization tab")?;
+    let current = web_url(view.url().map_err(err)?.as_str())?;
+    if current.as_str() != expected_url {
+        return Err("Review the current login address".into());
+    }
+    let review = control(app, org.to_owned(), tab, Action::Review {})?;
+    let ticket = review["ticket"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .ok_or("Could not verify login form review")?;
+    control(
+        app,
+        org.to_owned(),
+        tab,
+        Action::Fill {
+            ticket,
+            id: account_id,
+        },
+    )?;
+    Ok(json!({"filled": true, "submitted": false}))
+}
 #[tauri::command]
 pub async fn browser_login(
     app: AppHandle,

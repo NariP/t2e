@@ -1,12 +1,14 @@
 use crate::{artifacts, profile::ProfileRoot};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
-    path::Path,
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         mpsc::{self, Receiver},
-        Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::Duration,
 };
@@ -30,8 +32,27 @@ pub fn install(root: &Path) -> Result<(), String> {
     .map(|_| ())
 }
 
+static RESOURCES: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn use_resources(dir: PathBuf) {
+    let _ = RESOURCES.set(dir);
+}
+
 #[derive(Default)]
-pub struct Simulator(Mutex<Option<Host>>);
+struct SimulatorState {
+    host: Option<Host>,
+    grants: HashMap<(String, String), PathBuf>,
+}
+
+#[derive(Clone, Default)]
+pub struct Simulator(Arc<Mutex<SimulatorState>>);
+
+impl Simulator {
+    pub fn shared() -> &'static Self {
+        static SHARED: OnceLock<Simulator> = OnceLock::new();
+        SHARED.get_or_init(Simulator::default)
+    }
+}
 
 struct Host {
     child: Child,
@@ -89,68 +110,179 @@ impl Host {
         })
     }
 }
+
+fn simulator_folder(app: Option<&AppHandle>) -> Result<PathBuf, String> {
+    if let Some(dir) = RESOURCES.get() {
+        if dir.join("host.mjs").is_file() {
+            return Ok(dir.clone());
+        }
+    }
+    if let Some(app) = app {
+        let folder = app
+            .path()
+            .resource_dir()
+            .map_err(|e| e.to_string())?
+            .join("simulator");
+        if folder.join("host.mjs").is_file() {
+            return Ok(folder);
+        }
+    }
+    #[cfg(debug_assertions)]
+    {
+        Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.out/simulator"))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        Err("Simulator resources are unavailable.".into())
+    }
+}
+
+fn check_available(root: &Path) -> Result<(), String> {
+    if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        return Err("Device access is disabled in an isolated profile.".into());
+    }
+    artifacts::require_installed(root, &bundle(), "simulator")
+}
+
+fn send_human(sim: &Simulator, app: Option<&AppHandle>, request: Value) -> Result<Value, String> {
+    let mut slot = sim.0.lock().map_err(|_| "Simulator is unavailable.")?;
+    if slot.host.is_none() && request["action"] == "sessions" {
+        return Ok(json!([]));
+    }
+    if slot.host.is_none() {
+        let folder = simulator_folder(app)?;
+        slot.host = Some(Host::start(&folder)?);
+    }
+    let bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
+    if bytes.len() > 64000 {
+        return Err("Simulator request is too long".into());
+    }
+    let response = {
+        let host = slot.host.as_mut().ok_or("Simulator could not start")?;
+        let input = host.input.as_mut().ok_or("Simulator closed")?;
+        input
+            .write_all(&bytes)
+            .and_then(|_| input.write_all(b"\n"))
+            .and_then(|_| input.flush())
+            .map_err(|e| e.to_string())?;
+        host.replies
+            .recv_timeout(Duration::from_secs(if request["action"] == "connect" {
+                150
+            } else {
+                20
+            }))
+            .map_err(|_| "Simulator did not respond".to_string())?
+    };
+    match response {
+        Ok(v) if v.get("ok").is_some() => {
+            let ok = v["ok"].clone();
+            if let (Some(scope), Some(id)) = (request["scope"].as_str(), request["id"].as_str()) {
+                match request["action"].as_str() {
+                    Some("handoff") => {
+                        if let Some(grant) = ok["grant"].as_str() {
+                            slot.grants
+                                .insert((scope.to_owned(), id.to_owned()), PathBuf::from(grant));
+                        }
+                    }
+                    Some("takeBack") | Some("disconnect") => {
+                        slot.grants.remove(&(scope.to_owned(), id.to_owned()));
+                    }
+                    _ => {}
+                }
+            }
+            Ok(ok)
+        }
+        Ok(v) => Err(v["error"]
+            .as_str()
+            .unwrap_or("Simulator request failed")
+            .to_string()),
+        Err(e) => {
+            slot.host = None;
+            slot.grants.clear();
+            Err(e)
+        }
+    }
+}
+
+pub(crate) fn request_human(root: &Path, request: Value) -> Result<Value, String> {
+    check_available(root)?;
+    send_human(Simulator::shared(), None, request)
+}
+
+pub(crate) fn request_agent(
+    root: &Path,
+    scope: &str,
+    id: &str,
+    request: Value,
+) -> Result<Value, String> {
+    check_available(root)?;
+    let grant_path = {
+        let slot = Simulator::shared()
+            .0
+            .lock()
+            .map_err(|_| "Simulator is unavailable.")?;
+        slot.grants
+            .get(&(scope.to_owned(), id.to_owned()))
+            .cloned()
+            .ok_or("Grant agent control in the simulator panel before controlling this device.")?
+    };
+    let grant_bytes = std::fs::read(&grant_path)
+        .map_err(|_| "Simulator handoff grant is unavailable; grant control again.".to_owned())?;
+    let grant: Value =
+        serde_json::from_slice(&grant_bytes).map_err(|_| "Invalid simulator grant".to_owned())?;
+    let socket_path = grant["socket"].as_str().ok_or("Invalid simulator socket")?;
+    let key = grant["key"].as_str().ok_or("Invalid simulator key")?;
+    let line_bytes =
+        serde_json::to_vec(&json!({"key": key, "request": request})).map_err(|e| e.to_string())?;
+    if line_bytes.len() > 65536 {
+        return Err("Simulator request is too long".into());
+    }
+    let mut stream = UnixStream::connect(socket_path).map_err(|_| {
+        if let Ok(mut slot) = Simulator::shared().0.lock() {
+            slot.grants.remove(&(scope.to_owned(), id.to_owned()));
+        }
+        "Simulator is unavailable.".to_owned()
+    })?;
+    let timeout = Some(Duration::from_secs(15));
+    stream
+        .set_read_timeout(timeout)
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(timeout)
+        .map_err(|e| e.to_string())?;
+    stream
+        .write_all(&line_bytes)
+        .and_then(|_| stream.write_all(b"\n"))
+        .and_then(|_| stream.flush())
+        .map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(stream);
+    let mut reply = String::new();
+    match (&mut reader).take(16 * 1024 * 1024).read_line(&mut reply) {
+        Ok(0) | Err(_) => return Err("Simulator did not respond".into()),
+        Ok(_) if !reply.ends_with('\n') => return Err("Simulator response exceeds limit".into()),
+        Ok(_) => {}
+    }
+    let parsed: Value = serde_json::from_str(&reply).map_err(|_| "Invalid simulator response")?;
+    if parsed.get("ok").is_some() {
+        Ok(parsed["ok"].clone())
+    } else {
+        Err(parsed["error"]
+            .as_str()
+            .unwrap_or("Simulator request failed")
+            .to_string())
+    }
+}
+
 #[tauri::command]
 pub async fn simulator_control(
     app: AppHandle,
     root: State<'_, ProfileRoot>,
     request: Value,
 ) -> Result<Value, String> {
-    if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("Device access is disabled in an isolated profile.".into());
-    }
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        artifacts::require_installed(&root, &bundle(), "simulator")?;
-        let folder = app
-            .path()
-            .resource_dir()
-            .map_err(|e| e.to_string())?
-            .join("simulator");
-        #[cfg(debug_assertions)]
-        let folder = if folder.join("host.mjs").is_file() {
-            folder
-        } else {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.out/simulator")
-        };
-        let state = app.state::<Simulator>();
-        let mut slot = state.0.lock().map_err(|_| "Simulator is unavailable.")?;
-        if slot.is_none() && request["action"] == "sessions" {
-            return Ok(json!([]));
-        }
-        if slot.is_none() {
-            *slot = Some(Host::start(&folder)?);
-        }
-        let host = slot.as_mut().ok_or("Simulator could not start")?;
-        let bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
-        if bytes.len() > 64000 {
-            return Err("Simulator request is too long".into());
-        }
-        let response = (|| {
-            let input = host.input.as_mut().ok_or("Simulator closed")?;
-            input
-                .write_all(&bytes)
-                .and_then(|_| input.write_all(b"\n"))
-                .and_then(|_| input.flush())
-                .map_err(|e| e.to_string())?;
-            host.replies
-                .recv_timeout(Duration::from_secs(if request["action"] == "connect" {
-                    150
-                } else {
-                    20
-                }))
-                .map_err(|_| "Simulator did not respond".to_string())?
-        })();
-        match response {
-            Ok(v) if v.get("ok").is_some() => Ok(v["ok"].clone()),
-            Ok(v) => Err(v["error"]
-                .as_str()
-                .unwrap_or("Simulator request failed")
-                .to_string()),
-            Err(e) => {
-                *slot = None;
-                Err(e)
-            }
-        }
+        check_available(&root)?;
+        send_human(&app.state::<Simulator>(), Some(&app), request)
     })
     .await
     .map_err(|e| e.to_string())?

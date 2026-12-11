@@ -214,3 +214,28 @@ test("memory_delete and routine_manage are offered as mutating tools from core d
     assert.match(toolHelp(name).instructions, new RegExp(`^${name}:`));
   }
 });
+
+test("browser, chrome_profile, and mobile allow read actions without approval and gate mutations", () => {
+  offerAsApp(["browser", "chrome_profile", "mobile"]);
+  const offered = dynamicTool().inputSchema.properties.action.enum;
+  for (const name of ["browser", "chrome_profile", "mobile"]) {
+    assert.ok(offered.includes(name), name);
+    assert.match(toolHelp(name).instructions, new RegExp(`^${name}:`));
+  }
+  for (const action of ["", "list", "snapshot", "inspect", "receipts", "login_accounts"])
+    assert.equal(needsAppToolApproval("browser", { action }), false, action);
+  for (const action of ["open", "navigate", "button", "autofill", "login_fill", "close"])
+    assert.equal(needsAppToolApproval("browser", { action }), true, action);
+
+  for (const action of ["", "status", "receipts"])
+    assert.equal(needsAppToolApproval("chrome_profile", { action }), false, action);
+  for (const action of ["open", "revoke"])
+    assert.equal(needsAppToolApproval("chrome_profile", { action }), true, action);
+
+  assert.equal(needsAppToolApproval("mobile", {}), false);
+  assert.equal(needsAppToolApproval("mobile", { operation: "status" }), false);
+  assert.equal(needsAppToolApproval("mobile", { operation: "list" }), false);
+  assert.equal(needsAppToolApproval("mobile", { operation: "request", action: "frame" }), false);
+  for (const action of ["tap", "swipe", "text", "home", "back"])
+    assert.equal(needsAppToolApproval("mobile", { operation: "request", action }), true, action);
+});
