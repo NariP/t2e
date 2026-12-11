@@ -23,7 +23,12 @@ html.pet-window #root {
 .pet-drag:active {
   cursor: grabbing;
 }
-.pet-drag img {
+.pet-drag img,
+.pet-drag canvas,
+.pet-canvas {
+  display: block;
+  width: 144px;
+  height: 144px;
   pointer-events: none;
   object-fit: contain;
 }

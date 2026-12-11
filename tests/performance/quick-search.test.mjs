@@ -26,14 +26,17 @@ test("each quick-search keystroke reads every saved request once and re-reads no
   await view.render("SearchDialog", props);
   const input = view.doc.querySelector('input[aria-label="검색어"]');
   assert.ok(input);
+  const waitDebounce = () => new Promise((r) => setTimeout(r, 180));
   for (const value of ["z", "zq", "zqx"]) {
     reads = 0;
     await view.type(input, value);
+    await waitDebounce();
     assert.equal(reads, tasks.length, `typing "${value}"`);
   }
   assert.ok(view.doc.querySelector(".search-empty"));
   reads = 0;
   await view.type(input, "request 29");
+  await waitDebounce();
   assert.equal(reads, tasks.length + 5, "one pass to match, then the five shown");
   assert.equal(view.doc.querySelector(".search-results").children.length, 5);
   reads = 0;

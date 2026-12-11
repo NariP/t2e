@@ -72,13 +72,19 @@ fn restore_on_launch_cannot_be_turned_on_by_chat_before_remote_access_is_enabled
 #[test]
 fn unknown_keys_and_uninstalled_add_on_settings_are_refused_with_the_listing_hint() {
     let dir = tempfile::tempdir().unwrap();
-    for key in ["nonexistent.key", "addon.pet.window"] {
+    for key in ["nonexistent.key", "addon.missing.option"] {
         let refused = run(dir.path(), json!({"changes":[{"key":key,"value":"on"}]}));
         assert!(refused["error"]
             .as_str()
             .unwrap()
             .contains("Call settings with {}"));
     }
+    let pet_enabled = run(
+        dir.path(),
+        json!({"changes":[{"key":"addon.pet.window","value":"on"}]}),
+    );
+    assert_eq!(pet_enabled["values"]["addon.pet.window"], "on");
+    assert_eq!(value(dir.path(), "addon.pet.window"), "on");
 }
 
 #[test]

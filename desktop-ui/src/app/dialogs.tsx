@@ -9,9 +9,62 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ArrowRight, Check, Circle, MessageSquare, Search } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Input } from "../components/ui/input";
 import { Item } from "../components/ui/rows";
+
+function SearchResults({
+  query,
+  tasks,
+  onNavigate,
+  onTask,
+  onClose,
+}: {
+  query: string;
+  tasks: Task[];
+  onNavigate: (page: Page) => void;
+  onTask: (task: Task) => void;
+  onClose: () => void;
+}) {
+  const pages = query ? nav.filter((n) => n.label.includes(query)) : nav;
+  const needle = query.toLowerCase();
+  const found = query ? tasks.filter((t) => t.text.toLowerCase().includes(needle)) : [];
+  return (
+    <div className="search-results">
+      {pages.map((n) => (
+        <Item
+          size="sm"
+          key={n.id}
+          onClick={() => {
+            onNavigate(n.id);
+            onClose();
+          }}
+        >
+          <n.icon size={17} />
+          {n.label}
+          <ArrowRight size={14} />
+        </Item>
+      ))}
+      {found.slice(0, 5).map((t) => (
+        <Item
+          size="sm"
+          key={t.id}
+          onClick={() => {
+            onTask(t);
+            onClose();
+          }}
+        >
+          <MessageSquare size={17} />
+          <span>{t.text}</span>
+          <Badge variant="outline">{t.org}</Badge>
+        </Item>
+      ))}
+      {query && !pages.length && !found.length && (
+        <p className="search-empty">일치하는 화면이나 요청이 없어요.</p>
+      )}
+    </div>
+  );
+}
 
 export function SearchDialog({
   open,
@@ -27,9 +80,12 @@ export function SearchDialog({
   onTask: (task: Task) => void;
 }) {
   const [search, setSearch] = useState("");
-  const pages = search ? nav.filter((n) => n.label.includes(search)) : nav;
-  const needle = search.toLowerCase();
-  const found = search ? tasks.filter((t) => t.text.toLowerCase().includes(needle)) : [];
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => {
+    if (!search) return;
+    const id = setTimeout(() => setDebounced(search), 150);
+    return () => clearTimeout(id);
+  }, [search]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="search-dialog">
@@ -43,44 +99,22 @@ export function SearchDialog({
             bare
             autoFocus
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setSearch(next);
+              if (!next) setDebounced("");
+            }}
             placeholder="화면, 요청 검색…"
             aria-label="검색어"
           />
         </div>
-        <div className="search-results">
-          {pages.map((n) => (
-            <Item
-              size="sm"
-              key={n.id}
-              onClick={() => {
-                onNavigate(n.id);
-                onOpenChange(false);
-              }}
-            >
-              <n.icon size={17} />
-              {n.label}
-              <ArrowRight size={14} />
-            </Item>
-          ))}
-          {found.slice(0, 5).map((t) => (
-            <Item
-              size="sm"
-              key={t.id}
-              onClick={() => {
-                onTask(t);
-                onOpenChange(false);
-              }}
-            >
-              <MessageSquare size={17} />
-              <span>{t.text}</span>
-              <Badge variant="outline">{t.org}</Badge>
-            </Item>
-          ))}
-          {search && !pages.length && !found.length && (
-            <p className="search-empty">일치하는 화면이나 요청이 없어요.</p>
-          )}
-        </div>
+        <SearchResults
+          query={debounced}
+          tasks={tasks}
+          onNavigate={onNavigate}
+          onTask={onTask}
+          onClose={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   );

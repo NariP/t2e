@@ -232,7 +232,8 @@
 
 .compact-shell .sidebar .nav-item.active {
   background: transparent;
-  color: var(--foreground);
+  box-shadow: none;
+  color: var(--brand);
 }
 .compact-shell .sidebar .sidebar-icon {
   position: relative;
@@ -250,16 +251,11 @@
   width: 18px;
   height: 18px;
 }
-.compact-shell .sidebar .sidebar-icon-back {
-  color: var(--brand);
-  fill: var(--brand);
-  transform: translate(3px, -3px);
+.compact-shell .sidebar .sidebar-icon-back,
+.compact-shell .sidebar .sidebar-icon-detail {
+  display: none;
 }
 .compact-shell .sidebar .sidebar-icon.is-active .sidebar-icon-front {
-  color: var(--foreground);
-  fill: var(--canvas);
-}
-.compact-shell .sidebar .sidebar-icon-detail {
-  color: var(--foreground);
+  color: var(--brand);
   fill: none;
 }

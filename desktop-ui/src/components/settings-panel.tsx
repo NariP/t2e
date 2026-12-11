@@ -22,6 +22,7 @@ import { Checkbox } from "./ui/checkbox";
 import { Select } from "./ui/select";
 import { Switch } from "./ui/switch";
 import { AppTabPanel, AppTabs } from "./ui/tabs";
+import { notifyFailure } from "./ui/toast";
 const readMotion = () => (readStored("t2e.bot-motion") === "off" ? "off" : "on");
 let requestedTab = "";
 function HideSettings() {
@@ -253,19 +254,23 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
           </section>
           {nativeWorkspace && !remoteWorkspace && (
             <section className="settings-section">
-              <h3>티투이 펫</h3>
+              <h3>데스크톱 펫</h3>
               <div className="settings-row">
-                <span className="settings-label">바탕화면에서도 티투이 보기</span>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    void call<{ enabled: boolean }>("desktop_pet_set", { enabled: !pet })
+                <span className="settings-label">바탕화면에서 보기</span>
+                <Switch
+                  label="바탕화면에서 보기"
+                  checked={pet}
+                  onChange={(enabled) => {
+                    setPetError("");
+                    void call<{ enabled: boolean }>("desktop_pet_set", { enabled })
                       .then((v) => setPet(v.enabled))
-                      .catch((e) => setPetError(errorMessage(e, "설정을 바꾸지 못했어요.")))
-                  }
-                >
-                  {pet ? "끄기" : "켜기"}
-                </Button>
+                      .catch((e) => {
+                        const message = errorMessage(e, "설정을 바꾸지 못했어요.");
+                        setPetError(message);
+                        notifyFailure("desktop-pet-set", e, "설정을 바꾸지 못했어요.");
+                      });
+                  }}
+                />
               </div>
               {petError && <p role="alert">{petError}</p>}
             </section>

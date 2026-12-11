@@ -5,8 +5,8 @@ export type TierKey = "lead" | "design" | "review" | "build" | "light";
 export const TIERS: { key: TierKey; label: string; use: string }[] = [
   { key: "lead", label: "지휘", use: "봇 대화 — 알아듣고, 나누고, 맡길 곳 정하고, 결과 판단" },
   { key: "design", label: "설계", use: "구조 잡기 · 원인 분석 · 계획 → 인계 문서" },
-  { key: "review", label: "점검", use: "설계를 구현 전에 독립적으로 점검" },
-  { key: "build", label: "구현", use: "정해진 계획대로 고치기 · 작고 분명한 일" },
+  { key: "review", label: "점검", use: "설계를 실행 전에 독립적으로 점검" },
+  { key: "build", label: "실행", use: "정해진 계획대로 고치기 · 작고 분명한 일" },
   { key: "light", label: "가벼움", use: "알림 거르기 · 보고 문장 · 이름 짓기" },
 ];
 export const tierLabel = (key?: string) => TIERS.find((t) => t.key === key)?.label;

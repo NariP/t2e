@@ -55,23 +55,14 @@ fn status_is_allowed_in_read_only_and_reads_desktop_pet_preference() {
 }
 
 #[test]
-fn enabling_requires_writable_context_and_installed_addon_then_saves_preference() {
+fn enabling_requires_writable_context_then_saves_preference() {
     let (dir, db, thread) = setup();
     let readonly = run(&db, dir.path(), &thread, true, json!({"enabled": true}));
     assert!(readonly.is_err());
-
-    let missing_addon = run(&db, dir.path(), &thread, false, json!({"enabled": true}));
-    assert!(missing_addon.is_err());
     assert!(ProfileRoot(dir.path().to_path_buf())
         .read("desktop-pet")
         .unwrap()
         .is_none());
-
-    crate::artifacts::handle(
-        dir.path(),
-        json!({"op":"install","context":null,"origin":"local:pet-official","bundle":crate::desktop_pet::spec().unwrap()}),
-    )
-    .unwrap();
 
     let enabled = run(&db, dir.path(), &thread, false, json!({"enabled": true})).unwrap();
     assert_eq!(enabled["enabled"], true);

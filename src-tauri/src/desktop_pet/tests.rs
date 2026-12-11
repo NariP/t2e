@@ -26,19 +26,9 @@ fn pending_bubbles_and_counts_only_use_visible_live_conversations() {
     assert!(target(&root, &queue, "a").is_err());
 }
 #[test]
-fn native_pet_commands_require_the_exact_separately_installed_bundle() {
+fn native_pet_commands_succeed_without_an_installed_bundle() {
     let dir = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(dir.path().to_path_buf()).unwrap();
-    assert!(require(&root).is_err());
-    let mut bundle = spec().unwrap();
-    bundle["manifest"]["headers"] = json!([]);
-    crate::artifacts::handle(
-        &root.0,
-        json!({"op":"install","context":null,"origin":"local:pet-test","bundle":bundle}),
-    )
-    .unwrap();
-    assert!(require(&root).is_err());
-    crate::artifacts::handle(&root.0,json!({"op":"install","context":null,"origin":"local:pet-official","bundle":spec().unwrap()})).unwrap();
     assert!(require(&root).is_ok());
 }
 

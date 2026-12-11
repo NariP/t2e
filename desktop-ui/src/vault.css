@@ -585,6 +585,13 @@
   border-color: var(--border);
   background: var(--card);
 }
+.vault-management-tabs > .app-tabbar > [role="tab"]:focus,
+.vault-management-tabs > .app-tabbar > [role="tab"]:focus-visible,
+.secret-entry-tabs > .app-tabbar > [role="tab"]:focus,
+.secret-entry-tabs > .app-tabbar > [role="tab"]:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 
 .connector-results li:last-child,
 .account-details .vault-accounts article:last-child {

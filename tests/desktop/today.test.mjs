@@ -119,7 +119,7 @@ test("Today greets with confirmation and running counts across every organizatio
     ![...view.doc.querySelectorAll("button")].some((b) => b.textContent.trim() === "알림함 보기"),
   );
   const speaker = greeting.querySelector("strong");
-  assert.equal(speaker?.textContent.trim(), "T2E");
+  assert.equal(speaker?.textContent.trim(), "티이");
   assert.equal(speaker?.querySelector("img")?.getAttribute("src"), "/brand/t2e-face-64.webp");
   assert.equal(speaker?.nextElementSibling?.tagName, "P");
   assert.ok(!view.doc.body.innerHTML.includes("momo-face"));

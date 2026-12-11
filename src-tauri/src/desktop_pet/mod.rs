@@ -26,8 +26,8 @@ pub fn spec() -> Result<Value> {
             .map_err(err)?;
     Ok(json!({"manifest":manifest,"files":{"panels/pet.json":panel}}))
 }
-pub fn require(root: &ProfileRoot) -> Result<()> {
-    crate::artifacts::require_installed(&root.0, &spec()?, "Desktop Pet")
+pub fn require(_root: &ProfileRoot) -> Result<()> {
+    Ok(())
 }
 #[derive(Default)]
 pub struct Pet(Mutex<BTreeSet<String>>, Mutex<Option<String>>);

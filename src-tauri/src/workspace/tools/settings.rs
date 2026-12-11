@@ -209,7 +209,7 @@ fn catalog(
     if pet {
         items.push(item(
             "addon.pet.window",
-            "티투이 펫 창 (데스크톱 펫 애드온)",
+            "데스크톱 펫 (바탕화면에서 보기)",
             "on | off",
         ));
     }

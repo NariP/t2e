@@ -87,12 +87,14 @@
   background: var(--secondary);
 }
 .nav-item.active {
-  background: var(--sidebar-accent);
-  color: var(--sidebar-accent-foreground);
+  background: transparent;
+  box-shadow: none;
+  color: var(--brand);
 }
 .dark .nav-item.active {
-  background: var(--sidebar-accent);
-  color: var(--sidebar-accent-foreground);
+  background: transparent;
+  box-shadow: none;
+  color: var(--brand);
 }
 .nav-item > :is(span, [data-inline="span"]):first-of-type {
   flex: 1;
@@ -741,6 +743,11 @@ tr:last-child td {
   line-height: 1.8 !important;
   color: var(--muted-foreground) !important;
 }
+.search-dialog {
+  min-height: min(26rem, 75dvh);
+  height: min(30rem, 75dvh);
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
 .search-input {
   display: flex;
   gap: 8px;
@@ -765,6 +772,8 @@ tr:last-child td {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
 }
 .search-results > button {
   display: flex;

@@ -176,7 +176,7 @@ function TodayWelcome() {
             height={28}
             alt=""
           />
-          T2E
+          티이
         </strong>
         <p>
           {nativeWorkspace
@@ -535,7 +535,7 @@ export function TodayWorkspace({
                   key={assistant.id}
                   session={assistant}
                   projectId={assistant.projectId}
-                  name="T2E"
+                  name="티이"
                   scrollRef={scroll}
                   beforeReply={transcriptMeta}
                   notices={notices}

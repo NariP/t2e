@@ -174,7 +174,7 @@ test("the pet window re-reads exactly once per pet update and stops its two-seco
   );
   cleanup(t, () => pet.close());
   const reads = () => calls.filter((c) => c === "pet_status").length;
-  await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "T2E", "pet");
+  await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "티이", "pet");
   const polled = reads();
   await idle(4200);
   assert.ok(reads() - polled >= 1, "polls before any event");

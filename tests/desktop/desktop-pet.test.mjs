@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -15,21 +14,6 @@ import {
 } from "./conversation-helpers.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 import { cleanup } from "./fixture-host.mjs";
-
-async function installPet(app) {
-  const read = async (path) => JSON.parse(await readFile(join("addons/desktop-pet", path), "utf8"));
-  await app.backend.invoke("artifact_library", {
-    request: {
-      op: "install",
-      origin: "local:desktop-pet",
-      bundle: {
-        manifest: await read("artifact.json"),
-        files: { "panels/pet.json": await read("panels/pet.json") },
-      },
-      context: null,
-    },
-  });
-}
 
 async function petWindow(t, app) {
   const calls = [];
@@ -82,7 +66,6 @@ async function threadOf(app, project) {
 
 test("the desktop pet turns on from settings, shows running work, drags its window and shows a bubble for each conversation waiting for confirmation", async (t) => {
   const app = await conversationApp(t);
-  await installPet(app);
   const personal = await projectWith(app, "sample-app", "personal");
   const builder = await projectWith(app, "build-app", "personal");
   const view = await app.restart();
@@ -90,28 +73,16 @@ test("the desktop pet turns on from settings, shows running work, drags its wind
 
   view.doc.defaultView.location.hash = "home";
   await ui.click("연결 및 설정");
-  const toggle = await until(
-    () =>
-      ui
-        .all(".settings-panel button")
-        .find(
-          (b) =>
-            b.textContent.trim() === "켜기" &&
-            b.closest(".settings-row")?.textContent.includes("티투이"),
-        ),
-    "pet toggle",
-  );
+  const toggle = await until(() => {
+    const sw = view.doc.querySelector('.settings-panel button[aria-label="바탕화면에서 보기"]');
+    return sw?.dataset.state === "unchecked" ? sw : null;
+  }, "pet toggle");
   const before = app.backend.calls.length;
   toggle.click();
   await until(
     () =>
-      ui
-        .all(".settings-panel button")
-        .some(
-          (b) =>
-            b.textContent.trim() === "끄기" &&
-            b.closest(".settings-row")?.textContent.includes("티투이"),
-        ),
+      view.doc.querySelector('.settings-panel button[aria-label="바탕화면에서 보기"]')?.dataset
+        .state === "checked",
     "pet shown as on",
   );
   const sets = app.backend.calls.slice(before).filter((c) => c.command === "pet_set");
@@ -134,7 +105,7 @@ test("the desktop pet turns on from settings, shows running work, drags its wind
   const bubble = () => pet.view.doc.querySelector(".pet-bubble");
   await until(() => caption() === "1개 작업 중", "running work count");
   await until(() => bubble()?.textContent === "확인이 필요해요Fixture approval request", "bubble");
-  assert.match(pet.view.doc.querySelector(".pet-drag img").getAttribute("src"), /t2e-talk-/);
+  assert.equal(pet.view.doc.querySelector(".pet-drag canvas")?.dataset.mood, "talk");
 
   const w = pet.view.doc.defaultView;
   pet.view.doc
@@ -144,13 +115,12 @@ test("the desktop pet turns on from settings, shows running work, drags its wind
   assert.deepEqual({ ...pet.calls.find((c) => c.command === "pet_drag").args }, {});
 
   running(app, build, false);
-  await until(() => caption() === "T2E", "work count clears when the run ends");
+  await until(() => caption() === "티이", "work count clears when the run ends");
   assert.deepEqual(problems(app), []);
 });
 
 test("clicking the pet bubble opens the waiting conversation, hidden organizations are not mentioned, and no macOS notification is used", async (t) => {
   const app = await conversationApp(t);
-  await installPet(app);
   const personal = await projectWith(app, "sample-app", "personal");
   const company = await projectWith(app, "company-app", "company");
   const view = await app.restart();

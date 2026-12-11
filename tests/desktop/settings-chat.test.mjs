@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { openApp } from "./app.mjs";
@@ -105,21 +105,6 @@ test("chat reports every user setting, changes each one, and the settings screen
   const keys = Object.keys(changes);
   const listed = [...keys, "org.personal.name", "org.personal.color", "remote.enabled"];
   await send(view, ASK);
-  const bare = await reported(view, "현재 설정", listed.length - 1);
-  assert.ok(!("addon.pet.window" in bare), "a missing add-on has no settings to report");
-  const addon = (path) => readFile(join("addons/desktop-pet", path), "utf8").then(JSON.parse);
-  await app.backend.invoke("artifact_library", {
-    request: {
-      op: "install",
-      origin: "local:desktop-pet",
-      bundle: {
-        manifest: await addon("artifact.json"),
-        files: { "panels/pet.json": await addon("panels/pet.json") },
-      },
-      context: null,
-    },
-  });
-  await send(view, ASK);
   const before = await reported(view, "현재 설정", listed.length);
   assert.deepEqual(Object.keys(before).sort(), listed.sort(), "every user setting is listed once");
   assert.equal(before["ui.theme"], "light");
@@ -164,11 +149,8 @@ test("chat reports every user setting, changes each one, and the settings screen
     );
     await v.find(
       () =>
-        [...v.doc.querySelectorAll(".settings-panel button")].some(
-          (b) =>
-            b.textContent.trim() === "끄기" &&
-            b.closest(".settings-row")?.textContent.includes("티투이"),
-        ),
+        v.doc.querySelector('.settings-panel button[aria-label="바탕화면에서 보기"]')?.dataset
+          .state === "checked",
       "pet window shown as on",
     );
     const tab = await v.find(
