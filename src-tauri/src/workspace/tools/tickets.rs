@@ -20,3 +20,15 @@ pub(super) fn read(ctx: &Context, args: &Value) -> Result<Value> {
     let ticket = args["ticket"].as_str().unwrap_or("").trim();
     tickets::read_for(ctx.db, ctx.thread, ticket)
 }
+pub(super) fn share(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if scope.org.is_empty() {
+        return Err("Share from a conversation of the organization that owns the original.".into());
+    }
+    let origin = Origin {
+        thread: ctx.thread.to_owned(),
+        org: scope.org.clone(),
+        space: scope.space.clone(),
+        project: scope.project,
+    };
+    tickets::prepare(ctx.root, ctx.db, &origin, "artifact.share", args)
+}

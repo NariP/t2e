@@ -4,6 +4,7 @@ use serde_json::{json, Map, Value};
 use std::{path::Path, sync::OnceLock, time::Duration};
 use tauri::State;
 mod sessions;
+mod share;
 #[cfg(test)]
 mod tests;
 type Result<T> = std::result::Result<T, String>;
@@ -47,7 +48,12 @@ pub(crate) struct Kind {
     pub commit: fn(&Env, &mut Connection, &Value) -> Result<(String, Value)>,
 }
 
-const KINDS: [Kind; 3] = [sessions::ARCHIVE, sessions::RESTORE, sessions::DELETE];
+const KINDS: [Kind; 4] = [
+    sessions::ARCHIVE,
+    sessions::RESTORE,
+    sessions::DELETE,
+    share::SHARE,
+];
 
 fn kind(name: &str) -> Result<&'static Kind> {
     KINDS

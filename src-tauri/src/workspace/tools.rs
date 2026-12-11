@@ -27,7 +27,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 50] = [
+pub const AVAILABLE: [&str; 51] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -78,6 +78,7 @@ pub const AVAILABLE: [&str; 50] = [
     "session_inquiry",
     "project_reconnect",
     "addon_draft",
+    "artifact_share",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -206,6 +207,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "briefing" => briefing::read(ctx, &scope, args),
         "connector_draft" => connector_drafts::call(ctx, &scope, args),
         "addon_draft" => addon_drafts::call(ctx, &scope, args),
+        "artifact_share" => tickets::share(ctx, &scope, args),
         "session_manage" => tickets::manage(ctx, &scope, args),
         "ticket" => tickets::read(ctx, args),
         "deployments" | "usage" | "system_status" | "notices" => {
