@@ -734,6 +734,7 @@ fn main() -> Result<(), String> {
     t2e::renderer::deployment::http::use_transport(Box::new(move |r| {
         deploy_fixture::transport(&http_root, r)
     }))?;
+    t2e::renderer::deployment::use_wrapping_key(&organization_fixture::TestKey);
     let telegram = t2e::artifacts::telegram::Logins::default();
     let mut mcp = mcp_fixture::Mcp::default();
     let mut env_preview = None;

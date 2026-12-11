@@ -2743,5 +2743,13 @@
     "ids": [
       "F08-02"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-deployments.test.mjs",
+    "name": "F13-08 Vercel release lists deployments from a local loopback API and promotes only after explicit confirmation",
+    "ids": [
+      "F13-08"
+    ]
   }
 ]

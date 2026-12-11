@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -24,7 +25,7 @@ const account = (id, label, service, identity, serviceScope = "") => ({
   archived: false,
 });
 
-async function deploymentApp(t, responses, extra = []) {
+async function deploymentApp(t, responses, extra = [], env = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-deploy-"));
   cleanup(t, () => rm(root, { recursive: true, force: true }));
   const bin = await fakeClis(root, ["gcloud", "vercel", "oci", "gh"], responses);
@@ -32,7 +33,7 @@ async function deploymentApp(t, responses, extra = []) {
     root,
     language: "ko",
     visible: true,
-    env: { PATH: `${bin}:${process.env.PATH}`, HOME: root },
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, ...env },
     sections: {
       organizations: {
         ...organizations,
@@ -637,4 +638,195 @@ test("GitHub Actions lists a repository's workflows and waiting deployments, app
       (c) => c.repo === "demo/example" && c.accountId === GH,
     ),
   );
+});
+
+const VERCEL_KEY = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e";
+
+async function vercelMockServer(t) {
+  const requests = [];
+  const deployment = {
+    id: "dpl_prod_1",
+    uid: "dpl_prod_1",
+    name: "web-frontend",
+    projectId: "prj_web_1",
+    readyState: "READY",
+    target: "production",
+    meta: {
+      githubCommitRef: "main",
+      githubCommitSha: "c0ffee1234567890abcdef1234567890abcdef12",
+    },
+  };
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const rawBody = Buffer.concat(chunks).toString("utf8");
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      requests.push({
+        method: req.method,
+        pathname: url.pathname,
+        search: url.search,
+        authorization: req.headers.authorization ?? "",
+        body: rawBody ? JSON.parse(rawBody) : null,
+      });
+      const send = (status, payload) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+      if (req.method === "GET" && url.pathname === "/v6/deployments") {
+        return send(200, { deployments: [deployment], pagination: {} });
+      }
+      if (req.method === "GET" && url.pathname === "/v13/deployments/dpl_prod_1") {
+        return send(200, deployment);
+      }
+      if (req.method === "GET" && url.pathname === "/v9/projects/prj_web_1") {
+        return send(200, { id: "prj_web_1", name: "web-frontend" });
+      }
+      if (req.method === "POST" && url.pathname === "/v10/projects/prj_web_1/promote/dpl_prod_1") {
+        return send(200, {});
+      }
+      return send(404, { error: { message: "not found" } });
+    });
+  });
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  cleanup(
+    t,
+    () =>
+      new Promise((resolveClose) => {
+        server.closeAllConnections?.();
+        server.close(resolveClose);
+      }),
+  );
+  const { port } = server.address();
+  return { baseUrl: `http://127.0.0.1:${port}`, requests };
+}
+
+test("F13-08 Vercel release lists deployments from a local loopback API and promotes only after explicit confirmation", async (t) => {
+  const api = await vercelMockServer(t);
+  const app = await deploymentApp(
+    t,
+    [],
+    [
+      {
+        id: VERCEL_KEY,
+        owner: "personal",
+        scope: ["personal"],
+        label: "Vercel API Release",
+        service: "vercel",
+        identity: "web-team",
+        serviceScope: "team_fixture",
+        connectionKind: "api-key",
+        kind: "api-key",
+        secretRef: VERCEL_KEY,
+        archived: false,
+      },
+    ],
+    { T2E_VERCEL_API_BASE: api.baseUrl },
+  );
+  await app.backend.invoke("vault_control", { action: "initialize" });
+  await app.backend.invoke("store_key", { id: VERCEL_KEY, value: "synthetic-vercel-token" });
+  const created = await app.backend.invoke("artifact_library", {
+    request: {
+      op: "create",
+      requestId: crypto.randomUUID(),
+      context: { organization: "personal" },
+      bundle: {
+        manifest: {
+          schemaVersion: 1,
+          kind: "connector",
+          packageId: "resources-vercel",
+          name: "Vercel projects",
+          version: "1.0.0",
+          requiresAuth: true,
+          provider: "cloudResources",
+          baseUrl: "https://api.vercel.com",
+          actions: [
+            { id: "vercel", title: "List resources", operation: "read", path: "/v9/projects" },
+          ],
+        },
+        files: {},
+      },
+    },
+  });
+  const directory = await app.backend.invoke("read_profile_section", {
+    section: "organizations",
+  });
+  await app.backend.invoke("write_profile_section", {
+    section: "organizations",
+    value: {
+      ...directory,
+      connectorBindings: [
+        ...(directory.connectorBindings ?? []),
+        {
+          connectorId: created.id,
+          organization: "personal",
+          origin: "https://api.vercel.com",
+          service: "vercel",
+          keyId: VERCEL_KEY,
+        },
+      ],
+    },
+  });
+
+  const { ui } = await dashboard(app);
+  const card = await until(
+    () => ui.all(".deployment-account").find((el) => el.textContent.includes("Vercel API Release")),
+    "Vercel API card",
+  );
+  card.querySelector("details.release-controls").open = true;
+  await ui.shows("web-frontend");
+  await ui.shows("dpl_prod_1");
+  assert.equal((await httpCalls(app)).length, 0, "no external http calls");
+  assert.equal((await cliCalls(app)).length, 0, "no cli calls");
+
+  const posts = () => api.requests.filter((r) => r.method === "POST");
+  await ui.click("서비스에 적용");
+  await ui.shows("확인하고 적용");
+  assert.ok(ui.text().includes("personal · Vercel API Release"));
+  assert.ok(ui.text().includes("선택한 운영 배포로 도메인 변경"));
+  assert.equal(posts().length, 0, "prepare sends no mutating POST");
+
+  await ui.click("취소");
+  await until(() => !ui.text().includes("확인하고 적용"), "dialog closed");
+  assert.equal(posts().length, 0, "cancel sends no mutating POST");
+
+  await ui.click("서비스에 적용");
+  await ui.shows("확인하고 적용");
+  assert.equal(posts().length, 0, "re-prepare sends no mutating POST before confirming");
+
+  await ui.click("확인하고 적용");
+  await ui.shows("서비스가 요청을 접수했어요.");
+  await ui.shows("요청 대상 dpl_prod_1");
+  await until(() => posts().length === 1, "promote mutation sent once");
+
+  assert.deepEqual(posts(), [
+    {
+      method: "POST",
+      pathname: "/v10/projects/prj_web_1/promote/dpl_prod_1",
+      search: "?teamId=team_fixture",
+      authorization: "Bearer synthetic-vercel-token",
+      body: {},
+    },
+  ]);
+  assert.ok(
+    api.requests.every(
+      (r) =>
+        r.authorization === "Bearer synthetic-vercel-token" &&
+        r.search.includes("teamId=team_fixture"),
+    ),
+  );
+  assert.deepEqual(
+    native(app, "cloud_release_prepare").map((c) => [c.org, c.accountId, c.request]),
+    [
+      ["personal", VERCEL_KEY, { action: "vercel_promote", deployment: "dpl_prod_1" }],
+      ["personal", VERCEL_KEY, { action: "vercel_promote", deployment: "dpl_prod_1" }],
+    ],
+  );
+  assert.equal(native(app, "cloud_release_commit").length, 1);
+  assert.ok(
+    native(app, "cloud_release_list").every(
+      (c) => c.org === "personal" && c.accountId === VERCEL_KEY,
+    ),
+  );
+  assert.equal((await httpCalls(app)).length, 0);
 });
