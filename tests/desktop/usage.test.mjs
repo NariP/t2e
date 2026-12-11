@@ -272,7 +272,11 @@ test("a service balance can be recorded by hand, then linked to a read connector
   });
   const view = app.view;
   const page = await usagePage(app);
+  await view.find(() => page.textContent.includes("API 서비스 사용량"), "unified usage card title");
   await view.find(() => page.textContent.includes("기록된 잔액이 없어요."), "empty balances");
+  assert.equal(page.querySelector('[role="combobox"][aria-label="잔액을 확인할 조직"]'), null);
+  assert.equal(page.querySelector(".provider-balances form"), null);
+  await view.click("직접 추가하기");
   type(view, "서비스", "Sample Cloud");
   type(view, "금액", "12.5");
   type(view, "단위", "USD");
@@ -282,7 +286,9 @@ test("a service balance can be recorded by hand, then linked to a read connector
       li.textContent.includes("Sample Cloud"),
     );
   await view.find(() => row()?.textContent.includes("12.5 USD"), "manual balance");
+  assert.match(row().textContent, /Personal/);
   assert.match(row().textContent, /Sample Cloud · 12\.5 USD · 직접 기록/);
+  assert.equal(page.querySelector(".provider-balances form"), null);
   const balances = () => app.backend.calls.filter((c) => c.command === "usage_balances");
   assert.deepEqual(plain(balances().at(-1).args), {
     organization: "personal",
@@ -502,6 +508,7 @@ test("balance connector account dropdown lists eligible accounts for the bound s
   const view = await app.restart();
   const page = await usagePage(app);
   await view.find(() => page.textContent.includes("기록된 잔액이 없어요."), "empty balances");
+  await view.click("직접 추가하기");
   type(view, "서비스", "Sample Cloud");
   type(view, "금액", "10");
   type(view, "단위", "USD");

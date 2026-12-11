@@ -14,16 +14,38 @@ export function Toaster() {
   );
 }
 
-type Options = { kind?: "done"; id?: string } | { kind: "error"; id: string; detail?: string };
+export type ToastKind = "default" | "done" | "success" | "info" | "warning" | "error";
+type Options =
+  | { kind?: Exclude<ToastKind, "error">; id?: string; detail?: string }
+  | { kind: "error"; id?: string; detail?: string };
 export function notify(message: string, options: Options = {}) {
+  const description = options.detail ? <ErrorDetail detail={options.detail} /> : undefined;
   if (options.kind === "error")
     toast.error(message, {
       id: options.id,
       duration: Number.POSITIVE_INFINITY,
-      description: options.detail ? <ErrorDetail detail={options.detail} /> : undefined,
+      description,
     });
+  else if (options.kind === "info")
+    toast.info(message, { id: options.id, duration: 4000, description });
+  else if (options.kind === "warning")
+    toast.warning(message, { id: options.id, duration: 5000, description });
+  else if (options.kind === "default")
+    toast(message, { id: options.id, duration: 4000, description });
   else toast.success(message, { id: options.id, duration: 4000 });
 }
+export const appToast = {
+  default: (message: string, options?: { id?: string; detail?: string }) =>
+    notify(message, { ...options, kind: "default" }),
+  info: (message: string, options?: { id?: string; detail?: string }) =>
+    notify(message, { ...options, kind: "info" }),
+  success: (message: string, options?: { id?: string }) =>
+    notify(message, { ...options, kind: "success" }),
+  warning: (message: string, options?: { id?: string; detail?: string }) =>
+    notify(message, { ...options, kind: "warning" }),
+  error: (message: string, options?: { id?: string; detail?: string }) =>
+    notify(message, { ...options, kind: "error" }),
+};
 export function dismissNotice(id: string) {
   toast.dismiss(id);
 }

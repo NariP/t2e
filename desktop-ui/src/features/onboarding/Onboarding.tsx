@@ -1,18 +1,27 @@
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { clearFailure, notifyFailure } from "@/components/ui/toast";
+import { type Copy, errorMessage, ignoreOptional } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { useDirectory } from "../organizations/store";
 import { Migration } from "./Migration";
 import { guide } from "./bridge";
 import {
   type ChromeProfile,
+  type EnginesStatus,
   type GuideState,
   type Language,
+  type LoginEvent,
+  type LoginState,
   type PairTicket,
   type RunnerId,
   runnerChoices,
@@ -20,7 +29,11 @@ import {
 
 function useGuideState() {
   const [state, setState] = useState<GuideState | null>(null);
-  const [error, setError] = useState("");
+  const [engines, setEngines] = useState<EnginesStatus | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const refreshEngines = useCallback(async () => {
+    setEngines(await guide.engines());
+  }, []);
   useEffect(() => {
     let active = true;
     let revision = 0;
@@ -31,39 +44,53 @@ function useGuideState() {
         (data) => {
           if (active && at === revision) {
             setState(data);
-            setError("");
+            setError(null);
+            clearFailure("onboarding-load");
           }
         },
         (cause) => {
-          if (active && at === revision) setError(String(cause));
+          if (active && at === revision) {
+            setError(cause);
+            notifyFailure("onboarding-load", cause, {
+              ko: "연결 상태를 불러오지 못했어요.",
+              en: "Could not load connection settings.",
+            });
+          }
         },
       );
     };
     refresh();
+    ignoreOptional(
+      guide.engines().then((status) => {
+        if (active) setEngines(status);
+      }),
+    );
     const off = signals.guideChange.on(refresh);
     return () => {
       active = false;
       off();
     };
   }, []);
-  return { state, error };
+  return { state, engines, error, refreshEngines };
 }
 
-function useTask() {
+function useTask(failureId: string, fallback: Copy) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const running = useRef(false);
   async function run(task: () => Promise<void>) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
-    setError("");
+    setError(null);
+    clearFailure(failureId);
     await attempt(
       async () => {
         await task();
       },
       async (cause) => {
-        setError(String(cause));
+        setError(cause);
+        notifyFailure(failureId, cause, fallback);
       },
       async () => {
         running.current = false;
@@ -86,7 +113,10 @@ function ChromePicker({
   const [candidates, setCandidates] = useState<ChromeProfile[] | null>(null);
   const [pending, setPending] = useState<PendingPair | null>(null);
   const [notice, setNotice] = useState("");
-  const task = useTask();
+  const task = useTask("onboarding-chrome", {
+    ko: "Chrome 프로필을 연결하지 못했어요.",
+    en: "Could not complete Chrome pairing.",
+  });
   const profiles = state.chrome[organization] ?? [];
   const open = useCallback(async () => {
     setCandidates(await guide.profiles());
@@ -99,14 +129,21 @@ function ChromePicker({
       (list) => {
         if (active) setCandidates(list);
       },
-      (e) => {
-        if (active) setNotice(String(e));
+      (cause) => {
+        if (active) {
+          const failed = {
+            ko: "Chrome 프로필을 찾지 못했어요.",
+            en: "Could not list Chrome profiles.",
+          };
+          setNotice(errorMessage(cause, failed, state.language ?? "en"));
+          notifyFailure("onboarding-chrome-profiles", cause, failed);
+        }
       },
     );
     return () => {
       active = false;
     };
-  }, [autoOpen]);
+  }, [autoOpen, state.language]);
   return (
     <div>
       {profiles.length === 0 ? (
@@ -245,10 +282,11 @@ function ChromePicker({
         </div>
       )}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
-      {task.error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {task.error}
-        </p>
+      {task.error != null && (
+        <ErrorLine
+          error={task.error}
+          failed={ko ? "Chrome 연결을 마치지 못했어요." : "Could not complete Chrome pairing."}
+        />
       )}
     </div>
   );
@@ -264,9 +302,10 @@ function ScopedChrome({
   const ko = state.language === "ko";
   if (error)
     return (
-      <p role="alert" className="text-[13px] text-destructive">
-        {error}
-      </p>
+      <ErrorLine
+        error={error}
+        failed={ko ? "조직 목록을 불러오지 못했어요." : "Could not load organizations."}
+      />
     );
   if (!directory)
     return (
@@ -311,11 +350,15 @@ function ScopedChrome({
 
 export function BrowserConnections({ organization }: { organization?: string } = {}) {
   const { state, error } = useGuideState();
-  if (error)
+  if (error != null)
     return (
-      <p role="alert" className="text-[13px] text-destructive">
-        {error}
-      </p>
+      <ErrorLine
+        error={error}
+        failed={{
+          ko: "Chrome 연결 상태를 불러오지 못했어요.",
+          en: "Could not load Chrome connection settings.",
+        }}
+      />
     );
   if (!state) return <output className="text-[13px] text-muted-foreground">Loading…</output>;
   return (
@@ -336,11 +379,19 @@ export function BrowserConnections({ organization }: { organization?: string } =
   );
 }
 
+type ActiveLogin = {
+  id: string;
+  runner: RunnerId;
+  state: LoginState;
+  url?: string;
+  message?: string;
+};
+
 export function Onboarding({
   embedded = false,
   language: displayLanguage = "en",
   button: Action = Button,
-  input: MessageInput = Input,
+  input: CodeInput = Input,
   providerIcon: ProviderIcon,
 }: {
   embedded?: boolean;
@@ -351,18 +402,104 @@ export function Onboarding({
   >;
   providerIcon?: React.ComponentType<{ provider: RunnerId }>;
 } = {}) {
-  const { state, error } = useGuideState();
-  const task = useTask();
-  const [draft, setDraft] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [openChrome, setOpenChrome] = useState(false);
-  const [chooseRunner, setChooseRunner] = useState(false);
-  const [chooseLanguage, setChooseLanguage] = useState(false);
-  if (error)
+  const { state, engines, error, refreshEngines } = useGuideState();
+  const task = useTask("onboarding-action", {
+    ko: "연결 작업을 마치지 못했어요.",
+    en: "Could not complete the connection step.",
+  });
+  const [login, setLogin] = useState<ActiveLogin | null>(null);
+  const [code, setCode] = useState("");
+  const [loginError, setLoginError] = useState<unknown>(null);
+  const activeLoginRef = useRef<ActiveLogin | null>(null);
+  const startingRef = useRef<{ runner: RunnerId; events: LoginEvent[] } | null>(null);
+
+  const completeLogin = useCallback(
+    async (runner: RunnerId) => {
+      await guide.recordRunner(runner);
+      activeLoginRef.current = null;
+      setLogin(null);
+      setCode("");
+      setLoginError(null);
+      clearFailure("onboarding-login");
+      ignoreOptional(refreshEngines());
+    },
+    [refreshEngines],
+  );
+
+  const applyLoginEvent = useEffectEvent((payload: LoginEvent) => {
+    if (payload.state === "succeeded") {
+      void attempt(
+        () => completeLogin(payload.runner),
+        async (cause) => {
+          setLoginError(cause);
+          notifyFailure("onboarding-login", cause, {
+            ko: "AI 연결 상태를 저장하지 못했어요.",
+            en: "Could not save the AI connection.",
+          });
+        },
+      );
+      return;
+    }
+    if (payload.state === "cancelled") {
+      activeLoginRef.current = null;
+      setLogin(null);
+      setCode("");
+      return;
+    }
+    if (payload.state === "failed") {
+      activeLoginRef.current = null;
+      setLogin(null);
+      setCode("");
+      const cause = payload.message || "Sign-in did not complete.";
+      setLoginError(cause);
+      notifyFailure("onboarding-login", cause, {
+        ko: "AI 구독에 로그인하지 못했어요.",
+        en: "Could not sign in to the AI subscription.",
+      });
+      return;
+    }
+    const next: ActiveLogin = {
+      id: payload.id,
+      runner: payload.runner,
+      state: payload.state,
+      url: payload.url ?? activeLoginRef.current?.url,
+      message: payload.message,
+    };
+    activeLoginRef.current = next;
+    setLogin(next);
+  });
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    const subscription = listen<LoginEvent>("t2e:onboarding-login", ({ payload }) => {
+      if (!active || !payload) return;
+      if (
+        startingRef.current &&
+        startingRef.current.runner === payload.runner &&
+        !activeLoginRef.current
+      ) {
+        startingRef.current.events.push(payload);
+        return;
+      }
+      if (activeLoginRef.current?.id === payload.id) applyLoginEvent(payload);
+    });
+    return () => {
+      active = false;
+      void subscription.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  if (error != null)
     return (
-      <p role="alert" className="text-[13px] text-destructive">
-        {error}
-      </p>
+      <ErrorLine
+        error={error}
+        failed={
+          displayLanguage === "ko"
+            ? "연결 상태를 불러오지 못했어요."
+            : "Could not load connection settings."
+        }
+      />
     );
   if (!state)
     return (
@@ -372,156 +509,196 @@ export function Onboarding({
     );
   const ko = (state.language ?? displayLanguage) === "ko";
   const runnerName = runnerChoices.find((item) => item.id === state.runner)?.name;
-  const connect = async (runner: RunnerId) => {
-    await guide.connect(runner);
-    setChooseRunner(false);
-    setAnswer("");
+  const startSignIn = async (runner: RunnerId) => {
+    setLoginError(null);
+    clearFailure("onboarding-login");
+    setCode("");
+    startingRef.current = { runner, events: [] };
+    const started = await attempt(
+      () => guide.startLogin(runner),
+      async (cause) => {
+        startingRef.current = null;
+        throw cause;
+      },
+    );
+    const buffered = startingRef.current?.events ?? [];
+    startingRef.current = null;
+    if (started.state === "succeeded" || !started.id) {
+      await completeLogin(runner);
+      return;
+    }
+    const initial: ActiveLogin = { id: started.id, runner, state: started.state };
+    activeLoginRef.current = initial;
+    setLogin(initial);
+    for (const event of buffered) {
+      if (event.id === started.id) applyLoginEvent(event);
+    }
+  };
+  const submitCode = async () => {
+    if (!login || !code.trim()) return;
+    setLoginError(null);
+    await guide.submitCode(login.id, code.trim());
+    setCode("");
+  };
+  const cancelSignIn = async () => {
+    if (!login) return;
+    setLoginError(null);
+    await guide.cancelLogin(login.id);
+    activeLoginRef.current = null;
+    setLogin(null);
+    setCode("");
   };
   const language = async (value: Language) => {
     await guide.language(value);
-    setChooseLanguage(false);
     signals.language.send(value);
   };
   const finish = async () => {
     await guide.finish();
-    setOpenChrome(false);
   };
-  const send = async () => {
-    const command = draft.trim();
-    if (!command) return;
-    setDraft("");
-    setAnswer("");
-    if (/chrome|크롬/i.test(command)) {
-      setOpenChrome(true);
-      return;
-    }
-    if (/language|언어/i.test(command) && state.runner) {
-      setChooseLanguage(true);
-      return;
-    }
-    const request = runnerChoices.find(
-      (choice) =>
-        command.toLowerCase().includes(choice.id) ||
-        command.includes({ codex: "코덱스", claude: "클로드", gemini: "제미나이" }[choice.id]),
-    );
-    if (request && /connect|login|로그인|연결/i.test(command)) {
-      await connect(request.id);
-      return;
-    }
-    if (/connect|구독|실행기|로그인|연결/i.test(command)) {
-      setChooseRunner(true);
-      return;
-    }
-    setAnswer(
-      ko
-        ? "AI 연결, 언어 또는 Chrome 프로필 연결 중 원하는 항목을 입력해 주세요."
-        : "Ask to connect an AI subscription, choose a language, or connect a Chrome profile.",
-    );
+  const showChrome = Boolean(state.language && !state.guideFinished);
+  const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
+  const loginStatusText = (current: LoginState) => {
+    if (current === "starting") return ko ? "로그인을 준비하고 있어요…" : "Starting sign-in…";
+    if (current === "needs_code")
+      return ko
+        ? "브라우저에 표시된 인증 코드를 입력해 주세요."
+        : "Enter the authorization code shown in your browser.";
+    return ko ? "브라우저에서 로그인을 완료해 주세요…" : "Finish signing in in your browser…";
   };
-  const showChrome = openChrome || (state.language && !state.guideFinished);
-  return (
-    <Card className="gap-4 rounded-[14px] py-5 shadow-none">
-      {!embedded && (
-        <CardHeader className="px-5">
-          <CardTitle className="text-[15px]">{ko ? "연결 가이드" : "Connection guide"}</CardTitle>
-        </CardHeader>
+  const body = (
+    <>
+      {runnerName && (
+        <output className="text-[13px] text-muted-foreground">
+          {ko ? `${runnerName} 연결됨` : `${runnerName} connected`}
+        </output>
       )}
-      <CardContent className="flex flex-col items-start gap-3 px-5">
-        {runnerName && (
-          <output className="text-[13px] text-muted-foreground">
-            {ko ? `${runnerName} 연결됨` : `${runnerName} connected`}
-          </output>
-        )}
-        {(!state.runner || chooseRunner) && (
-          <div>
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {ko
-                ? "이 Mac에서 사용할 AI 구독을 선택하세요."
-                : "Which AI subscription would you like to connect on this Mac?"}
-            </p>
-            <div className="guide-providers">
-              {runnerChoices.map((choice) => (
+      {!state.runner && (
+        <div>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            {ko
+              ? "이 Mac에서 사용할 AI 구독을 선택하세요."
+              : "Which AI subscription would you like to connect on this Mac?"}
+          </p>
+          <div className="guide-providers">
+            {runnerChoices.map((choice) => {
+              const signedIn = engines?.[choice.id]?.subscription === true;
+              return (
                 <Action
                   variant="outline"
                   key={choice.id}
-                  disabled={task.busy}
-                  onClick={() => task.run(() => connect(choice.id))}
+                  aria-label={choice.name}
+                  disabled={task.busy || !!login}
+                  onClick={() => task.run(() => startSignIn(choice.id))}
                 >
                   {ProviderIcon && <ProviderIcon provider={choice.id} />}
-                  {choice.name}
+                  <span>{choice.name}</span>
+                  {signedIn && <Badge variant="secondary">{ko ? "로그인됨" : "Signed in"}</Badge>}
                 </Action>
-              ))}
+              );
+            })}
+          </div>
+          {login && (
+            <div className="guide-login-progress flex flex-col gap-3 rounded-lg border border-border bg-secondary/40 p-3">
+              <output className="text-[13px] leading-relaxed text-foreground">
+                {loginStatusText(login.state)}
+              </output>
+              {login.state === "needs_code" && (
+                <form
+                  className="flex flex-wrap items-end gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void task.run(submitCode);
+                  }}
+                >
+                  <Label className="flex min-w-0 flex-1 flex-col gap-1.5 text-[13px] font-medium">
+                    {ko ? "인증 코드" : "Authorization code"}
+                    <CodeInput
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      placeholder={ko ? "코드 입력" : "Enter code"}
+                    />
+                  </Label>
+                  <Action type="submit" disabled={task.busy || !code.trim()}>
+                    {ko ? "확인" : "Submit"}
+                  </Action>
+                </form>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {safeUrl && (
+                  <Action
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => window.open(safeUrl, "_blank", "noopener,noreferrer")}
+                  >
+                    {ko ? "링크 열기" : "Open link"}
+                  </Action>
+                )}
+                <Action
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={task.busy}
+                  onClick={() => task.run(cancelSignIn)}
+                >
+                  {ko ? "취소" : "Cancel"}
+                </Action>
+              </div>
             </div>
-          </div>
-        )}
-        {state.runner && (!state.language || chooseLanguage) && (
-          <div>
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {ko ? "표시 언어를 선택하세요." : "Choose your display language."}
-            </p>
-            <Action disabled={task.busy} onClick={() => task.run(() => language("en"))}>
-              English
-            </Action>{" "}
-            <Action disabled={task.busy} onClick={() => task.run(() => language("ko"))}>
-              한국어
-            </Action>
-          </div>
-        )}
-        {showChrome && (
-          <div>
-            <ScopedChrome
-              state={state}
-              autoOpen={openChrome}
-              finish={state.language ? finish : undefined}
-            />
-            {!state.guideFinished && state.language && (
-              <Action variant="ghost" disabled={task.busy} onClick={() => task.run(finish)}>
-                {ko ? "나중에 연결" : "Maybe later"}
-              </Action>
-            )}
-          </div>
-        )}
-        {state.guideFinished && !openChrome && (
+          )}
+        </div>
+      )}
+      {state.runner && !state.language && (
+        <div>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {ko
-              ? "가이드를 마쳤어요. 연결은 여기서 언제든 변경할 수 있어요."
-              : "Setup complete. You can change your connections here at any time."}
+            {ko ? "표시 언어를 선택하세요." : "Choose your display language."}
           </p>
-        )}
-        {answer && <output className="text-[13px] text-muted-foreground">{answer}</output>}
-        {task.busy && (
-          <output className="text-[13px] text-muted-foreground">
-            {ko
-              ? "처리 중이에요. 로그인 요청은 Terminal 창에서 마쳐 주세요."
-              : "Working… If you started sign-in, finish in the Terminal window."}
-          </output>
-        )}
-        {task.error && (
-          <p role="alert" className="text-[13px] text-destructive">
-            {task.error}
-          </p>
-        )}
-        {state.language && <Migration korean={ko} />}
-        <form
-          className="flex flex-col items-start gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void task.run(send);
-          }}
-        >
-          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-            {ko ? "메시지" : "Message"}
-            <MessageInput
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={ko ? "크롬 프로필 연결해줘" : "Connect Codex"}
-            />
-          </Label>
-          <Action type="submit" disabled={task.busy || !draft.trim()}>
-            {ko ? "보내기" : "Send"}
+          <Action disabled={task.busy} onClick={() => task.run(() => language("en"))}>
+            English
+          </Action>{" "}
+          <Action disabled={task.busy} onClick={() => task.run(() => language("ko"))}>
+            한국어
           </Action>
-        </form>
-      </CardContent>
+        </div>
+      )}
+      {showChrome && (
+        <div>
+          <ScopedChrome state={state} finish={state.language ? finish : undefined} />
+          {!state.guideFinished && state.language && (
+            <Action variant="ghost" disabled={task.busy} onClick={() => task.run(finish)}>
+              {ko ? "나중에 연결" : "Maybe later"}
+            </Action>
+          )}
+        </div>
+      )}
+      {state.guideFinished && (
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          {ko
+            ? "가이드를 마쳤어요. 연결은 여기서 언제든 변경할 수 있어요."
+            : "Setup complete. You can change your connections here at any time."}
+        </p>
+      )}
+      {task.busy && !login && (
+        <output className="text-[13px] text-muted-foreground">
+          {ko ? "처리 중이에요…" : "Working…"}
+        </output>
+      )}
+      {(task.error != null || loginError != null) && (
+        <ErrorLine
+          error={loginError ?? task.error}
+          failed={ko ? "연결 작업을 마치지 못했어요." : "Could not complete the connection step."}
+        />
+      )}
+      {state.language && <Migration korean={ko} />}
+    </>
+  );
+  if (embedded) return <div className="flex flex-col items-start gap-4">{body}</div>;
+  return (
+    <Card className="gap-4 rounded-[14px] py-5 shadow-none">
+      <CardHeader className="px-5">
+        <CardTitle className="text-[15px]">{ko ? "연결 가이드" : "Connection guide"}</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col items-start gap-3 px-5">{body}</CardContent>
     </Card>
   );
 }

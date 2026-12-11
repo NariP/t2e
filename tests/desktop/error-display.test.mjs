@@ -81,9 +81,10 @@ const fixture = build({
   stdin: {
     contents: `
     import { createRoot } from "react-dom/client";
-    import { Toaster, notify } from "./desktop-ui/src/components/ui/toast";
+    import { Toaster, appToast, notify } from "./desktop-ui/src/components/ui/toast";
     import { ConnectorKeySettings } from "./desktop-ui/src/features/organizations/ConnectorKeySettings";
     import { ScreenFallback } from "./desktop-ui/src/components/ui/error-line";
+    import { err } from "./desktop-ui/src/lib/error-text";
     function Fragile() {
       if (window.broken) throw new TypeError("Cannot read properties of undefined (reading 'rows')");
       return <p>Screen ready</p>;
@@ -94,6 +95,9 @@ const fixture = build({
       return <>
         <ConnectorKeySettings connectorId="mail-connector" organization="personal" origin="https://mail.example.invalid"/>
         <button type="button" onClick={() => notify("Request deleted.")}>Confirm</button>
+        <button type="button" onClick={() => appToast.info("Synced workspace.")}>Toast Info</button>
+        <button type="button" onClick={() => appToast.warning("Rate limit near.")}>Toast Warning</button>
+        <button type="button" onClick={() => appToast.error("Could not save.", { detail: err({ code: "offline", detail: "ECONNREFUSED" }, "Save failed.").error.detail })}>Toast Error</button>
         <Toaster/>
       </>;
     }
@@ -176,4 +180,20 @@ test("a screen that cannot be drawn says what failed in place and draws again on
   await ui.click("Try again");
   await ui.find(() => ui.doc.body.textContent.includes("Screen ready"), "the redrawn screen");
   assert.equal(ui.doc.querySelector('[role="alert"]'), null);
+});
+
+test("appToast renders info, warning, and error toasts with masked details", async (t) => {
+  const ui = mountDesktop(await fixture, { invoke: async () => null });
+  t.after(ui.close);
+  await ui.click("Toast Info");
+  await ui.find(() => toasts(ui.doc, "info").length === 1, "info toast");
+  await ui.click("Toast Warning");
+  await ui.find(() => toasts(ui.doc, "warning").length === 1, "warning toast");
+  await ui.click("Toast Error");
+  const [errorToast] = await ui.find(
+    () => (toasts(ui.doc, "error").length ? toasts(ui.doc, "error") : null),
+    "error toast",
+  );
+  assert.match(errorToast.textContent, /Could not save\./);
+  assert.match(errorToast.textContent, /ECONNREFUSED/);
 });

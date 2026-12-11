@@ -1,9 +1,13 @@
+import { attempt } from "@/lib/attempt";
+import { isMissingCommand, optionalRead } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { readProfileSection, writeProfileSection } from "../bridge/profile";
 import {
   type ChromeProfile,
+  type EnginesStatus,
   type GuideState,
+  type LoginStart,
   type PairStatus,
   type PairTicket,
   createGuide,
@@ -24,6 +28,23 @@ export const guide = createGuide({
     signals.guideChange.send();
   },
   login: (runner) => native<void>("onboarding_connect", { runner }),
+  startLogin: (runner) =>
+    attempt(
+      () => native<LoginStart>("onboarding_login_start", { runner }),
+      async (error) => {
+        if (isMissingCommand(error, "onboarding_login_start")) {
+          await native<void>("onboarding_connect", { runner });
+          return { id: null, state: "succeeded" } satisfies LoginStart;
+        }
+        throw error;
+      },
+    ),
+  submitCode: (id, code) => native<void>("onboarding_login_submit_code", { id, code }),
+  cancelLogin: (id) => native<void>("onboarding_login_cancel", { id }),
+  engines: () =>
+    isTauri()
+      ? optionalRead(() => invoke<EnginesStatus>("engines_status"), null)
+      : Promise.resolve(null),
   candidates: () => native<ChromeProfile[]>("onboarding_candidates"),
   pairStart: (organizationId, profileId) =>
     native<PairTicket>("chrome_pair_start", { organizationId, profileId }),

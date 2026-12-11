@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CODE_MESSAGES,
+  err,
   errorMessage,
   errorText,
   ignoreOptional,
+  isMissingCommand,
   maskSecrets,
+  ok,
   optionalRead,
 } from "./error-text.ts";
 
@@ -143,4 +147,42 @@ test("a single-language copy keeps its next step in the same language", () => {
     errorMessage("boom", "Couldn't load.", "ko"),
     "Couldn't load. Try again in a moment.",
   );
+});
+
+test("AppResult helpers, all 12 common error codes, and masked English details work consistently", () => {
+  assert.deepEqual(ok(42), { ok: true, data: 42 });
+  const codes = Object.keys(CODE_MESSAGES);
+  assert.equal(codes.length, 12);
+  for (const code of codes) {
+    const shown = errorText(
+      {
+        code,
+        message: "Raw failure for user@example.com in /Users/alice/secret",
+        detail: "Bearer secret-jwt-token at /Users/alice/app",
+      },
+      failed,
+      "ko",
+    );
+    assert.equal(shown.text, `설정을 저장하지 못했어요. ${CODE_MESSAGES[code].ko}`);
+    assert.ok(shown.detail);
+    assert.ok(!shown.detail.includes("secret-jwt-token"));
+    assert.ok(!shown.detail.includes("/Users/alice"));
+  }
+  const wrapped = err(new Error("ECONNREFUSED 127.0.0.1"), failed);
+  assert.equal(wrapped.ok, false);
+  assert.equal(wrapped.error.code, "offline");
+  assert.match(wrapped.error.message ?? "", /인터넷 연결/);
+  assert.equal(errorText(wrapped, failed, "ko").text, wrapped.error.message);
+  assert.equal(
+    isMissingCommand("Command onboarding_login_start not found", "onboarding_login_start"),
+    true,
+  );
+  assert.equal(
+    isMissingCommand(
+      "Unexpected fixture host command: onboarding_login_start",
+      "onboarding_login_start",
+    ),
+    true,
+  );
+  assert.equal(isMissingCommand("Install the codex CLI", "onboarding_login_start"), false);
 });

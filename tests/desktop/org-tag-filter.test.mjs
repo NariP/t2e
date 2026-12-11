@@ -89,3 +89,88 @@ test("each screen keeps its own organization filter and a work panel opened from
   await pause(50);
   assert.ok(!panelAccount().includes("Home writer"));
 });
+
+test("API service usage card shows all visible organizations with badges, multi-select popover filter, and collapsible manual form", async (t) => {
+  const app = await openApp(t, {
+    language: "ko",
+    sections: { organizations },
+    commands: { connector_catalog: () => [] },
+  });
+  await app.backend.invoke("usage_balances", {
+    organization: "personal",
+    action: { kind: "record", service: "OpenAI", value: "15.0", unit: "USD" },
+  });
+  await app.backend.invoke("usage_balances", {
+    organization: "atelier",
+    action: { kind: "record", service: "Anthropic", value: "28.5", unit: "USD" },
+  });
+  const view = await app.restart();
+  const h = ui(view);
+  await view.click("사용량");
+  const card = await view.find(
+    () => view.doc.querySelector(".provider-balances"),
+    "usage balances card",
+  );
+  await view.find(() => card.textContent.includes("API 서비스 사용량"), "card title");
+  assert.equal(view.doc.querySelector('[role="combobox"][aria-label="잔액을 확인할 조직"]'), null);
+  await view.find(
+    () => card.textContent.includes("OpenAI") && card.textContent.includes("Anthropic"),
+    "all visible org balances loaded",
+  );
+  const rows = () => [...card.querySelectorAll("li")];
+  assert.equal(rows().length, 2);
+  assert.ok(rows()[0].querySelector('[data-slot="badge"]')?.textContent.includes("Personal"));
+  assert.ok(rows()[1].querySelector('[data-slot="badge"]')?.textContent.includes("Atelier"));
+
+  assert.equal(card.querySelector("form"), null);
+  await view.click("직접 추가하기");
+  await view.find(() => card.querySelector("form"), "manual form expanded");
+  await choose(view, h, "조직", "Atelier");
+  const typeField = (label, value) => {
+    const input = [...card.querySelectorAll("label")]
+      .find((el) => el.firstChild?.textContent.trim() === label)
+      ?.querySelector("input");
+    assert.ok(input, `${label} input`);
+    h.type(input, value);
+  };
+  typeField("서비스", "Runway");
+  typeField("금액", "40");
+  typeField("단위", "USD");
+  await view.click("잔액 저장");
+  await view.find(
+    () =>
+      rows().some((li) => li.textContent.includes("Runway") && li.textContent.includes("Atelier")),
+    "saved balance for selected org",
+  );
+  assert.equal(card.querySelector("form"), null, "form collapses after save");
+
+  await view.click("조직 필터");
+  const popover = await view.find(
+    () => view.doc.querySelector('[data-slot="popover-content"]'),
+    "org filter popover",
+  );
+  const toggleOrg = async (name) => {
+    const box = [...popover.querySelectorAll("label.ui-checkbox")]
+      .find((el) => el.textContent.trim() === name)
+      ?.querySelector('button[role="checkbox"]');
+    assert.ok(box, `${name} checkbox`);
+    box.click();
+    await pause(0);
+  };
+  await toggleOrg("Atelier");
+  await view.find(
+    () =>
+      card.textContent.includes("Anthropic") &&
+      card.textContent.includes("Runway") &&
+      !card.textContent.includes("OpenAI"),
+    "filtered to Atelier",
+  );
+  await toggleOrg("Personal");
+  await view.find(
+    () => card.textContent.includes("OpenAI") && card.textContent.includes("Anthropic"),
+    "both orgs selected",
+  );
+  await toggleOrg("Atelier");
+  await toggleOrg("Personal");
+  await view.find(() => rows().length === 3, "clearing filter shows all visible organizations");
+});

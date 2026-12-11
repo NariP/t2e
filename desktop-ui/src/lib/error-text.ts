@@ -1,6 +1,88 @@
 export type Language = "ko" | "en";
 export type Copy = string | { ko: string; en: string };
 export type ErrorText = { text: string; detail?: string };
+export type ErrorCode =
+  | "not_found"
+  | "org_scope"
+  | "auth_required"
+  | "cli_missing"
+  | "approval_expired"
+  | "conflict"
+  | "read_only"
+  | "validation"
+  | "timeout"
+  | "cancelled"
+  | "offline"
+  | "internal";
+export type AppError = { code?: ErrorCode; message?: string; detail?: string };
+export type AppResult<T> = { ok: true; data: T } | { ok: false; error: AppError };
+
+export const CODE_MESSAGES: Record<ErrorCode, { ko: string; en: string }> = {
+  not_found: {
+    ko: "대상이 옮겨졌거나 지워졌는지 확인해 주세요.",
+    en: "Check whether it was moved or deleted.",
+  },
+  org_scope: {
+    ko: "현재 조직에서 쓸 수 있는 항목인지 확인해 주세요.",
+    en: "Check whether this item is available in the current organization.",
+  },
+  auth_required: {
+    ko: "계정 연결을 확인하고 다시 로그인해 주세요.",
+    en: "Check the account connection and sign in again.",
+  },
+  cli_missing: {
+    ko: "이 Mac에 공식 CLI를 설치한 뒤 다시 시도해 주세요.",
+    en: "Install the official CLI on this Mac and try again.",
+  },
+  approval_expired: {
+    ko: "요청이 만료되었어요. 다시 요청해 주세요.",
+    en: "This request expired. Start the request again.",
+  },
+  conflict: {
+    ko: "내용이 바뀌었거나 이미 있어요. 새로고침 후 다시 시도해 주세요.",
+    en: "Something changed or already exists. Refresh and try again.",
+  },
+  read_only: {
+    ko: "읽기 전용 상태에서는 바꿀 수 없어요.",
+    en: "This cannot be changed in read-only mode.",
+  },
+  validation: {
+    ko: "입력한 값과 형식을 다시 확인해 주세요.",
+    en: "Check the entered values and format.",
+  },
+  timeout: {
+    ko: "응답 시간이 초과되었어요. 잠시 후 다시 시도해 주세요.",
+    en: "The request timed out. Try again in a moment.",
+  },
+  cancelled: {
+    ko: "작업이 취소되었어요. 필요하면 다시 시도해 주세요.",
+    en: "The action was cancelled. You can try again.",
+  },
+  offline: {
+    ko: "인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
+    en: "Check your internet connection and try again.",
+  },
+  internal: {
+    ko: "잠시 후 다시 시도해 주세요.",
+    en: "Try again in a moment.",
+  },
+};
+
+function isErrorCode(value: unknown): value is ErrorCode {
+  return typeof value === "string" && Object.hasOwn(CODE_MESSAGES, value);
+}
+
+function unwrapError(error: unknown): unknown {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { ok?: unknown }).ok === false &&
+    typeof (error as { error?: unknown }).error === "object" &&
+    (error as { error?: unknown }).error !== null
+  )
+    return (error as { error: AppError }).error;
+  return error;
+}
 
 let chosen: Language | undefined;
 export const displayLanguage = (): Language =>
@@ -196,20 +278,97 @@ export function errorText(
   lang: Language = displayLanguage(),
 ): ErrorText {
   if (isErrorText(error)) return error;
-  const raw = rawMessage(error);
+  const unwrapped = unwrapError(error);
+  const record =
+    typeof unwrapped === "object" && unwrapped !== null && !(unwrapped instanceof Error)
+      ? (unwrapped as Record<string, unknown>)
+      : null;
+  const explicitCode = record && isErrorCode(record.code) ? record.code : undefined;
+  const raw = rawMessage(unwrapped);
+  const rawDetail = record && typeof record.detail === "string" ? record.detail : "";
   const lines = cleaned(raw);
-  const detail = maskSecrets(lines.join("\n")) || undefined;
+  const detailLines = rawDetail ? cleaned(rawDetail) : lines;
+  const detail = maskSecrets(detailLines.join("\n")) || undefined;
   const first = lines[0] ?? "";
   const hintLang = typeof failed === "string" ? (/[가-힣]/u.test(failed) ? "ko" : "en") : lang;
-  const hint = HINTS.find(([pattern]) => pattern.test(raw))?.[1] ?? RETRY;
+  const matchedHint = HINTS.find(([pattern]) => pattern.test(raw))?.[1];
+  const hint = (explicitCode ? CODE_MESSAGES[explicitCode] : undefined) ?? matchedHint ?? RETRY;
   const lead = copy(failed, lang);
   const text =
-    lines.length === 1 && readable(first, lang)
+    !explicitCode && lines.length === 1 && readable(first, lang)
       ? first
       : /[.!?]\s+\S/u.test(lead)
         ? lead
         : `${lead} ${copy(hint, hintLang)}`;
   return detail && detail !== text ? { text, detail } : { text };
+}
+
+const CODE_PATTERNS: [ErrorCode, RegExp][] = [
+  [
+    "approval_expired",
+    /request expired because the run has ended|cleanup review is no longer available/iu,
+  ],
+  [
+    "org_scope",
+    /available in this (?:project )?organization|other organization|different organization/iu,
+  ],
+  ["cli_missing", /Install the .+ CLI|command .+ not found/iu],
+  [
+    "auth_required",
+    /\b401\b|\b403\b|unauthori[sz]ed|forbidden|invalid[_ ]grant|invalid[_ ]token|token (?:has )?expired|expired token|not (?:logged|signed) in|login required|authenticat/iu,
+  ],
+  ["timeout", /timed? ?out|ETIMEDOUT/iu],
+  [
+    "offline",
+    /failed to fetch|network ?error|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|connection (?:refused|reset|closed)|dns error|offline|unreachable/iu,
+  ],
+  ["cancelled", /\bcancell?ed\b|\baborted\b/iu],
+  ["not_found", /ENOENT|no such file|not found|\b404\b/iu],
+  ["conflict", /storage changed|already exists|conflict|\b409\b/iu],
+  ["read_only", /read[- ]only/iu],
+  [
+    "validation",
+    /unique uppercase credential variable|select up to eight|single text value|invalid|required/iu,
+  ],
+];
+
+export function detectErrorCode(error: unknown): ErrorCode {
+  const unwrapped = unwrapError(error);
+  if (typeof unwrapped === "object" && unwrapped !== null) {
+    const code = (unwrapped as { code?: unknown }).code;
+    if (isErrorCode(code)) return code;
+  }
+  const raw = rawMessage(unwrapped);
+  return CODE_PATTERNS.find(([, pattern]) => pattern.test(raw))?.[0] ?? "internal";
+}
+
+export function ok<T>(data: T): AppResult<T> {
+  return { ok: true, data };
+}
+
+export function err(error: unknown, fallback: Copy = FAILED): { ok: false; error: AppError } {
+  const code = detectErrorCode(error);
+  const shown = errorText(error, fallback);
+  return {
+    ok: false,
+    error: {
+      code,
+      message: shown.text,
+      ...(shown.detail ? { detail: shown.detail } : {}),
+    },
+  };
+}
+
+export function isMissingCommand(error: unknown, command: string) {
+  const raw = rawMessage(unwrapError(error));
+  return (
+    raw.includes(`Command ${command} not found`) ||
+    raw.includes(`Unexpected fixture host command: ${command}`) ||
+    new RegExp(
+      `(?:command\\s+${command}\\s+not\\s+found|unknown\\s+command\\s+${command})`,
+      "iu",
+    ).test(raw)
+  );
 }
 
 export function errorMessage(error: unknown, failed?: Copy, lang?: Language) {

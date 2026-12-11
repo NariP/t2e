@@ -8,6 +8,34 @@ export type Language = "en" | "ko";
 export type ChromeProfile = { id: string; name: string };
 export type PairStatus = "paired" | "waiting" | "paused" | "disconnected";
 export type PairTicket = { code: string; expiresInSeconds: number; packagePath: string };
+export type LoginState =
+  | "starting"
+  | "waiting_browser"
+  | "needs_code"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+export type LoginEvent = {
+  id: string;
+  runner: RunnerId;
+  state: LoginState;
+  url?: string;
+  message?: string;
+};
+export type LoginStart = {
+  id: string | null;
+  state: LoginState;
+};
+export type EngineStatus = {
+  installed: boolean;
+  subscription: boolean;
+};
+export type EnginesStatus = {
+  nodeFound: boolean;
+  claude: EngineStatus;
+  codex: EngineStatus;
+  gemini: EngineStatus;
+};
 export type GuideState = {
   runner: RunnerId | null;
   language: Language | null;
@@ -18,6 +46,10 @@ export type GuideHost = {
   read(): Promise<GuideState | null>;
   write(next: GuideState): Promise<void>;
   login(id: RunnerId): Promise<void>;
+  startLogin?(id: RunnerId): Promise<LoginStart>;
+  submitCode?(id: string, code: string): Promise<void>;
+  cancelLogin?(id: string): Promise<void>;
+  engines?(): Promise<EnginesStatus | null>;
   candidates(): Promise<ChromeProfile[]>;
   pairStart(org: string, id: string): Promise<PairTicket>;
   pairStatus(org: string, id: string): Promise<PairStatus>;
@@ -52,6 +84,23 @@ export function createGuide(host: GuideHost) {
     async connect(id: RunnerId) {
       await host.login(id);
       return update((state) => ({ ...state, runner: id }));
+    },
+    async startLogin(id: RunnerId): Promise<LoginStart> {
+      if (host.startLogin) return host.startLogin(id);
+      await host.login(id);
+      return { id: null, state: "succeeded" };
+    },
+    recordRunner(id: RunnerId) {
+      return update((state) => ({ ...state, runner: id }));
+    },
+    submitCode(id: string, code: string) {
+      return host.submitCode ? host.submitCode(id, code) : Promise.resolve();
+    },
+    cancelLogin(id: string) {
+      return host.cancelLogin ? host.cancelLogin(id) : Promise.resolve();
+    },
+    engines() {
+      return host.engines ? host.engines() : Promise.resolve(null);
     },
     language(language: Language) {
       return update((state) => {
