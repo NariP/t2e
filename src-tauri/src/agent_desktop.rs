@@ -51,6 +51,9 @@ fn app_name(v: &Value) -> Result<&str, String> {
         "키체인 접근",
         "암호",
         "시스템 설정",
+        "t2e",
+        "티투이",
+        "app.t2e.desktop",
     ]
     .contains(&lowered.as_str())
     {
@@ -337,6 +340,21 @@ mod tests {
         )
         .is_err());
         assert!(arguments(&json!({"action":"snapshot","app":"--headed"}), false, &refs).is_err());
+        for blocked in ["t2e", "T2E", "티투이", "app.t2e.desktop"] {
+            assert!(
+                arguments(&json!({"action":"snapshot","app":blocked}), false, &refs).is_err(),
+                "{blocked}"
+            );
+            assert!(
+                arguments(
+                    &json!({"action":"list_windows","app":blocked}),
+                    false,
+                    &refs
+                )
+                .is_err(),
+                "{blocked}"
+            );
+        }
     }
     #[test]
     fn text_stays_a_single_literal_argument() {

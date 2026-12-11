@@ -95,9 +95,12 @@ fn start(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("Specify the projectId to start.")?;
+    if scope.project && project_id != scope.space {
+        return Err("Choose this conversation's project.".into());
+    }
     let provider = word(args, "provider");
-    if !matches!(provider.as_str(), "claude" | "codex") {
-        return Err("provider must be claude or codex.".into());
+    if !matches!(provider.as_str(), "claude" | "codex" | "gemini") {
+        return Err("provider must be claude, codex or gemini.".into());
     }
     let prompt = args["prompt"]
         .as_str()
@@ -302,8 +305,13 @@ fn disconnect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("Specify the projectId to disconnect.")?;
-    if scope.project && project_id == scope.space {
-        return Err("Cannot disconnect the current project from its own conversation.".into());
+    if scope.project {
+        return Err(if project_id == scope.space {
+            "Cannot disconnect the current project from its own conversation."
+        } else {
+            "Disconnect another project from Today, not from this project conversation."
+        }
+        .into());
     }
     let (name, project_org, path): (String, String, String) = ctx
         .db

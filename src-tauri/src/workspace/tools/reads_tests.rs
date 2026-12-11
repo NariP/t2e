@@ -212,14 +212,15 @@ fn deployments_reads_saved_status_of_this_organization_and_refreshes_only_when_a
     .unwrap();
     assert_eq!(saved["rows"][0]["name"], "site");
     assert_eq!(host.calls.borrow().len(), 1);
-    let theirs = run(
+    assert!(run(
         &f,
         &f.foreign,
         "deployments",
         json!({"org":"personal"}),
         &host,
     )
-    .unwrap();
+    .is_err());
+    let theirs = run(&f, &f.foreign, "deployments", json!({}), &host).unwrap();
     assert_eq!(listed(&theirs), ["site-b"]);
 }
 

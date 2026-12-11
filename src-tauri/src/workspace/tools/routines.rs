@@ -2,9 +2,23 @@ use super::{error, Context, Effect, Result, Scope};
 use crate::routines::{control, Action};
 use serde_json::{json, Value};
 pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
-    Ok(json!({"routines":control(ctx.root, &scope.org, Action::List)?}))
+    let listed = control(ctx.root, &scope.org, Action::List)?;
+    if scope.project {
+        let filtered: Vec<Value> = listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["spec"]["project"].as_str() == Some(scope.space.as_str()))
+            .cloned()
+            .collect();
+        return Ok(json!({"routines": filtered}));
+    }
+    Ok(json!({"routines": listed}))
 }
 pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot save routines.".into());
+    }
     if !scope.project {
         return Err("Routines are saved from a project conversation.".into());
     }
@@ -45,6 +59,17 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     }))
     .map_err(|_| "The routine has a field t2e does not accept.".to_owned())?;
     let before = control(ctx.root, &scope.org, Action::List)?;
+    if let Some(existing_id) = id {
+        if before
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["id"] == existing_id)
+            .is_some_and(|row| row["spec"]["project"] != scope.space)
+        {
+            return Err("Choose a routine belonging to this project.".into());
+        }
+    }
     let after = control(ctx.root, &scope.org, action)?;
     (ctx.notify)(Effect::Routines);
     let known = |list: &Value| -> Vec<String> {

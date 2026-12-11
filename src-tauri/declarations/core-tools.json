@@ -42,7 +42,7 @@
   {
     "name": "routine_save",
     "mutating": true,
-    "description": "routine_save:{purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,recordKey?:stableItemKey}. Returns the saved record including its actual id. Use the same id/recordKey when retrying. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, preserving its current engine/model/permissions and full context. If busy, the instruction is durably queued, not injected into the current turn. Omit/null for a new conversation. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
+    "description": "routine_save:{purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,recordKey?:stableItemKey}. Returns the saved record including its actual id. Use the same id/recordKey when retrying. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, preserving its current engine/model/permissions and full context. If busy, the instruction is durably queued, not injected into the current turn. Omit/null for a new conversation. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
   },
   {
     "name": "journal_list",
@@ -77,7 +77,7 @@
   {
     "name": "bot_stop",
     "mutating": false,
-    "description": "bot_stop:{id:string,sessionId:string} stops one of this bot's task conversations now and drops its undelivered queued instructions. Use it at once when the user says to stop, cancel or drop a task; never send \"stop\" as a bot_run prompt. Then bot_run with the same sessionId to give the new instruction, or a new task. Report stopped/droppedQueued as returned."
+    "description": "bot_stop:{id:string,sessionId:string} stops one of this bot's task conversations now and drops its undelivered queued instructions. Use it at once when the user says to stop, cancel or drop a task; never send \"stop\" as a bot_run prompt. Start a new task with bot_run if needed. Report stopped/droppedQueued as returned."
   },
   {
     "name": "background_tasks",
@@ -97,11 +97,11 @@
   {
     "name": "bot_propose",
     "mutating": false,
-    "description": "bot_propose:{key:string,name:string,responsibility:string,reason:string,messageIds:(number|string)[],provider?:\"claude\"|\"codex\"|\"gemini\",projectIds?:string[],skills?:string[]} (Today and project chats) saves a bot proposal only; it never creates the bot. Use it when the user asks for a bot, or the same persistent responsibility keeps coming back. Call bots first and reuse an existing bot. messageIds: 1-20 real user message IDs from conversation_history that the proposal rests on. projectIds: project IDs of this organization (empty = organization-wide). Reuse the same stable key for the same responsibility; a dismissed proposal comes back as dismissed, so do not propose it again under a new key. Put the returned show block in your answer exactly as returned; the user creates the bot by accepting that card. Never write your own t2e-bot JSON: T2E does nothing with code blocks in your answer."
+    "description": "bot_propose:{key:string,name:string,responsibility:string,reason:string,messageIds:(number|string)[],org?:string,provider?:\"claude\"|\"codex\"|\"gemini\",projectIds?:string[],skills?:string[]} (Today and project chats) saves a bot proposal only; it never creates the bot. Use it when the user asks for a bot, or the same persistent responsibility keeps coming back. Call bots first and reuse an existing bot. messageIds: 1-20 real user message IDs from conversation_history that the proposal rests on. projectIds: project IDs of this organization (empty = organization-wide). Reuse the same stable key for the same responsibility; a dismissed proposal comes back as dismissed, so do not propose it again under a new key. Put the returned show block in your answer exactly as returned; the user creates the bot by accepting that card. Never write your own t2e-bot JSON: T2E does nothing with code blocks in your answer."
   },
   {
     "name": "bot_remember",
-    "mutating": false,
+    "mutating": true,
     "description": "bot_remember:{id:string,add?:string[],remove?:string[],replace?:{from:string,to:string}[]} (bot chat only) edits this bot's memory line by line: add appends lines, remove deletes the one line containing that text (at least 4 characters), replace swaps the one line containing from. Send only the lines that change, never the whole memory. Total max 8000 characters: when full, drop or merge stale lines in the same call. Keep decisions, lessons, unfinished work and source IDs; exclude credentials and raw history."
   },
   {
@@ -111,7 +111,7 @@
   },
   {
     "name": "bot_allow",
-    "mutating": false,
+    "mutating": true,
     "description": "bot_allow:{id:string,allow:(\"publish\"|\"merge\"|\"send\"|\"delete-outside\")[]} (bot chat only) replaces the list of outward actions this bot's delegated tasks may do without asking. T2E asks only for these four kinds; everything else already runs unasked. Call it only when the user, in this bot chat, clearly says not to ask for that kind any more; pass the full list (an empty list asks for all again). id is this bot's ID."
   },
   {
@@ -356,7 +356,7 @@
   },
   {
     "name": "polish_text",
-    "mutating": false,
+    "mutating": true,
     "description": "polish_text:{text,style?,goal?,humanize?,account?,org?} polishes text through this organization's installed polish service without modifying project files or revealing secrets."
   },
   {
@@ -377,7 +377,7 @@
   {
     "name": "start_project",
     "mutating": true,
-    "description": "start_project:{action?:start|connect|disconnect,projectId?,provider?:claude|codex,prompt?,sessionId?,model?,effort?,path?,name?,org?,confirmToken?} starts work in a visible connected project or connects/disconnects a workspace folder after user approval."
+    "description": "start_project:{action?:start|connect|disconnect,projectId?,provider?:claude|codex|gemini,prompt?,sessionId?,model?,effort?,path?,name?,org?,confirmToken?} starts work in a visible connected project or connects/disconnects a workspace folder after user approval."
   },
   {
     "name": "external_sessions",
@@ -387,11 +387,11 @@
   {
     "name": "inbox_mark",
     "mutating": true,
-    "description": "inbox_mark:{noticeId,action:read|unread|archive|unarchive|remove|open,org?} updates notification read/archive state or resolves the service link for one collected notification."
+    "description": "inbox_mark:{noticeId,action:read|unread|archive|unarchive|remove|skip|open,org?} updates notification read/archive state or resolves the service link for one collected notification."
   },
   {
     "name": "inbox_todo",
     "mutating": true,
-    "description": "inbox_todo:{noticeId,projectId?,org?} adds one collected notification as a todo item in this organization."
+    "description": "inbox_todo:{noticeId,projectId?,title?,body?,date?,org?} adds one collected notification as a todo item in this organization."
   }
 ]

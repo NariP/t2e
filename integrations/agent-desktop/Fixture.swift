@@ -1,4 +1,3 @@
-// Local, disposable native UI for verifying the desktop adapter. No network/files.
 import AppKit
 final class Fixture: NSObject, NSApplicationDelegate {
     var window: NSWindow!

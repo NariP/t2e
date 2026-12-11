@@ -11,20 +11,27 @@ pub(super) const GENERATE: Kind = Kind {
     commit,
 };
 
-fn organization(origin: &Origin, args: &Value) -> Result<String> {
-    if !origin.org.is_empty() {
-        return Ok(origin.org.clone());
-    }
-    args["org"]
+fn organization(root: &Path, origin: &Origin, args: &Value) -> Result<String> {
+    let requested = args["org"]
         .as_str()
         .map(str::trim)
-        .filter(|o| !o.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| "Choose the account tag (org) for this generation.".into())
+        .filter(|o| !o.is_empty());
+    if !origin.org.is_empty() {
+        if let Some(req) = requested {
+            if req != origin.org {
+                return Err("This conversation is scoped to its own organization.".into());
+            }
+        }
+        crate::today::dialogue::privacy(root, &origin.org)?;
+        return Ok(origin.org.clone());
+    }
+    let org = requested.ok_or("Choose the account tag (org) for this generation.")?;
+    crate::workspace::tools::validate_org(root, org)?;
+    Ok(org.to_owned())
 }
 
 fn prepare(root: &Path, _: &Connection, origin: &Origin, args: &Value) -> Result<Draft> {
-    let org = organization(origin, args)?;
+    let org = organization(root, origin, args)?;
     let profile = ProfileRoot(root.to_path_buf());
     let mut input = args.clone();
     let fields = input

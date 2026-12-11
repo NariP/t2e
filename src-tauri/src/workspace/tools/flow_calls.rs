@@ -27,6 +27,11 @@ struct Template {
     template_id: String,
 }
 fn propose(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err(
+            "this is a read-only conversation, so it cannot propose or change anything.".into(),
+        );
+    }
     writable(ctx.db, ctx.thread)?;
     let id = uuid::Uuid::new_v4().to_string();
     let action = if args.get("templateId").is_some() {
@@ -45,6 +50,11 @@ struct Cancel {
     flow_id: String,
 }
 fn cancel(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err(
+            "this is a read-only conversation, so it cannot propose or change anything.".into(),
+        );
+    }
     let input: Cancel = parse(args)?;
     writable(ctx.db, ctx.thread)?;
     let listing = list(ctx)?;

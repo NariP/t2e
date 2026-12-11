@@ -175,9 +175,14 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
     let history = call("generation_status", json!({}));
     assert_eq!(history["jobs"][0]["prompt"], "River at dawn", "{history}");
     assert_eq!(history["jobs"][0]["state"], "queued");
-    let other = call(
+    let cross_org = call(
         "generate",
         json!({"connector":id,"account":"account","kind":"audio","model":"auto","prompt":"Second","ratio":"1:1","duration":6,"resolution":"720p","org":"work"}),
+    );
+    assert!(cross_org["error"].is_string(), "{cross_org}");
+    let other = call(
+        "generate",
+        json!({"connector":id,"account":"account","kind":"audio","model":"auto","prompt":"Second","ratio":"1:1","duration":6,"resolution":"720p"}),
     );
     let second = other["ticket"].as_str().unwrap().to_owned();
     crate::tickets::cancel(&root.0, &second).unwrap();

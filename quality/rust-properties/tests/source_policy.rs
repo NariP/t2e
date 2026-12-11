@@ -61,7 +61,9 @@ fn implicit_transactions(source: &str) -> Vec<usize> {
     source
         .lines()
         .enumerate()
-        .filter(|(_, line)| line.contains(".transaction()") || line.contains("unchecked_transaction()"))
+        .filter(|(_, line)| {
+            line.contains(".transaction()") || line.contains("unchecked_transaction()")
+        })
         .map(|(i, _)| i + 1)
         .collect()
 }

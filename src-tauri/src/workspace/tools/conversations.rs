@@ -96,6 +96,12 @@ pub(super) fn history(db: &Connection, scope: &Scope, thread: &str, args: &Value
     )
 }
 pub(super) fn send_session(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err(
+            "This conversation is read-only; it cannot send instructions to another conversation."
+                .into(),
+        );
+    }
     let target = args["targetId"].as_str().unwrap_or("");
     if target == ctx.thread {
         return Err("A conversation cannot send an instruction to itself.".into());

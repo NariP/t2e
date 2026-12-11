@@ -157,6 +157,9 @@ pub(super) fn call_with(
     args: &Value,
     run: &mut dyn FnMut(Value) -> Result<Value>,
 ) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot run polish_text.".into());
+    }
     let org = organization(ctx.root, scope, args)?;
     let text = validate_text(args)?;
     let style = optional_option(args, "style")?;
@@ -218,6 +221,7 @@ pub(super) fn call_with(
         }
     };
 
+    let safe_text = redact_secrets(&text, &secret_refs);
     let mut request = json!({
         "id": connector_id,
         "revision": revision,
@@ -228,7 +232,7 @@ pub(super) fn call_with(
         "mode": "allow",
         "confirmed": true,
         "body": {
-            "text": text,
+            "text": safe_text,
             "humanize": humanize,
         },
     });

@@ -34,6 +34,15 @@ pub(super) fn send(
     let reply = if let Some(transport) = TRANSPORT.get() {
         transport(request).map_err(|_| Failure::Send)?
     } else {
+        if cfg!(test) || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+            let loopback = url::Url::parse(request.url)
+                .ok()
+                .and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_owned()))
+                .is_some_and(|h| matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1"));
+            if !loopback {
+                return Err(Failure::Send);
+            }
+        }
         let mut builder = match request.body {
             Some(body) => client.post(request.url).json(body),
             None => client.get(request.url),

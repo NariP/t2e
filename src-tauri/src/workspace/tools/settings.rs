@@ -97,7 +97,12 @@ fn installed_addon_fields(root: &std::path::Path) -> Result<Vec<AddonField>> {
     Ok(fields)
 }
 
-fn catalog(pet: bool, orgs_doc: &Value, addon_fields: &[AddonField]) -> Vec<Item> {
+fn catalog(
+    pet: bool,
+    orgs_doc: &Value,
+    addon_fields: &[AddonField],
+    hidden_orgs: &BTreeSet<String>,
+) -> Vec<Item> {
     let mut items = vec![
         item("ui.theme", "테마", "light | dark"),
         item("sidebar.collapsed", "사이드바 접기", "on | off"),
@@ -161,6 +166,9 @@ fn catalog(pet: bool, orgs_doc: &Value, addon_fields: &[AddonField]) -> Vec<Item
         let Some(id) = org["id"].as_str() else {
             continue;
         };
+        if hidden_orgs.contains(id) {
+            continue;
+        }
         let name = org["name"].as_str().unwrap_or(id);
         items.push(Item {
             key: format!("org.{id}.name"),
@@ -180,6 +188,17 @@ fn catalog(pet: bool, orgs_doc: &Value, addon_fields: &[AddonField]) -> Vec<Item
         let Some(id) = account["id"].as_str() else {
             continue;
         };
+        if !hidden_orgs.is_empty() {
+            if let Some(scope) = account["scope"].as_array() {
+                if !scope.is_empty()
+                    && scope
+                        .iter()
+                        .all(|o| o.as_str().is_some_and(|s| hidden_orgs.contains(s)))
+                {
+                    continue;
+                }
+            }
+        }
         let label = account["label"].as_str().unwrap_or(id);
         items.push(Item {
             key: format!("account.{id}.organizations"),
@@ -848,7 +867,22 @@ pub(super) fn call_with_remote(
 ) -> Result<Value> {
     let installed = crate::desktop_pet::require(&ProfileRoot(ctx.root.to_path_buf())).is_ok();
     let mut store = Store::open(ctx, remote_status, remote_set)?;
-    let items = catalog(installed, &store.organizations, &store.addon_fields);
+    let hidden_orgs: BTreeSet<String> = if store.preferences["privacy"]["enabled"] == true {
+        store.preferences["privacy"]["organizations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let items = catalog(
+        installed,
+        &store.organizations,
+        &store.addon_fields,
+        &hidden_orgs,
+    );
     let label = |key: &str| {
         items
             .iter()
@@ -887,6 +921,33 @@ pub(super) fn call_with_remote(
     }
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot change settings.".into());
+    }
+    let scope_org = super::scope(ctx.db, ctx.thread)
+        .map(|s| s.org)
+        .unwrap_or_default();
+    if !scope_org.is_empty() {
+        for (key, _) in &changes {
+            if let Some((org_id, _)) = org_key(key) {
+                if org_id != scope_org {
+                    return Err("이 대화에서는 다른 조직의 설정을 바꿀 수 없어요.".into());
+                }
+            }
+            if let Some(acc_id) = account_key(key) {
+                let in_scope = store.organizations["accounts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|r| r["id"] == acc_id && r["archived"] != true)
+                    .is_some_and(|r| {
+                        r["scope"]
+                            .as_array()
+                            .is_some_and(|s| s.iter().any(|o| o == scope_org.as_str()))
+                    });
+                if !in_scope {
+                    return Err("이 대화의 조직에 연결된 계정만 바꿀 수 있어요.".into());
+                }
+            }
+        }
     }
     let before: Vec<String> = changes
         .iter()

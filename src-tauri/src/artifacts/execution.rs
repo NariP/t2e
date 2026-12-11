@@ -490,6 +490,12 @@ pub fn send_authenticated(
         .host_str()
         .ok_or("Missing connector host")?
         .trim_matches(['[', ']']);
+    if cfg!(test) || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        let loopback = matches!(host, "localhost" | "127.0.0.1" | "::1");
+        if !loopback {
+            return Err("External HTTP requests are blocked in test/isolated profiles.".into());
+        }
+    }
     let port = action
         .url
         .port_or_known_default()

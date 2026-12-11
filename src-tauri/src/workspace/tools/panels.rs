@@ -122,6 +122,17 @@ pub(super) fn open(
     args: &Value,
     terminals: &Terminals,
 ) -> Result<Value> {
+    if scope.org.is_empty() {
+        if let Some(org) = args["org"]
+            .as_str()
+            .map(str::trim)
+            .filter(|o| !o.is_empty())
+        {
+            crate::today::dialogue::privacy(ctx.root, org)?;
+        }
+    } else {
+        crate::today::dialogue::privacy(ctx.root, &scope.org)?;
+    }
     let panel = args["panel"].as_str().unwrap_or("").trim();
     if panel.starts_with("addon:") {
         addon_panel(ctx, panel)?;

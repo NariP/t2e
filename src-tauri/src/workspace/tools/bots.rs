@@ -1,9 +1,10 @@
 use super::{error, Context, Effect, Result, Scope};
 use crate::workspace::model::delegation;
-use rusqlite::Connection;
 use serde_json::{json, Value};
-pub(super) fn list(db: &Connection, scope: &Scope) -> Result<Value> {
-    let mut stmt = db
+pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
+    let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
+    let mut stmt = ctx
+        .db
         .prepare(
             "SELECT id FROM spaces WHERE kind='bot' AND org=? AND connected=1 ORDER BY name,id",
         )
@@ -15,11 +16,15 @@ pub(super) fn list(db: &Connection, scope: &Scope) -> Result<Value> {
         .map_err(error)?;
     let rows = ids
         .iter()
-        .map(|id| crate::today::bots::calls::summary(db, &scope.org, id))
+        .filter(|id| !hidden.iter().any(|h| h == *id))
+        .map(|id| crate::today::bots::calls::summary(ctx.db, &scope.org, id))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({"bots":rows}))
 }
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot start bot tasks.".into());
+    }
     let request = args["requestId"].as_str().unwrap_or("");
     let project = args["projectId"].as_str().unwrap_or("");
     let prompt = args["prompt"].as_str().unwrap_or("");
@@ -52,6 +57,9 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     }))
 }
 pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot stop bot tasks.".into());
+    }
     let child = args["sessionId"].as_str().unwrap_or("");
     let dropped = delegation::stop(ctx.db, ctx.thread, child)?;
     let _ = crate::workspace::cancel::stop_work(child.to_owned());

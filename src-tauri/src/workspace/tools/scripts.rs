@@ -181,7 +181,14 @@ fn check_steps(steps: &[Value], inputs: &Map<String, Value>) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn save(db: &Connection, scope: &Scope, args: &Value) -> Result<Value> {
+pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot save scripts.".into());
+    }
+    if scope.org.is_empty() {
+        return Err("Scripts must belong to an organization.".into());
+    }
+    let db = ctx.db;
     setup(db)?;
     let name = args["name"].as_str().unwrap_or("").trim();
     if name.is_empty() || name.chars().count() > 60 || name.contains('\n') {
@@ -233,6 +240,9 @@ pub(super) fn save(db: &Connection, scope: &Scope, args: &Value) -> Result<Value
     )
 }
 pub(super) fn run(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot run scripts.".into());
+    }
     setup(ctx.db)?;
     let key = args["name"]
         .as_str()

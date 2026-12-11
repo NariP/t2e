@@ -152,15 +152,25 @@ fn rejects_empty_oversized_and_missing_connector() {
 }
 
 #[test]
-fn allows_read_only_executes_gemini_polish_and_enforces_org_scoping() {
+fn blocks_read_only_executes_gemini_polish_and_enforces_org_scoping() {
     let f = fixture(true);
     let root = ProfileRoot(f.profile.path().to_path_buf());
     let seen_prompts = RefCell::new(Vec::<String>::new());
 
+    let readonly_err = run_tool(
+        &f,
+        &f.thread,
+        true,
+        json!({"text":"원문입니다."}),
+        &mut |_| Ok(json!({"text":"nope"})),
+    )
+    .unwrap_err();
+    assert!(readonly_err.contains("read-only"));
+
     let foreign_err = run_tool(
         &f,
         &f.foreign,
-        true,
+        false,
         json!({"text":"원문입니다."}),
         &mut |_| Ok(json!({"text":"nope"})),
     )
@@ -170,7 +180,7 @@ fn allows_read_only_executes_gemini_polish_and_enforces_org_scoping() {
     let today_no_org = run_tool(
         &f,
         &f.today,
-        true,
+        false,
         json!({"text":"원문입니다."}),
         &mut |_| Ok(json!({"text":"nope"})),
     )
@@ -180,7 +190,7 @@ fn allows_read_only_executes_gemini_polish_and_enforces_org_scoping() {
     let res = run_tool(
         &f,
         &f.thread,
-        true,
+        false,
         json!({"text":"수요일 오후에 검토를 진행합니다.","style":"humanize","goal":"clarity"}),
         &mut |c| {
             crate::artifacts::run_with_transport(&root, c, |plan| {
@@ -223,7 +233,7 @@ fn allows_read_only_executes_gemini_polish_and_enforces_org_scoping() {
     let via_today = run_tool(
         &f,
         &f.today,
-        true,
+        false,
         json!({"org":"personal","text":"짧은 문장입니다."}),
         &mut |c| {
             crate::artifacts::run_with_transport(&root, c, |_| {
@@ -262,18 +272,23 @@ fn redacts_secrets_from_responses_and_errors() {
     )
     .unwrap();
 
+    let sent_text = RefCell::new(String::new());
     let res = run_tool(
         &f,
         &f.thread,
-        true,
-        json!({"text":"Check output"}),
-        &mut |_| {
+        false,
+        json!({"text":"Send sk-inputSecret1234567890 and vault-ref-99887766"}),
+        &mut |req| {
+            *sent_text.borrow_mut() = req["body"]["text"].as_str().unwrap_or("").to_owned();
             Ok(json!({
                 "text": "Token AIzaSyntheticSecret1234567890 and sk-synthetic1234567890 and Bearer my-secret-token and vault-ref-99887766"
             }))
         },
     )
     .unwrap();
+    assert!(!sent_text.borrow().contains("sk-inputSecret1234567890"));
+    assert!(!sent_text.borrow().contains("vault-ref-99887766"));
+    assert!(sent_text.borrow().contains("[REDACTED]"));
     let polished = res["text"].as_str().unwrap();
     assert!(!polished.contains("AIzaSyntheticSecret1234567890"));
     assert!(!polished.contains("sk-synthetic1234567890"));
@@ -284,7 +299,7 @@ fn redacts_secrets_from_responses_and_errors() {
     let err = run_tool(
         &f,
         &f.thread,
-        true,
+        false,
         json!({"text":"Check error"}),
         &mut |_| Err("Failed with ghp_syntheticToken1234567890 and vault-ref-99887766".into()),
     )

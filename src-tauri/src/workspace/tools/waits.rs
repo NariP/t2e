@@ -1,6 +1,9 @@
 use super::{Context, Result};
 use serde_json::{json, Value};
 pub(super) fn wait_for(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot register wait_for.".into());
+    }
     use crate::jobs::WaitFor;
     let reason = args["reason"].as_str().unwrap_or("").trim();
     if reason.is_empty() || reason.chars().count() > 200 {

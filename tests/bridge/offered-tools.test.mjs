@@ -260,7 +260,7 @@ test("remaining management and convenience tools declare proper help and approva
     assert.ok(offered.includes(name), name);
     assert.match(toolHelp(name).instructions, new RegExp(`^${name}:`));
   }
-  assert.equal(needsAppToolApproval("polish_text", { text: "hi" }), false);
+  assert.equal(needsAppToolApproval("polish_text", { text: "hi" }), true);
   assert.equal(needsAppToolApproval("desktop_pet", {}), false);
   assert.equal(needsAppToolApproval("desktop_pet", { enabled: true }), true);
   assert.equal(needsAppToolApproval("preview_share", { action: "list" }), false);

@@ -1,4 +1,4 @@
-use super::{error, Context, Result, Scope};
+use super::{error, organization, Context, Result, Scope};
 use crate::artifacts::manifest::{Bundle, Content};
 use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -6,18 +6,6 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connector_drafts(id TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,project TEXT,bundle TEXT NOT NULL,template TEXT,region TEXT,hint TEXT,state TEXT NOT NULL DEFAULT 'draft',artifact TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()))";
-
-fn organization(scope: &Scope, args: &Value) -> Result<String> {
-    if scope.org.is_empty() {
-        args["org"]
-            .as_str()
-            .filter(|o| !o.is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| "Choose the account tag (org) for this connector.".into())
-    } else {
-        Ok(scope.org.clone())
-    }
-}
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let folder = crate::artifacts::templates::folder().ok();
@@ -51,7 +39,7 @@ pub(super) fn call_with(
             .collect();
         return Ok(json!({"templates": templates}));
     }
-    let org = organization(scope, args)?;
+    let org = organization(ctx.root, scope, args)?;
     let project = scope.project.then(|| scope.space.clone());
     let (bundle, template, region, hint) = match (args["template"].as_str(), args.get("manifest")) {
         (Some(id), None) => {

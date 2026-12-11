@@ -1095,3 +1095,196 @@ fn routine_manage_pauses_resumes_and_deletes_only_in_scope_and_notifies_schedule
         json!([])
     );
 }
+
+#[test]
+fn read_only_blocks_all_mutating_and_side_effect_tools() {
+    let f = fixture();
+    let cases = [
+        ("memory_save", json!({"title":"t","content":"c"})),
+        (
+            "journal_save",
+            json!({"kind":"todo","date":"2026-04-01","title":"t","content":"c"}),
+        ),
+        ("todo_update", json!({"id":1,"done":true})),
+        ("journal_delete", json!({"id":1})),
+        (
+            "routine_save",
+            json!({"id":"","name":"r","prompt":"p","nextRun":"2030-01-01T00:00:00Z"}),
+        ),
+        (
+            "send_session",
+            json!({"targetId": f.sibling, "instruction":"hi"}),
+        ),
+        (
+            "background_run",
+            json!({"command":"test","requestId":"00000000-0000-4000-8000-000000000001"}),
+        ),
+        (
+            "background_stop",
+            json!({"jobId":"00000000-0000-4000-8000-000000000001"}),
+        ),
+        (
+            "bot_run",
+            json!({"requestId":"00000000-0000-4000-8000-000000000002","projectId":"p","prompt":"go"}),
+        ),
+        ("bot_stop", json!({"id":"b","sessionId":"s"})),
+        ("bot_propose", json!({"key":"k"})),
+        ("bot_remember", json!({"id":"b","add":["x"]})),
+        (
+            "bot_suggest_change",
+            json!({"id":"b","field":"responsibility","value":"v","reason":"r"}),
+        ),
+        ("bot_allow", json!({"id":"b","allow":[]})),
+        (
+            "bot_plan",
+            json!({"id":"b","title":"t","steps":[{"title":"s"}]}),
+        ),
+        (
+            "bot_next",
+            json!({"phase":"build","text":"t","recommendation":"r","risk":"read"}),
+        ),
+        ("flow_propose", json!({"title":"f","steps":[]})),
+        ("flow_cancel", json!({"flowId":"f1"})),
+        (
+            "script_save",
+            json!({"name":"s","description":"d","scope":"project","inputs":{},"steps":[{"action":"sessions","input":{}}]}),
+        ),
+        ("script_run", json!({"name":"s","inputs":{}})),
+        (
+            "wait_for",
+            json!({"kind":"time","reason":"wait","timeoutMinutes":5}),
+        ),
+        ("polish_text", json!({"text":"hello"})),
+    ];
+    for (action, args) in cases {
+        let out = call_as(&f.db, &f.thread, action, &args, &|_| {}, true);
+        let err = out["error"].as_str().unwrap_or("");
+        assert!(
+            err.to_lowercase().contains("read-only"),
+            "{action} should reject read_only: {out}"
+        );
+    }
+}
+
+#[test]
+fn organization_scope_today_journal_empty_org_script_and_project_routines_are_enforced() {
+    let mut f = fixture();
+    let root = crate::profile::ProfileRoot(f.profile.path().to_path_buf());
+    root.write(
+        "organizations",
+        &json!({
+            "organizations": [
+                {"id": "personal", "name": "Personal", "color": "#487b69"},
+                {"id": "work", "name": "Work", "color": "#224466"},
+                {"id": "secret", "name": "Secret", "color": "#111111"}
+            ],
+            "accounts": [
+                {"id": "acc-work", "label": "Work Key", "scope": ["work"], "service": "openai"},
+                {"id": "acc-secret", "label": "Secret Key", "scope": ["secret"], "service": "openai"}
+            ],
+            "defaults": []
+        }),
+    )
+    .unwrap();
+    root.write(
+        "preferences",
+        &json!({"privacy": {"enabled": true, "organizations": ["secret"], "bots": []}}),
+    )
+    .unwrap();
+
+    let today = text(
+        &act(
+            &mut f.db,
+            json!({"kind":"newThread","space":"today","title":"Unified Today"}),
+        )["id"],
+    );
+
+    assert!(call(&f.db, &today, "journal_list", &json!({"org":"all"}))["error"].is_string());
+    assert!(
+        call(&f.db, &today, "journal_list", &json!({"org":"nonexistent"}))["error"].is_string()
+    );
+    assert!(call(&f.db, &today, "journal_list", &json!({"org":"secret"}))["error"].is_string());
+    assert!(call(&f.db, &f.thread, "journal_list", &json!({"org":"work"}))["error"].is_string());
+
+    let saved_today = call(
+        &f.db,
+        &today,
+        "journal_save",
+        &json!({"org":"work","kind":"todo","date":"2026-04-02","title":"From Today","content":"body"}),
+    );
+    assert_eq!(saved_today["saved"], true, "{saved_today}");
+    let listed_today = call(&f.db, &today, "journal_list", &json!({"org":"work"}));
+    assert_eq!(listed_today["records"].as_array().unwrap().len(), 1);
+
+    assert!(call(
+        &f.db,
+        &today,
+        "script_save",
+        &json!({"name":"bad","description":"d","scope":"global","inputs":{},"steps":[{"action":"sessions","input":{}}]})
+    )["error"]
+        .is_string());
+
+    let peer_folder = tempdir().unwrap();
+    let peer_project = act(
+        &mut f.db,
+        json!({"kind":"connectProject","path":peer_folder.path(),"org":"personal"}),
+    );
+    let peer_thread = text(
+        &act(
+            &mut f.db,
+            json!({"kind":"newThread","space":peer_project["id"],"title":"Peer"}),
+        )["id"],
+    );
+    let saved_r = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":"","name":"Mine","prompt":"Do it","nextRun":"2030-01-01T00:00:00Z"}),
+    );
+    let rid = text(&saved_r["id"]);
+    assert_eq!(
+        call(&f.db, &peer_thread, "routines", &json!({}))["routines"],
+        json!([])
+    );
+    assert!(call(
+        &f.db,
+        &peer_thread,
+        "routine_save",
+        &json!({"id":rid,"name":"Hijack","prompt":"Nope","nextRun":"2030-01-01T00:00:00Z"})
+    )["error"]
+        .is_string());
+
+    let listed_settings = call(&f.db, &f.thread, "settings", &json!({}));
+    let keys: Vec<&str> = listed_settings["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["key"].as_str())
+        .collect();
+    assert!(!keys.contains(&"org.secret.name"));
+    assert!(!keys.contains(&"account.acc-secret.organizations"));
+    assert!(keys.contains(&"org.personal.name"));
+
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "settings",
+        &json!({"changes":[{"key":"org.work.name","value":"Hijacked"}]})
+    )["error"]
+        .is_string());
+    assert!(call(
+        &f.db,
+        &f.thread,
+        "settings",
+        &json!({"changes":[{"key":"account.acc-work.organizations","value":"personal"}]})
+    )["error"]
+        .is_string());
+
+    assert!(call(
+        &f.db,
+        &today,
+        "open_panel",
+        &json!({"panel":"todo","org":"secret"})
+    )["error"]
+        .is_string());
+}

@@ -178,16 +178,37 @@ pub(super) fn number(args: &Value, key: &str, default: i64, max: i64) -> i64 {
 pub(super) fn word(args: &Value, key: &str) -> String {
     args[key].as_str().unwrap_or("").trim().to_lowercase()
 }
-pub(super) fn organization(root: &std::path::Path, scope: &Scope, args: &Value) -> Result<String> {
-    if !scope.org.is_empty() {
-        return Ok(scope.org.clone());
+pub(crate) fn validate_org(root: &std::path::Path, org: &str) -> Result<()> {
+    let org = org.trim();
+    if org.is_empty() || org.eq_ignore_ascii_case("all") {
+        return Err("Choose a valid organization ID (not \"all\").".into());
     }
-    let org = args["org"]
+    if let Ok(Some(doc)) = crate::profile::ProfileRoot(root.to_path_buf()).read("organizations") {
+        if let Some(orgs) = doc["organizations"].as_array() {
+            if !orgs.is_empty() && !orgs.iter().any(|o| o["id"].as_str() == Some(org)) {
+                return Err(format!("Unknown organization: {org}."));
+            }
+        }
+    }
+    crate::today::dialogue::privacy(root, org)?;
+    Ok(())
+}
+pub(super) fn organization(root: &std::path::Path, scope: &Scope, args: &Value) -> Result<String> {
+    let requested = args["org"]
         .as_str()
         .map(str::trim)
-        .filter(|o| !o.is_empty())
-        .ok_or("Choose the account tag (org) for this request.")?;
-    crate::today::dialogue::privacy(root, org)?;
+        .filter(|o| !o.is_empty());
+    if !scope.org.is_empty() {
+        if let Some(req) = requested {
+            if req != scope.org {
+                return Err("This conversation is scoped to its own organization.".into());
+            }
+        }
+        crate::today::dialogue::privacy(root, &scope.org)?;
+        return Ok(scope.org.clone());
+    }
+    let org = requested.ok_or("Choose the account tag (org) for this request.")?;
+    validate_org(root, org)?;
     Ok(org.to_owned())
 }
 pub(super) fn page(offset: i64, shown: usize, total: i64) -> Value {
@@ -224,17 +245,17 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
             conversations::history(db, &scope, thread, args)
         }
         "memory_list" => memory::memory_list(db, &scope, args),
-        "memory_save" => memory::memory_save(db, &scope, args),
+        "memory_save" => memory::memory_save(ctx, &scope, args),
         "memory_delete" => memory::memory_delete(ctx, &scope, args),
         "wait_for" => waits::wait_for(ctx, args),
-        "journal_list" => journal::list(db, &scope, args),
-        "journal_save" => journal::save(db, &scope, args),
-        "todo_update" => journal::update(db, &scope, args),
-        "journal_delete" => journal::delete(db, &scope, args),
+        "journal_list" => journal::list(ctx, &scope, args),
+        "journal_save" => journal::save(ctx, &scope, args),
+        "todo_update" => journal::update(ctx, &scope, args),
+        "journal_delete" => journal::delete(ctx, &scope, args),
         "background_tasks" => background::list(ctx),
         "background_run" => background::run(ctx, args),
         "background_stop" => background::stop(ctx, args),
-        "bots" => bots::list(db, &scope),
+        "bots" => bots::list(ctx, &scope),
         "bot_run" => bot_calls::run_step(ctx, args),
         "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan"
         | "bot_next" => bot_calls::call(ctx, action, args),
@@ -246,7 +267,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "send_session" => conversations::send_session(ctx, &scope, args),
         "settings" => settings::call(ctx, args),
         "script_list" => scripts::list(db, &scope),
-        "script_save" => scripts::save(db, &scope, args),
+        "script_save" => scripts::save(ctx, &scope, args),
         "script_run" => scripts::run(ctx, &scope, args),
         "storage" => storage::call(ctx, args),
         "connector" => connectors::call(ctx, &scope, args),

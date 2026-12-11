@@ -42,7 +42,7 @@ let outcome: TaskOutcome | null=null;
 const browserLearning = new BrowserLearningBatch();
 const browserSession = new BrowserSession();
 async function appTool(args: {action: string; input: string}): Promise<ToolResult>{
- if(config.readOnly || !config.appTools || !isAction(args.action)) return {error:'T2E 도구를 사용할 수 없습니다.'};
+ if(!config.appTools || !isAction(args.action)) return {error:'T2E 도구를 사용할 수 없습니다.'};
  let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input은 JSON 문자열이어야 합니다.'}};
  if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
   try{outcome=taskOutcome(parsed);return {recorded:true,outcome}}catch(e){return {error:errorText(e)}}
@@ -55,14 +55,17 @@ async function appTool(args: {action: string; input: string}): Promise<ToolResul
  if(args.action==="help"&&parsed.action==="wait_for"&&parsed.kind){delete parsed.action;args={...args,action:"wait_for"};}
  if(args.action==="help")return toolHelp(parsed.action);
  args={...args,action:sharedTodoAction(args.action,parsed)};
- if((args.action==="chrome_profile" && parsed.action)||args.action==="agent_browser")args={...args,action:"playwright_browser"};
+ if(args.action==="agent_browser")args={...args,action:"playwright_browser"};
  if(args.action==='playwright_browser' && parsed.action==='learning_flush')return {error:'학습 정리는 실행이 끝나면 티투이가 자동으로 처리해요.'};
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:'봇 대화에서는 이 도구를 쓰지 않아요. 폴더나 외부 작업이 필요하면 bot_run으로 범위 안 프로젝트에 맡기세요.'};
+ if(config.readOnly && needsAppToolApproval(args.action,parsed))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
  if(config.permissionMode==='guarded'){
-  const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,outward:true,allowed:config.allowActions});
+  const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
+  const allowedOutward=risk.risk==='low'&&Boolean(risk.ask);
   if(risk.risk==='high'){const approval=await ask('permission','T2E '+args.action,JSON.stringify({reason:risk.reason,input:parsed}));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
+  else if(!allowedOutward && needsAppToolApproval(args.action,parsed)){const approval=await ask('permission','T2E '+args.action,JSON.stringify(parsed));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
  } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await ask('permission','T2E '+args.action,JSON.stringify(parsed));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
  let result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed))));
  ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});
@@ -210,13 +213,20 @@ function fullContext() {
   return (config.context ?? "") + "\n" + rules.map(onlyOffered).filter(Boolean).join("\n");
 }
 function cleanEnv() {
-  const env = { ...process.env, ...runners.claude.compaction.env(process.env) };
+  const env = {
+    ...process.env,
+    ...(config?.provider === "claude" ? runners.claude.compaction.env(process.env) : {}),
+  };
   for (const key of [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
+    "CODEX_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_GENAI_USE_VERTEXAI",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDECODE",
     "CLAUDE_CODE_USE_BEDROCK",

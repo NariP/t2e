@@ -82,6 +82,20 @@ pub fn route_git(
 }
 
 fn organizations(root: &Path) -> Value {
+    let prefs = crate::profile::ProfileRoot(root.to_path_buf())
+        .read("preferences")
+        .ok()
+        .flatten();
+    let hidden: Vec<String> = prefs
+        .as_ref()
+        .filter(|p| p["privacy"]["enabled"] == true)
+        .and_then(|p| p["privacy"]["organizations"].as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
     let stored = std::fs::File::open(root.join("settings/organizations.json"))
         .ok()
         .and_then(|file| serde_json::from_reader::<_, Value>(file).ok());
@@ -92,6 +106,9 @@ fn organizations(root: &Path) -> Value {
             rows.iter()
                 .filter_map(|row| {
                     let id = row["id"].as_str()?;
+                    if hidden.iter().any(|h| h == id) {
+                        return None;
+                    }
                     Some(json!({"id":id,"name":row["name"].as_str().unwrap_or(id),"personal":row["personal"]==true}))
                 })
                 .collect::<Vec<_>>()

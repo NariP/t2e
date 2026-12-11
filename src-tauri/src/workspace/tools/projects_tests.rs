@@ -162,7 +162,7 @@ fn start_validates_scope_privacy_and_provider_then_emits_start_effect() {
         &f,
         &f.today_thread,
         false,
-        json!({"projectId": f.proj_a_id, "provider": "gemini", "prompt": "Build"}),
+        json!({"projectId": f.proj_a_id, "provider": "unknown", "prompt": "Build"}),
         &events,
     )
     .is_err());
@@ -272,6 +272,22 @@ fn connect_and_disconnect_require_single_use_approval_and_guard_active_or_self_p
         &f.proj_a_thread,
         false,
         json!({"action": "disconnect", "projectId": f.proj_a_id}),
+        &events,
+    )
+    .is_err());
+    assert!(run(
+        &f,
+        &f.proj_a_thread,
+        false,
+        json!({"action": "disconnect", "projectId": new_id}),
+        &events,
+    )
+    .is_err());
+    assert!(run(
+        &f,
+        &f.proj_a_thread,
+        false,
+        json!({"projectId": new_id, "provider": "claude", "prompt": "Cross project"}),
         &events,
     )
     .is_err());

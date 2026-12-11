@@ -25,7 +25,8 @@ fn message_body(db: &Connection, thread: &str, value: &Value) -> Result<Option<S
     Ok(Some(body))
 }
 
-fn find(ctx: &Context, args: &Value) -> Result<Value> {
+fn find(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
     let _ = message_body(ctx.db, ctx.thread, &args["messageId"])?;
     let hint = word(args, "targetHint");
     let listed = relay::targets(ctx.db, ctx.thread)?;
@@ -33,6 +34,11 @@ fn find(ctx: &Context, args: &Value) -> Result<Value> {
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|row| {
+            !row["bot"]
+                .as_str()
+                .is_some_and(|b| hidden.iter().any(|h| h == b))
+        })
         .filter(|row| {
             hint.is_empty()
                 || row["title"]
@@ -70,15 +76,30 @@ fn find(ctx: &Context, args: &Value) -> Result<Value> {
     }))
 }
 
-fn send(ctx: &Context, action: &str, args: &Value) -> Result<Value> {
+fn send(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot send inquiries.".into());
     }
+    let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
     let target = args["targetId"]
         .as_str()
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .ok_or("Choose a target conversation ID (targetId).")?;
+    if !hidden.is_empty() {
+        let target_bot: Option<String> = ctx
+            .db
+            .query_row(
+                "SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='bot'",
+                [target],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(error)?;
+        if target_bot.is_some_and(|b| hidden.iter().any(|h| h == &b)) {
+            return Err("Choose a visible conversation.".into());
+        }
+    }
     let from_message = message_body(ctx.db, ctx.thread, &args["messageId"])?;
     let instruction = args["instruction"]
         .as_str()
@@ -112,11 +133,11 @@ fn send(ctx: &Context, action: &str, args: &Value) -> Result<Value> {
     }))
 }
 
-pub(super) fn call(ctx: &Context, _scope: &Scope, args: &Value) -> Result<Value> {
+pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     match word(args, "operation").as_str() {
-        "find" => find(ctx, args),
-        "ask" => send(ctx, "ask", args),
-        "notify" => send(ctx, "notify", args),
+        "find" => find(ctx, scope, args),
+        "ask" => send(ctx, scope, "ask", args),
+        "notify" => send(ctx, scope, "notify", args),
         "status" => Ok(json!({ "inquiries": relay::receipts(ctx.db, ctx.thread)? })),
         "cancel" => {
             if ctx.read_only {

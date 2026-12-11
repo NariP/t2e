@@ -33,7 +33,6 @@ const low: Risk={risk:'low',reason:''};
 
 const alwaysHigh: Record<string, [reason: string, destroy?: boolean]>={
  generate:['유료 생성이에요'],
- settings:['앱 설정을 바꿔요'],
  journal_delete:['기록을 지워요',true],
  script_save:['자동 실행 스크립트를 저장해요'],
  execution_policy:['실행 정책을 바꿔요',true],
@@ -43,9 +42,10 @@ const browserHigh: Record<string, string>={publish:'외부에 게시해요',eval
 
 function opOf(input?: ToolInput | null){return String(input?.action??input?.operation??input?.op??'')}
 function judged(r: Risk,options?: RiskOptions): Risk{
+ if(r.risk==='high'&&r.ask&&(granted.has(r.ask)||(options?.allowed||[]).includes(r.ask)))return {risk:'low',reason:'',ask:r.ask};
  if(options?.outward===true){
   if(r.risk!=='high'||!r.ask)return low;
-  return granted.has(r.ask)||(options.allowed||[]).includes(r.ask)?low:r;
+  return r;
  }
  return options?.destroyOnly===true&&r.risk==='high'&&!r.destroy?low:r;
 }
@@ -63,8 +63,22 @@ function appTool(action: string | undefined,input: ToolInput={},options: RiskOpt
   if(op==='execute'&&Array.isArray(input.steps)&&(input.steps as Array<ScriptStep | null>).some(s=>!!s&&['upload','evaluate'].includes(s.op ?? '')))return high('실행 단계에 파일 내보내기나 스크립트가 있어요');
   return low;
  }
+ if(action==='settings'){
+  if(typeof (input as {confirmToken?: unknown}).confirmToken==='string'&&(input as {confirmToken: string}).confirmToken.trim()!=='')return low;
+  const changes=Array.isArray(input)?input:Array.isArray((input as {changes?: unknown}).changes)?(input as {changes: unknown[]}).changes:[];
+  if(changes.length===0)return low;
+  const backendApproved=changes.some(item=>{
+   const key=typeof (item as {key?: unknown}|null)?.key==='string'?(item as {key: string}).key.trim():'';
+   return key==='remote.enabled'||(key.startsWith('account.')&&key.endsWith('.organizations'));
+  });
+  return backendApproved?low:high('앱 설정을 바꿔요');
+ }
  if(action==='google_calendar')return op==='delete'?high('일정을 지워요',true):['create','update'].includes(op)?high('일정을 바꿔요'):low;
- if(action==='background_run')return input.command?shell(String(input.command),options.cwd):low;
+ if(action==='background_run'){
+  const cmd=String(input.command??'');
+  if(!cmd)return low;
+  return shell(packageScript(options.cwd,cmd)??cmd,options.cwd);
+ }
  if(action==='terminal'){
   const command=String(input.command??input.input??input.text??'');
   return command?shell(command,options.cwd):low;
@@ -84,6 +98,14 @@ function appTool(action: string | undefined,input: ToolInput={},options: RiskOpt
  return low;
 }
 
+function packageScript(cwd: string | undefined,name: string): string | null{
+ if(!cwd||!name)return null;
+ try{
+  const pkg=JSON.parse(readFileSync(resolve(cwd,'package.json'),'utf8'));
+  const body=pkg?.scripts?.[name];
+  return typeof body==='string'&&body.trim()?body:null;
+ }catch{return null}
+}
 function findScript(path: string | undefined,key: unknown): Script | null{
  if(!path||!key)return null;
  try{const rows=JSON.parse(readFileSync(path,'utf8'));return ((Array.isArray(rows)?rows:[]) as Array<Script | null>).find(s=>!!s&&(s.name===key||s.id===key))||null}catch{return null}

@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { ensureGeminiProxy } from "../../integrations/agent-bridge/gemini-tools.ts";
+import { classifyAppTool, resetGrants } from "../../integrations/agent-bridge/risk.ts";
+
+test("guarded app tool risk catches settings mutations, journal_delete, script_save and browser evaluate without outward bypass", () => {
+  resetGrants();
+  assert.equal(classifyAppTool("settings", {}).risk, "low");
+  assert.equal(
+    classifyAppTool("settings", { changes: [{ key: "ui.theme", value: "dark" }] }).risk,
+    "high",
+  );
+  assert.equal(
+    classifyAppTool("settings", { changes: [{ key: "remote.enabled", value: "on" }] }).risk,
+    "low",
+  );
+  assert.equal(classifyAppTool("journal_delete", { id: 1 }).risk, "high");
+  assert.equal(classifyAppTool("script_save", { name: "x" }).risk, "high");
+  assert.equal(classifyAppTool("playwright_browser", { action: "evaluate" }).risk, "high");
+  assert.equal(classifyAppTool("playwright_browser", { action: "publish" }).risk, "high");
+  const allowedPublish = classifyAppTool(
+    "playwright_browser",
+    { action: "publish" },
+    { allowed: ["publish"] },
+  );
+  assert.equal(allowedPublish.risk, "low");
+  assert.equal(allowedPublish.ask, "publish");
+});
+
+test("background_run inspects the package.json script body instead of only the script name", () => {
+  const dir = mkdtempSync(join(tmpdir(), "t2e-risk-"));
+  try {
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        scripts: {
+          deploy: "git push origin main",
+          lint: "echo ok",
+        },
+      }),
+    );
+    assert.equal(
+      classifyAppTool("background_run", { command: "deploy" }, { cwd: dir }).risk,
+      "high",
+    );
+    assert.equal(
+      classifyAppTool("background_run", { command: "lint" }, { cwd: dir }).risk,
+      "low",
+    );
+    assert.equal(
+      classifyAppTool("background_run", { command: "git push origin main" }, { cwd: dir }).risk,
+      "high",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensureGeminiProxy writes inside T2E_PROFILE_ROOT when isolated", () => {
+  const dir = mkdtempSync(join(tmpdir(), "t2e-gemini-"));
+  const proxyPath = join(dir, "proxy.mjs");
+  writeFileSync(proxyPath, "");
+  const previous = process.env.T2E_PROFILE_ROOT;
+  process.env.T2E_PROFILE_ROOT = dir;
+  try {
+    assert.equal(ensureGeminiProxy({ proxyPath }), true);
+    const isolated = join(dir, "gemini", "mcp_config.json");
+    assert.equal(existsSync(isolated), true);
+    const parsed = JSON.parse(readFileSync(isolated, "utf8"));
+    assert.equal(parsed.mcpServers.t2e.args[0], proxyPath);
+  } finally {
+    if (previous === undefined) delete process.env.T2E_PROFILE_ROOT;
+    else process.env.T2E_PROFILE_ROOT = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

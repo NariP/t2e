@@ -34,7 +34,13 @@ export async function startGeminiTools(call: AppToolCall): Promise<GeminiTools> 
   };
 }
 
-export function ensureGeminiProxy({nodePath = process.execPath, proxyPath = defaultProxyPath(), file = join(homedir(), '.gemini/config/mcp_config.json')}: {nodePath?: string; proxyPath?: string; file?: string} = {}): boolean {
+function defaultConfigFile(): string {
+  const root = process.env.T2E_PROFILE_ROOT?.trim();
+  return root
+    ? join(root, 'gemini', 'mcp_config.json')
+    : join(homedir(), '.gemini/config/mcp_config.json');
+}
+export function ensureGeminiProxy({nodePath = process.execPath, proxyPath = defaultProxyPath(), file = defaultConfigFile()}: {nodePath?: string; proxyPath?: string; file?: string} = {}): boolean {
   if (!existsSync(proxyPath)) return false;
   let config: {mcpServers?: Record<string, {command?: string; args?: string[]; disabled?: boolean}>} = {};
   try { config = JSON.parse(readFileSync(file, 'utf8')); } catch {}

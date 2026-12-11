@@ -35,6 +35,11 @@ impl Remote {
             *saved = Some(resume);
         }
     }
+    pub fn shutdown(&self) {
+        if let Ok(mut session) = self.0.lock() {
+            session.take();
+        }
+    }
 }
 pub type Resume = Arc<dyn Fn(String) + Send + Sync>;
 struct Active {
@@ -138,12 +143,17 @@ fn control_with(
     }
     let mut db = database(&root)?;
     match action {
-        Action::ClientInbox { org } => return clients::inbox(&db, &org, store::unix_now()),
+        Action::ClientInbox { org } => {
+            crate::today::dialogue::privacy(&root, &org)?;
+            return clients::inbox(&db, &org, store::unix_now());
+        }
         Action::AcceptClientRequest { org, id } => {
-            return clients::accept(&mut db, &org, id, store::unix_now())
+            crate::today::dialogue::privacy(&root, &org)?;
+            return clients::accept(&mut db, &org, id, store::unix_now());
         }
         Action::RespondClientRequest { org, id, text } => {
-            return clients::respond(&mut db, &org, id, &text, store::unix_now())
+            crate::today::dialogue::privacy(&root, &org)?;
+            return clients::respond(&mut db, &org, id, &text, store::unix_now());
         }
         Action::RestoreOnLaunch { enabled } => preference::set(&db, enabled, session.is_some())?,
         Action::Status => (),
@@ -169,6 +179,7 @@ fn control_with(
             if session.is_none() {
                 return Err("Enable a private Tailscale connection first".into());
             }
+            crate::today::dialogue::privacy(&root, &organization)?;
             let directory = ProfileRoot(root)
                 .read("organizations")
                 .map_err(|e| e.to_string())?;

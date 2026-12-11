@@ -17,6 +17,9 @@ pub(super) fn list(ctx: &Context) -> Result<Value> {
     Ok(json!({"jobs":current["jobs"],"scripts":current["recipes"]}))
 }
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot run background scripts.".into());
+    }
     let scripts = state(ctx, Action::List)?["recipes"].clone();
     let name = args["command"].as_str().unwrap_or("").trim();
     let Some(script) = scripts[name].as_str() else {
@@ -50,6 +53,9 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     }))
 }
 pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot stop background scripts.".into());
+    }
     let id = args["jobId"].as_str().unwrap_or("");
     let action: Action = serde_json::from_value(json!({"id":id,"op":"stop"}))
         .map_err(|_| "jobId must be the id background_run returned.".to_owned())?;

@@ -38,7 +38,11 @@ pub(super) fn memory_list(db: &Connection, scope: &Scope, args: &Value) -> Resul
         .map_err(error)?;
     Ok(json!({"memories":rows,"nextOffset":page(offset,rows.len(),total),"total":total}))
 }
-pub(super) fn memory_save(db: &Connection, scope: &Scope, args: &Value) -> Result<Value> {
+pub(super) fn memory_save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot save project memory.".into());
+    }
+    let db = ctx.db;
     if !scope.project {
         return Err("Project memory is only kept for project conversations.".into());
     }

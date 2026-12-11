@@ -138,7 +138,7 @@ export async function runCodex(host: RunHost) {
             id: m.id,
             error: {
               code: -32601,
-              message: "이 요청은 My Agent에서 아직 지원하지 않습니다.",
+              message: "이 요청은 T2E에서 아직 지원하지 않습니다.",
             },
           });
           emit({
@@ -204,7 +204,7 @@ export async function runCodex(host: RunHost) {
     } else if (rateTimer && m.method !== "error") { clearTimeout(rateTimer); rateTimer = null; }
   });
   await request("initialize", {
-    clientInfo: { name: "my_agent", title: "My Agent", version: "0.1.0" },
+    clientInfo: { name: "t2e", title: "T2E", version: "0.1.0" },
     capabilities: { experimentalApi: true, requestAttestation: false },
   });
   send({ method: "initialized", params: {} });

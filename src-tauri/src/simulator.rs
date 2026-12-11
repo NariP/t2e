@@ -52,6 +52,12 @@ impl Simulator {
         static SHARED: OnceLock<Simulator> = OnceLock::new();
         SHARED.get_or_init(Simulator::default)
     }
+    pub fn shutdown(&self) {
+        if let Ok(mut state) = self.0.lock() {
+            state.host.take();
+            state.grants.clear();
+        }
+    }
 }
 
 struct Host {

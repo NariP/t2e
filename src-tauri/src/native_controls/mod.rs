@@ -130,13 +130,30 @@ pub fn system(input: &Value) -> Result<Value> {
 pub fn system(_: &Value) -> Result<Value> {
     Err("Mac app control requires macOS.".into())
 }
+fn package() -> Result<Value> {
+    let manifest: Value = serde_json::from_str(include_str!(
+        "../../../addons/native-controls/artifact.json"
+    ))
+    .map_err(err)?;
+    let panel: Value = serde_json::from_str(include_str!(
+        "../../../addons/native-controls/panels/native.json"
+    ))
+    .map_err(err)?;
+    Ok(json!({"manifest": manifest, "files": {"panels/native.json": panel}}))
+}
+pub fn require(root: &Path) -> Result<()> {
+    crate::artifacts::require_installed(root, &package()?, "Native controls")
+}
 #[tauri::command]
 pub async fn native_control(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     action: Action,
 ) -> Result<Value> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || handle(&root, action, system))
-        .await
-        .map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || {
+        require(&root)?;
+        handle(&root, action, system)
+    })
+    .await
+    .map_err(err)?
 }

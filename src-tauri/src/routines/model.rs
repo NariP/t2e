@@ -182,15 +182,19 @@ pub fn save(
         .map_err(err)?;
     let id = match id {
         Some(id) => {
-            let existing: bool = tx
+            let existing: Option<String> = tx
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM routines WHERE id=? AND org=?)",
+                    "SELECT json_extract(definition,'$.project') FROM routines WHERE id=? AND org=?",
                     params![id, org],
                     |r| r.get(0),
                 )
+                .optional()
                 .map_err(err)?;
-            if !existing {
+            let Some(project) = existing else {
                 return Err("Routine is unavailable.".into());
+            };
+            if project != spec.project {
+                return Err("Choose a routine belonging to this project.".into());
             }
             id.to_owned()
         }

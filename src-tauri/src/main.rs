@@ -320,6 +320,8 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 t2e::renderer::terminals::Terminals::shared().shutdown();
+                t2e::simulator::Simulator::shared().shutdown();
+                t2e::remote::Remote::shared().shutdown();
                 app.state::<organizations::process::Processes>().shutdown();
             }
         });

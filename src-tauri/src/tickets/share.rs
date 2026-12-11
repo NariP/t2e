@@ -61,6 +61,7 @@ fn project(db: &Connection, org: &str, wanted: &str) -> Result<(String, String)>
 }
 
 fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Result<Draft> {
+    crate::today::dialogue::privacy(root, &origin.org)?;
     let id = args["artifactId"]
         .as_str()
         .ok_or("Name the artifactId to share.")?;
@@ -90,6 +91,7 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
     let mut added = 0;
     for target in targets {
         let org = target["org"].as_str().unwrap_or("").trim();
+        crate::today::dialogue::privacy(root, org)?;
         let (_, org_name) = orgs
             .iter()
             .find(|(o, _)| o == org)

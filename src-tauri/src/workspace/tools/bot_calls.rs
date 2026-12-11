@@ -93,7 +93,8 @@ struct Propose {
     #[serde(default)]
     org: Option<String>,
 }
-fn propose(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
+fn propose(ctx: &Context, args: &Value) -> Result<Value> {
+    let (db, thread) = (ctx.db, ctx.thread);
     let input: Propose = parse(args)?;
     let (kind, scoped, all): (String, String, bool) = db
         .query_row(
@@ -108,13 +109,22 @@ fn propose(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
         .map(str::trim)
         .filter(|o| !o.is_empty());
     let org = match (all, chosen) {
-        (true, Some(org)) if crate::artifacts::manifest::identifier(org) => org.to_owned(),
+        (true, Some(org)) if crate::artifacts::manifest::identifier(org) => {
+            super::validate_org(ctx.root, org)?;
+            org.to_owned()
+        }
         (true, Some(_)) => return Err("org must be an organization ID.".into()),
-        (true, None) => "personal".to_owned(),
+        (true, None) => {
+            crate::today::dialogue::privacy(ctx.root, "personal")?;
+            "personal".to_owned()
+        }
         (false, Some(org)) if org != scoped => {
             return Err("this conversation can only propose bots for its own organization.".into())
         }
-        (false, _) => scoped,
+        (false, _) => {
+            crate::today::dialogue::privacy(ctx.root, &scoped)?;
+            scoped
+        }
     };
     if !matches!(kind.as_str(), "today" | "project") {
         return Err("a bot proposes changes to itself with bot_suggest_change.".into());
@@ -279,6 +289,9 @@ fn next(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
 }
 
 pub(super) fn run_step(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot start bot tasks.".into());
+    }
     let step = match (args["planId"].as_str(), args["stepId"].as_str()) {
         (None, None) => None,
         (Some(plan), Some(step)) => {
@@ -297,9 +310,14 @@ pub(super) fn run_step(ctx: &Context, args: &Value) -> Result<Value> {
 }
 
 pub(super) fn call(ctx: &Context, action: &str, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err(format!(
+            "{action}: this is a read-only conversation, so it cannot propose or change anything."
+        ));
+    }
     let (db, thread) = (ctx.db, ctx.thread);
     let outcome = writable(db, thread).and_then(|()| match action {
-        "bot_propose" => propose(db, thread, args),
+        "bot_propose" => propose(ctx, args),
         "bot_remember" => remember(db, thread, args),
         "bot_suggest_change" => suggest(db, thread, args),
         "bot_allow" => allow(db, thread, args),
