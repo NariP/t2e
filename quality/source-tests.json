@@ -2751,5 +2751,14 @@
     "ids": [
       "F13-08"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/inbox.test.mjs",
+    "name": "inbox notices display timestamp and original link when present, omit link without valid URL, and record manual sync check time",
+    "ids": [
+      "F02-03",
+      "F05-12"
+    ]
   }
 ]
