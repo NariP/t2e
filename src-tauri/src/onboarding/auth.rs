@@ -54,11 +54,7 @@ pub struct CodexAuthAdapter;
 pub struct GeminiAuthAdapter;
 
 pub fn auth_adapter(id: RunnerId) -> &'static dyn RunnerAuthAdapter {
-    match id {
-        RunnerId::Claude => &ClaudeAuthAdapter,
-        RunnerId::Codex => &CodexAuthAdapter,
-        RunnerId::Gemini => &GeminiAuthAdapter,
-    }
+    crate::runners::runner(id).auth()
 }
 
 fn subscription(active: bool) -> Subscription {

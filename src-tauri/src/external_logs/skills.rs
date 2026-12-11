@@ -1,4 +1,4 @@
-use crate::{profile::ProfileRoot, workspace::model};
+use crate::{onboarding::RunnerId, profile::ProfileRoot, workspace::model};
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -14,13 +14,8 @@ struct Folder {
     base: PathBuf,
     rel: &'static str,
 }
-fn folders(runner: &str, home: Option<&Path>, project: Option<&Path>) -> Result<Vec<Folder>> {
-    let rels: &[&str] = match runner {
-        "claude" => &[".claude/skills"],
-        "codex" => &[".agents/skills", ".codex/skills"],
-        "gemini" => &[".gemini/skills"],
-        _ => return Err("Unknown runner.".into()),
-    };
+fn folders(runner: RunnerId, home: Option<&Path>, project: Option<&Path>) -> Result<Vec<Folder>> {
+    let rels = runner.adapter().skill_folders();
     let mut out = vec![];
     for (kind, base) in [("Project", project), ("User", home)] {
         if let Some(b) = base {
@@ -69,7 +64,7 @@ fn resolve_paths(
 }
 fn scopes(root: &ProfileRoot, project: Option<String>, runner: String) -> Result<Vec<Folder>> {
     let (home, proj) = resolve_paths(root, project)?;
-    folders(&runner, home.as_deref(), proj.as_deref())
+    folders(runner.parse()?, home.as_deref(), proj.as_deref())
 }
 fn metadata(root: &Folder, dir: &Path, enabled: bool) -> Value {
     let base = root.base.join(root.rel);
@@ -299,20 +294,6 @@ pub fn runner_skill_change(
 ) -> Result<Value> {
     handle(&root, project, runner, change)
 }
-const CLAUDE_BUILTINS: [(&str, &str); 6] = [
-    ("init", "Initialize project instructions"),
-    ("cost", "Show session token usage and cost"),
-    ("clear", "Clear the current runner session"),
-    ("doctor", "Check runner health and setup"),
-    (
-        "pr-comments",
-        "Address comments on the current pull request",
-    ),
-    (
-        "security-review",
-        "Review pending changes for security issues",
-    ),
-];
 fn command_description(path: &Path) -> String {
     let Ok(file) = fs::File::open(path) else {
         return String::new();
@@ -347,16 +328,11 @@ fn command_description(path: &Path) -> String {
         .collect()
 }
 pub fn list_commands(
-    runner: &str,
+    runner: RunnerId,
     home: Option<&Path>,
     project: Option<&Path>,
 ) -> Result<Vec<Value>> {
-    let (rel, prefix): (&str, &str) = match runner {
-        "claude" => (".claude/commands", "/"),
-        "codex" => (".codex/prompts", "/prompts:"),
-        "gemini" => (".gemini/commands", "/"),
-        _ => return Err("Unknown runner.".into()),
-    };
+    let (rel, prefix) = runner.adapter().command_folder();
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (scope, base) in [("Project", project), ("User", home)] {
@@ -415,19 +391,17 @@ pub fn list_commands(
             }));
         }
     }
-    if runner == "claude" {
-        for (name, description) in CLAUDE_BUILTINS {
-            if seen.insert((name.to_owned(), "Built-in".into())) {
-                out.push(json!({
-                    "name": name,
-                    "description": description,
-                    "insert": format!("/{name}"),
-                    "kind": "command",
-                    "enabled": true,
-                    "scope": "Built-in",
-                    "builtin": true,
-                }));
-            }
+    for &(name, description) in runner.adapter().builtin_commands() {
+        if seen.insert((name.to_owned(), "Built-in".into())) {
+            out.push(json!({
+                "name": name,
+                "description": description,
+                "insert": format!("/{name}"),
+                "kind": "command",
+                "enabled": true,
+                "scope": "Built-in",
+                "builtin": true,
+            }));
         }
     }
     let rank = |scope: &str| match scope {
@@ -449,7 +423,7 @@ pub fn commands_for(
     runner: String,
 ) -> Result<Vec<Value>> {
     let (home, proj) = resolve_paths(root, project)?;
-    list_commands(&runner, home.as_deref(), proj.as_deref())
+    list_commands(runner.parse()?, home.as_deref(), proj.as_deref())
 }
 #[tauri::command(async)]
 pub fn runner_commands(

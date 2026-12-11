@@ -10,7 +10,14 @@ fn app_receipts_and_seven_day_log_selection_do_not_double_count_or_store_convers
         .timestamp();
     let mut db = open(profile.path()).unwrap();
     let claude = json!({"type":"result","result":"private fixture text","session_id":"app-session","usage":{"input_tokens":7,"output_tokens":3},"modelUsage":{"claude-sonnet-4-5":{"inputTokens":7,"outputTokens":3}},"total_cost_usd":0.01});
-    record_app(&db, "claude", "", &claude.to_string(), now).unwrap();
+    record_app(
+        &db,
+        crate::onboarding::RunnerId::Claude,
+        "",
+        &claude.to_string(),
+        now,
+    )
+    .unwrap();
     let path = home.path().join(".codex/sessions");
     fs::create_dir_all(&path).unwrap();
     let records = [

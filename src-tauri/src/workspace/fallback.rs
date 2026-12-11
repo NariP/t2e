@@ -27,7 +27,7 @@ pub fn plan(
     original: &str,
     options: &Options,
 ) -> Result<Option<String>> {
-    let order = [RunnerId::Claude, RunnerId::Codex, RunnerId::Gemini];
+    let order = RunnerId::ALL;
     let at = order.iter().position(|r| *r == options.runner).unwrap_or(0);
     let Some(runner) = (1..order.len())
         .map(|step| order[(at + step) % order.len()])
@@ -35,11 +35,7 @@ pub fn plan(
     else {
         return Ok(None);
     };
-    let name = match runner {
-        RunnerId::Claude => "Claude",
-        RunnerId::Codex => "Codex",
-        RunnerId::Gemini => "Gemini",
-    };
+    let name = runner.adapter().label();
     if root(db, &turn.id, &turn.request)?.is_some() {
         return Ok(None);
     }

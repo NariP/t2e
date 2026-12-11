@@ -99,7 +99,7 @@ fn start(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         return Err("Choose this conversation's project.".into());
     }
     let provider = word(args, "provider");
-    if !matches!(provider.as_str(), "claude" | "codex" | "gemini") {
+    if provider.parse::<crate::onboarding::RunnerId>().is_err() {
         return Err("provider must be claude, codex or gemini.".into());
     }
     let prompt = args["prompt"]

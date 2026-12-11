@@ -12,7 +12,7 @@ const RETRY: Duration = Duration::from_secs(300);
 type Cached = Option<(Instant, Vec<(String, String)>)>;
 static CATALOG: Mutex<Cached> = Mutex::new(None);
 fn families(runner: RunnerId) -> bool {
-    runner == RunnerId::Claude
+    runner.adapter().model_family_prefix().is_some()
 }
 pub(super) fn resolve(
     models: &[(String, String)],
@@ -23,13 +23,16 @@ pub(super) fn resolve(
     if family.is_empty() {
         return None;
     }
-    if !families(runner) || ALIASES.contains(&family.as_str()) {
+    let Some(maker) = runner.adapter().model_family_prefix() else {
+        return Some(family);
+    };
+    if ALIASES.contains(&family.as_str()) {
         return Some(family);
     }
     if models.iter().any(|(id, _)| *id == family) {
         return Some(family);
     }
-    let prefix = format!("claude-{family}-");
+    let prefix = format!("{maker}-{family}-");
     let named = format!("{family} ");
     models
         .iter()

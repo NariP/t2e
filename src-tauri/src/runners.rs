@@ -1,0 +1,99 @@
+use crate::{
+    onboarding::{auth::RunnerAuthAdapter, RunnerId},
+    usage::logs::Cursor as SessionLogCursor,
+    workspace::stream::Stream,
+};
+use rusqlite::Connection;
+use serde_json::Value;
+use std::{process::Command, str::FromStr};
+
+mod claude;
+mod codex;
+mod gemini;
+#[cfg(test)]
+mod tests;
+
+pub(crate) type Result<T> = std::result::Result<T, String>;
+pub(crate) type Emit<'a> = &'a mut dyn FnMut(bool, &str);
+pub(crate) type QuotaWindow<'a> = (&'a str, &'a str, Option<i64>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Attachments {
+    pub inline: bool,
+    pub image_paths: bool,
+    pub folder_access: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct JobSeats {
+    pub direct: usize,
+    pub quick: usize,
+    pub long: usize,
+}
+
+pub(crate) trait RunnerAdapter: Sync {
+    fn id(&self) -> RunnerId;
+    fn name(&self) -> &'static str;
+    fn label(&self) -> &'static str;
+    fn auth(&self) -> &'static dyn RunnerAuthAdapter;
+    fn print_arguments(&self) -> &'static [&'static str];
+    fn writes_reply_file(&self) -> bool;
+    fn effort_arguments(&self, effort: &str) -> [String; 2];
+    fn app_server(&self) -> bool;
+    fn read_event(&self, stream: &mut Stream, event: &Value, emit: Emit);
+    fn reply_is_streamed_text(&self) -> bool;
+    fn attachments(&self) -> Attachments;
+    fn model_family_prefix(&self) -> Option<&'static str>;
+    fn models(&self, cmd: Command) -> Result<Vec<Value>>;
+    fn skill_folders(&self) -> &'static [&'static str];
+    fn command_folder(&self) -> (&'static str, &'static str);
+    fn builtin_commands(&self) -> &'static [(&'static str, &'static str)];
+    fn session_logs(&self) -> &'static [&'static str];
+    fn read_session_log(
+        &self,
+        db: &Connection,
+        line: &Value,
+        window: (i64, i64),
+        cursor: &mut SessionLogCursor,
+    ) -> Result<()>;
+    fn record_receipt(&self, db: &Connection, model: &str, raw: &str, at: i64) -> Result<()>;
+    fn read_quota(&self, cmd: Command) -> Result<Value>;
+    fn save_quota(&self, db: &Connection, output: &Value, at: i64) -> Result<usize>;
+    fn quota_window<'a>(&self, bucket: &'a str, output: &'a Value) -> Result<QuotaWindow<'a>>;
+    fn mcp_servers(&self) -> Result<Value>;
+    fn bridge_path_key(&self) -> &'static str;
+    fn job_seats(&self) -> JobSeats;
+}
+
+pub(crate) fn runner(id: RunnerId) -> &'static dyn RunnerAdapter {
+    match id {
+        RunnerId::Claude => &claude::Claude,
+        RunnerId::Codex => &codex::Codex,
+        RunnerId::Gemini => &gemini::Gemini,
+    }
+}
+
+impl RunnerId {
+    pub(crate) const ALL: [RunnerId; 3] = [RunnerId::Claude, RunnerId::Codex, RunnerId::Gemini];
+    pub(crate) fn adapter(self) -> &'static dyn RunnerAdapter {
+        runner(self)
+    }
+    pub(crate) fn name(self) -> &'static str {
+        runner(self).name()
+    }
+    pub(crate) fn index(self) -> usize {
+        Self::ALL.iter().position(|id| *id == self).unwrap_or(0)
+    }
+}
+
+impl FromStr for RunnerId {
+    type Err = String;
+    fn from_str(name: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .map(runner)
+            .find(|adapter| adapter.name() == name)
+            .map(|adapter| adapter.id())
+            .ok_or_else(|| "Unknown runner.".into())
+    }
+}

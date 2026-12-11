@@ -3137,6 +3137,82 @@
     ]
   },
   {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "runners::tests::every_runner_has_one_adapter_that_answers_every_question",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "runners::tests::runner_facts_stay_the_same",
+    "ids": [
+      "F01-03",
+      "F01-18",
+      "F08-14"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::runner_golden_tests::each_runner_print_command_arguments_and_reply_stay_the_same",
+    "ids": [
+      "F01-02",
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::runner_golden_tests::each_runner_without_effort_sends_no_effort_arguments",
+    "ids": [
+      "F01-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::runner_golden_tests::each_runner_attachment_preparation_stays_the_same",
+    "ids": [
+      "F01-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::runner_golden_tests::each_runner_stream_sample_parses_the_same",
+    "ids": [
+      "F01-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::runner_golden_tests::tier_defaults_per_runner_stay_the_same",
+    "ids": [
+      "F03-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "external_logs::skills::tests::skill_and_command_folders_per_runner_stay_the_same",
+    "ids": [
+      "F01-22",
+      "F08-14"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::bridge::tests::start_message_names_the_runner_and_carries_every_runner_path",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
     "name": "claude: a run emits context policy, configuration and session before the reply, then exactly one done",

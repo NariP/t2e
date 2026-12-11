@@ -72,7 +72,12 @@ pub(super) fn try_private(
         Ok(reply) => {
             reply.meter.save(&super::database(root)?, thread)?;
             if !reply.receipt.is_empty() {
-                crate::usage::capture(root, "codex", &options.model, &reply.receipt)?;
+                crate::usage::capture(
+                    root,
+                    crate::onboarding::RunnerId::Codex,
+                    &options.model,
+                    &reply.receipt,
+                )?;
             }
             Ok(Some(reply.text))
         }

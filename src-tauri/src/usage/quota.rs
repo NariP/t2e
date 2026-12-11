@@ -14,7 +14,7 @@ fn save(db: &Connection, provider: &str, name: &str, window: &Value, at: i64) ->
     limit(db, provider, name, used, reset, at)?;
     Ok(1)
 }
-fn codex(db: &Connection, data: &Value, at: i64) -> Result<usize> {
+pub(crate) fn codex(db: &Connection, data: &Value, at: i64) -> Result<usize> {
     let mut total = 0;
     let groups = data["rateLimitsByLimitId"].as_object();
     if let Some(items) = groups.filter(|items| !items.is_empty()) {
@@ -43,7 +43,7 @@ fn codex(db: &Connection, data: &Value, at: i64) -> Result<usize> {
     }
     Ok(total)
 }
-fn claude_quota(db: &Connection, raw: &Value, at: i64) -> Result<usize> {
+pub(crate) fn claude_quota(db: &Connection, raw: &Value, at: i64) -> Result<usize> {
     if raw["rate_limits_available"] != true {
         return Ok(0);
     }
@@ -86,7 +86,7 @@ fn claude_quota(db: &Connection, raw: &Value, at: i64) -> Result<usize> {
     }
     Ok(total)
 }
-pub(super) fn claude_control(mut cmd: Command, initialize_only: bool) -> Result<Value> {
+pub(crate) fn claude_control(mut cmd: Command, initialize_only: bool) -> Result<Value> {
     cmd.args([
         "-p",
         "--input-format",
@@ -131,7 +131,7 @@ pub(super) fn claude_control(mut cmd: Command, initialize_only: bool) -> Result<
     }
     request(json!({"subtype":"get_usage","skip_behaviors":true}))
 }
-fn gemini(db: &Connection, raw: &str, at: i64) -> Result<usize> {
+pub(crate) fn gemini(db: &Connection, raw: &str, at: i64) -> Result<usize> {
     let mut total = 0;
     for row in raw.lines() {
         let cells: Vec<_> = row.split('\t').map(str::trim).collect();
@@ -174,25 +174,10 @@ fn gemini(db: &Connection, raw: &str, at: i64) -> Result<usize> {
     }
     Ok(total)
 }
-pub fn refresh(root: &Path, runner: RunnerId, mut cmd: Command, at: i64) -> Result<Value> {
-    let (provider, output) = match runner {
-        RunnerId::Codex => {
-            let mut c = Client::codex(cmd, Duration::from_secs(20))?;
-            (
-                "codex",
-                c.request("account/rateLimits/read", json!({}), |_| Ok(()))?,
-            )
-        }
-        RunnerId::Claude => ("claude", claude_control(cmd, false)?),
-        RunnerId::Gemini => (
-            "gemini",
-            Value::String(crate::runner_rpc::status_text(
-                cmd.arg("usage"),
-                false,
-                Duration::from_secs(20),
-            )?),
-        ),
-    };
+pub fn refresh(root: &Path, runner: RunnerId, cmd: Command, at: i64) -> Result<Value> {
+    let adapter = runner.adapter();
+    let provider = adapter.name();
+    let output = adapter.read_quota(cmd)?;
     let mut db = open(root)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -202,11 +187,7 @@ pub fn refresh(root: &Path, runner: RunnerId, mut cmd: Command, at: i64) -> Resu
         rusqlite::params![provider, at],
     )
     .map_err(err)?;
-    let count = match runner {
-        RunnerId::Codex => codex(&tx, &output, at)?,
-        RunnerId::Claude => claude_quota(&tx, &output, at)?,
-        RunnerId::Gemini => gemini(&tx, output.as_str().unwrap_or(""), at)?,
-    };
+    let count = adapter.save_quota(&tx, &output, at)?;
     if count == 0 {
         return Err("No subscription window and reset time were returned.".into());
     }
@@ -220,47 +201,7 @@ pub fn refresh(root: &Path, runner: RunnerId, mut cmd: Command, at: i64) -> Resu
         .filter(|r| r["provider"] == provider)
     {
         let name = row["bucket"].as_str().ok_or("Missing usage window")?;
-        let (group, slot, duration) = match runner {
-            RunnerId::Codex => {
-                let (group, slot) = name.rsplit_once('/').unwrap_or((provider, name));
-                let snapshots = &output["rateLimitsByLimitId"];
-                let snapshot = snapshots.get(group).unwrap_or(&output["rateLimits"]);
-                (group, slot, snapshot[slot]["windowDurationMins"].as_i64())
-            }
-            RunnerId::Claude => (
-                if matches!(name, "five_hour" | "seven_day") {
-                    provider
-                } else {
-                    name
-                },
-                if name == "seven_day" {
-                    "secondary"
-                } else {
-                    "primary"
-                },
-                if name == "five_hour" {
-                    Some(300)
-                } else if name.starts_with("seven_day") {
-                    Some(10080)
-                } else {
-                    None
-                },
-            ),
-            RunnerId::Gemini => {
-                let (group, frequency) = name
-                    .rsplit_once('/')
-                    .ok_or("Missing Gemini usage frequency")?;
-                (
-                    group,
-                    if frequency == "weekly" {
-                        "secondary"
-                    } else {
-                        "primary"
-                    },
-                    Some(if frequency == "weekly" { 10080 } else { 300 }),
-                )
-            }
-        };
+        let (group, slot, duration) = adapter.quota_window(name, &output)?;
         groups
             .entry(group)
             .or_insert_with(|| json!({"limitName":group}))[slot] = json!({"usedPercent":row["used"],"resetsAt":row["resetsAt"],"windowDurationMins":duration});

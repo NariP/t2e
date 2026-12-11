@@ -1,11 +1,11 @@
 pub mod catalog;
 pub mod context;
-mod logs;
+pub(crate) mod logs;
 pub mod quota;
 pub mod renderer_report;
 #[cfg(test)]
 mod tests;
-use crate::profile::ProfileRoot;
+use crate::{onboarding::RunnerId, profile::ProfileRoot};
 use chrono::{Days, Local, TimeZone};
 use logs::scan;
 use rusqlite::{params, Connection};
@@ -137,99 +137,113 @@ fn limit(
 }
 pub(crate) fn record_app(
     db: &Connection,
+    runner: RunnerId,
+    model: &str,
+    raw: &str,
+    at: i64,
+) -> Result<()> {
+    runner.adapter().record_receipt(db, model, raw, at)
+}
+pub(crate) fn claude_receipt(
+    db: &Connection,
     provider: &str,
     model: &str,
     raw: &str,
     at: i64,
 ) -> Result<()> {
-    if provider == "claude" {
-        let Ok(v) = serde_json::from_str::<Value>(raw) else {
-            return Ok(());
-        };
-        let fallback = Uuid::new_v4().to_string();
-        let session = v["session_id"].as_str().unwrap_or(&fallback);
-        if let Some(models) = v["modelUsage"].as_object().filter(|m| !m.is_empty()) {
-            for (name, u) in models {
-                let tokens = Tokens {
-                    input: n(u, "inputTokens"),
-                    cached: n(u, "cacheReadInputTokens"),
-                    write: n(u, "cacheCreationInputTokens"),
-                    write_long: 0,
-                    output: n(u, "outputTokens"),
-                };
-                let cost = u["costUSD"].as_f64().or_else(|| {
-                    (models.len() == 1)
-                        .then(|| v["total_cost_usd"].as_f64())
-                        .flatten()
-                });
-                record(
-                    db,
-                    Entry {
-                        provider,
-                        source: "app",
-                        event: &format!("{session}:{name}"),
-                        session,
-                        model: name,
-                        at,
-                        tokens,
-                        cost,
-                    },
-                )?;
-            }
-        } else {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return Ok(());
+    };
+    let fallback = Uuid::new_v4().to_string();
+    let session = v["session_id"].as_str().unwrap_or(&fallback);
+    if let Some(models) = v["modelUsage"].as_object().filter(|m| !m.is_empty()) {
+        for (name, u) in models {
+            let tokens = Tokens {
+                input: n(u, "inputTokens"),
+                cached: n(u, "cacheReadInputTokens"),
+                write: n(u, "cacheCreationInputTokens"),
+                write_long: 0,
+                output: n(u, "outputTokens"),
+            };
+            let cost = u["costUSD"].as_f64().or_else(|| {
+                (models.len() == 1)
+                    .then(|| v["total_cost_usd"].as_f64())
+                    .flatten()
+            });
             record(
                 db,
                 Entry {
                     provider,
                     source: "app",
-                    event: session,
+                    event: &format!("{session}:{name}"),
                     session,
-                    model,
+                    model: name,
                     at,
-                    tokens: Tokens::claude(&v["usage"]),
-                    cost: v["total_cost_usd"].as_f64(),
+                    tokens,
+                    cost,
                 },
             )?;
         }
+    } else {
+        record(
+            db,
+            Entry {
+                provider,
+                source: "app",
+                event: session,
+                session,
+                model,
+                at,
+                tokens: Tokens::claude(&v["usage"]),
+                cost: v["total_cost_usd"].as_f64(),
+            },
+        )?;
     }
-    if provider == "codex" {
-        let mut session = Uuid::new_v4().to_string();
-        let mut seq = 0;
-        for line in raw.lines() {
-            let Ok(v) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            match v["type"].as_str() {
-                Some("thread.started") => {
-                    if let Some(id) = v["thread_id"].as_str() {
-                        session = id.into();
-                    }
+    Ok(())
+}
+pub(crate) fn codex_receipt(
+    db: &Connection,
+    provider: &str,
+    model: &str,
+    raw: &str,
+    at: i64,
+) -> Result<()> {
+    let mut session = Uuid::new_v4().to_string();
+    let mut seq = 0;
+    for line in raw.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        match v["type"].as_str() {
+            Some("thread.started") => {
+                if let Some(id) = v["thread_id"].as_str() {
+                    session = id.into();
                 }
-                Some("turn.completed") => {
-                    record(
-                        db,
-                        Entry {
-                            provider,
-                            source: "app",
-                            event: &format!("{session}:{seq}"),
-                            session: &session,
-                            model,
-                            at,
-                            tokens: Tokens::codex(&v["usage"], &Value::Null),
-                            cost: None,
-                        },
-                    )?;
-                    seq += 1;
-                }
-                _ => (),
             }
+            Some("turn.completed") => {
+                record(
+                    db,
+                    Entry {
+                        provider,
+                        source: "app",
+                        event: &format!("{session}:{seq}"),
+                        session: &session,
+                        model,
+                        at,
+                        tokens: Tokens::codex(&v["usage"], &Value::Null),
+                        cost: None,
+                    },
+                )?;
+                seq += 1;
+            }
+            _ => (),
         }
     }
     Ok(())
 }
-pub(crate) fn capture(root: &Path, provider: &str, model: &str, raw: &str) -> Result<()> {
+pub(crate) fn capture(root: &Path, runner: RunnerId, model: &str, raw: &str) -> Result<()> {
     let db = open(root)?;
-    record_app(&db, provider, model, raw, chrono::Utc::now().timestamp())
+    record_app(&db, runner, model, raw, chrono::Utc::now().timestamp())
 }
 fn period(now: i64) -> Result<i64> {
     let d = Local

@@ -17,7 +17,7 @@ pub mod dev_servers;
 pub mod model;
 #[path = "workspace/review.rs"]
 pub mod review;
-mod stream;
+pub(crate) mod stream;
 mod tiers;
 pub mod tools;
 use model::{database, Mutation, Query, RunContext, Turn};
@@ -249,7 +249,7 @@ pub(crate) fn execute(
         if let Some(agent) = ctx.agent.as_ref() {
             return execute_agent(root, &ctx, agent, &options, app, turn, send);
         }
-        if options.runner == RunnerId::Codex {
+        if options.runner.adapter().app_server() {
             if let Some(reply) =
                 codex_stream::try_private(root, &executable, &ctx, &options, &turn.id, send)?
             {
@@ -433,46 +433,12 @@ fn execute_stream(
     let mut reader = stream::OutputReader::new(&stdout);
     let mut stdin = tempfile::tempfile_in(scratch.path()).map_err(plain)?;
 
-    match options.runner {
-        RunnerId::Claude => {
-            cmd.args([
-                "-p",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--include-partial-messages",
-                "--no-session-persistence",
-                "--tools",
-                "",
-                "--strict-mcp-config",
-            ]);
-        }
-        RunnerId::Codex => {
-            cmd.args([
-                "exec",
-                "--json",
-                "--ignore-user-config",
-                "--sandbox",
-                "read-only",
-                "--ephemeral",
-                "--skip-git-repo-check",
-                "-o",
-            ])
-            .arg(&last);
-            std::fs::File::create_new(&last).map_err(plain)?;
-        }
-        RunnerId::Gemini => {
-            cmd.args([
-                "--print",
-                "--mode",
-                "plan",
-                "--disable-slash-commands",
-                "--sandbox",
-                "--output-format",
-                "stream-json",
-            ]);
-        }
-    };
+    let adapter = options.runner.adapter();
+    cmd.args(adapter.print_arguments());
+    if adapter.writes_reply_file() {
+        cmd.arg(&last);
+        std::fs::File::create_new(&last).map_err(plain)?;
+    }
     let input = crate::storage::runner_files::prepare(
         root,
         thread,
@@ -489,15 +455,7 @@ fn execute_stream(
         cmd.arg("--model").arg(&options.model);
     }
     if let Some(effort) = options.effort {
-        match options.runner {
-            RunnerId::Codex => {
-                cmd.arg("-c")
-                    .arg(format!("model_reasoning_effort=\"{}\"", effort.arg()));
-            }
-            _ => {
-                cmd.arg("--effort").arg(effort.arg());
-            }
-        }
+        cmd.args(adapter.effort_arguments(effort.arg()));
     }
     use std::os::unix::process::CommandExt;
     cmd.process_group(0)
@@ -535,15 +493,10 @@ fn execute_stream(
     if let Some(thread) = thread {
         stream.meter.save(&database(root)?, thread)?;
     }
-    let provider = match options.runner {
-        RunnerId::Claude => "claude",
-        RunnerId::Codex => "codex",
-        RunnerId::Gemini => "gemini",
-    };
     if !stream.receipt.is_empty() {
-        crate::usage::capture(root, provider, &options.model, &stream.receipt)?;
+        crate::usage::capture(root, options.runner, &options.model, &stream.receipt)?;
     }
-    if options.runner == RunnerId::Codex {
+    if adapter.writes_reply_file() {
         let file = std::fs::File::open(last).map_err(plain)?;
         let mut result = String::new();
         file.take(stream::REPLY_CAP as u64 + 1)
@@ -645,6 +598,9 @@ fn run_locked(
     crate::routines::start(app, root);
     result
 }
+#[cfg(test)]
+#[path = "workspace/runner_golden_tests.rs"]
+mod runner_golden_tests;
 #[cfg(test)]
 #[path = "workspace/runner_tests.rs"]
 mod runner_tests;

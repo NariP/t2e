@@ -1,4 +1,5 @@
 use super::*;
+use crate::runners::RunnerAdapter;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -47,7 +48,7 @@ enum Line {
     End,
 }
 #[derive(Clone, Serialize, Deserialize)]
-struct Cursor {
+pub(crate) struct Cursor {
     offset: u64,
     session: String,
     model: String,
@@ -66,8 +67,8 @@ impl Default for Cursor {
 fn file(
     db: &Connection,
     path: &Path,
-    provider: &str,
-    (start, now): (i64, i64),
+    adapter: &dyn RunnerAdapter,
+    window: (i64, i64),
     from: Cursor,
 ) -> Result<Cursor> {
     let mut handle = File::open(path).map_err(err)?;
@@ -83,7 +84,7 @@ fn file(
             break;
         }
         if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
-            entry(db, &v, provider, (start, now), &mut current)?;
+            adapter.read_session_log(db, &v, window, &mut current)?;
         }
         if line == Line::Complete {
             current.offset = read;
@@ -92,7 +93,7 @@ fn file(
     }
     Ok(saved)
 }
-fn entry(
+pub(crate) fn codex(
     db: &Connection,
     v: &Value,
     provider: &str,
@@ -100,108 +101,110 @@ fn entry(
     c: &mut Cursor,
 ) -> Result<()> {
     let payload = &v["payload"];
-    if provider == "codex" {
-        match v["type"].as_str() {
-            Some("session_meta") => {
-                if let Some(id) = payload["id"].as_str() {
-                    c.session = id.into()
-                };
-                return Ok(());
-            }
-            Some("turn_context") => {
-                if let Some(id) = payload["model"].as_str() {
-                    c.model = id.into()
-                };
-                return Ok(());
-            }
-            Some("event_msg") if payload["type"] == "token_count" => (),
-            _ => return Ok(()),
-        }
-        if c.session.is_empty() {
+    match v["type"].as_str() {
+        Some("session_meta") => {
+            if let Some(id) = payload["id"].as_str() {
+                c.session = id.into()
+            };
             return Ok(());
         }
-        let range = &payload["info"]["total_token_usage"];
-        let old = std::mem::replace(&mut c.previous, range.clone());
-        let Some(at) = stamp(v).filter(|t| *t >= start && *t <= now) else {
-            return Ok(());
-        };
-        for name in ["primary", "secondary"] {
-            let opt = &payload["rate_limits"][name];
-            if let (Some(used), Some(reset)) =
-                (opt["used_percent"].as_f64(), opt["resets_at"].as_i64())
-            {
-                limit(db, provider, name, used, reset, at)?
-            }
-        }
-        if !range.is_object() {
-            c.previous = old;
+        Some("turn_context") => {
+            if let Some(id) = payload["model"].as_str() {
+                c.model = id.into()
+            };
             return Ok(());
         }
-        let event = format!(
-            "{}:{}:{}:{}",
-            c.session,
-            n(range, "input_tokens"),
-            n(range, "output_tokens"),
-            n(range, "cached_input_tokens")
-        );
-        record(
-            db,
-            Entry {
-                provider,
-                source: "direct",
-                event: &event,
-                session: &c.session,
-                model: &c.model,
-                at,
-                tokens: Tokens::codex(range, &old),
-                cost: None,
-            },
-        )?;
-    } else {
-        let Some(at) = stamp(v).filter(|t| *t >= start && *t <= now) else {
-            return Ok(());
-        };
-        if v["type"] == "rate_limit_event" {
-            let info = &v["rate_limit_info"];
-            if let (Some(name), Some(used), Some(reset)) = (
-                info["rateLimitType"].as_str(),
-                info["utilization"].as_f64(),
-                info["resetsAt"].as_i64(),
-            ) {
-                if matches!(
-                    name,
-                    "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet"
-                ) {
-                    limit(db, provider, name, used * 100., reset, at)?;
-                }
-            }
-        }
-        if v["type"] != "assistant" {
-            return Ok(());
-        }
-        let m = &v["message"];
-        let (Some(id), Some(sid), Some(name)) = (
-            m["id"].as_str(),
-            v["sessionId"].as_str(),
-            m["model"].as_str(),
-        ) else {
-            return Ok(());
-        };
-        record(
-            db,
-            Entry {
-                provider,
-                source: "direct",
-                event: &format!("{sid}:{id}"),
-                session: sid,
-                model: name,
-                at,
-                tokens: Tokens::claude(&m["usage"]),
-                cost: None,
-            },
-        )?;
+        Some("event_msg") if payload["type"] == "token_count" => (),
+        _ => return Ok(()),
     }
-    Ok(())
+    if c.session.is_empty() {
+        return Ok(());
+    }
+    let range = &payload["info"]["total_token_usage"];
+    let old = std::mem::replace(&mut c.previous, range.clone());
+    let Some(at) = stamp(v).filter(|t| *t >= start && *t <= now) else {
+        return Ok(());
+    };
+    for name in ["primary", "secondary"] {
+        let opt = &payload["rate_limits"][name];
+        if let (Some(used), Some(reset)) = (opt["used_percent"].as_f64(), opt["resets_at"].as_i64())
+        {
+            limit(db, provider, name, used, reset, at)?
+        }
+    }
+    if !range.is_object() {
+        c.previous = old;
+        return Ok(());
+    }
+    let event = format!(
+        "{}:{}:{}:{}",
+        c.session,
+        n(range, "input_tokens"),
+        n(range, "output_tokens"),
+        n(range, "cached_input_tokens")
+    );
+    record(
+        db,
+        Entry {
+            provider,
+            source: "direct",
+            event: &event,
+            session: &c.session,
+            model: &c.model,
+            at,
+            tokens: Tokens::codex(range, &old),
+            cost: None,
+        },
+    )
+}
+pub(crate) fn claude(
+    db: &Connection,
+    v: &Value,
+    provider: &str,
+    (start, now): (i64, i64),
+) -> Result<()> {
+    let Some(at) = stamp(v).filter(|t| *t >= start && *t <= now) else {
+        return Ok(());
+    };
+    if v["type"] == "rate_limit_event" {
+        let info = &v["rate_limit_info"];
+        if let (Some(name), Some(used), Some(reset)) = (
+            info["rateLimitType"].as_str(),
+            info["utilization"].as_f64(),
+            info["resetsAt"].as_i64(),
+        ) {
+            if matches!(
+                name,
+                "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet"
+            ) {
+                limit(db, provider, name, used * 100., reset, at)?;
+            }
+        }
+    }
+    if v["type"] != "assistant" {
+        return Ok(());
+    }
+    let m = &v["message"];
+    let (Some(id), Some(sid), Some(name)) = (
+        m["id"].as_str(),
+        v["sessionId"].as_str(),
+        m["model"].as_str(),
+    ) else {
+        return Ok(());
+    };
+    record(
+        db,
+        Entry {
+            provider,
+            source: "direct",
+            event: &format!("{sid}:{id}"),
+            session: sid,
+            model: name,
+            at,
+            tokens: Tokens::claude(&m["usage"]),
+            cost: None,
+        },
+    )
 }
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Scanned {
@@ -212,11 +215,13 @@ pub(super) fn scan(db: &mut Connection, home: &Path, now: i64) -> Result<Scanned
     use std::os::unix::fs::MetadataExt;
     let since = period(now)?;
     let mut scanned = Scanned::default();
-    for (provider, dir) in [
-        ("claude", ".claude/projects"),
-        ("codex", ".codex/sessions"),
-        ("codex", ".codex/archived_sessions"),
-    ] {
+    for (adapter, dir) in RunnerId::ALL.into_iter().flat_map(|id| {
+        let adapter = id.adapter();
+        adapter
+            .session_logs()
+            .iter()
+            .map(move |dir| (adapter, *dir))
+    }) {
         let base = home.join(dir);
         if !base.is_dir() {
             continue;
@@ -263,7 +268,7 @@ pub(super) fn scan(db: &mut Connection, home: &Path, now: i64) -> Result<Scanned
             let tx = db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(err)?;
-            let cursor = file(&tx, e.path(), provider, (since, now), from)?;
+            let cursor = file(&tx, e.path(), adapter, (since, now), from)?;
             tx.execute(
                 "INSERT INTO usage_cursors VALUES(?,?,?) ON CONFLICT(digest) DO UPDATE SET stamp=excluded.stamp,cursor=excluded.cursor",
                 params![key, stamp, serde_json::to_string(&cursor).map_err(err)?],

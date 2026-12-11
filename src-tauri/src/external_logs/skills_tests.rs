@@ -6,7 +6,7 @@ fn create_edit_disable_enable_and_reject_stale_or_escaping_changes() {
     let project = dir.path().join("repo");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&project).unwrap();
-    let roots = folders("codex", Some(&global), Some(&project)).unwrap();
+    let roots = folders(RunnerId::Codex, Some(&global), Some(&project)).unwrap();
     let doc = "---\nname: notes\ndescription: Record notes\n---\nOne.";
     let run = |v: serde_json::Value| edit(&roots, serde_json::from_value(v).unwrap());
     let save = |op: &str, scope: &str, source: &str, revision: &str| json!({"op":op,"scope":scope,"folder":"notes","content":source,"revision":revision});
@@ -44,7 +44,7 @@ fn a_link_cannot_read_an_unrelated_document() {
     let outside = dir.path().join("private-document");
     fs::write(&outside, "synthetic private value").unwrap();
     symlink(&outside, skill.join("SKILL.md")).unwrap();
-    let roots = folders("codex", None, Some(&repo)).unwrap();
+    let roots = folders(RunnerId::Codex, None, Some(&repo)).unwrap();
     let request = serde_json::from_value(
         json!({"op":"read","folder":".agents/skills:notes","scope":"Project"}),
     )
@@ -75,7 +75,7 @@ fn claude_commands_lists_builtins_and_custom_markdown_commands_with_colon_names(
     )
     .unwrap();
 
-    let rows = list_commands("claude", Some(&global), Some(&project)).unwrap();
+    let rows = list_commands(RunnerId::Claude, Some(&global), Some(&project)).unwrap();
     for builtin in [
         "init",
         "cost",
@@ -132,19 +132,84 @@ fn codex_and_gemini_commands_scan_custom_folders_without_claude_builtins() {
     )
     .unwrap();
 
-    let codex = list_commands("codex", Some(&global), Some(&project)).unwrap();
+    let codex = list_commands(RunnerId::Codex, Some(&global), Some(&project)).unwrap();
     assert!(!codex.iter().any(|r| r["builtin"] == true));
     assert_eq!(codex.len(), 1);
     assert_eq!(codex[0]["name"], "ship");
     assert_eq!(codex[0]["insert"], "/prompts:ship");
     assert_eq!(codex[0]["description"], "Ship release");
 
-    let gemini = list_commands("gemini", Some(&global), Some(&project)).unwrap();
+    let gemini = list_commands(RunnerId::Gemini, Some(&global), Some(&project)).unwrap();
     assert!(!gemini.iter().any(|r| r["builtin"] == true));
     assert_eq!(gemini.len(), 1);
     assert_eq!(gemini[0]["name"], "audit");
     assert_eq!(gemini[0]["insert"], "/audit");
     assert_eq!(gemini[0]["description"], "Audit codebase");
 
-    assert!(list_commands("unknown", Some(&global), Some(&project)).is_err());
+    assert!("unknown".parse::<RunnerId>().is_err());
+}
+#[test]
+fn skill_and_command_folders_per_runner_stay_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let global = dir.path().join("home");
+    let project = dir.path().join("repo");
+    fs::create_dir_all(&global).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let base = |p: &Path| p.canonicalize().unwrap();
+    for (runner, rels) in [
+        ("claude", vec![".claude/skills"]),
+        ("codex", vec![".agents/skills", ".codex/skills"]),
+        ("gemini", vec![".gemini/skills"]),
+    ] {
+        let seen: Vec<(String, PathBuf, String)> =
+            folders(runner.parse().unwrap(), Some(&global), Some(&project))
+                .unwrap()
+                .into_iter()
+                .map(|f| (f.kind.to_owned(), f.base, f.rel.to_owned()))
+                .collect();
+        let mut want = vec![];
+        for (kind, root) in [("Project", base(&project)), ("User", base(&global))] {
+            for rel in &rels {
+                want.push((kind.to_owned(), root.clone(), (*rel).to_owned()));
+            }
+        }
+        assert_eq!(seen, want, "{runner}");
+    }
+    for (runner, folder, insert, builtins) in [
+        ("claude", ".claude/commands", "/go", 6),
+        ("codex", ".codex/prompts", "/prompts:go", 0),
+        ("gemini", ".gemini/commands", "/go", 0),
+    ] {
+        fs::create_dir_all(project.join(folder)).unwrap();
+        fs::write(project.join(folder).join("go.md"), "Go\n").unwrap();
+        let rows = list_commands(runner.parse().unwrap(), Some(&global), Some(&project)).unwrap();
+        let custom: Vec<&Value> = rows.iter().filter(|r| r["builtin"] == false).collect();
+        assert_eq!(custom.len(), 1, "{runner}");
+        assert_eq!(custom[0]["insert"], insert, "{runner}");
+        assert_eq!(rows.len() - 1, builtins, "{runner}");
+    }
+    let builtin: Vec<String> = list_commands(RunnerId::Claude, None, None)
+        .unwrap()
+        .iter()
+        .map(|r| {
+            format!(
+                "{}={}",
+                r["insert"].as_str().unwrap(),
+                r["scope"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        builtin.join(","),
+        "/clear=Built-in,/cost=Built-in,/doctor=Built-in,/init=Built-in,/pr-comments=Built-in,/security-review=Built-in"
+    );
+    let root = ProfileRoot(dir.path().join("profile"));
+    assert_eq!(
+        list_for(&root, None, "unknown".into()).err().unwrap(),
+        "Unknown runner."
+    );
+    assert_eq!(
+        commands_for(&root, None, "unknown".into()).err().unwrap(),
+        "Unknown runner."
+    );
 }

@@ -135,11 +135,7 @@ pub fn resume(db: &Connection, thread: &str, runner: RunnerId) -> Result<Option<
     .map_err(|e| e.to_string())
 }
 fn name(runner: RunnerId) -> &'static str {
-    match runner {
-        RunnerId::Claude => "claude",
-        RunnerId::Codex => "codex",
-        RunnerId::Gemini => "gemini",
-    }
+    runner.name()
 }
 
 pub struct Request<'a> {
@@ -184,8 +180,7 @@ fn fresh_memory(
 }
 fn start(request: &Request, resume: Option<&str>, memory: Option<&str>) -> Value {
     let agent = request.agent;
-    let path = |id: RunnerId| id.executable().ok();
-    json!({
+    let mut start = json!({
         "type":"start",
         "provider":name(request.runner),
         "sessionId":request.thread,
@@ -208,10 +203,11 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>) -> Value
         "attachments":request.attachments,
         "devServerRoot":request.root.join("dev-servers"),
         "codexStorageRoot":request.root.join("codex"),
-        "claudePath":path(RunnerId::Claude),
-        "codexPath":path(RunnerId::Codex),
-        "agyPath":path(RunnerId::Gemini),
-    })
+    });
+    for id in RunnerId::ALL {
+        start[id.adapter().bridge_path_key()] = json!(id.executable().ok());
+    }
+    start
 }
 
 struct Process(Child);

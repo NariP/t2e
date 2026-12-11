@@ -69,12 +69,7 @@ impl Host for Mac {
         crate::external_logs::skills::list_for(root, project, runner.to_owned()).map(Value::from)
     }
     fn servers(&self, runner: RunnerId) -> Result<Value> {
-        use crate::artifacts::mcp::{listed, Runner};
-        match runner {
-            RunnerId::Claude => listed(Runner::Claude),
-            RunnerId::Codex => listed(Runner::Codex),
-            RunnerId::Gemini => Ok(json!([])),
-        }
+        runner.adapter().mcp_servers()
     }
 }
 

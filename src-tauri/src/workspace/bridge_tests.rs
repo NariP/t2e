@@ -943,3 +943,27 @@ done
         .iter()
         .any(|t| t == "Still responsive"));
 }
+
+#[test]
+fn start_message_names_the_runner_and_carries_every_runner_path() {
+    let fixture = fixture();
+    let agent = agent("allow");
+    for id in RunnerId::ALL {
+        let start = start(&request(&fixture, &agent, id), None, None);
+        assert_eq!(start["provider"], id.name());
+        let keys: Vec<&String> = start
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|key| key.ends_with("Path"))
+            .collect();
+        assert_eq!(keys, ["agyPath", "claudePath", "codexPath"]);
+        for (key, runner) in [
+            ("claudePath", RunnerId::Claude),
+            ("codexPath", RunnerId::Codex),
+            ("agyPath", RunnerId::Gemini),
+        ] {
+            assert_eq!(start[key], serde_json::json!(runner.executable().ok()));
+        }
+    }
+}

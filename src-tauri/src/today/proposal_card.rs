@@ -108,7 +108,9 @@ pub fn decide(
     runner: &str,
     hidden: &[String],
 ) -> Result<Value> {
-    if !matches!(decision, "save" | "dismiss") || !matches!(runner, "claude" | "codex" | "gemini") {
+    if !matches!(decision, "save" | "dismiss")
+        || runner.parse::<crate::onboarding::RunnerId>().is_err()
+    {
         return Err("Choose a suggestion action.".into());
     }
     let tx = db
