@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { installDirect, sampleAddon } from "./addon-helpers.mjs";
 import {
@@ -136,23 +134,15 @@ test("open_panel opens built-in panels like vault-add and installed addon panels
 
 test("open_panel tool events open vault-import, vault-transfer and figma-login panels in the workbench", async (t) => {
   const app = await conversationApp(t);
-  const { id: project } = await projectWith(app);
-  const thread = (await act(app, { kind: "newThread", space: project, title: "Open dialogs" })).id;
-  await act(app, { kind: "localExchange", id: thread, text: "Start", answer: "Ready" });
-  const emitOpenPanel = (panel) => {
-    const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
-    const id = randomUUID();
-    const detail = JSON.stringify({
-      event: "t2e-tool",
-      id,
-      action: "open_panel",
-      result: { panel, targetOrg: "personal", ui: {} },
-    });
-    db.prepare(
-      "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
-    ).run(thread, id, "open_panel", detail);
-    db.close();
-  };
+  await projectWith(app);
+  await writeFile(
+    join(app.root, "fixture-runner-tools.json"),
+    JSON.stringify({
+      "가져오기 패널 열어줘": [{ action: "open_panel", args: { panel: "vault-import" } }],
+      "금고 이전 열어줘": [{ action: "open_panel", args: { panel: "vault-transfer" } }],
+      "Figma 로그인 열어줘": [{ action: "open_panel", args: { panel: "figma-login" } }],
+    }),
+  );
 
   const view = await app.restart();
   const ui = dom(view);
@@ -161,10 +151,9 @@ test("open_panel tool events open vault-import, vault-transfer and figma-login p
     [...(panel()?.querySelectorAll('[role="tab"]') ?? [])].map((el) => el.textContent.trim());
 
   await ui.openProjects();
-  await ui.openSession("Open dialogs");
-  await ui.shows("Ready");
+  await ui.click("sample-app");
 
-  emitOpenPanel("vault-import");
+  await ui.send("가져오기 패널 열어줘");
   await until(
     () =>
       tabs().includes("키·비밀번호 가져오기") &&
@@ -173,7 +162,7 @@ test("open_panel tool events open vault-import, vault-transfer and figma-login p
     "vault-import panel opened",
   );
 
-  emitOpenPanel("vault-transfer");
+  await ui.send("금고 이전 열어줘");
   await until(
     () =>
       tabs().includes("금고 이전") &&
@@ -181,7 +170,7 @@ test("open_panel tool events open vault-import, vault-transfer and figma-login p
     "vault-transfer panel opened",
   );
 
-  emitOpenPanel("figma-login");
+  await ui.send("Figma 로그인 열어줘");
   await until(
     () =>
       tabs().includes("Figma 로그인") &&
