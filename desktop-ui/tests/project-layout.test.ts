@@ -107,3 +107,19 @@ test("drop moves the existing panel before or after a target without losing its 
   assert.deepEqual(l.dropPane(d, d.active, a.id, "outside", false), d);
   assert.deepEqual(l.dropPane(d, d.active, a.id, a.id, true), d);
 });
+test("visibleDesk hides selected projects from display while keeping full desk intact for unhide", () => {
+  const d = l.openProject(opened(), "b", "Project B");
+  const tabA = d.tabs.find((t) => l.projectId(t) === "a")!;
+  const tabB = d.tabs.find((t) => l.projectId(t) === "b")!;
+  assert.equal(d.active, tabB.id);
+  const shown = l.visibleDesk(d, new Set(["b"]));
+  assert.equal(shown.tabs.length, 1);
+  assert.equal(shown.active, tabA.id);
+  assert.equal(d.tabs.length, 2);
+  assert.equal(d.active, tabB.id);
+  const restored = l.visibleDesk(d, new Set());
+  assert.equal(restored, d);
+  const allHidden = l.visibleDesk(d, new Set(["a", "b"]));
+  assert.equal(allHidden.tabs.length, 1);
+  assert.equal(l.projectId(l.currentTab(allHidden)), undefined);
+});

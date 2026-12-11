@@ -1,3 +1,4 @@
+import { hidesOrg, useHide } from "@/lib/hide-mode";
 import * as layout from "@/lib/project-layout";
 import { projectGroups } from "@/lib/project-navigation";
 import { signals } from "@/lib/signals";
@@ -5,8 +6,18 @@ import { readStored, writeStored, writeStoredJson } from "@/lib/stored";
 import { useWindowEvent } from "@/lib/use-event";
 import { usePaneFocus } from "@/lib/use-pane-focus";
 import type { Project } from "@/lib/workspace";
+import { workspaceLoaded, workspaceStore } from "@/lib/workspace-store";
 import { GripVertical, X } from "lucide-react";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AgentMark } from "./agent-mark";
 import { setAttachmentDraft } from "./composer-attachments";
 import { CopyIdButton } from "./copy-id-button";
@@ -70,22 +81,34 @@ function WorkspacePane({
 }
 export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null }) {
   const paneFocus = usePaneFocus();
+  const hide = useHide();
+  const rawProjects = useStoreWithEqualityFn(workspaceStore, (s) => s.data.projects);
   const [projects, setProjects] = useState<Project[]>([]);
   const [desk, setDesk] = useState(() => load(org));
   const knownProjects = useRef<Set<string>>(new Set());
-  const updateProjects = useCallback((items: Project[]) => {
-    const ids = new Set(items.map((p) => p.id));
+  useEffect(() => {
+    if (!workspaceLoaded()) return;
+    const ids = new Set(rawProjects.map((p) => p.id));
     const removed = new Set([...knownProjects.current].filter((id) => !ids.has(id)));
     knownProjects.current = ids;
+    setDesk((d) => layout.reconcileProjects(d, removed, projectGroups(rawProjects).groupId));
+  }, [rawProjects]);
+  const updateProjects = useCallback((items: Project[]) => {
     setProjects(items);
-    setDesk((d) => layout.reconcileProjects(d, removed, projectGroups(items).groupId));
   }, []);
+  const hiddenIds = useMemo(
+    () => new Set(rawProjects.filter((p) => hidesOrg(hide, p.org)).map((p) => p.id)),
+    [rawProjects, hide],
+  );
+  const shownDesk = useMemo(() => layout.visibleDesk(desk, hiddenIds), [desk, hiddenIds]);
   const host = useRef<HTMLDivElement>(null);
   const deskRef = useRef(desk);
+  const shownDeskRef = useRef(shownDesk);
   useLayoutEffect(() => {
     deskRef.current = desk;
+    shownDeskRef.current = shownDesk;
   });
-  const tab = layout.currentTab(desk);
+  const tab = layout.currentTab(shownDesk);
   const focused = layout.focusedPane(tab);
   useEffect(() => {
     writeStoredJson(`${key}:${org}`, desk);
@@ -95,7 +118,7 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
     host.current
       ?.querySelector<HTMLElement>(`[data-desk-pane="${tab.focused}"]`)
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [desk.active, tab.focused]);
+  }, [shownDesk.active, tab.focused]);
   const unplaced = useRef<WorkSeed | null>(null);
   function add(request?: WorkSeed) {
     const old = deskRef.current;
@@ -106,7 +129,7 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
         return;
       }
     }
-    const current = layout.focusedPane(layout.currentTab(old));
+    const current = layout.focusedPane(layout.currentTab(shownDeskRef.current));
     const pane = layout.newPane({
       projectId: request?.projectId || current.projectId || undefined,
       groupId: projectGroups(projects).groupId(request?.projectId || current.projectId || ""),
@@ -140,17 +163,23 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
   useEffect(() => {
     if (seed && seed.nonce !== consumed.current) onSeed(seed);
   }, [seed]);
+  function mutateVisibleTab(fn: (d: layout.Desk) => layout.Desk) {
+    const visibleTabId = layout.currentTab(shownDeskRef.current).id;
+    setDesk((d) =>
+      d.tabs.some((t) => t.id === visibleTabId) ? fn(layout.select(d, visibleTabId)) : d,
+    );
+  }
   useWindowEvent("keydown", (e) => {
     if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.isComposing || e.repeat) return;
     if (e.key.toLowerCase() === "d") {
       e.preventDefault();
-      setDesk(layout.split);
+      mutateVisibleTab(layout.split);
     } else if (e.key.toLowerCase() === "w") {
       e.preventDefault();
-      setDesk(layout.closePane);
+      mutateVisibleTab(layout.closePane);
     }
   });
-  signals.closeActiveTab.useOn(() => setDesk(layout.closePane));
+  signals.closeActiveTab.useOn(() => mutateVisibleTab(layout.closePane));
   function identity(id: string, change: Partial<layout.Pane>) {
     const value = change.projectId
       ? { ...change, groupId: projectGroups(projects).groupId(change.projectId) }
@@ -265,8 +294,8 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
       </Timed>
       <div className="project-desk terminal-desk">
         <div className="desk-tab-contents" ref={host}>
-          {desk.tabs
-            .filter((t) => t.id === desk.active)
+          {shownDesk.tabs
+            .filter((t) => t.id === shownDesk.active)
             .map((t) => (
               <div className="project-panes" key={t.id}>
                 {t.panes.map((pane, index) => {
@@ -354,8 +383,8 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
                         <WorkspacePane
                           pane={pane}
                           org={org}
-                          focused={desk.active === t.id && t.focused === pane.id}
-                          paused={desk.active !== t.id}
+                          focused={shownDesk.active === t.id && t.focused === pane.id}
+                          paused={shownDesk.active !== t.id}
                           onIdentity={(v) => identity(pane.id, v)}
                           onNew={() => add()}
                         />

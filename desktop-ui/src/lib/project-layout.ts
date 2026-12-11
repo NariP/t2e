@@ -227,3 +227,17 @@ export function reconcileProjects(
   }
   return grouped(tabs, tabs.some((t) => t.id === d.active) ? d.active : undefined);
 }
+
+export function visibleDesk(d: Desk, hiddenProjectIds: Set<string>): Desk {
+  if (!hiddenProjectIds.size) return d;
+  const tabs = d.tabs
+    .map((t) => {
+      const panes = t.panes.filter((p) => !p.projectId || !hiddenProjectIds.has(p.projectId));
+      const focused = panes.some((p) => p.id === t.focused) ? t.focused : panes[0]?.id || "";
+      return { ...t, panes, focused };
+    })
+    .filter((t) => t.panes.length);
+  const first = tabs[0];
+  if (!first) return fresh();
+  return { tabs, active: tabs.some((t) => t.id === d.active) ? d.active : first.id };
+}

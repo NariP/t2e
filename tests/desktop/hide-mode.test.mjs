@@ -113,3 +113,62 @@ test("a bot chosen in Settings > General disappears from the bots screen while h
   await pause(100);
   assert.ok(!view.doc.body.textContent.includes("Errand Runner"));
 });
+
+test("toggling hide mode on and off preserves hidden organization tabs and unsent drafts", async (t) => {
+  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  await seedConversation(app, {
+    title: "Garden plan",
+    text: "Water the herbs",
+    answer: "Noted",
+    org: "personal",
+    path: join(app.root, "garden"),
+  });
+  await seedConversation(app, {
+    title: "Studio launch",
+    text: "Draft the poster",
+    answer: "Draft ready",
+    org: "atelier",
+    path: join(app.root, "studio"),
+  });
+  const view = await app.restart();
+  const h = ui(view);
+  const w = view.doc.defaultView;
+  await view.click("프로젝트");
+  await view.find(() => view.doc.body.textContent.includes("studio"), "studio visible");
+  await view.click("studio");
+  const composer = await view.find(
+    () => view.doc.querySelector('textarea[aria-label="프로젝트 작업 요청"]:not(:disabled)'),
+    "studio composer",
+  );
+  h.type(composer, "Atelier unsent draft");
+  await pause(300);
+
+  const settings = await h.openSettingsTab("일반");
+  view.doc.addEventListener("click", (event) => {
+    if (event.target.matches?.('label.ui-checkbox > button[role="checkbox"]'))
+      event.preventDefault();
+  });
+  checkbox(settings, "Atelier").querySelector("button").click();
+  await view.find(
+    () => checkbox(settings, "Atelier")?.querySelector('button[data-state="checked"]'),
+    "Atelier chosen",
+  );
+  await view.click("지금 가리기");
+  await view.find(() => settings.textContent.includes("화면 표시"), "hide on");
+
+  await view.click("프로젝트");
+  await view.find(() => view.doc.body.textContent.includes("Garden plan"), "personal shown");
+  await pause(100);
+  for (const word of ["Atelier unsent draft", "Studio launch", "studio", "Atelier"]) {
+    assert.ok(!view.doc.body.textContent.includes(word), `hidden while hide on: ${word}`);
+  }
+
+  w.dispatchEvent(new w.KeyboardEvent("keydown", { key: "H", metaKey: true, shiftKey: true }));
+  await view.find(() => view.doc.body.textContent.includes("studio"), "studio restored");
+  await view.find(
+    () =>
+      view.doc.querySelector('textarea[aria-label="프로젝트 작업 요청"]')?.value ===
+      "Atelier unsent draft",
+    "unsent draft restored",
+  );
+});
