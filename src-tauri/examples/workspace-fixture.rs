@@ -141,6 +141,36 @@ fn release_approval(root: &std::path::Path, mutation: &Value) -> Result<(), Stri
     )
     .map(|_| ())
 }
+fn answer_held(
+    root: &std::path::Path,
+    db: &rusqlite::Connection,
+    mutation: &Value,
+) -> Result<Option<Value>, String> {
+    if mutation["kind"] != "answerDecision" {
+        return Ok(None);
+    }
+    let id = mutation["id"].as_str().unwrap_or("");
+    let held: Value = std::fs::read(root.join("fixture-tool-approvals.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({}));
+    if held.get(id).is_none() {
+        return Ok(None);
+    }
+    let answer = mutation["answer"].as_str().unwrap_or("");
+    let state = if answer == "approve" {
+        "answered"
+    } else {
+        "denied"
+    };
+    db.execute(
+        "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending'",
+        rusqlite::params![state, answer, id],
+    )
+    .map_err(|e| e.to_string())?;
+    release_approval(root, mutation)?;
+    Ok(Some(json!({"state": state})))
+}
 #[derive(Deserialize)]
 struct Request {
     command: String,
@@ -563,6 +593,8 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::storage::storage_notice,
             t2e::storage::storage_review,
             t2e::storage::storage_clean_reviewed,
+            t2e::workspace::tools::connector_drafts::connector_draft_review,
+            t2e::workspace::tools::connector_drafts::connector_draft_decide,
             update_fixture::release_status,
             update_fixture::release_install
         ])
@@ -629,6 +661,9 @@ fn main() -> Result<(), String> {
         println!("{outcome}");
         return Ok(());
     }
+    t2e::artifacts::templates::use_folder(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors/templates"),
+    );
     let mut db = model::database(&root.0)?;
     resume_quit_runs(&root.0, &mut db)?;
     let (_app, real) = forwarder(&root.0)?;
@@ -948,6 +983,9 @@ fn main() -> Result<(), String> {
                         Some("queueSubmission") => component["first"] == true,
                         _ => false,
                     };
+                    if let Some(done) = answer_held(&root.0, &db, &component)? {
+                        return Ok(done);
+                    }
                     let thread = component["thread"].as_str().map(str::to_owned);
                     let id = component["id"].as_i64();
                     let value = processes.mutate(

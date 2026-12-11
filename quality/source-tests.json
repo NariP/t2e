@@ -2234,6 +2234,52 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/connector-cards.test.mjs",
+    "name": "AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, 등록 saves one connector in the reviewed scope and a new conversation reads through it",
+    "ids": [
+      "F08-07",
+      "AC-28",
+      "N-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connector-cards.test.mjs",
+    "name": "AC-51 a connector's four actions show their classification, a bot's send is held by its approval and goes once only when allowed, and an ask-mode project conversation sends only after its own approval",
+    "ids": [
+      "F08-07",
+      "AC-51",
+      "N-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connector-cards.test.mjs",
+    "name": "F08-07 a template draft shows the template's actions, region and account hint, opens key entry when no account exists and registers with the chosen account bound in one step",
+    "ids": [
+      "F08-07",
+      "F08-16"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connector-cards.test.mjs",
+    "name": "an unknown connector draft id says it cannot be found and a block with extra fields stays plain code",
+    "ids": [
+      "F08-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connector-cards.test.mjs",
+    "name": "AC-43 the connector list shows where each connector came from: made here, Git with its address or a folder with its path",
+    "ids": [
+      "F08-07",
+      "AC-43"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/browser-chrome.test.mjs",
     "name": "F07-01 each organization opens its own built-in browser tabs, and back, forward and reload act on that organization's tab",
     "ids": [
