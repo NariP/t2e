@@ -31,6 +31,7 @@ fn runner_tools(
     let db = model::database(root)?;
     let mut results = vec![];
     let mut shown = String::new();
+    let started = std::cell::RefCell::new(vec![]);
     for item in calls.as_array().into_iter().flatten() {
         let result = t2e::workspace::tools::call(
             &t2e::workspace::tools::Context {
@@ -38,7 +39,24 @@ fn runner_tools(
                 root,
                 thread,
                 options,
-                notify: &|_| {},
+                notify: &|effect| {
+                    if let t2e::workspace::tools::Effect::Start {
+                        thread,
+                        request,
+                        text,
+                        options,
+                    } = effect
+                    {
+                        started.borrow_mut().push((
+                            model::Turn {
+                                id: thread.to_owned(),
+                                request: request.to_owned(),
+                                text: text.to_owned(),
+                            },
+                            options,
+                        ));
+                    }
+                },
                 read_only: false,
             },
             item["action"]
@@ -56,6 +74,9 @@ fn runner_tools(
             shown.push_str(&format!("\n{card}"));
         }
         results.push(result);
+        for (turn, options) in started.borrow_mut().drain(..) {
+            conversation_fixture::delegated(root, turn, options)?;
+        }
     }
     Ok((results, shown))
 }
@@ -622,7 +643,7 @@ fn main() -> Result<(), String> {
         .is_some_and(|v| v["enabled"] == true);
     let git_cards = t2e::organizations::git_actions::Cards::default();
     let processes = t2e::organizations::process::Processes::default();
-    let held = conversation_fixture::Held::default();
+    let held = conversation_fixture::held();
     let terminals = t2e::renderer::terminals::Terminals::default();
     for line in std::io::stdin().lock().lines() {
         let reply = (|| {
@@ -699,7 +720,7 @@ fn main() -> Result<(), String> {
                 "bot_flow"=>t2e::flows::handle(&root.0,args["thread"].as_str().ok_or("Missing thread")?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|turn,opts|{
                     let mut flow=model::database(&root.0)?;
                     model::turn_with_options(&mut flow,turn,&opts,|_|{
-                        if turn.text.starts_with("Design report"){Ok("Design result for report".into())}else if turn.text.starts_with("Review design"){Ok("Peer review passed".into())}else if turn.text.starts_with("Fail once") && !root.0.join("flow-attempted").exists(){std::fs::write(root.0.join("flow-attempted"),b"1").unwrap();Err("Synthetic failure".into())}else{Ok("Step result".into())}
+                        if turn.text.starts_with("Ask first"){Ok(format!("```t2e-decision\n{}\n```",json!({"kind":"question","prompt":"Which tone?","choices":["Formal","Casual"]})))}else if turn.text.starts_with("Design report"){Ok("Design result for report".into())}else if turn.text.starts_with("Review design"){Ok("Peer review passed".into())}else if turn.text.starts_with("Fail once") && !root.0.join("flow-attempted").exists(){std::fs::write(root.0.join("flow-attempted"),b"1").unwrap();Err("Synthetic failure".into())}else{Ok("Step result".into())}
                     })
                 }),
                 "artifact_market" =>t2e::artifacts::market::handle_with_recommended(serde_json::from_value(component).map_err(|e|e.to_string())?,|url|{
@@ -714,6 +735,10 @@ fn main() -> Result<(), String> {
                 }),
                 "artifact_script" => t2e::artifacts::script::handle(&root,serde_json::from_value(component).map_err(|e|e.to_string())?,|call|t2e::artifacts::run_with_transport(&root,call,|action|connector_double(&root,action))),
                 "mcp_connections" => mcp.invoke(&root.0,args),
+                "mcp_login" => {
+                    mcp.sign_in(args["server"].as_str().ok_or("Server required")?)?;
+                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey).map(Value::String)
+                }
                 "google_import_client" => Ok(json!(true)),
                 "google_receipts" => Ok(json!([])),
                 "google_authorize" => Ok(

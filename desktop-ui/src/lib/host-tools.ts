@@ -2,9 +2,25 @@ import { invoke } from "@tauri-apps/api/core";
 import { library } from "../features/artifacts/client";
 import { selectConnectorKey } from "../features/organizations/connector-keys";
 import { readDirectory } from "../features/organizations/store";
+import { optionalRead } from "./error-text";
 import { ORGS } from "./orgs";
 
 type Args = Record<string, unknown>;
+type McpRow = { name: string; status: string; url?: string };
+const mcp = (runner: string, operation: Record<string, unknown>) =>
+  invoke<McpRow[]>("mcp_connections", { runner, operation });
+function checked(runner: string, rows: McpRow[]) {
+  return Promise.all(
+    rows.map(async (row) => {
+      if (!row.url || row.status !== "configured") return row;
+      const seen = await optionalRead(
+        mcp(runner, { kind: "status", name: row.name, url: row.url }),
+        [],
+      );
+      return seen.find((s) => s.name === row.name) ?? row;
+    }),
+  );
+}
 export async function engineCapabilities(args: Args) {
   const runner = String(args.provider);
   const [skills, servers] = await Promise.all([
@@ -14,10 +30,9 @@ export async function engineCapabilities(args: Args) {
     }),
     runner === "gemini"
       ? []
-      : invoke<{ name: string; status: string; url?: string }[]>("mcp_connections", {
-          runner,
-          operation: { kind: "list" },
-        }),
+      : mcp(runner, { kind: "list" }).then((rows) =>
+          args.serverStatus ? checked(runner, rows) : rows,
+        ),
   ]);
   return {
     commands: skills.map((s) => ({

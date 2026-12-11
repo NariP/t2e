@@ -1601,11 +1601,35 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/bot-work-stop.test.mjs",
+    "name": "a handed task that cannot start frees its place at once, and stopping a task that is already running ends it as stopped, drops its waiting instruction and frees its place",
+    "ids": [
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-plan-branches.test.mjs",
+    "name": "the plan card shows the branch of each handed step as steps under the branch they merge into",
+    "ids": [
+      "F03-05"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/bot-flows.test.mjs",
     "name": "a flow proposed through flow_propose is approved once from its chat card, waits for the user's step, retries only the failed step and saves a reusable template",
     "ids": [
       "F03-07",
       "F03-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/bot-flows.test.mjs",
+    "name": "a flow step whose task asks the user a question waits instead of failing, and Continue after the answer goes on from the same task without running the step again",
+    "ids": [
+      "F03-07"
     ]
   },
   {
@@ -2059,7 +2083,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/connections.test.mjs",
-    "name": "F08-12 the Figma account page checks each runner's Figma MCP sign-in and signs in only the chosen runner",
+    "name": "F08-12 the Figma account page checks each runner's Figma MCP sign-in, signs in only the chosen runner and registers Figma for Claude Code before its sign-in",
     "ids": [
       "F08-12"
     ]
@@ -2067,7 +2091,15 @@
   {
     "suite": "node",
     "file": "tests/desktop/connections.test.mjs",
-    "name": "F08-13 the MCP panel lists the runner's MCP servers with their sign-in state and asks the host to sign in the chosen server",
+    "name": "F08-12 a Figma connection that Claude Code has registered but not signed in shows as needing sign-in",
+    "ids": [
+      "F08-12"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-13 the MCP panel lists the runner's MCP servers with their checked sign-in state, signs in the chosen server and shows it connected after the sign-in window is closed",
     "ids": [
       "F08-13"
     ]
@@ -2083,9 +2115,25 @@
   {
     "suite": "node",
     "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-14 project skills are listed, created, edited and disabled only in the chosen project's skill folder",
+    "ids": [
+      "F08-14"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
     "name": "F08-10 Gmail is connected from the account page: the organization's connector is added, sign-in goes to the host's Google flow and the account is saved and bound there",
     "ids": [
       "F08-10"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connections.test.mjs",
+    "name": "F08-11 Google Calendar is connected with the chosen permission: read-only by default, and choosing edit asks the host for the edit scope",
+    "ids": [
+      "F08-11"
     ]
   },
   {

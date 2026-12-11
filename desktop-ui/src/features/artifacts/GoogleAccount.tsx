@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { bindConnector } from "../organizations/connector-policy";
+import { useText } from "../organizations/language";
 import { saveAccount } from "../organizations/policy";
 import { updateDirectory } from "../organizations/store";
 import type { Artifact } from "./author";
@@ -23,6 +24,7 @@ export function GoogleAccount({
   organization,
   onConnected,
 }: { item: Artifact; organization: string; onConnected?: () => void }) {
+  const t = useText();
   const [label, setLabel] = useState(item.bundle.manifest.name);
   const isMail = item.bundle.manifest.provider === "googleGmail";
   const [service, setService] = useState(isMail ? "gmail" : "calendarRead");
@@ -50,7 +52,12 @@ export function GoogleAccount({
   async function finish(receipt: Receipt) {
     const origin = item.bundle.manifest.baseUrl;
     if (!origin || receipt.connector !== item.id || receipt.organization !== organization)
-      throw Error("This sign-in belongs to another organization or connector.");
+      throw Error(
+        t(
+          "This sign-in belongs to another organization or connector.",
+          "다른 조직이나 커넥터에서 시작한 로그인이에요.",
+        ),
+      );
     await updateDirectory((s) => {
       const account = {
         id: receipt.id,
@@ -74,7 +81,7 @@ export function GoogleAccount({
     });
     if (mounted.current) {
       setPending(rest);
-      setNotice(`Connected ${receipt.label}.`);
+      setNotice(t(`Connected ${receipt.label}.`, `${receipt.label} 계정을 연결했어요.`));
       onConnected?.();
     }
   }
@@ -104,7 +111,7 @@ export function GoogleAccount({
   }
   return (
     <section
-      aria-label="Google account"
+      aria-label={t("Google account", "Google 계정")}
       className="flex flex-col items-start justify-items-start gap-3"
     >
       <Button
@@ -114,45 +121,49 @@ export function GoogleAccount({
           setError(null);
           void invoke<boolean>("google_import_client").then(
             (imported) => {
-              if (imported) setNotice("Desktop OAuth client saved.");
+              if (imported)
+                setNotice(
+                  t("Desktop OAuth client saved.", "데스크톱 OAuth 클라이언트를 저장했어요."),
+                );
             },
             (e) => setError(e),
           );
         }}
       >
-        Import Google desktop client JSON
+        {t("Import Google desktop client JSON", "Google 데스크톱 클라이언트 JSON 가져오기")}
       </Button>
       <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-        Account name <Input value={label} onChange={(e) => setLabel(e.target.value)} />
+        {t("Account name", "계정 이름")}{" "}
+        <Input value={label} onChange={(e) => setLabel(e.target.value)} />
       </Label>
       {!isMail && (
         <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-          Calendar permissions{" "}
+          {t("Calendar permissions", "캘린더 권한")}{" "}
           <Select
-            label="Calendar permissions"
+            label={t("Calendar permissions", "캘린더 권한")}
             value={service}
             onValueChange={setService}
             options={[
-              { value: "calendarRead", label: "Read events" },
-              { value: "calendarEdit", label: "Read and edit events" },
+              { value: "calendarRead", label: t("Read events", "일정 보기") },
+              { value: "calendarEdit", label: t("Read and edit events", "일정 보기와 편집") },
             ]}
           />
         </Label>
       )}
       <Button disabled={!label.trim() || !!session} onClick={() => void signIn()}>
-        Sign in with Google
+        {t("Sign in with Google", "Google로 로그인")}
       </Button>
       {session && (
         <Button
           variant="ghost"
           onClick={() => void invoke("google_cancel", { session }).catch((e) => setError(e))}
         >
-          Cancel sign-in
+          {t("Cancel sign-in", "로그인 취소")}
         </Button>
       )}
       {pending.map((receipt) => (
         <Button key={receipt.id} onClick={() => void finish(receipt).catch((e) => setError(e))}>
-          Finish connecting {receipt.label}
+          {t(`Finish connecting ${receipt.label}`, `${receipt.label} 연결 마무리`)}
         </Button>
       ))}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}

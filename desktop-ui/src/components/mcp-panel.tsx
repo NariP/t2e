@@ -46,6 +46,7 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
         const result = await call<{ servers: Server[] }>("engine_capabilities", {
           provider: "claude",
           projectId: pid,
+          serverStatus: true,
         });
         if (alive.current && seq === revision.current) setServers(result.servers);
       },
@@ -164,7 +165,9 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
                   <strong>{server.name}</strong>
                   <span>
                     {statuses[server.status] || "상태 확인 필요"}
-                    {server.status === "connected" ? ` · 도구 ${server.tools.length}개` : ""}
+                    {server.status === "connected" && server.tools.length
+                      ? ` · 도구 ${server.tools.length}개`
+                      : ""}
                   </span>
                 </div>
                 {server.canAuthenticate && (

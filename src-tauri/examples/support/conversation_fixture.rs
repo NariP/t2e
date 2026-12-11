@@ -4,7 +4,7 @@ use std::{
     collections::HashSet,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use t2e::workspace::{model, Options};
@@ -130,6 +130,24 @@ fn acknowledge(root: &Path, thread: &str, status: &str) -> Result<Option<String>
 
 #[derive(Default, Clone)]
 pub struct Held(Arc<Mutex<HashSet<String>>>);
+pub fn held() -> Held {
+    static SHARED: OnceLock<Held> = OnceLock::new();
+    SHARED.get_or_init(Held::default).clone()
+}
+pub fn delegated(root: &Path, turn: model::Turn, options: Options) -> Result<(), String> {
+    if turn.text.starts_with("Fixture long run") {
+        return held().start(root, turn, options);
+    }
+    if turn.text.starts_with("Fixture cannot start") {
+        return model::delegation::abandon(
+            &model::database(root)?,
+            &turn.id,
+            &turn.request,
+            "The runner is not installed.",
+        );
+    }
+    Ok(())
+}
 impl Held {
     pub fn holds(&self, thread: &str) -> bool {
         self.0.lock().is_ok_and(|set| set.contains(thread))
@@ -157,7 +175,18 @@ impl Held {
                     record(&profile, &turn.id, &turn.text, &ctx, &options);
                     let ack = profile.join("fixture-steer-ack");
                     let mut read = vec![];
+                    let watch = model::database(&profile)?;
                     while !release.is_file() {
+                        let stopped: bool = watch
+                            .query_row(
+                                "SELECT EXISTS(SELECT 1 FROM tasks WHERE request=? AND state='cancelled')",
+                                [&turn.request],
+                                |r| r.get(0),
+                            )
+                            .map_err(error)?;
+                        if stopped {
+                            return Err("사용자가 작업을 중단했어요.".into());
+                        }
                         let status = std::fs::read_to_string(&ack).unwrap_or_default();
                         if !status.trim().is_empty() {
                             let _ = std::fs::remove_file(&ack);

@@ -7,6 +7,7 @@ import { useInterval } from "@/lib/use-event";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { attempt } from "../attempt";
+import { useText } from "../organizations/language";
 import type { Project } from "./api";
 type Step = {
   kind: "user" | "decision" | "work" | "design" | "review";
@@ -23,6 +24,20 @@ type Step = {
 };
 type Flow = { id: string; rev: number; state: string; draft: { title: string }; steps: Step[] };
 type Snapshot = { flows: Flow[]; templates: { id: string; title: string }[] };
+const FLOW_STATE: Record<string, [string, string]> = {
+  draft: ["Draft", "초안"],
+  running: ["Running", "진행 중"],
+  waiting: ["Waiting", "기다리는 중"],
+  failed: ["Failed", "실패"],
+  done: ["Flow completed", "플로우 완료"],
+  cancelled: ["Cancelled", "취소됨"],
+};
+const STEP_STATE: Record<string, [string, string]> = {
+  pending: ["Not started", "시작 전"],
+  running: ["Running", "진행 중"],
+  done: ["Done", "끝남"],
+  failed: ["Failed", "실패"],
+};
 export function BotFlows({
   thread,
   projects,
@@ -40,6 +55,9 @@ export function BotFlows({
   onOpen: (project: string, thread: string) => void;
   onChange: () => Promise<void>;
 }) {
+  const t = useText();
+  const named = (table: Record<string, [string, string]>, key: string) =>
+    table[key] ? t(...table[key]) : key;
   const [snapshot, setSnapshot] = useState<Snapshot>({ flows: [], templates: [] });
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState(() =>
@@ -91,22 +109,29 @@ export function BotFlows({
     );
   }
   return (
-    <section aria-label="Bot plans and flows">
-      <h3 className="text-sm font-semibold">Plans and flows</h3>
+    <section aria-label={t("Bot plans and flows", "봇 계획과 플로우")}>
+      <h3 className="text-sm font-semibold">{t("Plans and flows", "계획과 플로우")}</h3>
       {!selectedFlow && !readOnly && (
         <>
           <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-            Flow title <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+            {t("Flow title", "플로우 이름")}{" "}
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} />
           </Label>
           <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-            Flow steps{" "}
+            {t("Flow steps", "플로우 단계")}{" "}
             <Textarea rows={6} value={draft} onChange={(e) => setDraft(e.target.value)} />
           </Label>
           <div>
-            Use work, design, decision or user steps. Project IDs
+            {t(
+              "Use work, design, decision or user steps. Project IDs",
+              "work, design, decision, user 단계를 쓸 수 있어요. 프로젝트 ID",
+            )}
             {projects.length
               ? `: ${projects.map((p) => `${p.name} · ${p.id}`).join(", ")}`
-              : " are available after connecting a project."}
+              : t(
+                  " are available after connecting a project.",
+                  "는 프로젝트를 연결하면 볼 수 있어요.",
+                )}
           </div>
           <Button
             disabled={busy || !title.trim()}
@@ -119,23 +144,23 @@ export function BotFlows({
               }))
             }
           >
-            Propose flow
+            {t("Propose flow", "플로우 제안")}
           </Button>
-          {snapshot.templates.map((t) => (
+          {snapshot.templates.map((saved) => (
             <Button
-              key={t.id}
+              key={saved.id}
               disabled={busy || readOnly}
               variant="outline"
               onClick={() =>
                 void act(() => ({
                   op: "useTemplate",
                   id: crypto.randomUUID(),
-                  source: t.id,
+                  source: saved.id,
                   options,
                 }))
               }
             >
-              Use template · {t.title}
+              {t("Use template", "템플릿으로 만들기")} · {saved.title}
             </Button>
           ))}
         </>
@@ -146,17 +171,21 @@ export function BotFlows({
           const step = f.steps.find((s) => s.state !== "done");
           const fire = (op: string, extra?: Record<string, unknown>) =>
             void act(() => ({ op, id: f.id, rev: f.rev, ...extra }));
+          const asking = f.state === "waiting" && step?.state === "running" && !!step.child;
           return (
             <article key={f.id}>
               <h4 className="text-sm font-semibold">{f.draft.title}</h4>
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                {f.state === "done" ? "Flow completed" : f.state} ·{" "}
-                {f.steps.filter((s) => s.state === "done").length}/{f.steps.length}
+                {named(FLOW_STATE, f.state)} · {f.steps.filter((s) => s.state === "done").length}/
+                {f.steps.length}
               </p>
               <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[13px]">
                 {f.steps.map((s, i) => (
                   <li key={`${i}-${s.title}`}>
-                    {s.title} · {s.state}
+                    {s.title} ·{" "}
+                    {asking && s === step
+                      ? t("Waiting for your answer", "답을 기다리는 중")
+                      : named(STEP_STATE, s.state)}
                     {s.branch && (
                       <code>
                         {" "}
@@ -175,7 +204,7 @@ export function BotFlows({
                         variant="ghost"
                         onClick={() => onOpen(s.project as string, s.child as string)}
                       >
-                        Open task · {s.title}
+                        {t("Open task", "작업 대화 열기")} · {s.title}
                       </Button>
                     )}
                     {s.error && (
@@ -188,7 +217,7 @@ export function BotFlows({
               </ol>
               {f.state === "draft" && (
                 <Button disabled={busy || readOnly} onClick={() => fire("approve")}>
-                  Approve flow
+                  {t("Approve flow", "플로우 승인")}
                 </Button>
               )}
               {f.state === "waiting" &&
@@ -204,27 +233,40 @@ export function BotFlows({
                 ))}
               {f.state === "waiting" && step?.kind === "user" && (
                 <Button disabled={busy || readOnly} onClick={() => fire("complete")}>
-                  Mark my step complete
+                  {t("Mark my step complete", "내 할 일 완료")}
                 </Button>
+              )}
+              {asking && (
+                <>
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">
+                    {t(
+                      "The task is waiting for your answer. Answer in the task, then continue.",
+                      "작업 대화가 답을 기다리고 있어요. 작업 대화에서 답한 뒤 이어 하기를 눌러 주세요.",
+                    )}
+                  </p>
+                  <Button disabled={busy || readOnly} onClick={() => fire("resume")}>
+                    {t("Continue", "이어 하기")}
+                  </Button>
+                </>
               )}
               {f.state === "failed" && (
                 <Button disabled={busy || readOnly} onClick={() => fire("retry")}>
-                  Retry failed step
+                  {t("Retry failed step", "실패한 단계 다시 시도")}
                 </Button>
               )}
               {f.state === "running" && (
                 <Button disabled={busy || readOnly} onClick={() => fire("resume")}>
-                  Check interrupted step
+                  {t("Check interrupted step", "중단된 단계 확인")}
                 </Button>
               )}
               {["draft", "waiting", "failed"].includes(f.state) && (
                 <Button variant="ghost" disabled={busy || readOnly} onClick={() => fire("cancel")}>
-                  Cancel flow
+                  {t("Cancel flow", "플로우 취소")}
                 </Button>
               )}
               {f.state === "done" && (
                 <Button disabled={busy || readOnly} onClick={() => fire("template")}>
-                  Save flow template
+                  {t("Save flow template", "템플릿으로 저장")}
                 </Button>
               )}
             </article>

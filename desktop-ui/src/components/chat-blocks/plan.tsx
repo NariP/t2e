@@ -1,4 +1,4 @@
-import { useBotView } from "@/lib/bots";
+import { useBotView, useWorkspacePart } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { type BranchNode, type StepState, branchTree, progress, stepState } from "@/lib/plan-view";
 import { useSessionGit } from "@/lib/session-git";
@@ -35,6 +35,7 @@ export function ChatPlan({
   const plan = bot?.plans?.find((p) => p.id === planId);
   const linked = plan?.steps.map((s) => s.sessionId).filter((x): x is string => !!x) ?? [];
   const sessions = data.sessions;
+  const projects = useWorkspacePart((d) => d.projects);
   const key = linked
     .map((id) => {
       const s = sessions.find((x) => x.id === id);
@@ -60,8 +61,15 @@ export function ChatPlan({
     );
   const p = progress(states);
   const ready = states.filter((s) => s === "ready").length;
+  const home = (id: string) => {
+    const project = sessions.find((s) => s.id === id)?.projectId;
+    return projects?.find((p) => p.id === project)?.path;
+  };
   const tree = branchTree(
-    linked.map((id) => git[id]).filter((g): g is NonNullable<typeof g> => !!g),
+    linked.flatMap((id) => {
+      const g = git[id];
+      return g ? [{ ...g, repo: home(id) || g.repo }] : [];
+    }),
   );
   const openPrs = linked
     .map((id) => git[id])

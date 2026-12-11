@@ -346,7 +346,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             runner,
             operation: { kind: "figmaStatus" },
           });
-          return [runner, rows[0]?.status ?? "missing"];
+          return [runner, (rows[0]?.status ?? "missing").replace(" ", "_")];
         }),
       );
       return Object.fromEntries(results);
