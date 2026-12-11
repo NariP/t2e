@@ -86,6 +86,65 @@ pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
     db.execute("INSERT INTO conversation_mail(request,source,target,action,instruction,queue_request,state) VALUES(?,?,?,?,?,?,?)",params![key,source,target,action.name(),instruction,ticket,if matches!(action,Action::Notify){"done"}else{"queued"}]).map_err(error)?;
     Ok(json!({"target":target}))
 }
+pub(crate) fn send_action(
+    db: &Connection,
+    source: &str,
+    target: &str,
+    action: &str,
+    instruction: &str,
+    request: &str,
+    options: Options,
+) -> Result<Value> {
+    let action = match action {
+        "forward" => Action::Forward,
+        "ask" => Action::Ask,
+        "notify" => Action::Notify,
+        _ => return Err("Choose ask or notify.".into()),
+    };
+    send(
+        db,
+        Letter {
+            source: source.to_owned(),
+            target: target.to_owned(),
+            action,
+            instruction: instruction.to_owned(),
+            request: request.to_owned(),
+            options,
+        },
+    )
+}
+pub fn cancel(db: &Connection, source: &str, request: &str) -> Result<Value> {
+    let key = required(request, 128)?;
+    let row: Option<(String, String)> = db
+        .query_row(
+            "SELECT queue_request,state FROM conversation_mail WHERE request=? AND source=?",
+            params![key, source],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(error)?;
+    let Some((queue_request, state)) = row else {
+        return Err("Unknown inquiry.".into());
+    };
+    if state != "queued" {
+        return Err("Only a waiting inquiry can be cancelled.".into());
+    }
+    let removed = db
+        .execute(
+            "DELETE FROM followups WHERE request=? AND state IN ('ready','held')",
+            [&queue_request],
+        )
+        .map_err(error)?;
+    if removed == 0 {
+        return Err("That inquiry is already running and cannot be cancelled.".into());
+    }
+    db.execute(
+        "UPDATE conversation_mail SET state='cancelled' WHERE request=? AND source=?",
+        params![key, source],
+    )
+    .map_err(error)?;
+    Ok(json!({"id":key,"state":"cancelled"}))
+}
 pub fn report(
     db: &Connection,
     thread: &str,

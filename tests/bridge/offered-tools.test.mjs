@@ -129,3 +129,10 @@ test("the key-entry form is one open_panel call, not a second tool", () => {
   assert.match(toolHelp("open_panel").instructions, /vault-add/);
   assert.doesNotMatch(description(), /request_secret/);
 });
+
+test("session_inquiry uses the app declaration and needs no approval", () => {
+  offerAsApp(["session_inquiry"]);
+  assert.ok(dynamicTool().inputSchema.properties.action.enum.includes("session_inquiry"));
+  assert.equal(needsAppToolApproval("session_inquiry", { operation: "ask" }), false);
+  assert.match(toolHelp("session_inquiry").instructions, /find.*ask.*notify.*status.*cancel/);
+});

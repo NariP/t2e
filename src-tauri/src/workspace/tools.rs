@@ -8,6 +8,7 @@ pub mod connector_drafts;
 mod connectors;
 mod conversations;
 mod flow_calls;
+mod inquiries;
 mod journal;
 mod memory;
 mod panels;
@@ -24,7 +25,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 47] = [
+pub const AVAILABLE: [&str; 48] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -72,6 +73,7 @@ pub const AVAILABLE: [&str; 47] = [
     "notices",
     "open_panel",
     "terminal",
+    "session_inquiry",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -211,6 +213,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
             crate::renderer::terminals::Terminals::shared(),
         ),
         "terminal" => terminals::call(ctx, &scope, args),
+        "session_inquiry" => inquiries::call(ctx, &scope, args),
         "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, thread, ctx.read_only, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",
