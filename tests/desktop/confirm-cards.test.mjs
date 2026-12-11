@@ -272,3 +272,113 @@ test("F01-09 expired, unconfirmed crash, changed target, unknown ticket and extr
     [],
   );
 });
+
+test("AC-48 artifact_share renders a t2e-confirm card, cancelling keeps scope untouched, and confirming shares the same original artifact ID with the target org and project", async (t) => {
+  const app = await conversationApp(t);
+  const { id: mine } = await projectWith(app, "sample-app", "personal");
+  const { id: marketing } = await projectWith(app, "marketing-app", "company");
+  const created = await app.backend.invoke("artifact_library", {
+    request: {
+      op: "create",
+      requestId: crypto.randomUUID(),
+      context: { organization: "personal", project: mine },
+      bundle: {
+        manifest: {
+          schemaVersion: 1,
+          packageId: "weekly-report",
+          name: "Weekly report",
+          version: "1.0.0",
+          kind: "workflow",
+          steps: ["Collect", "Summarize"],
+        },
+        files: {},
+      },
+    },
+  });
+
+  await plan(app, {
+    "Weekly report를 Company 마케팅에 공유해줘": [
+      {
+        action: "artifact_share",
+        args: { artifactId: created.id, targets: [{ org: "company", project: marketing }] },
+      },
+    ],
+  });
+
+  const { view, ui } = await openProject(app);
+
+  const listIn = (context) =>
+    app.backend.invoke("artifact_library", { request: { op: "list", context } });
+  const getOriginal = () =>
+    app.backend.invoke("artifact_library", {
+      request: { op: "get", id: created.id, context: { organization: "personal", project: mine } },
+    });
+
+  await ui.send("Weekly report를 Company 마케팅에 공유해줘");
+  const first = await card(view, 0);
+  assert.match(first.textContent, /‘Weekly report’ 공유/);
+  assert.match(
+    first.textContent,
+    /공유 대상은 같은 원본을 그대로 쓰고 고칠 수 있어요\. 복사본은 만들지 않아요\./,
+  );
+  const targetText = first.querySelector('[aria-label="대상"]').textContent;
+  assert.match(targetText, /Weekly report/);
+  assert.match(targetText, /워크플로/);
+  assert.match(targetText, /Company · marketing-app/);
+  assert.equal(first.querySelector(".status-badge").textContent, "확인 대기");
+  assert.equal(first.dataset.danger, undefined);
+  assert.equal(view.doc.querySelector(".approval-card"), null);
+
+  assert.deepEqual(await listIn({ organization: "company", project: marketing }), []);
+  assert.deepEqual((await getOriginal()).grants, []);
+
+  button(first, "취소").click();
+  await until(() => first.textContent.includes("취소했어요."), "share cancelled output");
+  assert.equal(first.querySelector(".status-badge").textContent, "취소됨");
+  assert.equal(button(first, "공유"), undefined);
+  assert.equal(calls(app, "ticket_cancel").length, 1);
+  assert.deepEqual(
+    await listIn({ organization: "company", project: marketing }),
+    [],
+    "cancelling leaves target project without access",
+  );
+  assert.deepEqual((await getOriginal()).grants, [], "cancelling keeps original grants untouched");
+
+  await ui.send("Weekly report를 Company 마케팅에 공유해줘");
+  const second = await card(view, 1);
+  const shareBtn = button(second, "공유");
+  shareBtn.click();
+  shareBtn.click();
+  await until(
+    () => second.textContent.includes("‘Weekly report’을(를) 1곳에 더 공유했어요."),
+    "shared confirmation",
+  );
+  assert.equal(second.querySelector(".status-badge").textContent, "완료");
+  assert.equal(calls(app, "ticket_commit").length, 1, "double-click commits share once");
+  assert.equal(button(second, "공유"), undefined);
+  assert.equal(button(second, "취소"), undefined);
+
+  const sharedRows = await listIn({ organization: "company", project: marketing });
+  assert.equal(sharedRows.length, 1);
+  assert.equal(sharedRows[0].id, created.id, "target sees the same original artifact ID");
+  assert.deepEqual(sharedRows[0].grants, [{ organization: "company", project: marketing }]);
+  const ownerRows = await listIn({ organization: "personal", project: mine });
+  assert.equal(ownerRows.length, 1, "no copy is created in owner project");
+  assert.equal(ownerRows[0].id, created.id);
+
+  const [thread] = await ask(app, { kind: "threads", space: mine, search: "", archived: false });
+  const reopened = await openProject(app);
+  await reopened.ui.openSession(thread.title);
+  const againCancelled = await card(reopened.view, 0);
+  const againDone = await card(reopened.view, 1);
+  await until(
+    () => againCancelled.querySelector(".status-badge").textContent === "취소됨",
+    "cancelled state after reopen",
+  );
+  await until(
+    () => againDone.querySelector(".status-badge").textContent === "완료",
+    "done state after reopen",
+  );
+  assert.equal(calls(app, "ticket_commit").length, 0, "reopening commits nothing");
+  assert.deepEqual(problems(app), []);
+});
