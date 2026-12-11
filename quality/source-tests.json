@@ -2794,5 +2794,38 @@
     "ids": [
       "F13-02"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-draft-cards.test.mjs",
+    "name": "AC-23 AC-26 an add-on asked for in chat opens a preview card, closing saves nothing, 저장 makes one original, 내보내기 writes the package and a later change shows what differs before it is saved",
+    "ids": [
+      "AC-23",
+      "AC-26"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-draft-cards.test.mjs",
+    "name": "AC-44 a workflow and a script made in chat become one original each, and naming them in a new conversation shows the change on a card and edits the same originals",
+    "ids": [
+      "AC-44"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-draft-cards.test.mjs",
+    "name": "AC-48 a personal workflow is shared with a company project only after 공유 on the confirmation card, that project then edits the same original, and a project outside the shared scope is refused",
+    "ids": [
+      "AC-48"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-draft-cards.test.mjs",
+    "name": "an unknown draft id says it cannot be found and a block with extra fields stays plain code",
+    "ids": [
+      "AC-23"
+    ]
   }
 ]

@@ -1,6 +1,7 @@
 import { ChatAddonBlock } from "@/features/addons/ChatAddonBlock";
 import { ChromeImport } from "@/features/browser/ChromeImport";
 import { BrowserRequestCard } from "@/features/browser/RequestCard";
+import { addonDraftId, addonDraftSchema } from "@/lib/addon-draft";
 import { attemptSync } from "@/lib/attempt";
 import {
   blockLanguage,
@@ -35,6 +36,7 @@ import { JournalPanel } from "../journal-panel";
 import { MediaPreviewButton } from "../media-preview";
 import { Pressable } from "../ui/rows";
 import { useWorkbench } from "../workbench";
+import { ChatAddonDraft } from "./addon-draft";
 import { ChatBot } from "./bot";
 import { ChatBotTasks } from "./bot-tasks";
 import { ChatChart } from "./chart";
@@ -189,6 +191,10 @@ function Block({
             canExecute={canExecute}
           />
         );
+      if (language === "t2e-addon-draft")
+        return (
+          <ChatAddonDraft id={parseBlock(addonDraftSchema, source).id} canExecute={canExecute} />
+        );
       if (language === "t2e-handoff")
         return <ChatHandoff botId={parseBlock(handoffSchema, source).botId} />;
       if (language === "t2e-telegram")
@@ -341,6 +347,7 @@ export function ChatMarkdown({
             !(language === "t2e-storage" && storageTicket(source) === null) &&
             !(language === "t2e-confirm" && confirmTicketId(source) === null) &&
             !(language === "t2e-connector-draft" && connectorDraftId(source) === null) &&
+            !(language === "t2e-addon-draft" && addonDraftId(source) === null) &&
             [
               "mermaid",
               "chart",
@@ -365,6 +372,7 @@ export function ChatMarkdown({
               "t2e-storage",
               "t2e-confirm",
               "t2e-connector-draft",
+              "t2e-addon-draft",
             ].includes(language)
           )
             return (

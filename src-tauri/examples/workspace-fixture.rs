@@ -683,6 +683,8 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::storage::storage_clean_reviewed,
             t2e::workspace::tools::connector_drafts::connector_draft_review,
             t2e::workspace::tools::connector_drafts::connector_draft_decide,
+            t2e::workspace::tools::addon_drafts::addon_draft_review,
+            t2e::workspace::tools::addon_drafts::addon_draft_decide,
             update_fixture::release_status,
             update_fixture::release_install
         ])

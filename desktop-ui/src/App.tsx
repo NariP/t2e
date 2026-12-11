@@ -321,6 +321,11 @@ export default function App() {
     setSettingsTab("remote");
     setSidebarOpen(false);
   });
+  signals.settingsTab.useOn((tab) => {
+    setPage("connections");
+    setSettingsTab(tab);
+    setSidebarOpen(false);
+  });
   signals.captureSource.useOn(() => {
     const target = captureSourceTarget();
     if (!target) return;
