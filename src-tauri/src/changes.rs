@@ -78,7 +78,9 @@ mod tests {
     }
 
     fn rename(db: &mut Connection, title: &str) {
-        let tx = db.transaction().unwrap();
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
         tx.execute("UPDATE spaces SET name=? WHERE id='today'", [title])
             .unwrap();
         tx.execute("UPDATE spaces SET memory=? WHERE id='today'", [title])
@@ -104,7 +106,9 @@ mod tests {
         rename(&mut writer, "third");
         watch.check(&out).unwrap();
         assert_eq!(out.take(), vec![WORKSPACE.to_owned()]);
-        let tx = writer.transaction().unwrap();
+        let tx = writer
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
         tx.execute("UPDATE spaces SET name='never' WHERE id='today'", [])
             .unwrap();
         tx.rollback().unwrap();
