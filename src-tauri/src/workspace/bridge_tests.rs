@@ -858,3 +858,88 @@ printf '%s\n' '{"type":"message","id":"a","text":"Read"}' '{"type":"done","statu
         .unwrap();
     assert_eq!(drafts, 0);
 }
+
+#[test]
+fn slow_app_tool_does_not_block_concurrent_events_or_stop_signal() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"app_tool","id":"slow-1","action":"sessions","args":{}}'
+printf '%s\n' '{"type":"message","id":"m1","text":"Still responsive"}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"stop"'*)
+      printf '%s\n' "$line" > "$OUT/stopped"
+      printf '%s\n' '{"type":"done","status":"stopped"}'
+      exit 0
+      ;;
+  esac
+done
+"#,
+    );
+    let _run = crate::workspace::cancel::Run::begin(&fixture.thread).unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    let emitted = Arc::new(Mutex::new(Vec::<String>::new()));
+    let emitted_watch = Arc::clone(&emitted);
+    let thread_id = fixture.thread.clone();
+    let stopper = std::thread::spawn(move || {
+        started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let mut saw_message = false;
+        for _ in 0..100 {
+            if emitted_watch
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|t| t == "Still responsive")
+            {
+                saw_message = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            saw_message,
+            "message event did not arrive while tool blocked"
+        );
+        crate::workspace::cancel::stop_work(thread_id).unwrap();
+    });
+
+    let start_at = Instant::now();
+    let agent = agent("risky");
+    let emitted_cb = Arc::clone(&emitted);
+    let outcome = run_with_tool(
+        cmd,
+        &request(&fixture, &agent, RunnerId::Claude),
+        move |_, text| {
+            emitted_cb.lock().unwrap().push(text.to_owned());
+        },
+        Arc::new(move |_, _, _| {
+            let _ = started_tx.send(());
+            let _ = release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+            json!({"ok": true})
+        }),
+    );
+    let elapsed = start_at.elapsed();
+    let _ = release_tx.send(());
+    stopper.join().unwrap();
+    assert_eq!(
+        outcome.err().as_deref(),
+        Some("사용자가 작업을 중단했어요.")
+    );
+    assert!(elapsed < Duration::from_secs(2), "took {:?}", elapsed);
+    assert!(fs::read_to_string(out.path().join("stopped"))
+        .unwrap()
+        .contains("stop"));
+    assert!(emitted
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|t| t == "Still responsive"));
+}

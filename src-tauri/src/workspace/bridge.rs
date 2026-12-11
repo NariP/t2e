@@ -470,30 +470,38 @@ fn meter(data: &Value, meter: &mut Meter) {
 }
 
 const ACTIVITIES: i64 = 200;
-fn note(db: &Connection, request: &Request, event: &Value) -> Result<(), String> {
-    let clip = |key: &str, max: usize| -> String {
-        event[key]
-            .as_str()
-            .unwrap_or("")
-            .chars()
-            .take(max)
-            .collect()
-    };
-    let text = clip("text", 200);
+fn note_fields(
+    db: &Connection,
+    thread: &str,
+    request_id: &str,
+    text: &str,
+    detail: &str,
+) -> Result<(), String> {
+    let text: String = text.chars().take(200).collect();
     if text.trim().is_empty() {
         return Ok(());
     }
+    let detail: String = detail.chars().take(2000).collect();
     db.execute(
         "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
-        params![request.thread, request.request, text, clip("detail", 2000)],
+        params![thread, request_id, text, detail],
     )
     .map_err(|e| e.to_string())?;
     db.execute(
         "DELETE FROM run_activities WHERE thread=?1 AND id<=(SELECT id FROM run_activities WHERE thread=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
-        params![request.thread, ACTIVITIES],
+        params![thread, ACTIVITIES],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+fn note(db: &Connection, request: &Request, event: &Value) -> Result<(), String> {
+    note_fields(
+        db,
+        request.thread,
+        request.request,
+        event["text"].as_str().unwrap_or(""),
+        event["detail"].as_str().unwrap_or(""),
+    )
 }
 const UNCONFIRMED: &str = "실행기의 수신 확인을 받지 못했어요.";
 fn steer_id(request: &str) -> Option<String> {
@@ -613,10 +621,68 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
     }
     Ok(())
 }
+enum OwnedEffect {
+    Drain(String),
+    Start {
+        thread: String,
+        request: String,
+        text: String,
+        options: super::Options,
+    },
+    Routines,
+}
+impl From<super::tools::Effect<'_>> for OwnedEffect {
+    fn from(effect: super::tools::Effect<'_>) -> Self {
+        match effect {
+            super::tools::Effect::Drain(thread) => Self::Drain(thread.to_owned()),
+            super::tools::Effect::Start {
+                thread,
+                request,
+                text,
+                options,
+            } => Self::Start {
+                thread: thread.to_owned(),
+                request: request.to_owned(),
+                text: text.to_owned(),
+                options,
+            },
+            super::tools::Effect::Routines => Self::Routines,
+        }
+    }
+}
+impl OwnedEffect {
+    fn deliver(self, notify: &dyn Fn(super::tools::Effect)) {
+        match self {
+            Self::Drain(thread) => notify(super::tools::Effect::Drain(&thread)),
+            Self::Start {
+                thread,
+                request,
+                text,
+                options,
+            } => notify(super::tools::Effect::Start {
+                thread: &thread,
+                request: &request,
+                text: &text,
+                options,
+            }),
+            Self::Routines => notify(super::tools::Effect::Routines),
+        }
+    }
+}
+pub(crate) type ToolHandler =
+    Arc<dyn Fn(&super::tools::Context, &str, &Value) -> Value + Send + Sync>;
 pub fn run(
+    cmd: Command,
+    request: &Request,
+    emit: impl FnMut(bool, &str),
+) -> Result<Finished, String> {
+    run_with_tool(cmd, request, emit, Arc::new(super::tools::call))
+}
+pub(crate) fn run_with_tool(
     mut cmd: Command,
     request: &Request,
     mut emit: impl FnMut(bool, &str),
+    tool_call: ToolHandler,
 ) -> Result<Finished, String> {
     let db = super::database(request.root)?;
     expire(&db, request.thread)?;
@@ -673,7 +739,14 @@ pub fn run(
     let mut transcript = Transcript::default();
     let mut usage = Meter::default();
     let mut stopping: Option<Instant> = None;
+    let (effect_tx, effect_rx) = mpsc::channel::<OwnedEffect>();
+    let drain_effects = || {
+        while let Ok(effect) = effect_rx.try_recv() {
+            effect.deliver(request.notify);
+        }
+    };
     let outcome = (|| loop {
+        drain_effects();
         if stopping.is_none() && super::cancel::check().is_err() {
             let _ = send(&input, &json!({"type":"stop"}));
             stopping = Some(Instant::now() + Duration::from_secs(5));
@@ -729,37 +802,62 @@ pub fn run(
             }
             "activity" => note(&db, request, &event)?,
             "app_tool" => {
-                let mut reply = json!({"type":"tool_result","id":event["id"]});
-                let result = super::tools::call(
-                    &super::tools::Context {
-                        db: &db,
-                        root: request.root,
-                        thread: request.thread,
-                        options: request.options,
-                        notify: request.notify,
-                        read_only: request.agent.read_only,
-                    },
-                    event["action"].as_str().unwrap_or(""),
-                    &event["args"],
-                );
-                if result["panel"].is_string() {
-                    let detail = json!({
-                        "event": "t2e-tool",
-                        "id": format!("{}:{}", request.request, event["id"].as_str().unwrap_or("")),
-                        "action": event["action"],
-                        "result": result,
-                    });
-                    note(
-                        &db,
-                        request,
-                        &json!({"text": format!("t2e · {}", event["action"].as_str().unwrap_or("")), "detail": detail.to_string()}),
-                    )?;
-                }
-                match result.get("error").and_then(Value::as_str) {
-                    Some(message) => reply["error"] = json!(message),
-                    None => reply["result"] = result,
-                }
-                send(&input, &reply)?
+                let tool_root = request.root.to_path_buf();
+                let tool_thread = request.thread.to_owned();
+                let tool_req = request.request.to_owned();
+                let tool_options = request.options.clone();
+                let read_only = request.agent.read_only;
+                let tool_input = Arc::clone(&input);
+                let effect_tx = effect_tx.clone();
+                let tool_call = Arc::clone(&tool_call);
+                let call_id = event["id"].clone();
+                let call_action = event["action"].as_str().unwrap_or("").to_owned();
+                let call_args = event["args"].clone();
+                std::thread::spawn(move || {
+                    let mut reply = json!({"type":"tool_result","id":call_id});
+                    let result = match super::database(&tool_root) {
+                        Ok(tool_db) => {
+                            let notify = |effect: super::tools::Effect| {
+                                let _ = effect_tx.send(OwnedEffect::from(effect));
+                            };
+                            let result = tool_call(
+                                &super::tools::Context {
+                                    db: &tool_db,
+                                    root: &tool_root,
+                                    thread: &tool_thread,
+                                    options: &tool_options,
+                                    notify: &notify,
+                                    read_only,
+                                },
+                                &call_action,
+                                &call_args,
+                            );
+                            if result["panel"].is_string() {
+                                let id_str = call_id.as_str().unwrap_or("");
+                                let detail = json!({
+                                    "event": "t2e-tool",
+                                    "id": format!("{tool_req}:{id_str}"),
+                                    "action": call_action,
+                                    "result": result,
+                                });
+                                let _ = note_fields(
+                                    &tool_db,
+                                    &tool_thread,
+                                    &tool_req,
+                                    &format!("t2e · {call_action}"),
+                                    &detail.to_string(),
+                                );
+                            }
+                            result
+                        }
+                        Err(err) => json!({"error": err}),
+                    };
+                    match result.get("error").and_then(Value::as_str) {
+                        Some(message) => reply["error"] = json!(message),
+                        None => reply["result"] = result,
+                    }
+                    let _ = send(&tool_input, &reply);
+                });
             }
             "done" => {
                 return match event["status"].as_str() {
@@ -783,6 +881,7 @@ pub fn run(
             _ => {}
         }
     })();
+    drain_effects();
     if outcome.is_err() {
         let partial = transcript.text();
         if !partial.is_empty() {
