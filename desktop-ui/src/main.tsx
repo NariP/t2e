@@ -1,12 +1,10 @@
 import { ignoreOptional } from "@/lib/error-text";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { CapturePanelHost } from "./components/capture-panel";
 import { ConnectionGuide } from "./components/connection-guide";
-import { DesktopPet } from "./components/desktop-pet";
-import RemoteApp from "./components/remote-app";
 import { Timed } from "./components/render-probe";
 import { ScreenFallback } from "./components/ui/error-line";
 import { Toaster } from "./components/ui/toast";
@@ -17,6 +15,11 @@ import "./index.css";
 import "./dashboard.css";
 import "./compact-composer.css";
 import "./message-content.css";
+
+const DesktopPet = lazy(() =>
+  import("./components/desktop-pet").then((m) => ({ default: m.DesktopPet })),
+);
+const RemoteApp = lazy(() => import("./components/remote-app"));
 
 if (isTauri() && !remoteWorkspace && !new URLSearchParams(location.search).has("pet")) {
   let stop: (() => void) | undefined;
@@ -44,9 +47,13 @@ if (!root) throw Error("Missing #root");
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     {new URLSearchParams(location.search).has("pet") ? (
-      <DesktopPet />
+      <Suspense fallback={null}>
+        <DesktopPet />
+      </Suspense>
     ) : remoteWorkspace ? (
-      <RemoteApp />
+      <Suspense fallback={null}>
+        <RemoteApp />
+      </Suspense>
     ) : (
       <Timed id="app">
         <ConnectionGuide>

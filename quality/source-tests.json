@@ -1163,6 +1163,46 @@
   },
   {
     "suite": "node",
+    "file": "tests/performance/conversation-list-renders.test.mjs",
+    "name": "a new message in one of 40 listed conversations re-renders no other conversation row",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/conversation-list-renders.test.mjs",
+    "name": "typing a project search that keeps every conversation listed re-renders zero rows",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/quick-search.test.mjs",
+    "name": "each quick-search keystroke reads every saved request once and re-reads none when the search is unchanged",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/transcript-scroll-renders.test.mjs",
+    "name": "scrolling an open conversation redraws none of the rows or the controls under it",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/startup-bundle.test.mjs",
+    "name": "the desktop screen loads remote, pet, account and single-panel screens only when they are opened",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/factory/architecture.test.mjs",
     "name": "comment check outside the strict source tree keeps only lint suppressions with a reason, type references and licence lines",
     "ids": [

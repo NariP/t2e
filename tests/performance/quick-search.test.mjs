@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { bundleScreen, mountScreen } from "./render-harness.mjs";
+
+test("each quick-search keystroke reads every saved request once and re-reads none when the search is unchanged", async (t) => {
+  const view = mountScreen(await bundleScreen({ SearchDialog: "@/app/dialogs" }));
+  t.after(() => view.close());
+  let reads = 0;
+  const tasks = Array.from({ length: 300 }, (_, i) => ({
+    id: String(i),
+    org: "personal",
+    agent: "Codex",
+    state: "draft",
+    get text() {
+      reads++;
+      return `Saved request ${i}`;
+    },
+  }));
+  const props = {
+    open: true,
+    onOpenChange() {},
+    tasks,
+    onNavigate() {},
+    onTask() {},
+  };
+  await view.render("SearchDialog", props);
+  const input = view.doc.querySelector('input[aria-label="검색어"]');
+  assert.ok(input);
+  for (const value of ["z", "zq", "zqx"]) {
+    reads = 0;
+    await view.type(input, value);
+    assert.equal(reads, tasks.length, `typing "${value}"`);
+  }
+  assert.ok(view.doc.querySelector(".search-empty"));
+  reads = 0;
+  await view.type(input, "request 29");
+  assert.equal(reads, tasks.length + 5, "one pass to match, then the five shown");
+  assert.equal(view.doc.querySelector(".search-results").children.length, 5);
+  reads = 0;
+  await view.render("SearchDialog", { ...props });
+  assert.equal(reads, 0, "a parent render with the same search");
+});

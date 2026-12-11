@@ -1,55 +1,69 @@
 import { attempt } from "@/lib/attempt";
-import { perWorkspace, sameRows, useBots, useSyncedProjects, useWorkspaceSelect } from "@/lib/bots";
+import {
+  perWorkspace,
+  sameList,
+  sameRow,
+  useBots,
+  useSyncedProjects,
+  useWorkspaceSelect,
+} from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { type OrganizationTag, PERSONAL, visibleIn } from "@/lib/orgs";
 import { projectGroups } from "@/lib/project-navigation";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { type Project, call, nativeWorkspace } from "@/lib/workspace";
 import { workspaceLoaded, workspaceStore } from "@/lib/workspace-store";
-import {
-  Archive,
-  ArchiveRestore,
-  Clock3,
-  Folder,
-  FolderPlus,
-  LoaderCircle,
-  Plus,
-  Search,
-  Unplug,
-} from "lucide-react";
-import { useEffect, useState } from "react";
+import { Folder, FolderPlus, Plus, Search, Unplug } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { pickFolder } from "../features/workspace/api";
-import { AgentMark } from "./agent-mark";
-import { BotAvatar, normalizeAvatar } from "./bot-avatar";
 import { OrganizationTagSelect } from "./organization-tag-select";
+import { type NavRow, NavSessionRow } from "./project-nav-row";
 import type { WorkSeed } from "./project-workspace";
 import { SideNavigator } from "./side-navigator";
 import { Button } from "./ui/button";
-import { Checkbox } from "./ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { MenuButton } from "./ui/rows";
+let keptRows = new Map<string, NavRow>();
 const navRows = perWorkspace((data) => {
+  const kept = new Map<string, NavRow>();
+  const all = data.sessions.map((s) => {
+    const row: NavRow = {
+      id: s.id,
+      projectId: s.projectId,
+      title: s.title,
+      provider: s.provider,
+      kind: s.kind,
+      botId: s.botId,
+      status: s.status,
+      archived: !!s.archived,
+      queued: !!s.followUps?.length,
+    };
+    const old = keptRows.get(s.id);
+    const next = old && sameRow(old, row) ? old : row;
+    kept.set(s.id, next);
+    return next;
+  });
+  keptRows = kept;
   const at = new Map(data.sessions.map((s) => [s.id, Date.parse(s.updatedAt) || 0]));
-  const rank = new Map(
-    data.sessions
-      .filter((s) => s.kind !== "bot-chat")
-      .sort((a, b) => (at.get(b.id) ?? 0) - (at.get(a.id) ?? 0) || a.id.localeCompare(b.id))
-      .map((s, i) => [s.id, i]),
-  );
-  return data.sessions.map((s) => ({
-    id: s.id,
-    projectId: s.projectId,
-    title: s.title,
-    provider: s.provider,
-    kind: s.kind,
-    botId: s.botId,
-    status: s.status,
-    archived: !!s.archived,
-    queued: !!s.followUps?.length,
-    rank: rank.get(s.id) ?? -1,
-  }));
+  const ranked = all
+    .filter((s) => s.kind !== "bot-chat")
+    .sort((a, b) => (at.get(b.id) ?? 0) - (at.get(a.id) ?? 0) || a.id.localeCompare(b.id));
+  return { all, ranked };
 });
+function byGroup(rows: NavRow[], groupId: (id: string) => string, archived: boolean) {
+  const groups = new Map<string, NavRow[]>();
+  for (const s of rows) {
+    if (s.archived !== archived) continue;
+    const group = groupId(s.projectId);
+    const list = groups.get(group);
+    if (list) list.push(s);
+    else groups.set(group, [s]);
+  }
+  return groups;
+}
+const sameNav = (a: ReturnType<typeof navRows>, b: ReturnType<typeof navRows>) =>
+  a === b || (sameList(a.all, b.all) && sameList(a.ranked, b.ranked));
 export function ProjectNavigator({
   org,
   sessionId,
@@ -92,7 +106,8 @@ export function ProjectNavigator({
   const [tag, setTag] = useState<OrganizationTag>(PERSONAL);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const projects = useSyncedProjects();
-  const rows = useWorkspaceSelect(navRows, sameRows);
+  const nav = useWorkspaceSelect(navRows, sameNav);
+  const rows = nav.all;
   const syncError = useWorkspaceError();
   const [query, setQuery] = useState("");
   const [archived, setArchived] = useState(false);
@@ -104,7 +119,7 @@ export function ProjectNavigator({
     setSelected([]);
     setDeleteOpen(false);
   }
-  const grouping = projectGroups(projects);
+  const grouping = useMemo(() => projectGroups(projects), [projects]);
   const archivedRows = rows.filter(
     (s) =>
       s.archived &&
@@ -120,6 +135,13 @@ export function ProjectNavigator({
     (s) => !["running", "waiting", "queued", "sleeping"].includes(s.status) && !s.queued,
   );
   const selectedRows = eligible.filter((s) => selected.includes(s.id));
+  const listedByGroup = useMemo(
+    () => byGroup(nav.ranked, grouping.groupId, archived),
+    [nav.ranked, grouping, archived],
+  );
+  const needle = query.toLowerCase();
+  const selectSession = (id: string, on: boolean) =>
+    setSelected((old) => (on ? [...old, id] : old.filter((x) => x !== id)));
   async function deleteSelected() {
     if (!selectedRows.length) return;
     setDeleting(true);
@@ -146,17 +168,6 @@ export function ProjectNavigator({
   useEffect(() => {
     if (syncError) setError(syncError);
   }, [syncError]);
-  async function archive(id: string, value: boolean) {
-    await attempt(
-      async () => {
-        await call("manage_session", { sessionId: id, archived: value });
-        await workspaceStore.refresh();
-      },
-      (e) => {
-        setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
-      },
-    );
-  }
   async function connect(target: string) {
     setAdding(false);
     return await attempt(
@@ -301,15 +312,10 @@ export function ProjectNavigator({
         {grouping.roots
           .filter((p) => visibleIn(p.org, org))
           .map((p) => {
-            const sessions = rows
-              .filter(
-                (s) =>
-                  s.rank >= 0 && grouping.groupId(s.projectId) === p.id && s.archived === archived,
-              )
-              .sort((a, b) => a.rank - b.rank)
-              .filter((s) => `${p.name} ${s.title}`.toLowerCase().includes(query.toLowerCase()));
-            if (query && !sessions.length && !p.name.toLowerCase().includes(query.toLowerCase()))
-              return null;
+            const sessions = (listedByGroup.get(p.id) ?? []).filter((s) =>
+              `${p.name} ${s.title}`.toLowerCase().includes(needle),
+            );
+            if (query && !sessions.length && !p.name.toLowerCase().includes(needle)) return null;
             return (
               <details key={p.id} open>
                 <summary>
@@ -356,72 +362,24 @@ export function ProjectNavigator({
                   ? sessions
                   : sessions.filter((s, index) => index < 4 || s.id === sessionId)
                 ).map((s) => (
-                  <div
-                    className={`project-nav-row ${s.id === sessionId ? "selected" : ""}`}
+                  <NavSessionRow
                     key={s.id}
-                  >
-                    {archived && (
-                      <Checkbox
-                        className="archive-session-checkbox"
-                        checked={selectedRows.some((row) => row.id === s.id)}
-                        disabled={deleting || !eligible.some((row) => row.id === s.id)}
-                        onChange={(on) =>
-                          setSelected((old) =>
-                            on ? [...old, s.id] : old.filter((id) => id !== s.id),
-                          )
-                        }
-                      >
-                        <span className="sr-only">{s.title} 삭제 선택</span>
-                      </Checkbox>
-                    )}
-                    <MenuButton
-                      className="project-nav-session"
-                      title={projects.find((project) => project.id === s.projectId)?.path}
-                      aria-current={s.id === sessionId ? "page" : undefined}
-                      onClick={() =>
-                        onOpen({
-                          projectId: s.projectId,
-                          sessionId: s.id,
-                          provider: s.provider,
-                          prompt: "",
-                          nonce: Date.now(),
-                        })
-                      }
-                    >
-                      <AgentMark provider={s.provider} />
-                      <span>{s.title}</span>
-                      {s.kind === "bot-task" &&
-                        s.botId &&
-                        (() => {
-                          const b = bots.find((x) => x.id === s.botId);
-                          return (
-                            <BotAvatar
-                              spec={normalizeAvatar(b?.avatar, s.botId)}
-                              mood="idle"
-                              size={16}
-                              label={`${b?.name || "봇"} 봇의 작업`}
-                            />
-                          );
-                        })()}
-                    </MenuButton>
-                    {s.status === "queued" ? (
-                      <Clock3 size={13} aria-label="실행 대기" />
-                    ) : s.status === "running" ? (
-                      <LoaderCircle className="session-spinner" size={13} aria-label="실행 중" />
-                    ) : s.status === "waiting" ? (
-                      <i className="session-waiting" aria-label="확인 필요" />
-                    ) : (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        className="session-archive"
-                        aria-label={s.archived ? `${s.title} 보관 해제` : `${s.title} 보관`}
-                        onClick={() => void archive(s.id, !s.archived)}
-                      >
-                        {s.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
-                      </Button>
-                    )}
-                  </div>
+                    row={s}
+                    current={s.id === sessionId}
+                    path={projects.find((project) => project.id === s.projectId)?.path}
+                    bot={
+                      s.kind === "bot-task" && s.botId
+                        ? bots.find((x) => x.id === s.botId)
+                        : undefined
+                    }
+                    archivedMode={archived}
+                    checked={selectedRows.some((row) => row.id === s.id)}
+                    eligible={eligible.some((row) => row.id === s.id)}
+                    deleting={deleting}
+                    onOpen={onOpen}
+                    onError={setError}
+                    onSelect={selectSession}
+                  />
                 ))}
                 {sessions.length > 4 && !query && (
                   <Button

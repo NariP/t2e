@@ -27,6 +27,9 @@ export function SearchDialog({
   onTask: (task: Task) => void;
 }) {
   const [search, setSearch] = useState("");
+  const pages = search ? nav.filter((n) => n.label.includes(search)) : nav;
+  const needle = search.toLowerCase();
+  const found = search ? tasks.filter((t) => t.text.toLowerCase().includes(needle)) : [];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="search-dialog">
@@ -46,44 +49,37 @@ export function SearchDialog({
           />
         </div>
         <div className="search-results">
-          {nav
-            .filter((n) => !search || n.label.includes(search))
-            .map((n) => (
-              <Item
-                size="sm"
-                key={n.id}
-                onClick={() => {
-                  onNavigate(n.id);
-                  onOpenChange(false);
-                }}
-              >
-                <n.icon size={17} />
-                {n.label}
-                <ArrowRight size={14} />
-              </Item>
-            ))}
-          {tasks
-            .filter((t) => search && t.text.toLowerCase().includes(search.toLowerCase()))
-            .slice(0, 5)
-            .map((t) => (
-              <Item
-                size="sm"
-                key={t.id}
-                onClick={() => {
-                  onTask(t);
-                  onOpenChange(false);
-                }}
-              >
-                <MessageSquare size={17} />
-                <span>{t.text}</span>
-                <Badge variant="outline">{t.org}</Badge>
-              </Item>
-            ))}
-          {search &&
-            !nav.some((n) => n.label.includes(search)) &&
-            !tasks.some((t) => t.text.toLowerCase().includes(search.toLowerCase())) && (
-              <p className="search-empty">일치하는 화면이나 요청이 없어요.</p>
-            )}
+          {pages.map((n) => (
+            <Item
+              size="sm"
+              key={n.id}
+              onClick={() => {
+                onNavigate(n.id);
+                onOpenChange(false);
+              }}
+            >
+              <n.icon size={17} />
+              {n.label}
+              <ArrowRight size={14} />
+            </Item>
+          ))}
+          {found.slice(0, 5).map((t) => (
+            <Item
+              size="sm"
+              key={t.id}
+              onClick={() => {
+                onTask(t);
+                onOpenChange(false);
+              }}
+            >
+              <MessageSquare size={17} />
+              <span>{t.text}</span>
+              <Badge variant="outline">{t.org}</Badge>
+            </Item>
+          ))}
+          {search && !pages.length && !found.length && (
+            <p className="search-empty">일치하는 화면이나 요청이 없어요.</p>
+          )}
         </div>
       </DialogContent>
     </Dialog>

@@ -2,31 +2,31 @@ import type { Page } from "@/app/navigation";
 import {
   BotSidePanel,
   ChromePanel,
+  CodeViewPanel,
   McpPanel,
   PolishPanel,
+  ProjectContextPanel,
+  ProviderPanel,
+  ReviewPanel,
   ScopedDeploymentDashboard,
+  SecretEntry,
   SessionCommandPanel,
   SimulatorPanel,
   SkillManager,
   TerminalPanel,
+  WeatherPanel,
 } from "@/app/panels";
 import { type BrowserSeed, BrowserWorkspace } from "@/components/browser-workspace";
-import { CodeViewPanel } from "@/components/code-view/panel";
 import { FigmaConnectionPanel } from "@/components/figma-connection";
 import { GoogleConnect } from "@/components/google-connect";
 import { JournalPanel } from "@/components/journal-panel";
-import { ProjectContextPanel } from "@/components/project-context-panel";
 import type { WorkSeed } from "@/components/project-workspace";
 import { ProviderBalances } from "@/components/provider-balances";
-import { ProviderPanel } from "@/components/provider-panel";
-import { ReviewPanel } from "@/components/review-panel";
-import { SecretEntry } from "@/components/secret-entry";
 import { SettingsPanel } from "@/components/settings-panel";
 import { SubscriptionLimits } from "@/components/subscription-limits";
 import { TaskPanel } from "@/components/task-list/panel";
 import { AgentActivity } from "@/components/today-workspace";
 import { UsageOverview } from "@/components/usage-panel";
-import { WeatherPanel } from "@/components/weather-panel";
 import { EnvImport } from "@/features/organizations/EnvImport";
 import { OrganizationLanguage } from "@/features/organizations/language";
 import { displayLanguage } from "@/lib/error-text";

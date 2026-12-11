@@ -35,24 +35,30 @@ import {
   useRef,
   useState,
 } from "react";
-import { BotFlowsLive } from "./bot-flows-live";
-import { BotTaskApprovals } from "./bot-task-approvals";
-import { CaptureReceipts } from "./capture-receipts";
+import { BotFlowsLive as BotFlowsLiveView } from "./bot-flows-live";
+import { BotTaskApprovals as BotTaskApprovalsView } from "./bot-task-approvals";
+import { CaptureReceipts as CaptureReceiptsView } from "./capture-receipts";
 import { ChatMarkdown } from "./chat-blocks/markdown";
 import { ChatProgress } from "./chat-progress";
 import { MessageAttachments } from "./composer-attachments";
-import { FollowupList } from "./followup-controls";
-import { InquiryProgress } from "./inquiry-progress";
+import { FollowupList as FollowupListView } from "./followup-controls";
+import { InquiryProgress as InquiryProgressView } from "./inquiry-progress";
 import { type Feedback, MessageFeedback } from "./message-feedback";
 import { ReplyButton } from "./reply-quote";
 import { SessionServers } from "./session-servers";
-import { NoticePlatformGroup } from "./today-notices";
+import { NoticePlatformGroup as NoticePlatformGroupView } from "./today-notices";
 import "./virtual-messages.css";
 import "./bots.css";
 import { type BotRow, earlierChatIds, useBots, useSessionsById } from "@/lib/bots";
 import type { Session } from "@/lib/workspace";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
 
+const BotFlowsLive = memo(BotFlowsLiveView);
+const BotTaskApprovals = memo(BotTaskApprovalsView);
+const CaptureReceipts = memo(CaptureReceiptsView);
+const FollowupList = memo(FollowupListView);
+const InquiryProgress = memo(InquiryProgressView);
+const NoticePlatformGroup = memo(NoticePlatformGroupView);
 type Message = Session["messages"][number];
 const noNotices: Notice[] = [];
 const noFeedback = () => {};

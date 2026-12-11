@@ -1,12 +1,10 @@
 import { IntegrationDialog, SearchDialog, TaskDialog } from "@/app/dialogs";
 import { TasksPage, UsageHistory, UsageInfo } from "@/app/pages";
-import { ConnectorPanel } from "@/components/connector-panel";
 import { EnergyPopover } from "@/components/energy-control";
 import { JournalPanel } from "@/components/journal-panel";
 import { NotificationInbox } from "@/components/notification-inbox";
 import { OrganizationTagSelect } from "@/components/organization-tag-select";
 import { ProviderBalances } from "@/components/provider-balances";
-import { CreativePanel, ProviderPanel } from "@/components/provider-panel";
 import { ReleaseButton } from "@/components/release-button";
 import { SettingsPanel } from "@/components/settings-panel";
 import { SidebarIcon } from "@/components/sidebar-icon";
@@ -61,7 +59,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SidebarTooltip } from "@/components/ui/sidebar-tooltip";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { VaultPanel } from "@/components/vault-panel";
 import { type UsageReport, readUsage } from "@/lib/usage";
 import {
   AudioLines,
@@ -93,10 +90,14 @@ import {
 import { panelRegistry } from "@/app/panel-registry";
 import {
   BotsPanel,
+  ConnectorPanel,
+  CreativePanel,
   DeploymentDashboard,
   ProjectDesk,
+  ProviderPanel,
   RoutinesPanel,
   SkillManager,
+  VaultPanel,
   WorkerLocations,
 } from "@/app/panels";
 export default function App() {

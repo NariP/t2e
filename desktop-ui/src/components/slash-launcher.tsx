@@ -9,10 +9,14 @@ import { type SlashCommand, filterSlash, matchSlash, slashRequest } from "@/lib/
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import type { Session } from "@/lib/workspace";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
-import { RemoteSessionCard } from "./remote-session-card";
+import { deferred } from "./deferred";
 import { Button } from "./ui/button";
 import { Item } from "./ui/rows";
 import { useWorkbench } from "./workbench";
+
+const RemoteSessionCard = deferred<
+  React.ComponentProps<typeof import("./remote-session-card")["RemoteSessionCard"]>
+>(() => import("./remote-session-card").then((m) => ({ default: m.RemoteSessionCard })));
 
 export function useSlashLauncher({
   value,
