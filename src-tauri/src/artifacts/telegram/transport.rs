@@ -33,15 +33,21 @@ pub fn run(operation: &str, connection: &Value, answer: &str) -> Result<Value, S
     if input.len() > 64_000 {
         return Err("Telegram request is too large".into());
     }
-    let mut child = Command::new(node)
-        .arg(bridge()?)
-        .env_clear()
-        .current_dir("/")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Could not launch the Telegram connector")?;
+    let mut command = Command::new(node);
+    command.arg(bridge()?).env_clear().current_dir("/");
+    exchange(command, &input, Duration::from_secs(40))
+}
+fn exchange(mut command: Command, input: &[u8], limit: Duration) -> Result<Value, String> {
+    use std::os::unix::process::CommandExt;
+    let mut child = crate::process_guard::ChildGuard::new(
+        command
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "Could not launch the Telegram connector")?,
+    );
     let mut reader = child
         .stdout
         .take()
@@ -58,25 +64,21 @@ pub fn run(operation: &str, connection: &Value, answer: &str) -> Result<Value, S
         .stdin
         .take()
         .ok_or("Connector input is unavailable")?
-        .write_all(&input);
-    let deadline = Instant::now() + Duration::from_secs(40);
+        .write_all(input);
+    let deadline = Instant::now() + limit;
     loop {
         if wrote.is_err() || Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child);
             let _ = pipe.join();
             return Err("Telegram request timed out or was interrupted".into());
         }
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) => std::thread::sleep(Duration::from_millis(30)),
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("Telegram process stopped unexpectedly".into());
-            }
+            Err(_) => return Err("Telegram process stopped unexpectedly".into()),
         }
     }
+    child.disarm();
     let bytes = pipe
         .join()
         .map_err(|_| "Telegram response stopped")?
@@ -100,4 +102,28 @@ pub fn run(operation: &str, connection: &Value, answer: &str) -> Result<Value, S
     data.get_mut("result")
         .map(Value::take)
         .ok_or_else(|| "Missing Telegram response".into())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process_guard::tests::{alive, gone_soon, read_pid, FAMILY};
+
+    #[test]
+    fn a_timed_out_telegram_exchange_stops_the_connector_and_its_grandchild() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", FAMILY])
+            .env("T2E_GUARD_DIR", temp.path());
+        let started = std::thread::spawn({
+            let dir = temp.path().to_owned();
+            move || read_pid(&dir.join("child"))
+        });
+        let failed = exchange(command, b"{}", Duration::from_secs(5));
+        assert!(failed.unwrap_err().contains("timed out"));
+        let child = started.join().unwrap();
+        let grandchild = read_pid(&temp.path().join("grandchild"));
+        assert!(!alive(child));
+        assert!(gone_soon(grandchild));
+    }
 }

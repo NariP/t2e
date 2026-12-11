@@ -57,6 +57,7 @@ pub fn database(root: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS thread_run_settings(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, request TEXT NOT NULL, settings TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS deliveries(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,text TEXT NOT NULL,state TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread,id);
+        CREATE INDEX IF NOT EXISTS deliveries_by_thread ON deliveries(thread,state);
         INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
         CREATE TABLE IF NOT EXISTS message_attachments(message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(message,digest,name));").map_err(error)?;
     crate::storage::media::setup(&db)?;
@@ -377,6 +378,12 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
+              FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
+              LEFT JOIN thread_run_settings r ON r.thread=t.id
+              LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
+              LEFT JOIN spaces b ON b.id=parent.space AND b.kind='bot' AND b.org=s.org
+              ORDER BY t.rowid DESC";
 pub fn query(db: &Connection, q: Query) -> Result<Value> {
     match q {
         Query::LatestReview{id}=>Ok(rows(db,"SELECT json_object('request',request,'stage',stage,'paths',json(selection)) FROM peer_reviews WHERE thread=? ORDER BY rowid DESC LIMIT 1",[id])?.as_array_mut().and_then(|a|a.pop()).unwrap_or(Value::Null)),
@@ -395,12 +402,7 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
             let projects = query(&tx, Query::Projects)?;
             let mut bots = query(&tx, Query::Bots)?;
             bots.as_array_mut().ok_or("Invalid roster.")?.extend(crate::today::bots::creation::list(&tx,None,"pending")?);
-            let sessions = rows(&tx, "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
-              FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
-              LEFT JOIN thread_run_settings r ON r.thread=t.id
-              LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
-              LEFT JOIN spaces b ON b.id=parent.space AND b.kind='bot' AND b.org=s.org
-              ORDER BY t.rowid DESC", [])?;
+            let sessions = rows(&tx, RENDERER_SESSIONS, [])?;
             tx.commit().map_err(error)?;
             Ok(json!({"projects": projects, "bots": bots, "sessions": sessions}))
         }

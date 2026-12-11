@@ -87,3 +87,77 @@ else:
         assert!(!status.to_string().contains("private-fixture-account"));
     }
 }
+
+#[test]
+fn repeated_usage_scans_parse_no_unchanged_log_and_only_the_bytes_appended_since() {
+    use std::io::Write;
+    let profile = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-09T09:00:00Z")
+        .unwrap()
+        .timestamp();
+    let mut db = open(profile.path()).unwrap();
+    let claude = home.path().join(".claude/projects/p");
+    let codex = home.path().join(".codex/sessions");
+    fs::create_dir_all(&claude).unwrap();
+    fs::create_dir_all(&codex).unwrap();
+    let assistant = |id: &str, tokens: u64| {
+        json!({"type":"assistant","timestamp":"2026-12-09T08:00:00Z","sessionId":"s","message":{"id":id,"model":"claude-sonnet-4-5","usage":{"input_tokens":tokens,"output_tokens":0}}}).to_string() + "\n"
+    };
+    let count = |input: u64| {
+        json!({"type":"event_msg","timestamp":"2026-12-09T08:00:00Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":input,"output_tokens":0}}}}).to_string() + "\n"
+    };
+    fs::write(claude.join("a.jsonl"), assistant("m1", 5)).unwrap();
+    fs::write(
+        codex.join("b.jsonl"),
+        [
+            json!({"type":"session_meta","payload":{"id":"direct"}}).to_string() + "\n",
+            json!({"type":"turn_context","payload":{"model":"gpt-5.4"}}).to_string() + "\n",
+            count(100),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let first = scan(&mut db, home.path(), now).unwrap();
+    assert_eq!(first.files, 2);
+    let second = scan(&mut db, home.path(), now).unwrap();
+    assert_eq!(second, logs::Scanned::default());
+    let codex_size = fs::metadata(codex.join("b.jsonl")).unwrap().len();
+    let appended = count(130);
+    let rest = count(150);
+    let partial = &rest[..20];
+    let mut log = fs::OpenOptions::new()
+        .append(true)
+        .open(codex.join("b.jsonl"))
+        .unwrap();
+    log.write_all(appended.as_bytes()).unwrap();
+    log.write_all(partial.as_bytes()).unwrap();
+    drop(log);
+    let third = scan(&mut db, home.path(), now).unwrap();
+    assert_eq!(third.files, 1);
+    assert_eq!(third.bytes, (appended.len() + partial.len()) as u64);
+    let mut log = fs::OpenOptions::new()
+        .append(true)
+        .open(codex.join("b.jsonl"))
+        .unwrap();
+    log.write_all(&rest.as_bytes()[partial.len()..]).unwrap();
+    drop(log);
+    let fourth = scan(&mut db, home.path(), now).unwrap();
+    assert_eq!(fourth.files, 1);
+    assert_eq!(
+        fourth.bytes,
+        fs::metadata(codex.join("b.jsonl")).unwrap().len() - codex_size - appended.len() as u64
+    );
+    let report = report(&db, now).unwrap();
+    let tokens = |provider: &str| {
+        report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["provider"] == provider)
+            .unwrap()["tokens"]
+            .clone()
+    };
+    assert_eq!(tokens("codex"), 150);
+    assert_eq!(tokens("claude"), 5);
+}

@@ -56,40 +56,46 @@ fn ssh(alias: &str, input: Input) -> Result<Value> {
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("SSH transport is disabled for isolated profiles".into());
     }
-    let mut child = Command::new("/usr/bin/ssh")
-        .args([
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "ClearAllForwardings=yes",
-            "-o",
-            "ForwardAgent=no",
-            "-o",
-            "PermitLocalCommand=no",
-            "-o",
-            "ControlMaster=no",
-            "-o",
-            "ControlPath=none",
-            "-o",
-            "ConnectTimeout=6",
-            "--",
-            alias,
-            "exec ~/.local/bin/t2e-worker rpc",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "SSH is unavailable")?;
-    let bytes = serde_json::to_vec(&input).map_err(err)?;
+    let mut command = Command::new("/usr/bin/ssh");
+    command.args([
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "ControlMaster=no",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ConnectTimeout=6",
+        "--",
+        alias,
+        "exec ~/.local/bin/t2e-worker rpc",
+    ]);
+    exchange(command, &input, Duration::from_secs(18))
+}
+fn exchange(mut command: Command, input: &Input, limit: Duration) -> Result<Value> {
+    use std::os::unix::process::CommandExt;
+    let bytes = serde_json::to_vec(input).map_err(err)?;
     if bytes.len() > 65536 {
-        let _ = child.kill();
-        let _ = child.wait();
         return Err("Worker request exceeds limit".into());
     }
+    let mut child = crate::process_guard::ChildGuard::new(
+        command
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "SSH is unavailable")?,
+    );
     let stdin = child.stdin.take().ok_or("Worker input unavailable")?;
     let stdout = child.stdout.take().ok_or("Worker output unavailable")?;
     let writer = thread::spawn(move || {
@@ -103,18 +109,17 @@ fn ssh(alias: &str, input: Input) -> Result<Value> {
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let until = Instant::now() + Duration::from_secs(18);
+    let until = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
             Ok(Some(exit)) => break exit,
             Ok(None) if Instant::now() < until => thread::sleep(Duration::from_millis(40)),
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
                 return Err("Worker timed out. Reconnect to check the same request ID.".into());
             }
         }
     };
+    child.disarm();
     writer
         .join()
         .map_err(|_| "Worker input failed")?
@@ -435,5 +440,32 @@ pub fn run_with(
             }
             send_with(root, &organization, &location, input, transport)
         }
+    }
+}
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+    use crate::process_guard::tests::{alive, gone_soon, read_pid, FAMILY};
+
+    #[test]
+    fn a_timed_out_worker_exchange_stops_the_transport_and_its_grandchild() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", FAMILY])
+            .env("T2E_GUARD_DIR", temp.path());
+        let input = Input::Describe {
+            organization: "org".into(),
+        };
+        let started = std::thread::spawn({
+            let dir = temp.path().to_owned();
+            move || read_pid(&dir.join("child"))
+        });
+        let failed = exchange(command, &input, Duration::from_secs(5));
+        assert!(failed.unwrap_err().contains("timed out"));
+        let child = started.join().unwrap();
+        let grandchild = read_pid(&temp.path().join("grandchild"));
+        assert!(!alive(child));
+        assert!(gone_soon(grandchild));
     }
 }

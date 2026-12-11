@@ -19,7 +19,7 @@ fn err(e: impl ToString) -> String {
 }
 fn open(root: &Path) -> Result<Connection> {
     let db = crate::workspace::model::database(root)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event));CREATE INDEX IF NOT EXISTS usage_period ON usage_events(at);CREATE INDEX IF NOT EXISTS usage_session ON usage_events(provider,session,source);CREATE TABLE IF NOT EXISTS usage_limits(provider TEXT NOT NULL,bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,bucket));CREATE TABLE IF NOT EXISTS usage_files(digest TEXT PRIMARY KEY,stamp TEXT NOT NULL);").map_err(err)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event));CREATE INDEX IF NOT EXISTS usage_period ON usage_events(at);CREATE INDEX IF NOT EXISTS usage_session ON usage_events(provider,session,source);CREATE TABLE IF NOT EXISTS usage_limits(provider TEXT NOT NULL,bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,bucket));DROP TABLE IF EXISTS usage_files;CREATE TABLE IF NOT EXISTS usage_cursors(digest TEXT PRIMARY KEY,stamp TEXT NOT NULL,cursor TEXT NOT NULL);").map_err(err)?;
     Ok(db)
 }
 #[derive(Default, Clone, Copy)]
@@ -260,7 +260,7 @@ fn report(db: &Connection, now: i64) -> Result<Value> {
 pub fn read(root: &Path, logs: Option<&Path>, now: i64) -> Result<Value> {
     let mut db = open(root)?;
     if let Some(home) = logs {
-        scan(&mut db, home, now)?
+        scan(&mut db, home, now)?;
     }
     report(&db, now)
 }

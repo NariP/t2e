@@ -277,3 +277,41 @@ esac
         }
     }
 }
+#[test]
+fn stopping_a_runner_stops_and_reaps_the_cli_and_its_grandchild() {
+    use crate::process_guard::tests::{alive, gone_soon, read_pid, FAMILY};
+    let temp = tempdir().unwrap();
+    let mut cmd = Command::new("/bin/sh");
+    cmd.env_clear()
+        .env("T2E_GUARD_DIR", temp.path())
+        .args(["-c", FAMILY]);
+    let _run = cancel::Run::begin("guard-test").unwrap();
+    let stopper = std::thread::spawn({
+        let dir = temp.path().to_owned();
+        move || {
+            read_pid(&dir.join("child"));
+            cancel::stop_work("guard-test".into()).unwrap();
+        }
+    });
+    let failed = execute_with(
+        temp.path(),
+        RunContext {
+            prompt: "test".into(),
+            cwd: None,
+            agent: None,
+        },
+        Options {
+            attachments: vec![],
+            runner: RunnerId::Claude,
+            model: "".into(),
+            effort: None,
+        },
+        cmd,
+    );
+    stopper.join().unwrap();
+    assert!(failed.is_err());
+    let child = read_pid(&temp.path().join("child"));
+    let grandchild = read_pid(&temp.path().join("grandchild"));
+    assert!(!alive(child));
+    assert!(gone_soon(grandchild));
+}

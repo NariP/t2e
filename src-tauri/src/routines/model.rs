@@ -51,8 +51,9 @@ pub struct Dispatch {
     pub turn: Turn,
 }
 
+pub(crate) const LIST: &str = "SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('status',status,'detail',detail,'thread',thread,'at',due) FROM routine_runs WHERE routine=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id";
 pub fn install(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY,org TEXT NOT NULL,definition TEXT NOT NULL,enabled INTEGER NOT NULL,next_at INTEGER, parent TEXT REFERENCES routines(id) DEFERRABLE INITIALLY DEFERRED); CREATE INDEX IF NOT EXISTS routines_due ON routines(next_at) WHERE enabled=1 AND next_at IS NOT NULL; CREATE INDEX IF NOT EXISTS routines_after ON routines(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS routine_runs(id TEXT PRIMARY KEY,routine TEXT NOT NULL REFERENCES routines(id),cause TEXT NOT NULL,due INTEGER NOT NULL,thread TEXT,status TEXT NOT NULL,detail TEXT,UNIQUE(routine,cause)); CREATE INDEX IF NOT EXISTS routine_pending ON routine_runs(status,due);").map_err(err)
+    db.execute_batch("CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY,org TEXT NOT NULL,definition TEXT NOT NULL,enabled INTEGER NOT NULL,next_at INTEGER, parent TEXT REFERENCES routines(id) DEFERRABLE INITIALLY DEFERRED); CREATE INDEX IF NOT EXISTS routines_by_org ON routines(org); CREATE INDEX IF NOT EXISTS routines_due ON routines(next_at) WHERE enabled=1 AND next_at IS NOT NULL; CREATE INDEX IF NOT EXISTS routines_after ON routines(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS routine_runs(id TEXT PRIMARY KEY,routine TEXT NOT NULL REFERENCES routines(id),cause TEXT NOT NULL,due INTEGER NOT NULL,thread TEXT,status TEXT NOT NULL,detail TEXT,UNIQUE(routine,cause)); CREATE INDEX IF NOT EXISTS routine_pending ON routine_runs(status,due);").map_err(err)
 }
 pub fn advance(at: i64, repeat: Repeat, now: i64) -> Result<Option<i64>> {
     if repeat == Repeat::Once {
@@ -254,7 +255,7 @@ pub fn set_enabled(
     tx.commit().map_err(err)
 }
 pub fn list(db: &Connection, org: &str) -> Result<Value> {
-    let mut query=db.prepare("SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('status',status,'detail',detail,'thread',thread,'at',due) FROM routine_runs WHERE routine=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id").map_err(err)?;
+    let mut query = db.prepare(LIST).map_err(err)?;
     let rows = query
         .query_map([org], |r| {
             Ok((

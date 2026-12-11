@@ -207,3 +207,17 @@ fn a_following_routine_waits_for_the_run_that_resumes_after_a_wait() {
     assert_eq!(follow.routine, otherwise);
     assert_ne!(follow.routine, then);
 }
+#[test]
+fn listing_an_organization_routines_uses_the_organization_index() {
+    let (_root, db) = setup();
+    let plan: Vec<String> = db
+        .prepare(&format!("EXPLAIN QUERY PLAN {LIST}"))
+        .unwrap()
+        .query_map(["org"], |r| r.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(plan
+        .iter()
+        .any(|s| s.contains("USING INDEX routines_by_org")));
+}

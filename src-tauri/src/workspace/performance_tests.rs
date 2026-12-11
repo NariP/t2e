@@ -78,3 +78,23 @@ fn performance_contract_idle_thread_list_has_the_same_wire_size_at_twenty_and_fo
     assert_eq!(sizes[0], sizes[1]);
     assert!(sizes[0] < 200);
 }
+#[test]
+fn performance_contract_renderer_index_reads_reviews_and_deliveries_through_thread_indexes() {
+    let root = tempfile::tempdir().unwrap();
+    let db = database(root.path()).unwrap();
+    let mut plan = db
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", RENDERER_SESSIONS))
+        .unwrap();
+    let steps = plan
+        .query_map([], |r| r.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert!(steps
+        .iter()
+        .any(|s| s.contains("USING COVERING INDEX peer_reviews_by_thread")));
+    assert!(steps
+        .iter()
+        .any(|s| s.contains("USING COVERING INDEX deliveries_by_thread")));
+    assert!(!steps.iter().any(|s| s == "SCAN pr" || s == "SCAN d"));
+}

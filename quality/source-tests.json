@@ -3274,5 +3274,69 @@
     "ids": [
       "performance-contracts"
     ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "process_guard::tests::an_early_error_return_stops_and_reaps_the_child_and_its_grandchild",
+    "ids": [
+      "F01-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "process_guard::tests::a_disarmed_guard_leaves_a_normally_finished_child_alone",
+    "ids": [
+      "F01-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::runner_tests::stopping_a_runner_stops_and_reaps_the_cli_and_its_grandchild",
+    "ids": [
+      "F01-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "jobs::worker::guard_tests::a_timed_out_worker_exchange_stops_the_transport_and_its_grandchild",
+    "ids": [
+      "N-05"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::telegram::transport::tests::a_timed_out_telegram_exchange_stops_the_connector_and_its_grandchild",
+    "ids": [
+      "F05-06"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "usage::tests::repeated_usage_scans_parse_no_unchanged_log_and_only_the_bytes_appended_since",
+    "ids": [
+      "F10-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::model::performance_tests::performance_contract_renderer_index_reads_reviews_and_deliveries_through_thread_indexes",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "routines::tests::listing_an_organization_routines_uses_the_organization_index",
+    "ids": [
+      "performance-contracts"
+    ]
   }
 ]

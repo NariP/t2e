@@ -504,7 +504,7 @@ fn execute_stream(
         .stdin(stdin)
         .stdout(stdout.try_clone().map_err(plain)?)
         .stderr(Stdio::null());
-    let mut child = cmd.spawn().map_err(plain)?;
+    let mut child = crate::process_guard::ChildGuard::new(cmd.spawn().map_err(plain)?);
     let end = Instant::now() + Duration::from_secs(600);
     let mut stream = stream::Stream::new(options.runner);
     let mut pending = Vec::new();
@@ -524,15 +524,9 @@ fn execute_stream(
                 &mut emit,
             )
         };
-        if let Err(e) = update {
-            let _ = Command::new("/bin/kill")
-                .args(["-KILL", "--", &format!("-{}", child.id())])
-                .status();
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(e);
-        }
+        update?;
         if let Some(status) = status {
+            child.disarm();
             break status;
         }
         std::thread::sleep(Duration::from_millis(45));
