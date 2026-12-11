@@ -34,7 +34,6 @@ export type Manifest = {
     | "deployment"
     | "githubPulls"
     | "cloudResources"
-    | "mixpanel"
     | "geminiText"
     | "generation"
     | "openMeteo"
