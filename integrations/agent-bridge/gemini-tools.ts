@@ -57,5 +57,6 @@ export function ensureGeminiProxy({nodePath = process.execPath, proxyPath = defa
 function defaultProxyPath(): string {
   const here = dirname(fileURLToPath(import.meta.url));
   const bundled = join(here, 'gemini-mcp-proxy.mjs');
-  return here.endsWith('/bridge') ? join(here, '../src-tauri/resources/gemini-mcp-proxy.mjs') : bundled;
+  if (here.endsWith('/bridge')) return join(here, '../src-tauri/resources/gemini-mcp-proxy.mjs');
+  return existsSync(bundled) ? bundled : join(here, 'gemini-mcp-proxy.ts');
 }

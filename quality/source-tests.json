@@ -3087,5 +3087,128 @@
     "ids": [
       "N-01"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "claude: a run emits context policy, configuration and session before the reply, then exactly one done",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "claude: stop ends the run as stopped and the whole bridge process group exits",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "claude: a message sent during the run is acknowledged as received or deferred",
+    "ids": [
+      "F01-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "claude: the runner process gets none of the app's API keys or runner overrides",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "codex: a run emits context policy, configuration and session before the reply, then exactly one done",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "codex: stop ends the run as stopped and the whole bridge process group exits",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "codex: a message sent during the run is acknowledged as received or deferred",
+    "ids": [
+      "F01-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "codex: the runner process gets none of the app's API keys or runner overrides",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "gemini: a run emits context policy, configuration and session before the reply, then exactly one done",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "gemini: stop ends the run as stopped and the whole bridge process group exits",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "gemini: a message sent during the run is acknowledged as received or deferred",
+    "ids": [
+      "F01-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "gemini: the runner process gets none of the app's API keys or runner overrides",
+    "ids": [
+      "F01-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "claude: app tools are offered to a normal run and withheld from a read-only run",
+    "ids": [
+      "F01-03",
+      "F01-17"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "codex: app tools are offered to a normal run and withheld from a read-only run",
+    "ids": [
+      "F01-03",
+      "F01-17"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "gemini: app tools are offered to a normal run and withheld from a read-only run",
+    "ids": [
+      "F01-03",
+      "F01-17"
+    ]
   }
 ]

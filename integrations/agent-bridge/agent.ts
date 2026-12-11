@@ -16,20 +16,17 @@ import {approveCaptchaResult} from './captcha-tools.ts';
 import {answerToolQuestion} from './tool-question.ts';
 import {classifyAppTool} from './risk.ts';
 import {isUsageLimit} from './limit-detect.ts';
-import {runGemini,geminiInfo} from './gemini.ts';
-import {ensureGeminiProxy,startGeminiTools} from './gemini-tools.ts';
 import {grant} from './risk.ts';
-import {runners} from './runners.ts';
+import {runners,isProvider} from './runners.ts';
 import type {Provider} from './runners.ts';
 import type {Inbound, RunHost, ToolResult} from './run-host.ts';
 import {runClaude} from './run-claude.ts';
 import {runCodex} from './run-codex.ts';
+import {runGemini} from './run-gemini.ts';
 import {answerLight} from './light.ts';
 import {botChatActions} from './app-tools.ts';
 import {externalSessions} from './external-sessions.ts';
-import {contextPrompt} from "./context.ts";
 import {computerInstructions, needsAppToolApproval, browserEnvironmentError, isAction, toolHelp, sharedTodoAction, offer, onlyOffered} from './app-tools.ts';
-import {attachmentText} from "./attachments.ts";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
@@ -135,7 +132,7 @@ input.on("line", async (line) => {
       config.catalog = message.type === "catalog";
       config.capabilities = message.type === "capabilities";
       config.limits = message.type === "limits";
-      await start[config.provider as Provider]();
+      await run[config.provider as Provider](host);
     } else if (message.type === "steer") {
       if(!steer||finished||stopped)steerAck(message.id,"defer");
       else try{outcome=null;await steer(message)}catch{steerAck(message.id,"uncertain")}
@@ -189,19 +186,10 @@ const host: RunHost = {
   set steer(fn) { steer = fn; },
   emit, finish, appTool, ask, steerAck, fullContext, cleanEnv, runAbort,
 };
-async function startGemini() {
-    const deps={config,emit,finish,env:cleanEnv(),onStop:(stop: () => void,clean: () => void)=>{stopAgent=stop;cleanup=clean}};
-    if (config.catalog||config.limits||config.capabilities) await geminiInfo(deps);
-    else {
-      const tools=config.appTools&&!config.readOnly&&ensureGeminiProxy()?await startGeminiTools(appTool):null;
-      const context=fullContext();
-      await runGemini({...deps,env:{...deps.env,...runners.gemini.compaction.env(deps.env),...tools?.env},tools:!!tools,onClose:()=>tools?.close(),prompt:attachmentText((config.resume||!context?"":context+"\n\n")+contextPrompt(config),config.attachments)});
-    }
-}
-const start: Record<Provider, () => Promise<void>> = {
-  claude: () => runClaude(host),
-  codex: () => runCodex(host),
-  gemini: startGemini,
+const run: {readonly [P in Provider]: (host: RunHost) => Promise<void>} = {
+  claude: runClaude,
+  codex: runCodex,
+  gemini: runGemini,
 };
 function fullContext() {
   if (!config.appTools || config.readOnly) return config.context ?? "";
@@ -215,7 +203,7 @@ function fullContext() {
 function cleanEnv() {
   const env = {
     ...process.env,
-    ...(config?.provider === "claude" ? runners.claude.compaction.env(process.env) : {}),
+    ...(isProvider(config?.provider) ? runners[config.provider].compaction.env(process.env) : {}),
   };
   for (const key of [
     "ANTHROPIC_API_KEY",

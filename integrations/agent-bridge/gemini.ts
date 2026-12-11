@@ -1,9 +1,7 @@
-import {spawn} from 'node:child_process';
-import {createInterface} from 'node:readline';
 import {randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import type {BridgeEvent, Emit, Finish, OnStop, RunConfig} from './types.ts';
+import type {BridgeEvent, Emit, Finish, RunConfig} from './types.ts';
 const run = promisify(execFile);
 
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -67,31 +65,6 @@ const usage = (u: AgyUsage) => ({context: {usedTokens: (u.input_tokens || 0) + (
   inputTokens: (u.input_tokens || 0) + (u.cache_read_tokens || 0), outputTokens: u.output_tokens || 0, cachedInputTokens: u.cache_read_tokens || 0, reasoningOutputTokens: u.thinking_tokens || 0});
 
 export const softDenied = (text: string): boolean => /denied|requires approval|permission|not allowed/i.test(text);
-
-export async function runGemini({config, emit, finish, env, prompt, onStop, tools = false, onClose = () => {}}: RunDeps & {prompt: string; onStop: OnStop; tools?: boolean; onClose?: () => void}): Promise<void> {
-  if (!config.agyPath) throw new Error('Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.');
-  if (prompt.trim().startsWith('/')) throw new Error('Gemini의 /명령은 여기서 지원하지 않습니다.');
-  emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
-  const child = spawn(config.agyPath, geminiArgs(config, prompt, {tools}), {cwd: config.cwd, env, stdio: ['ignore', 'pipe', 'pipe']});
-  const state: GeminiState = {model: config.model, effort: config.effort};
-  let stopped = false, errors = '';
-  onStop(() => { stopped = true; child.kill('SIGINT'); setTimeout(() => child.kill(), 3000).unref(); }, () => child.kill());
-  child.stderr.on('data', (d: Buffer) => {
-    const text = String(d); errors = (errors + text).slice(-4000);
-    emit({type: 'diagnostic', text: text.slice(-2000)});
-    if (softDenied(text)) emit({type: 'activity', text: '승인이 필요한 동작을 건너뜀', detail: text.trim().slice(0, 500)});
-  });
-  createInterface({input: child.stdout}).on('line', line => { for (const event of geminiEvents(line, state)) emit(event); });
-  child.on('error', e => finish('failed', e.message));
-  child.on('close', code => {
-    onClose();
-    if (config.conversationHistory) emit({type: 'context_received'});
-    const r = state.result;
-    if (stopped || ['CANCELED', 'INTERRUPTED'].includes(r?.status ?? '')) return finish('stopped');
-    if (r?.status === 'SUCCESS') return finish('completed');
-    finish('failed', r?.error || errors.trim().split('\n').slice(-3).join('\n') || `Gemini 실행이 끝났어요 (코드 ${code}).`);
-  });
-}
 
 export function parseModels(text: string): GeminiModel[] {
   const byFamily = new Map<string, GeminiModel>();

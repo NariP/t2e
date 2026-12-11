@@ -1,0 +1,152 @@
+import { randomUUID } from "node:crypto";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+const [kind, ...argv] = process.argv.slice(2);
+const hold = process.env.FAKE_MODE === "hold";
+const record = (entry) =>
+  appendFileSync(join(process.env.FAKE_DIR, `${kind}.jsonl`), `${JSON.stringify(entry)}\n`);
+const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+const keepAlive = () => setInterval(() => {}, 1 << 30);
+record({ pid: process.pid, argv, env: Object.keys(process.env) });
+
+function claude() {
+  if (argv[0] === "auth") {
+    write({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty" });
+    return;
+  }
+  const session = "claude-session";
+  let started = false;
+  const lines = createInterface({ input: process.stdin });
+  lines.on("line", (line) => {
+    const message = JSON.parse(line);
+    record({
+      input: message.type,
+      subtype: message.request?.subtype,
+      uuid: message.uuid,
+      servers: message.request?.sdkMcpServers,
+    });
+    if (message.type === "control_request") {
+      write({
+        type: "control_response",
+        response: { subtype: "success", request_id: message.request_id, response: {} },
+      });
+      return;
+    }
+    if (message.type !== "user") return;
+    if (started) {
+      write({
+        type: "user",
+        isReplay: true,
+        session_id: session,
+        user_message_uuid: message.uuid,
+        message: message.message,
+        parent_tool_use_id: null,
+      });
+      return;
+    }
+    started = true;
+    write({
+      type: "system",
+      subtype: "init",
+      session_id: session,
+      model: "fake-model",
+      uuid: randomUUID(),
+    });
+    write({
+      type: "user",
+      isReplay: true,
+      session_id: session,
+      user_message_uuid: message.uuid,
+      message: message.message,
+      parent_tool_use_id: null,
+    });
+    write({
+      type: "assistant",
+      session_id: session,
+      parent_tool_use_id: null,
+      uuid: randomUUID(),
+      message: {
+        id: "claude-message",
+        role: "assistant",
+        content: [{ type: "text", text: "fake reply" }],
+        usage: { input_tokens: 3, output_tokens: 2 },
+      },
+    });
+    if (hold) return;
+    write({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "fake reply",
+      session_id: session,
+      usage: { input_tokens: 3, output_tokens: 2 },
+      modelUsage: {},
+      uuid: randomUUID(),
+    });
+  });
+  lines.on("close", () => process.exit(0));
+}
+
+function codex() {
+  const thread = randomUUID();
+  const turn = "fake-turn";
+  const notify = (method, params) => write({ method, params });
+  const handlers = {
+    initialize: () => ({}),
+    "account/read": () => ({ account: { type: "chatgpt" } }),
+    "thread/start": (params) => {
+      record({ threadTools: (params.dynamicTools ?? []).map((tool) => tool.name) });
+      return { thread: { id: thread }, model: "fake-model", reasoningEffort: "medium" };
+    },
+    "turn/start": () => {
+      setImmediate(() => {
+        notify("turn/started", { turn: { id: turn } });
+        notify("item/agentMessage/delta", { itemId: "codex-message", delta: "fake reply" });
+        notify("item/completed", {
+          item: { type: "agentMessage", id: "codex-message", text: "fake reply" },
+        });
+        notify("thread/tokenUsage/updated", {
+          tokenUsage: { total: { inputTokens: 3, outputTokens: 2 } },
+        });
+        if (!hold) notify("turn/completed", { turn: { id: turn, status: "completed" } });
+      });
+      return { turn: { id: turn } };
+    },
+    "turn/steer": () => ({}),
+    "turn/interrupt": () => {
+      setImmediate(() => notify("turn/completed", { turn: { id: turn, status: "interrupted" } }));
+      return {};
+    },
+  };
+  const lines = createInterface({ input: process.stdin });
+  lines.on("line", (line) => {
+    const message = JSON.parse(line);
+    if (message.id === undefined || !message.method) return;
+    record({ input: message.method });
+    const handler = handlers[message.method];
+    write(
+      handler
+        ? { id: message.id, result: handler(message.params ?? {}) }
+        : { id: message.id, error: { code: -32601, message: `unsupported ${message.method}` } },
+    );
+  });
+  lines.on("close", () => process.exit(0));
+}
+
+function gemini() {
+  const usage = { input_tokens: 3, output_tokens: 2 };
+  write({ event: "init", conversation_id: "gemini-conversation", init: { model: "fake-model" } });
+  write({
+    event: "step_update",
+    step_update: { step_type: "agent_response", step_index: 0, text_delta: "fake reply", usage },
+  });
+  if (hold) {
+    keepAlive();
+    return;
+  }
+  write({ event: "result", result: { status: "SUCCESS", response: "fake reply", usage } });
+}
+
+({ claude, codex, gemini })[kind]();

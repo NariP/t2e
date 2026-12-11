@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
+const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
+const runners = ["claude", "codex", "gemini"];
+const secrets = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
+  "CODEX_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "GOOGLE_GENAI_USE_VERTEXAI",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDECODE",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+];
+const roots = [];
+after(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+function profile() {
+  const root = mkdtempSync(join(tmpdir(), "t2e-bridge-contract-"));
+  roots.push(root);
+  const paths = {};
+  for (const name of ["home", "work", "log", "bin"]) {
+    paths[name] = join(root, name);
+    mkdirSync(paths[name]);
+  }
+  mkdirSync(join(paths.home, ".codex"));
+  for (const kind of runners) {
+    const file = join(paths.bin, kind);
+    writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${fake}" ${kind} "$@"\n`);
+    chmodSync(file, 0o755);
+  }
+  return { root, ...paths };
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function until(check, what, ms = 15000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+function launch(kind, { readOnly = false, hold = false } = {}) {
+  const dirs = profile();
+  const child = spawn(process.execPath, [bridge], {
+    cwd: dirs.work,
+    detached: true,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: {
+      PATH: process.env.PATH,
+      HOME: dirs.home,
+      T2E_PROFILE_ROOT: join(dirs.root, "profile"),
+      FAKE_DIR: dirs.log,
+      FAKE_MODE: hold ? "hold" : "complete",
+      ...Object.fromEntries(secrets.map((key) => [key, "app-secret"])),
+    },
+  });
+  const events = [];
+  const waiters = new Set();
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const event = JSON.parse(line);
+    events.push(event);
+    for (const waiter of waiters) waiter();
+  });
+  let stderr = "";
+  child.stderr.on("data", (data) => {
+    stderr += data;
+  });
+  const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
+  const send = (value) => child.stdin.write(`${JSON.stringify(value)}\n`);
+  send({
+    type: "start",
+    provider: kind,
+    sessionId: "contract",
+    cwd: dirs.work,
+    prompt: "hello",
+    context: "contract context",
+    actions: ["sessions"],
+    tools: [],
+    appTools: true,
+    readOnly,
+    permissionMode: "ask",
+    effort: null,
+    model: null,
+    resume: null,
+    devServerRoot: join(dirs.root, "dev-servers"),
+    codexStorageRoot: join(dirs.root, "codex"),
+    claudePath: join(dirs.bin, "claude"),
+    codexPath: join(dirs.bin, "codex"),
+    agyPath: join(dirs.bin, "gemini"),
+  });
+  const wait = (predicate, what) =>
+    new Promise((resolve, reject) => {
+      const check = () => {
+        const found = events.find(predicate);
+        if (found) {
+          waiters.delete(check);
+          clearTimeout(timer);
+          resolve(found);
+        }
+      };
+      const timer = setTimeout(() => {
+        waiters.delete(check);
+        reject(Error(`${kind}: no ${what} in ${JSON.stringify(events)} ${stderr}`));
+      }, 20000);
+      waiters.add(check);
+      check();
+    });
+  const records = () =>
+    existsSync(join(dirs.log, `${kind}.jsonl`))
+      ? readFileSync(join(dirs.log, `${kind}.jsonl`), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+      : [];
+  const kill = () => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {}
+  };
+  return { child, events, send, wait, exited, records, kill, dirs };
+}
+
+function shape(events) {
+  const types = events.map((event) => event.type).filter((type) => type !== "diagnostic");
+  const first = (type) => types.indexOf(type);
+  return {
+    opensWithPolicy: types[0] === "context_policy",
+    identifiedBeforeReply:
+      first("configuration") > 0 &&
+      first("session") > 0 &&
+      first("configuration") < first("message") &&
+      first("session") < first("message"),
+    reportsUsage: first("usage") > 0,
+    replyBeforeDone: first("message") > 0 && first("message") < first("done"),
+    endsWithDone: types.at(-1) === "done" && types.filter((type) => type === "done").length === 1,
+  };
+}
+
+for (const kind of runners) {
+  test(`${kind}: a run emits context policy, configuration and session before the reply, then exactly one done`, async (t) => {
+    const run = launch(kind);
+    t.after(run.kill);
+    const done = await run.wait((event) => event.type === "done", "done");
+    assert.equal(await run.exited, 0);
+    assert.equal(done.status, "completed");
+    assert.deepEqual(shape(run.events), {
+      opensWithPolicy: true,
+      identifiedBeforeReply: true,
+      reportsUsage: true,
+      replyBeforeDone: true,
+      endsWithDone: true,
+    });
+    assert.equal(run.events.find((event) => event.type === "configuration").model, "fake-model");
+    assert.equal(run.events.findLast((event) => event.type === "message").text, "fake reply");
+  });
+
+  test(`${kind}: stop ends the run as stopped and the whole bridge process group exits`, async (t) => {
+    const run = launch(kind, { hold: true });
+    t.after(run.kill);
+    await run.wait((event) => event.type === "message", "reply");
+    const runner = run.records().find((entry) => entry.pid && entry.argv[0] !== "auth").pid;
+    assert.ok(alive(runner));
+    run.send({ type: "stop" });
+    const done = await run.wait((event) => event.type === "done", "done");
+    assert.equal(done.status, "stopped");
+    await run.exited;
+    await until(() => !alive(runner), `${kind} runner exit`);
+    await until(() => !alive(-run.child.pid), `${kind} process group exit`);
+  });
+
+  test(`${kind}: a message sent during the run is acknowledged as received or deferred`, async (t) => {
+    const run = launch(kind, { hold: true });
+    t.after(run.kill);
+    await run.wait((event) => event.type === "message", "reply");
+    const id = `remote-${crypto.randomUUID()}`;
+    run.send({ type: "steer", id, prompt: "one more thing" });
+    const ack = await run.wait(
+      (event) => event.type === "steer_ack" && event.id === id,
+      "steer_ack",
+    );
+    assert.ok(["received", "defer"].includes(ack.status), ack.status);
+    assert.equal(ack.status, kind === "gemini" ? "defer" : "received");
+    run.send({ type: "stop" });
+    await run.exited;
+  });
+
+  test(`${kind}: the runner process gets none of the app's API keys or runner overrides`, async (t) => {
+    const run = launch(kind);
+    t.after(run.kill);
+    await run.wait((event) => event.type === "done", "done");
+    const seen = run.records().filter((entry) => entry.env);
+    assert.ok(seen.length > 0);
+    for (const entry of seen)
+      assert.deepEqual(
+        secrets.filter((key) => entry.env.includes(key)),
+        [],
+      );
+  });
+}
+
+function offeredTools(kind, run) {
+  const records = run.records();
+  if (kind === "claude")
+    return records.some(
+      (entry) => entry.subtype === "initialize" && (entry.servers ?? []).includes("t2e"),
+    );
+  if (kind === "codex") return records.some((entry) => entry.threadTools?.includes("t2e"));
+  const entry = records.find((item) => item.argv);
+  return entry.env.includes("T2E_GEMINI_MCP_URL") && entry.argv.includes("--settings");
+}
+
+for (const kind of runners)
+  test(`${kind}: app tools are offered to a normal run and withheld from a read-only run`, async (t) => {
+    const normal = launch(kind);
+    const readOnly = launch(kind, { readOnly: true });
+    t.after(normal.kill);
+    t.after(readOnly.kill);
+    await normal.wait((event) => event.type === "done", "done");
+    await readOnly.wait((event) => event.type === "done", "done");
+    assert.equal(offeredTools(kind, normal), true);
+    assert.equal(offeredTools(kind, readOnly), false);
+  });

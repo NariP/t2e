@@ -39,7 +39,6 @@ export interface BridgeEvent {
 }
 export type Emit = (event: BridgeEvent) => void;
 export type Finish = (status: 'completed' | 'failed' | 'stopped', error?: string) => void;
-export type OnStop = (stop: () => void, cleanup: () => void) => void;
 
 export interface TaskOutcome {
   status: 'completed' | 'incomplete' | 'needs_input';
