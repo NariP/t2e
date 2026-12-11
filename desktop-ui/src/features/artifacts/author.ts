@@ -234,8 +234,6 @@ export const serviceNames = {
   oracleResources: resourceServices.oracleResources[1],
   sentryResources: resourceServices.sentryResources[1],
   clarityResources: resourceServices.clarityResources[1],
-  mixpanel: "Mixpanel",
-  mixpanelExport: "Mixpanel export",
   telegram: "Telegram",
   googleCalendar: "Google Calendar",
   googleGmail: "Gmail",
@@ -244,7 +242,7 @@ export const serviceNames = {
   figma: "Figma",
 } as const;
 export type ServiceId = keyof typeof serviceNames;
-export function serviceBundle(id: ServiceId, region: "us" | "eu" | "in" = "us"): Bundle {
+export function serviceBundle(id: ServiceId): Bundle {
   if (isResource(id)) {
     const [service, name, baseUrl, path] = resourceServices[id];
     return {
@@ -259,43 +257,6 @@ export function serviceBundle(id: ServiceId, region: "us" | "eu" | "in" = "us"):
         provider: "cloudResources",
         baseUrl,
         actions: [{ id: service, title: "List resources", operation: "read", path }],
-      },
-    };
-  }
-  if (id === "mixpanel" || id === "mixpanelExport") {
-    const exp = id === "mixpanelExport";
-    const hosts = exp
-      ? { us: "data", eu: "data-eu", in: "data-in" }
-      : { us: "", eu: "eu", in: "in" };
-    const part = hosts[region];
-    const host = part ? `${part}.mixpanel.com` : "mixpanel.com";
-    return {
-      files: {},
-      manifest: {
-        schemaVersion: 1,
-        packageId: `${id}-${region}`,
-        kind: "connector",
-        version: "1.0.0",
-        name: serviceNames[id],
-        baseUrl: `https://${host}`,
-        requiresAuth: true,
-        provider: "mixpanel",
-        actions: exp
-          ? [{ id: "export", operation: "read", title: "Export events", path: "/api/2.0/export" }]
-          : [
-              {
-                id: "events",
-                operation: "read",
-                title: "Event names",
-                path: "/api/query/events/names",
-              },
-              {
-                id: "segmentation",
-                operation: "read",
-                title: "Query segmentation",
-                path: "/api/query/segmentation",
-              },
-            ],
       },
     };
   }
