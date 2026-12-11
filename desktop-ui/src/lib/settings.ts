@@ -222,4 +222,5 @@ async function followProfile() {
     await call("desktop_pet_set", { enabled: wanted });
     signals.settingsChange.send();
   }
+  signals.profileSync.send();
 }

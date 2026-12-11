@@ -277,6 +277,8 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
               default: "fast",
             },
             { key: "interval", label: "Interval", kind: "integer", min: 5, max: 60, default: 15 },
+            { key: "enabled", label: "Enabled", kind: "boolean", default: true },
+            { key: "note", label: "Note", kind: "string", default: "idle" },
           ],
         },
         files: {},
@@ -287,10 +289,14 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
   const SHARE_ACCOUNT = "공용 GitHub 계정 범위를 Company로 바꿔줘";
   const REMOTE_ON = "원격 연결 켜줘";
   const EXTENDED_CHANGE = "조직 이름, 색상, 애드온 설정 바꿔줘";
+  const ASK_UI = "UI에서 바꾼 설정 값 알려줘";
+  const ASK_REOPENED = "재시작 후 설정 값 전부 알려줘";
   await writeFile(
     join(app.root, "fixture-runner-tools.json"),
     JSON.stringify({
       [ASK]: [{ action: "settings", args: {} }],
+      [ASK_UI]: [{ action: "settings", args: {} }],
+      [ASK_REOPENED]: [{ action: "settings", args: {} }],
       [EXTENDED_CHANGE]: [
         {
           action: "settings",
@@ -300,6 +306,8 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
               { key: "org.personal.color", value: "#123456" },
               { key: "addon.monitor.mode", value: "deep" },
               { key: "addon.monitor.interval", value: "30" },
+              { key: "addon.monitor.enabled", value: "off" },
+              { key: "addon.monitor.note", value: "watching" },
             ],
           },
         },
@@ -322,7 +330,7 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
   );
 
   let view = app.view;
-  const count = 41;
+  const count = 43;
   await send(view, ASK);
   const before = await reported(view, "현재 설정", count);
   assert.equal(before["org.personal.name"], "Personal");
@@ -331,13 +339,151 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
   assert.equal(before[`account.${accountId}.organizations`], "personal");
   assert.equal(before["addon.monitor.mode"], "fast");
   assert.equal(before["addon.monitor.interval"], "15");
+  assert.equal(before["addon.monitor.enabled"], "on");
+  assert.equal(before["addon.monitor.note"], "idle");
 
   await send(view, EXTENDED_CHANGE);
-  const changed = await reported(view, "바꾼 설정", 4);
+  const changed = await reported(view, "바꾼 설정", 6);
   assert.equal(changed["org.personal.name"], "Home");
   assert.equal(changed["org.personal.color"], "#123456");
   assert.equal(changed["addon.monitor.mode"], "deep");
   assert.equal(changed["addon.monitor.interval"], "30");
+  assert.equal(changed["addon.monitor.enabled"], "off");
+  assert.equal(changed["addon.monitor.note"], "watching");
+
+  const openTab = async (v, name) => {
+    const tab = await v.find(
+      () => [...v.doc.querySelectorAll('[role="tab"]')].find((b) => b.textContent.trim() === name),
+      `${name} tab`,
+    );
+    tab.dispatchEvent(new v.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  };
+  const checkOrgRow = async (v) => {
+    await openTab(v, "조직");
+    const homeEdit = await v.find(
+      () => v.doc.querySelector('button[aria-label="Home 편집"]'),
+      "Home org row",
+    );
+    const orgRow = homeEdit.closest(".settings-row");
+    assert.ok(orgRow.textContent.includes("Home"));
+    assert.equal(orgRow.querySelector('span[aria-hidden="true"]').style.color, "rgb(18, 52, 86)");
+  };
+  const setTextInput = (v, label, nextValue) => {
+    const input = v.doc.querySelector(`input[aria-label="${label}"]`);
+    assert.ok(input, `input ${label} exists`);
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
+    setter.call(input, nextValue);
+    input.dispatchEvent(new v.doc.defaultView.Event("input", { bubbles: true }));
+    return input;
+  };
+  const checkAddonControls = async (v, expected) => {
+    await openTab(v, "애드온");
+    assert.equal(await trigger(v, "Monitor · Mode"), expected.mode);
+    const intervalInput = await v.find(
+      () => v.doc.querySelector('input[aria-label="Monitor · Interval"]'),
+      "Monitor · Interval input",
+    );
+    assert.equal(intervalInput.value, String(expected.interval));
+    const enabledSwitch = await v.find(
+      () => v.doc.querySelector('button[role="switch"][aria-label="Monitor · Enabled"]'),
+      "Monitor · Enabled switch",
+    );
+    assert.equal(enabledSwitch.dataset.state, expected.enabled ? "checked" : "unchecked");
+    const noteInput = await v.find(
+      () => v.doc.querySelector('input[aria-label="Monitor · Note"]'),
+      "Monitor · Note input",
+    );
+    assert.equal(noteInput.value, expected.note);
+  };
+
+  await settingsScreen(view);
+  await checkOrgRow(view);
+  await checkAddonControls(view, { mode: "deep", interval: 30, enabled: false, note: "watching" });
+
+  setTextInput(view, "Monitor · Interval", "2");
+  await view.find(
+    () =>
+      view.doc
+        .querySelector('section[aria-label="애드온 설정"] [role="alert"]')
+        ?.textContent.includes("5에서 60"),
+    "interval min validation alert",
+  );
+  const unchangedBeforeValid = await app.backend.invoke("read_profile_section", {
+    section: "addon-settings",
+  });
+  assert.equal(unchangedBeforeValid.monitor.interval, 30);
+
+  setTextInput(view, "Monitor · Interval", "45");
+  await view.find(
+    () => !view.doc.querySelector('section[aria-label="애드온 설정"] [role="alert"]'),
+    "interval validation alert cleared",
+  );
+  const modeTrigger = await view.find(
+    () => view.doc.querySelector('button[aria-label="Monitor · Mode"]'),
+    "Monitor · Mode select",
+  );
+  modeTrigger.dispatchEvent(
+    new view.doc.defaultView.KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key: "Enter",
+    }),
+  );
+  const fastOption = await view.find(
+    () =>
+      [...view.doc.querySelectorAll('[role="option"]')].find(
+        (el) => el.textContent.trim() === "fast",
+      ),
+    "fast option",
+  );
+  fastOption.click();
+  await view.find(
+    () =>
+      view.doc.querySelector('button[aria-label="Monitor · Mode"]')?.textContent.trim() === "fast",
+    "Monitor · Mode changed to fast",
+  );
+  const enabledSwitch = await vFindSwitch(view);
+  function vFindSwitch(v) {
+    return v.find(
+      () => v.doc.querySelector('button[role="switch"][aria-label="Monitor · Enabled"]'),
+      "Monitor · Enabled switch ready",
+    );
+  }
+  enabledSwitch.click();
+  await view.find(
+    () =>
+      view.doc.querySelector('button[role="switch"][aria-label="Monitor · Enabled"]')?.dataset
+        .state === "checked",
+    "Monitor · Enabled toggled on",
+  );
+  setTextInput(view, "Monitor · Note", "ready");
+  let persistedFromUi = null;
+  for (let i = 0; i < 40; i++) {
+    const saved = await app.backend.invoke("read_profile_section", {
+      section: "addon-settings",
+    });
+    if (
+      saved?.monitor?.mode === "fast" &&
+      saved?.monitor?.interval === 45 &&
+      saved?.monitor?.enabled === true &&
+      saved?.monitor?.note === "ready"
+    ) {
+      persistedFromUi = saved;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.deepEqual(persistedFromUi, {
+    monitor: { mode: "fast", interval: 45, enabled: true, note: "ready" },
+  });
+  await view.click("오늘");
+
+  await send(view, ASK_UI);
+  const syncedToChat = await reported(view, "현재 설정", count, ASK_UI);
+  assert.equal(syncedToChat["addon.monitor.mode"], "fast");
+  assert.equal(syncedToChat["addon.monitor.interval"], "45");
+  assert.equal(syncedToChat["addon.monitor.enabled"], "on");
+  assert.equal(syncedToChat["addon.monitor.note"], "ready");
 
   const approvalCard = (text) =>
     view.find(
@@ -417,33 +563,22 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
 
   view = await app.restart();
   await settingsScreen(view);
-  const orgTab = await view.find(
-    () =>
-      [...view.doc.querySelectorAll('[role="tab"]')].find((b) => b.textContent.trim() === "조직"),
-    "organizations tab",
-  );
-  orgTab.dispatchEvent(
-    new view.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }),
-  );
-  const homeEdit = await view.find(
-    () => view.doc.querySelector('button[aria-label="Home 편집"]'),
-    "Home org row",
-  );
-  const orgRow = homeEdit.closest(".settings-row");
-  assert.ok(orgRow.textContent.includes("Home"));
-  assert.equal(orgRow.querySelector('span[aria-hidden="true"]').style.color, "rgb(18, 52, 86)");
+  await checkOrgRow(view);
+  await checkAddonControls(view, { mode: "fast", interval: 45, enabled: true, note: "ready" });
 
   await checkCompanyVault(view, true);
   await view.click("오늘");
 
-  await send(view, ASK);
-  const reopened = await reported(view, "현재 설정", count, "바꾼 설정");
+  await send(view, ASK_REOPENED);
+  const reopened = await reported(view, "현재 설정", count, ASK_REOPENED);
   assert.equal(reopened["org.personal.name"], "Home");
   assert.equal(reopened["org.personal.color"], "#123456");
   assert.equal(reopened["remote.enabled"], "off");
   assert.equal(reopened[`account.${accountId}.organizations`], "company");
-  assert.equal(reopened["addon.monitor.mode"], "deep");
-  assert.equal(reopened["addon.monitor.interval"], "30");
+  assert.equal(reopened["addon.monitor.mode"], "fast");
+  assert.equal(reopened["addon.monitor.interval"], "45");
+  assert.equal(reopened["addon.monitor.enabled"], "on");
+  assert.equal(reopened["addon.monitor.note"], "ready");
 
   const orgsDoc = await app.backend.invoke("read_profile_section", { section: "organizations" });
   assert.equal(orgsDoc.organizations[0].name, "Home");
@@ -453,7 +588,9 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
   const addonSettings = await app.backend.invoke("read_profile_section", {
     section: "addon-settings",
   });
-  assert.deepEqual(addonSettings, { monitor: { mode: "deep", interval: 30 } });
+  assert.deepEqual(addonSettings, {
+    monitor: { mode: "fast", interval: 45, enabled: true, note: "ready" },
+  });
   assert.deepEqual(
     app.errors.filter(([command]) =>
       /profile_section|app_data|pet_set|workspace_run|workspace_mutate/.test(command),

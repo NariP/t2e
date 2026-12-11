@@ -63,5 +63,5 @@ export function liveStore<T>(
     return directory;
   }
 
-  return { useValue, update, subscribe, getSnapshot: () => snapshot };
+  return { useValue, update, reload, subscribe, getSnapshot: () => snapshot };
 }

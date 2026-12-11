@@ -53,4 +53,5 @@ export const signals = {
   noticeChange: signal<string>("t2e:notice-change"),
   guideChange: signal("t2e:guide"),
   language: signal<"en" | "ko">("t2e:language"),
+  profileSync: signal("t2e:profile-sync"),
 };

@@ -11,6 +11,7 @@ import {
   recommendedList,
   reviewedPackage,
 } from "../artifacts/client";
+import { AddonSettingsSection } from "./AddonSettingsSection";
 import { addonPanelId, builtinOf, useInstalledAddons } from "./model";
 
 const panelBuiltins: string[] = ["simulator", "deployments", "create", "polish", "usage"];
@@ -156,6 +157,7 @@ export function AddonsManager() {
           })}
         </ul>
       </section>
+      <AddonSettingsSection />
       <section className="settings-section items-start" aria-label="추천 애드온">
         <h3>추천 목록</h3>
         <p className="muted">운영자가 저장소·커밋·등록 동작을 확인한 버전만 올라와요.</p>

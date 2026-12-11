@@ -1,3 +1,4 @@
+import { signals } from "@/lib/signals";
 import { createContext, useContext, useMemo } from "react";
 import { readProfileSection, writeProfileSection } from "../bridge/profile";
 import { type Directory, setCurrent } from "./policy";
@@ -19,6 +20,11 @@ const repo = makeRepository(
 export const readDirectory = repo.read;
 export const directoryStore = liveStore(repo, "t2e.organization-changes");
 export const updateDirectory = directoryStore.update;
+if (typeof window !== "undefined") {
+  signals.profileSync.on(() => {
+    void directoryStore.reload();
+  });
+}
 export const PanelOrganization = createContext<string | null | undefined>(undefined);
 export function useDirectory() {
   const scope = useContext(PanelOrganization);
