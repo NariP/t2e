@@ -43,7 +43,30 @@ test("dedicated tools and their instructions appear only when offered", () => {
     "Read files freely.",
   );
   offer(undefined);
-  assert.ok(isAction("terminal"));
+  assert.equal(isAction("terminal"), false);
+  assert.ok(isAction("help") && isAction("wait"));
+});
+
+test("the bridge offers exactly the start message's actions and takes help and approval from its declarations", () => {
+  const start = [...declared.map((tool) => tool.name), "help", "wait", "task_result", "ui_catalog"];
+  offer(start, declared);
+  assert.deepEqual(dynamicTool().inputSchema.properties.action.enum, start);
+  assert.deepEqual(toolHelp().actions, start);
+  for (const tool of declared)
+    assert.equal(toolHelp(tool.name).instructions, onlyOffered(tool.description), tool.name);
+});
+
+test("a tool added to the declarations is offered, described and gated without editing the bridge", () => {
+  const added = {
+    name: "brand_new_tool",
+    description: "brand_new_tool:{id} changes a fixture record for this contract test.",
+    mutating: true,
+  };
+  offer([...declared.map((tool) => tool.name), added.name, "help"], [...declared, added]);
+  assert.ok(isAction(added.name));
+  assert.ok(dynamicTool().inputSchema.properties.action.enum.includes(added.name));
+  assert.equal(toolHelp(added.name).instructions, added.description);
+  assert.equal(needsAppToolApproval(added.name, {}), true);
 });
 
 test("background tools describe what the app runs: a package.json script by name, stopped after two hours", () => {

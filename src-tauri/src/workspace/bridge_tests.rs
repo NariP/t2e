@@ -120,7 +120,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(start["permissionMode"], "bypass");
     assert_eq!(start["readOnly"], false);
     let tools = start["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), crate::workspace::tools::AVAILABLE.len());
+    assert_eq!(tools.len(), crate::workspace::tools::available().len());
     let memory = tools.iter().find(|t| t["name"] == "memory_save").unwrap();
     assert!(memory["description"]
         .as_str()

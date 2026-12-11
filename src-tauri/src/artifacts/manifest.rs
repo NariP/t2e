@@ -349,7 +349,6 @@ fn file_reference(value: &str) -> bool {
         && !value.split('/').any(|s| s.is_empty() || s == ".")
 }
 
-const BRIDGE_TOOLS: [&str; 4] = ["help", "wait", "task_result", "ui_catalog"];
 fn tool_name(name: &str) -> bool {
     (2..=40).contains(&name.len())
         && name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -374,8 +373,7 @@ impl Manifest {
         for tool in &self.tools {
             let name = tool.name.as_str();
             if !tool_name(name)
-                || crate::workspace::tools::AVAILABLE.contains(&name)
-                || BRIDGE_TOOLS.contains(&name)
+                || crate::workspace::tools::offered().contains(&name)
                 || !names.insert(name)
             {
                 return Err(format!(

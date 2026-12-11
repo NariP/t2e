@@ -3338,5 +3338,41 @@
     "ids": [
       "performance-contracts"
     ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::tests::adding_a_tool_means_declaring_it_and_giving_it_one_dispatch_arm",
+    "ids": [
+      "F01-03",
+      "F01-17"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/offered-tools.test.mjs",
+    "name": "the bridge offers exactly the start message's actions and takes help and approval from its declarations",
+    "ids": [
+      "F01-03",
+      "F01-17"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/offered-tools.test.mjs",
+    "name": "a tool added to the declarations is offered, described and gated without editing the bridge",
+    "ids": [
+      "F01-03",
+      "F01-17"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-contract.test.mjs",
+    "name": "codex: the run offers exactly the tools the app sends at start, and none when read-only",
+    "ids": [
+      "F01-03",
+      "F01-17"
+    ]
   }
 ]

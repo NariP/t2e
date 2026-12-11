@@ -45,87 +45,6 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 79] = [
-    "sessions",
-    "conversation_history",
-    "session_messages",
-    "memory_list",
-    "memory_save",
-    "wait_for",
-    "send_session",
-    "routines",
-    "routine_save",
-    "journal_list",
-    "journal_save",
-    "todo_update",
-    "journal_delete",
-    "bots",
-    "bot_run",
-    "bot_stop",
-    "background_tasks",
-    "background_run",
-    "background_stop",
-    "bot_propose",
-    "bot_remember",
-    "bot_suggest_change",
-    "bot_allow",
-    "bot_plan",
-    "bot_next",
-    "flows",
-    "flow_propose",
-    "flow_cancel",
-    "settings",
-    "script_list",
-    "script_save",
-    "script_run",
-    "storage",
-    "desktop",
-    "connector",
-    "weather",
-    "weather_places",
-    "briefing",
-    "connector_draft",
-    "session_manage",
-    "ticket",
-    "deployments",
-    "usage",
-    "system_status",
-    "notices",
-    "open_panel",
-    "terminal",
-    "session_inquiry",
-    "project_reconnect",
-    "addon_draft",
-    "artifact_share",
-    "git",
-    "dev_servers",
-    "github_actions",
-    "cloud_builds",
-    "cloud_releases",
-    "generate",
-    "generation_status",
-    "skills",
-    "inbox_reply",
-    "notice_rules",
-    "notification_sources",
-    "telegram_read",
-    "memory_delete",
-    "routine_manage",
-    "browser",
-    "chrome_profile",
-    "mobile",
-    "preview_share",
-    "project_outputs",
-    "mutual_review",
-    "polish_text",
-    "app_update",
-    "desktop_pet",
-    "migration",
-    "start_project",
-    "external_sessions",
-    "inbox_mark",
-    "inbox_todo",
-];
 pub enum Effect<'a> {
     Drain(&'a str),
     Start {
@@ -230,96 +149,115 @@ pub struct Declaration {
     #[serde(default)]
     pub mutating: bool,
 }
-pub fn declared() -> Result<Vec<Declaration>> {
+static DECLARED: std::sync::LazyLock<Result<Vec<Declaration>>> = std::sync::LazyLock::new(|| {
     serde_json::from_str(include_str!("../../declarations/core-tools.json")).map_err(error)
+});
+pub fn declared() -> Result<&'static [Declaration]> {
+    DECLARED.as_deref().map_err(Clone::clone)
 }
-const IN_BRIDGE: [&str; 4] = ["help", "wait", "task_result", "ui_catalog"];
+pub fn available() -> Vec<&'static str> {
+    declared()
+        .unwrap_or_default()
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect()
+}
+pub fn is_available(name: &str) -> bool {
+    declared()
+        .unwrap_or_default()
+        .iter()
+        .any(|t| t.name == name)
+}
+pub const IN_BRIDGE: [&str; 4] = ["help", "wait", "task_result", "ui_catalog"];
 pub fn offered() -> Vec<&'static str> {
-    AVAILABLE.iter().chain(IN_BRIDGE.iter()).copied().collect()
+    let mut names = available();
+    names.extend(IN_BRIDGE);
+    names
+}
+macro_rules! dispatch {
+    ($ctx:ident, $scope:ident, $action:ident, $args:ident; $($($name:literal)|+ => $run:expr,)+) => {
+        #[cfg(test)]
+        const ROUTED: &[&str] = &[$($($name),+),+];
+        fn route($ctx: &Context, $scope: &Scope, $action: &str, $args: &Value) -> Option<Result<Value>> {
+            Some(match $action {
+                $($($name)|+ => $run,)+
+                _ => return None,
+            })
+        }
+    };
+}
+dispatch! { ctx, scope, action, args;
+    "sessions" => conversations::sessions(ctx.db, scope, args),
+    "conversation_history" | "session_messages" => conversations::history(ctx.db, scope, ctx.thread, args),
+    "memory_list" => memory::memory_list(ctx.db, scope, args),
+    "memory_save" => memory::memory_save(ctx, scope, args),
+    "memory_delete" => memory::memory_delete(ctx, scope, args),
+    "wait_for" => waits::wait_for(ctx, args),
+    "journal_list" => journal::list(ctx, scope, args),
+    "journal_save" => journal::save(ctx, scope, args),
+    "todo_update" => journal::update(ctx, scope, args),
+    "journal_delete" => journal::delete(ctx, scope, args),
+    "background_tasks" => background::list(ctx),
+    "background_run" => background::run(ctx, args),
+    "background_stop" => background::stop(ctx, args),
+    "bots" => bots::list(ctx, scope),
+    "bot_run" => bot_calls::run_step(ctx, args),
+    "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan" | "bot_next" => bot_calls::call(ctx, action, args),
+    "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),
+    "bot_stop" => bots::stop(ctx, args),
+    "routines" => routines::list(ctx, scope),
+    "routine_save" => routines::save(ctx, scope, args),
+    "routine_manage" => routines::manage(ctx, scope, args),
+    "send_session" => conversations::send_session(ctx, scope, args),
+    "settings" => settings::call(ctx, args),
+    "script_list" => scripts::list(ctx.db, scope),
+    "script_save" => scripts::save(ctx, scope, args),
+    "script_run" => scripts::run(ctx, scope, args),
+    "storage" => storage::call(ctx, args),
+    "connector" => connectors::call(ctx, scope, args),
+    "weather" => weather::forecast(args),
+    "weather_places" => weather::places(args),
+    "briefing" => briefing::read(ctx, scope, args),
+    "connector_draft" => connector_drafts::call(ctx, scope, args),
+    "addon_draft" => addon_drafts::call(ctx, scope, args),
+    "artifact_share" => tickets::share(ctx, scope, args),
+    "skills" => skills::call(ctx, scope, args),
+    "git" => git::call(ctx, args),
+    "dev_servers" => crate::workspace::dev_servers::chat(ctx.root, ctx.thread, ctx.read_only, args),
+    "generate" => tickets::generate(ctx, scope, args),
+    "generation_status" => tickets::generations(ctx, scope, args),
+    "session_manage" => tickets::manage(ctx, scope, args),
+    "ticket" => tickets::read(ctx, args),
+    "deployments" | "usage" | "system_status" | "notices" => reads::call(ctx, scope, action, args),
+    "github_actions" | "cloud_builds" | "cloud_releases" => deploy_reads::call(ctx, scope, action, args),
+    "inbox_reply" | "notice_rules" | "notification_sources" | "telegram_read" => inbox::call(ctx, scope, action, args),
+    "open_panel" => panels::open(ctx, scope, args, crate::renderer::terminals::Terminals::shared()),
+    "terminal" => terminals::call(ctx, scope, args),
+    "session_inquiry" => inquiries::call(ctx, scope, args),
+    "project_reconnect" => reconnect::call(ctx, scope, args),
+    "browser" => browser::call(ctx, scope, args),
+    "chrome_profile" => chrome::call(ctx, scope, args),
+    "mobile" => mobile::call(ctx, scope, args),
+    "preview_share" => previews::call(ctx, scope, args),
+    "project_outputs" => deliverables::call(ctx, scope, args),
+    "mutual_review" => review::call(ctx, scope, args),
+    "polish_text" => polish::call(ctx, scope, args),
+    "app_update" => releases::call(ctx, args),
+    "desktop_pet" => pet::call(ctx, args),
+    "migration" => migration::call(ctx, args),
+    "start_project" => projects::call(ctx, scope, args),
+    "external_sessions" => external::call(ctx, scope, args),
+    "inbox_mark" | "inbox_todo" => inbox_manage::call(ctx, scope, action, args),
+    "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, ctx.thread, ctx.read_only, args),
 }
 pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
-    let (db, thread) = (ctx.db, ctx.thread);
-    let outcome = scope(db, thread).and_then(|scope| match action {
-        "sessions" => conversations::sessions(db, &scope, args),
-        "conversation_history" | "session_messages" => {
-            conversations::history(db, &scope, thread, args)
-        }
-        "memory_list" => memory::memory_list(db, &scope, args),
-        "memory_save" => memory::memory_save(ctx, &scope, args),
-        "memory_delete" => memory::memory_delete(ctx, &scope, args),
-        "wait_for" => waits::wait_for(ctx, args),
-        "journal_list" => journal::list(ctx, &scope, args),
-        "journal_save" => journal::save(ctx, &scope, args),
-        "todo_update" => journal::update(ctx, &scope, args),
-        "journal_delete" => journal::delete(ctx, &scope, args),
-        "background_tasks" => background::list(ctx),
-        "background_run" => background::run(ctx, args),
-        "background_stop" => background::stop(ctx, args),
-        "bots" => bots::list(ctx, &scope),
-        "bot_run" => bot_calls::run_step(ctx, args),
-        "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan"
-        | "bot_next" => bot_calls::call(ctx, action, args),
-        "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),
-        "bot_stop" => bots::stop(ctx, args),
-        "routines" => routines::list(ctx, &scope),
-        "routine_save" => routines::save(ctx, &scope, args),
-        "routine_manage" => routines::manage(ctx, &scope, args),
-        "send_session" => conversations::send_session(ctx, &scope, args),
-        "settings" => settings::call(ctx, args),
-        "script_list" => scripts::list(db, &scope),
-        "script_save" => scripts::save(ctx, &scope, args),
-        "script_run" => scripts::run(ctx, &scope, args),
-        "storage" => storage::call(ctx, args),
-        "connector" => connectors::call(ctx, &scope, args),
-        "weather" => weather::forecast(args),
-        "weather_places" => weather::places(args),
-        "briefing" => briefing::read(ctx, &scope, args),
-        "connector_draft" => connector_drafts::call(ctx, &scope, args),
-        "addon_draft" => addon_drafts::call(ctx, &scope, args),
-        "artifact_share" => tickets::share(ctx, &scope, args),
-        "skills" => skills::call(ctx, &scope, args),
-        "git" => git::call(ctx, args),
-        "dev_servers" => crate::workspace::dev_servers::chat(ctx.root, thread, ctx.read_only, args),
-        "generate" => tickets::generate(ctx, &scope, args),
-        "generation_status" => tickets::generations(ctx, &scope, args),
-        "session_manage" => tickets::manage(ctx, &scope, args),
-        "ticket" => tickets::read(ctx, args),
-        "deployments" | "usage" | "system_status" | "notices" => {
-            reads::call(ctx, &scope, action, args)
-        }
-        "github_actions" | "cloud_builds" | "cloud_releases" => {
-            deploy_reads::call(ctx, &scope, action, args)
-        }
-        "inbox_reply" | "notice_rules" | "notification_sources" | "telegram_read" => {
-            inbox::call(ctx, &scope, action, args)
-        }
-        "open_panel" => panels::open(
-            ctx,
-            &scope,
-            args,
-            crate::renderer::terminals::Terminals::shared(),
-        ),
-        "terminal" => terminals::call(ctx, &scope, args),
-        "session_inquiry" => inquiries::call(ctx, &scope, args),
-        "project_reconnect" => reconnect::call(ctx, &scope, args),
-        "browser" => browser::call(ctx, &scope, args),
-        "chrome_profile" => chrome::call(ctx, &scope, args),
-        "mobile" => mobile::call(ctx, &scope, args),
-        "preview_share" => previews::call(ctx, &scope, args),
-        "project_outputs" => deliverables::call(ctx, &scope, args),
-        "mutual_review" => review::call(ctx, &scope, args),
-        "polish_text" => polish::call(ctx, &scope, args),
-        "app_update" => releases::call(ctx, args),
-        "desktop_pet" => pet::call(ctx, args),
-        "migration" => migration::call(ctx, args),
-        "start_project" => projects::call(ctx, &scope, args),
-        "external_sessions" => external::call(ctx, &scope, args),
-        "inbox_mark" | "inbox_todo" => inbox_manage::call(ctx, &scope, action, args),
-        "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, thread, ctx.read_only, args),
-        _ => Err(format!(
-            "{action} is not connected in t2e yet. Actions that work now: {}.",
-            AVAILABLE.join(", ")
-        )),
+    let outcome = scope(ctx.db, ctx.thread).and_then(|scope| {
+        route(ctx, &scope, action, args).unwrap_or_else(|| {
+            Err(format!(
+                "{action} is not connected in t2e yet. Actions that work now: {}.",
+                available().join(", ")
+            ))
+        })
     });
     outcome.unwrap_or_else(|message| json!({"error":message}))
 }

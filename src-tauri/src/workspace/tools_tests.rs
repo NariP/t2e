@@ -205,7 +205,7 @@ fn an_unconnected_action_says_which_actions_work() {
         &json!({"action":"open"}),
     );
     let message = reply["error"].as_str().unwrap();
-    for name in AVAILABLE {
+    for name in super::available() {
         assert!(message.contains(name));
     }
 }
@@ -822,8 +822,9 @@ fn storage_is_reported_and_previewed_in_chat_and_cleaned_only_through_the_review
 fn every_tool_the_app_handles_is_declared_once_with_its_own_description() {
     let declared = super::declared().unwrap();
     let names: Vec<&str> = declared.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, super::AVAILABLE.to_vec());
-    for tool in &declared {
+    let unique: std::collections::BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(unique.len(), names.len(), "a tool is declared twice");
+    for tool in declared {
         assert!(
             tool.description.starts_with(&format!("{}:", tool.name)),
             "{}",
@@ -1287,4 +1288,35 @@ fn organization_scope_today_journal_empty_org_script_and_project_routines_are_en
         &json!({"panel":"todo","org":"secret"})
     )["error"]
         .is_string());
+}
+
+#[test]
+fn adding_a_tool_means_declaring_it_and_giving_it_one_dispatch_arm() {
+    let declared: std::collections::BTreeSet<&str> = super::available().into_iter().collect();
+    let routed: std::collections::BTreeSet<&str> = super::ROUTED.iter().copied().collect();
+    assert_eq!(
+        routed.len(),
+        super::ROUTED.len(),
+        "a dispatch arm is repeated"
+    );
+    assert_eq!(
+        declared.difference(&routed).collect::<Vec<_>>(),
+        Vec::<&&str>::new(),
+        "declared in core-tools.json without a dispatch arm"
+    );
+    assert_eq!(
+        routed.difference(&declared).collect::<Vec<_>>(),
+        Vec::<&&str>::new(),
+        "dispatched without a declaration in core-tools.json"
+    );
+    for name in super::IN_BRIDGE {
+        assert!(!declared.contains(name), "{name} is handled in the bridge");
+    }
+    assert_eq!(
+        super::offered(),
+        super::available()
+            .into_iter()
+            .chain(super::IN_BRIDGE)
+            .collect::<Vec<_>>()
+    );
 }

@@ -246,6 +246,6 @@ fn the_three_reads_are_declared_read_only() {
             .find(|d| d.name == name)
             .unwrap_or_else(|| panic!("{name} not declared"));
         assert!(!d.mutating, "{name}");
-        assert!(super::super::AVAILABLE.contains(&name), "{name}");
+        assert!(super::super::is_available(name), "{name}");
     }
 }

@@ -152,7 +152,7 @@ fn check_steps(steps: &[Value], inputs: &Map<String, Value>) -> Result<()> {
         let action = step["action"]
             .as_str()
             .ok_or_else(|| format!("Step {n} has no action."))?;
-        if NOT_STEPS.contains(&action) || !super::AVAILABLE.contains(&action) {
+        if NOT_STEPS.contains(&action) || !super::is_available(action) {
             return Err(format!(
                 "Step {n} uses {action}, which a script cannot run."
             ));

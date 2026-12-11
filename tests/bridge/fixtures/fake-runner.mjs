@@ -97,7 +97,10 @@ function codex() {
     initialize: () => ({}),
     "account/read": () => ({ account: { type: "chatgpt" } }),
     "thread/start": (params) => {
-      record({ threadTools: (params.dynamicTools ?? []).map((tool) => tool.name) });
+      record({
+        threadTools: (params.dynamicTools ?? []).map((tool) => tool.name),
+        threadActions: params.dynamicTools?.[0]?.inputSchema?.properties?.action?.enum ?? [],
+      });
       return { thread: { id: thread }, model: "fake-model", reasoningEffort: "medium" };
     },
     "turn/start": () => {

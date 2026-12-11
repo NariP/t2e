@@ -73,7 +73,7 @@ async function until(check, what, ms = 15000) {
   }
 }
 
-function launch(kind, { readOnly = false, hold = false } = {}) {
+function launch(kind, { readOnly = false, hold = false, actions = ["sessions"], tools = [] } = {}) {
   const dirs = profile();
   const child = spawn(process.execPath, [bridge], {
     cwd: dirs.work,
@@ -108,8 +108,8 @@ function launch(kind, { readOnly = false, hold = false } = {}) {
     cwd: dirs.work,
     prompt: "hello",
     context: "contract context",
-    actions: ["sessions"],
-    tools: [],
+    actions,
+    tools,
     appTools: true,
     readOnly,
     permissionMode: "ask",
@@ -254,3 +254,19 @@ for (const kind of runners)
     assert.equal(offeredTools(kind, normal), true);
     assert.equal(offeredTools(kind, readOnly), false);
   });
+
+test("codex: the run offers exactly the tools the app sends at start, and none when read-only", async (t) => {
+  const tools = JSON.parse(
+    readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
+  );
+  const actions = [...tools.map((tool) => tool.name), "help", "wait", "task_result", "ui_catalog"];
+  const normal = launch("codex", { actions, tools });
+  const readOnly = launch("codex", { readOnly: true, actions, tools });
+  t.after(normal.kill);
+  t.after(readOnly.kill);
+  await normal.wait((event) => event.type === "done", "done");
+  await readOnly.wait((event) => event.type === "done", "done");
+  const offered = (run) => run.records().find((entry) => entry.threadActions)?.threadActions;
+  assert.deepEqual(offered(normal), actions);
+  assert.deepEqual(offered(readOnly), []);
+});
