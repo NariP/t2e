@@ -112,6 +112,34 @@ const HINTS: [RegExp, Copy][] = [
     },
   ],
   [
+    /unique uppercase credential variable/iu,
+    {
+      ko: "환경 변수 이름은 API_KEY처럼 대문자와 _KEY·_TOKEN·_SECRET 등으로 끝나는 고유한 이름을 써 주세요.",
+      en: "Use a unique uppercase variable name ending with _KEY, _TOKEN, or _SECRET.",
+    },
+  ],
+  [
+    /select up to eight terminal keys/iu,
+    {
+      ko: "터미널 키는 한 번에 최대 8개까지 넣을 수 있어요.",
+      en: "Select up to eight terminal keys.",
+    },
+  ],
+  [
+    /key is unavailable in this project organization/iu,
+    {
+      ko: "이 프로젝트 조직에서 쓸 수 있는 금고 키를 골라 주세요.",
+      en: "Choose a vault key available in this project's organization.",
+    },
+  ],
+  [
+    /single text value up to 4 kib/iu,
+    {
+      ko: "터미널 키 값은 줄바꿈 없는 4KB 이하 문자열이어야 해요.",
+      en: "Terminal keys must hold a single-line text value up to 4 KiB.",
+    },
+  ],
+  [
     /storage changed/iu,
     {
       ko: "그사이 파일이 바뀌었어요. 정리할 항목을 다시 확인해 주세요.",
