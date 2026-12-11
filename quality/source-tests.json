@@ -2836,5 +2836,85 @@
       "AC-18",
       "F15-01"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-autofill.test.mjs",
+    "name": "F07-03 the saved-login dialog lists only accounts saved for exactly this site and organization, fills the chosen one once and leaves signing in to the user (page and vault stood in at the browser_login boundary)",
+    "ids": [
+      "F07-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-autofill.test.mjs",
+    "name": "F07-03 closing the saved-login dialog sends no fill, a single account is pre-chosen and a site without saved accounts offers nothing to fill",
+    "ids": [
+      "F07-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-autofill.test.mjs",
+    "name": "F07-03 a saved login that cannot be read or filled shows a plain message in the dialog and is not retried",
+    "ids": [
+      "F07-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-autofill.test.mjs",
+    "name": "F07-04 my info is saved first, the form review lists what would be filled, and only the fields left checked are sent once without submitting (page and vault stood in at the browser_form boundary)",
+    "ids": [
+      "F07-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-autofill.test.mjs",
+    "name": "F07-04 a saved profile opens straight into the review, closing it fills nothing, and a refused fill or an unreadable page shows a plain message without a retry",
+    "ids": [
+      "F07-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/browser-autofill.test.mjs",
+    "name": "F07-04 my info that cannot be read shows a plain message and offers nothing to fill",
+    "ids": [
+      "F07-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/provider-check.test.mjs",
+    "name": "F08-15 a local ComfyUI connection is saved from the AI connections tab and checked only when the button is pressed, showing the devices the server reports (ComfyUI stood in at the provider_check boundary)",
+    "ids": [
+      "F08-15"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/provider-check.test.mjs",
+    "name": "F08-15 a failed connection check shows a plain message instead of the transport error, clears on the next success and asks with the connection's own organization from the All scope",
+    "ids": [
+      "F08-15"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/billing-browser.test.mjs",
+    "name": "F10-04 the usage page reads the selected amount from this organization's open in-app browser tab only when asked, saves it on request, and an empty or refused read shows a plain message (page reader stood in at the billing_selection boundary)",
+    "ids": [
+      "F10-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-details.test.mjs",
+    "name": "a second reaction on a rated reply asks what to fix, a rating changed in another window is refused in plain words and the saved one is shown, and rating never starts a run",
+    "ids": [
+      "F01-19"
+    ]
   }
 ]

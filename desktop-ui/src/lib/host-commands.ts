@@ -399,7 +399,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       return {
         url: page.origin,
         ticket: page.ticket,
-        accounts: page.accounts.map((a) => ({ ...a, org: args.org, identity: "" })),
+        accounts: page.accounts.map((a) => ({ ...a, org: args.org, identity: a.label })),
       };
     }
     case "browser_login_fill":

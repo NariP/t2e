@@ -552,13 +552,13 @@ export function ProviderPanel({
               await attempt(
                 async () => {
                   const v = await call<{ devices: string[] }>("provider_check", {
-                    org,
+                    org: provider?.org ?? org,
                     providerId: selected,
                   });
                   setResult(`연결됐어요 · ${v.devices.join(", ") || "ComfyUI 서버"}`);
                 },
                 (e) => {
-                  setError(errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."));
+                  setError(errorMessage(e, "ComfyUI 연결을 확인하지 못했어요."));
                 },
                 () => {
                   setBusy(false);

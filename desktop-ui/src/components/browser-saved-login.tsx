@@ -50,7 +50,7 @@ export function BrowserSavedLogin({
         setDone(true);
       },
       (e) => {
-        setError(errorMessage(e, "로그인 정보를 저장하지 못했어요."));
+        setError(errorMessage(e, "로그인 정보를 입력하지 못했어요."));
         setPreview(null);
       },
       () => {

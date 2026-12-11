@@ -47,6 +47,7 @@ export function BrowserAutofill({
   const applyPreviewNow = useEffectEvent(applyPreview);
   useEffect(() => {
     let live = true;
+    let failed = "내 정보를 불러오지 못했어요.";
     void call<Profile>("browser_form_profile", { org })
       .then(async (p) => {
         if (!live) return;
@@ -56,11 +57,12 @@ export function BrowserAutofill({
           setEditing(true);
           return;
         }
+        failed = "입력할 항목을 확인하지 못했어요.";
         const v = await call<Preview>("browser_form_prepare", { org, tab });
         if (live) applyPreviewNow(v);
       })
       .catch((e) => {
-        if (live) setError(errorMessage(e, "저장된 로그인을 불러오지 못했어요."));
+        if (live) setError(errorMessage(e, failed));
       })
       .finally(() => {
         if (live) setBusy(false);
@@ -79,7 +81,7 @@ export function BrowserAutofill({
         setEditing(false);
       },
       (e) => {
-        setError(errorMessage(e, "로그인 정보를 입력하지 못했어요."));
+        setError(errorMessage(e, "입력할 항목을 확인하지 못했어요."));
       },
       () => {
         setBusy(false);
@@ -105,7 +107,7 @@ export function BrowserAutofill({
         setError(
           errorMessage(
             e,
-            "로그인 정보를 입력하지 못했어요. 자동으로 다시 입력하지 않으니 웹페이지를 확인한 뒤 다시 열어 주세요.",
+            "내 정보를 입력하지 못했어요. 자동으로 다시 입력하지 않으니 웹페이지를 확인한 뒤 다시 열어 주세요.",
           ),
         );
         setPreview(null);
