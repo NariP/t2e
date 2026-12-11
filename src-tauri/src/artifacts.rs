@@ -114,6 +114,16 @@ pub fn run_local_action(
             let (encoded, user, secret) = store::mixpanel::auth(&raw)?;
             return store::execution::send_authenticated(action, Some(&encoded), &[user, secret]);
         }
+        if action.auth == store::manifest::Auth::Basic {
+            let (_, raw) = credential.ok_or("Connect the service account first.")?;
+            let encoded = store::execution::basic(&raw)?;
+            let secret = std::str::from_utf8(&raw)
+                .ok()
+                .and_then(|v| v.split_once(':'))
+                .map(|(_, s)| s.to_owned())
+                .unwrap_or_default();
+            return store::execution::send_authenticated(action, Some(&encoded), &[&secret]);
+        }
         if action.method == "MTPROTO" {
             let (_, bytes) = credential.ok_or("Connect a Telegram account first.")?;
             return telegram::collect(&bytes, action);

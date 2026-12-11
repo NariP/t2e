@@ -350,6 +350,8 @@ mod tests {
             let (_, host, path) = SERVICES.iter().find(|(s, ..)| *s == service).unwrap();
             let call = HttpAction {
                 mixpanel: false,
+                auth: Default::default(),
+                response: Default::default(),
                 oracle_cli: false,
                 public_no_credentials: false,
                 url: url::Url::parse(host).unwrap().join(path).unwrap(),

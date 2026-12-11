@@ -40,6 +40,8 @@ pub enum Content {
         requires_auth: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider: Option<Provider>,
+        #[serde(default, skip_serializing_if = "Auth::is_bearer")]
+        auth: Auth,
         actions: Vec<Action>,
     },
     Addon {
@@ -107,6 +109,93 @@ pub struct Action {
     pub title: String,
     pub operation: Operation,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<Input>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<Span>,
+    #[serde(default, skip_serializing_if = "ResponseFormat::is_json")]
+    pub response: ResponseFormat,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Auth {
+    #[default]
+    Bearer,
+    Basic,
+    #[serde(untagged)]
+    Header {
+        header: String,
+    },
+}
+impl Auth {
+    fn is_bearer(&self) -> bool {
+        *self == Self::Bearer
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResponseFormat {
+    #[default]
+    Json,
+    Ndjson,
+}
+impl ResponseFormat {
+    fn is_json(&self) -> bool {
+        *self == Self::Json
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Input {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param: Option<String>,
+    #[serde(rename = "in")]
+    pub place: Place,
+    #[serde(rename = "type")]
+    pub kind: InputKind,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<serde_json::Value>,
+}
+impl Input {
+    pub fn param(&self) -> &str {
+        self.param.as_deref().unwrap_or(&self.name)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    Query,
+    Path,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InputKind {
+    Integer,
+    String,
+    Date,
+    StringList,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Span {
+    pub from: String,
+    pub to: String,
+    pub max_days: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -325,7 +414,32 @@ impl Manifest {
                 actions,
                 provider,
                 requires_auth,
+                auth,
             } => {
+                if let Auth::Header { header } = auth {
+                    if header.is_empty()
+                        || header.len() > 64
+                        || !header
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    {
+                        return Err(
+                            "Name the credential header with letters, digits and dashes".into()
+                        );
+                    }
+                }
+                if provider.is_some()
+                    && (*auth != Auth::Bearer
+                        || actions.iter().any(|a| {
+                            !a.inputs.is_empty()
+                                || a.span.is_some()
+                                || a.response != ResponseFormat::Json
+                        }))
+                {
+                    return Err(
+                        "A service adapter defines its own inputs and authentication".into(),
+                    );
+                }
                 if let Some(adapter) = provider {
                     let allowed = |a: &Action| match adapter {
                         Provider::GeminiText => super::polish::allowed(base_url, a),
@@ -394,6 +508,7 @@ impl Manifest {
                         || !path.starts_with('/')
                         || path.starts_with("//")
                         || path.contains(['?', '#', '\\', '%'])
+                        || !inputs_fit(a)
                         || path.chars().any(char::is_control)
                         || path.split('/').any(|s| s == ".." || s == ".")
                         || base.join(path).map_err(|_| "Invalid action path")?.origin()
@@ -541,4 +656,52 @@ impl Bundle {
         }
         Ok(())
     }
+}
+
+fn inputs_fit(a: &Action) -> bool {
+    let mut names = BTreeSet::new();
+    let mut params = BTreeSet::new();
+    let placeholders: Vec<&str> = a
+        .path
+        .split('/')
+        .filter_map(|s| s.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
+        .collect();
+    if a.path.matches('{').count() != placeholders.len()
+        || a.path.matches('}').count() != placeholders.len()
+    {
+        return false;
+    }
+    let path_inputs: Vec<&str> = a
+        .inputs
+        .iter()
+        .filter(|i| i.place == Place::Path)
+        .map(Input::param)
+        .collect();
+    let ok = a.inputs.len() <= 32
+        && a.inputs.iter().all(|i| {
+            identifier(&i.name)
+                && names.insert(i.name.as_str())
+                && params.insert((i.place, i.param()))
+                && i.param().len() <= 64
+                && i.param().bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'[' | b']')
+                })
+                && (i.place == Place::Query || (i.required && i.kind != InputKind::StringList))
+                && i.min.zip(i.max).is_none_or(|(lo, hi)| lo <= hi)
+                && i.max_length.is_none_or(|n| (1..=6000).contains(&n))
+        })
+        && placeholders.len() == path_inputs.len()
+        && placeholders.iter().all(|p| path_inputs.contains(p));
+    let span = a.span.as_ref().is_none_or(|s| {
+        let date = |n: &str| {
+            a.inputs
+                .iter()
+                .any(|i| i.name == n && i.kind == InputKind::Date)
+        };
+        s.from != s.to && date(&s.from) && date(&s.to) && (1..=3660).contains(&s.max_days)
+    });
+    ok && span
+        && (a.inputs.is_empty()
+            || a.operation == Operation::Read
+            || a.inputs.iter().all(|i| i.place == Place::Path))
 }

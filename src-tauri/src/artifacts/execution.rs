@@ -1,6 +1,8 @@
 use super::{
     dirs, dispatch,
-    manifest::{Bundle, Content, Operation, Provider},
+    manifest::{
+        Action, Auth, Bundle, Content, InputKind, Operation, Place, Provider, ResponseFormat,
+    },
     Context, Request,
 };
 use serde::Deserialize;
@@ -69,6 +71,8 @@ pub struct HttpAction {
     pub method: &'static str,
     pub etag: Option<String>,
     pub body: Option<Value>,
+    pub auth: Auth,
+    pub response: ResponseFormat,
 }
 
 pub fn execute(
@@ -93,6 +97,7 @@ pub fn execute(
         actions,
         requires_auth,
         provider,
+        auth,
     } = bundle.manifest.content
     else {
         return Err("Choose a connector".into());
@@ -138,7 +143,11 @@ pub fn execute(
     if confirm && !call.confirmed {
         return Err("This action needs confirmation in the current conversation".into());
     }
-    if provider.is_none() && action.operation == Operation::Read && call.body.is_some() {
+    if provider.is_none()
+        && action.inputs.is_empty()
+        && action.operation == Operation::Read
+        && call.body.is_some()
+    {
         return Err("Read actions have no request body".into());
     }
     if let Some(body) = &call.body {
@@ -151,9 +160,16 @@ pub fn execute(
             return Err("The request body exceeds this connector’s size limit".into());
         }
     }
-    let url = Url::parse(&base_url)
-        .and_then(|u| u.join(&action.path))
-        .map_err(|_| "Invalid endpoint")?;
+    let (url, body) = if provider.is_none() {
+        endpoint(&base_url, action, call.body)?
+    } else {
+        (
+            Url::parse(&base_url)
+                .and_then(|u| u.join(&action.path))
+                .map_err(|_| "Invalid endpoint")?,
+            call.body,
+        )
+    };
     let method = match action.operation {
         Operation::Read => "GET",
         Operation::Create => "POST",
@@ -190,8 +206,10 @@ pub fn execute(
         account: call.account,
         requires_auth,
         method,
-        body: call.body,
+        body,
         etag: None,
+        auth,
+        response: action.response.clone(),
     };
     let result = match provider {
         Some(Provider::RecordLookup) => {
@@ -253,6 +271,150 @@ pub fn execute(
     }
     result
 }
+fn endpoint(
+    base: &str,
+    action: &Action,
+    body: Option<Value>,
+) -> Result<(Url, Option<Value>), String> {
+    let mut url = Url::parse(base).map_err(|_| "Invalid endpoint")?;
+    if action.inputs.is_empty() {
+        let url = url.join(&action.path).map_err(|_| "Invalid endpoint")?;
+        return Ok((url, body));
+    }
+    let mut given = match body {
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err("Send the action inputs as one object".into()),
+    };
+    let mut values = vec![];
+    for input in &action.inputs {
+        let value = match given.remove(&input.name).filter(|v| !v.is_null()) {
+            Some(v) => v,
+            None => match &input.default {
+                Some(v) => v.clone(),
+                None if input.required => return Err(format!("{} is required", input.name)),
+                None => continue,
+            },
+        };
+        let bad = || format!("{} is not a valid value", input.name);
+        let text = |v: &str| {
+            !v.is_empty()
+                && v.len() <= input.max_length.unwrap_or(500)
+                && !v.chars().any(char::is_control)
+        };
+        let rendered = match input.kind {
+            InputKind::Integer => {
+                let n = value.as_i64().ok_or_else(bad)?;
+                if input.min.is_some_and(|m| n < m) || input.max.is_some_and(|m| n > m) {
+                    return Err(format!("{} is out of range", input.name));
+                }
+                n.to_string()
+            }
+            InputKind::String => value
+                .as_str()
+                .filter(|v| text(v))
+                .ok_or_else(bad)?
+                .to_owned(),
+            InputKind::Date => value
+                .as_str()
+                .and_then(|v| chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
+                .ok_or_else(bad)?
+                .to_string(),
+            InputKind::StringList => {
+                let items = value
+                    .as_array()
+                    .filter(|a| !a.is_empty() && a.len() <= 100)
+                    .ok_or_else(bad)?;
+                if !items.iter().all(|i| i.as_str().is_some_and(text)) {
+                    return Err(bad());
+                }
+                value.to_string()
+            }
+        };
+        if input.place == Place::Path
+            && (rendered.contains('/') || rendered == "." || rendered == "..")
+        {
+            return Err(bad());
+        }
+        values.push((input, rendered));
+    }
+    if let Some(span) = &action.span {
+        let day = |n: &str| {
+            values
+                .iter()
+                .find(|(i, _)| i.name == n)
+                .and_then(|(_, v)| chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
+        };
+        if let (Some(from), Some(to)) = (day(&span.from), day(&span.to)) {
+            if !(0..=i64::from(span.max_days)).contains(&(to - from).num_days()) {
+                return Err(format!(
+                    "Choose up to {} days, ending after the start",
+                    span.max_days
+                ));
+            }
+        }
+    }
+    if action.operation == Operation::Read && !given.is_empty() {
+        return Err("This action has no input named that".into());
+    }
+    {
+        let mut segments = url.path_segments_mut().map_err(|_| "Invalid endpoint")?;
+        segments.pop_if_empty();
+        for part in action.path.split('/').filter(|p| !p.is_empty()) {
+            let name = part.strip_prefix('{').and_then(|p| p.strip_suffix('}'));
+            match name.and_then(|n| {
+                values
+                    .iter()
+                    .find(|(i, _)| i.place == Place::Path && i.param() == n)
+            }) {
+                Some((_, value)) => segments.push(value),
+                None => segments.push(part),
+            };
+        }
+    }
+    {
+        let mut pairs = url.query_pairs_mut();
+        for (input, value) in values.iter().filter(|(i, _)| i.place == Place::Query) {
+            pairs.append_pair(input.param(), value);
+        }
+    }
+    if url.query() == Some("") {
+        url.set_query(None);
+    }
+    let rest = (!given.is_empty()).then_some(Value::Object(given));
+    Ok((url, rest))
+}
+pub fn basic(raw: &[u8]) -> Result<zeroize::Zeroizing<String>, String> {
+    use base64::Engine;
+    let value = std::str::from_utf8(raw).map_err(|_| "Invalid service account")?;
+    let (user, secret) = value
+        .split_once(':')
+        .ok_or("Save the account as username:secret")?;
+    if user.is_empty()
+        || secret.is_empty()
+        || value.len() > 4096
+        || !value.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err("Invalid service account".into());
+    }
+    Ok(zeroize::Zeroizing::new(
+        base64::engine::general_purpose::STANDARD.encode(raw),
+    ))
+}
+pub fn parse(format: &ResponseFormat, body: &str) -> Result<Value, String> {
+    if *format == ResponseFormat::Json {
+        return serde_json::from_str(body).map_err(|_| "Expected a JSON response".into());
+    }
+    let mut items = vec![];
+    for line in body.lines().filter(|l| !l.trim().is_empty()) {
+        if items.len() >= 1000 {
+            return Err("More than 1000 lines returned. Narrow the request.".into());
+        }
+        items
+            .push(serde_json::from_str::<Value>(line).map_err(|_| "Invalid line in the response")?);
+    }
+    Ok(serde_json::json!({ "items": items }))
+}
 pub fn public_host(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
@@ -299,8 +461,12 @@ pub fn send_authenticated(
             && action.url.path() == "/v1beta/models/gemini-3.8-flash:generateContent"
         {
             config.push_str("header = \"x-goog-api-key: ");
-        } else if action.mixpanel {
+        } else if action.mixpanel || action.auth == Auth::Basic {
             config.push_str("header = \"Authorization: Basic ");
+        } else if let Auth::Header { header } = &action.auth {
+            config.push_str("header = \"");
+            config.push_str(header);
+            config.push_str(": ");
         } else if action.url.host_str() == Some("api.figma.com") {
             config.push_str("header = \"X-Figma-Token: ");
         } else {
@@ -432,5 +598,5 @@ pub fn send_authenticated(
     if action.mixpanel {
         return super::mixpanel::response(body, action.url.path() == "/api/2.0/export");
     }
-    serde_json::from_str(body).map_err(|_| "Expected a JSON response".into())
+    parse(&action.response, body)
 }

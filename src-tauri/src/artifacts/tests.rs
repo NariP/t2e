@@ -343,6 +343,8 @@ fn updating_a_managed_folder_preserves_files_the_library_did_not_write() {
 fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request_ids() {
     let base = super::execution::HttpAction {
         mixpanel: false,
+        auth: Default::default(),
+        response: Default::default(),
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://www.googleapis.com").unwrap(),
@@ -407,6 +409,8 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
 fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
     let base = super::execution::HttpAction {
         mixpanel: false,
+        auth: Default::default(),
+        response: Default::default(),
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://www.googleapis.com").unwrap(),
@@ -440,6 +444,8 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
     use super::manifest::Provider;
     let plan = super::execution::HttpAction {
         mixpanel: false,
+        auth: Default::default(),
+        response: Default::default(),
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://example.invalid").unwrap(),
@@ -676,6 +682,8 @@ fn script_stops_on_failure_and_rejects_stale_review_and_out_of_scope_targets() {
 fn gmail_reads_today_s_inbox_without_promotions_or_social() {
     let base = super::execution::HttpAction {
         mixpanel: false,
+        auth: Default::default(),
+        response: Default::default(),
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://www.googleapis.com").unwrap(),
@@ -766,4 +774,133 @@ fn a_package_may_declare_tools_and_a_prompt_in_the_same_form_as_the_app() {
             "{bad}"
         );
     }
+}
+
+fn analytics() -> Value {
+    let mut b = bundle("connector", "Analytics");
+    b["manifest"]["baseUrl"] = json!("https://analytics.example.invalid");
+    b["manifest"]["requiresAuth"] = json!(true);
+    b["manifest"]["auth"] = json!("basic");
+    b["manifest"]["actions"] = json!([
+        {"id":"export","title":"Export","operation":"read","path":"/api/2.0/export",
+         "inputs":[
+            {"name":"projectId","param":"project_id","in":"query","type":"integer","required":true,"min":1},
+            {"name":"fromDate","param":"from_date","in":"query","type":"date","required":true},
+            {"name":"toDate","param":"to_date","in":"query","type":"date","required":true},
+            {"name":"event","in":"query","type":"string","maxLength":500},
+            {"name":"limit","in":"query","type":"integer","min":1,"max":1000,"default":100}],
+         "span":{"from":"fromDate","to":"toDate","maxDays":31},
+         "response":"ndjson"},
+        {"id":"item","title":"Item","operation":"read","path":"/items/{id}",
+         "inputs":[{"name":"id","in":"path","type":"string","required":true,"maxLength":80}]}
+    ]);
+    b
+}
+
+#[test]
+fn a_declared_connector_builds_its_request_from_declared_inputs_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let context = ctx("org", "p");
+    let a = request(
+        dir.path(),
+        json!({"op":"create","requestId":Uuid::new_v4(),"context":context,"bundle":analytics()}),
+    )
+    .unwrap();
+    let call = |action: &str, body: Value| {
+        serde_json::from_value(json!({"id":a["id"],"revision":1,"action":action,"context":context,"requestId":Uuid::new_v4(),"mode":"ask","confirmed":true,"body":body})).unwrap()
+    };
+    let mut seen = vec![];
+    execution::execute(
+        dir.path(),
+        call(
+            "export",
+            json!({"projectId":3,"fromDate":"2026-01-01","toDate":"2026-01-31"}),
+        ),
+        |plan| {
+            seen.push((
+                plan.url.to_string(),
+                plan.method,
+                plan.body.clone(),
+                plan.auth.clone(),
+                plan.response.clone(),
+            ));
+            Ok(json!([]))
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        seen[0].0,
+        "https://analytics.example.invalid/api/2.0/export?project_id=3&from_date=2026-01-01&to_date=2026-01-31&limit=100"
+    );
+    assert_eq!((seen[0].1, &seen[0].2), ("GET", &None));
+    assert_eq!(seen[0].3, manifest::Auth::Basic);
+    assert_eq!(seen[0].4, manifest::ResponseFormat::Ndjson);
+    for body in [
+        json!({"projectId":3,"fromDate":"2026-01-01","toDate":"2026-03-01"}),
+        json!({"projectId":0,"fromDate":"2026-01-01","toDate":"2026-01-02"}),
+        json!({"fromDate":"2026-01-01","toDate":"2026-01-02"}),
+        json!({"projectId":3,"fromDate":"2026-01-01","toDate":"2026-01-02","url":"https://other.invalid"}),
+        json!({"projectId":3,"fromDate":"Monday","toDate":"2026-01-02"}),
+        json!({"projectId":3,"fromDate":"2026-01-01","toDate":"2026-01-02","limit":5000}),
+    ] {
+        assert!(
+            execution::execute(dir.path(), call("export", body.clone()), |_| panic!(
+                "{body} reached transport"
+            ))
+            .is_err()
+        );
+    }
+    let mut url = String::new();
+    execution::execute(dir.path(), call("item", json!({"id":"a b"})), |plan| {
+        url = plan.url.to_string();
+        Ok(Value::Null)
+    })
+    .unwrap();
+    assert_eq!(url, "https://analytics.example.invalid/items/a%20b");
+    for id in ["../admin", "a/b", ""] {
+        assert!(
+            execution::execute(dir.path(), call("item", json!({"id":id})), |_| panic!(
+                "{id} reached transport"
+            ))
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn declarations_that_cannot_be_run_safely_are_refused_at_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let preview = |b: Value| request(dir.path(), json!({"op":"preview","bundle":b}));
+    assert!(preview(analytics()).is_ok());
+    let mut missing = analytics();
+    missing["manifest"]["actions"][1]["inputs"] = json!([]);
+    assert!(
+        preview(missing).is_err(),
+        "a path placeholder needs a path input"
+    );
+    let mut unused = analytics();
+    unused["manifest"]["actions"][1]["path"] = json!("/items");
+    assert!(preview(unused).is_err(), "a path input needs a placeholder");
+    let mut span = analytics();
+    span["manifest"]["actions"][0]["span"]["from"] = json!("nothing");
+    assert!(preview(span).is_err(), "a span names two date inputs");
+    let mut header = analytics();
+    header["manifest"]["auth"] = json!({"header":"Bad Header\n"});
+    assert!(preview(header).is_err());
+}
+
+#[test]
+fn basic_credentials_and_line_delimited_responses_are_checked() {
+    assert_eq!(
+        execution::basic(b"robot:example").unwrap().as_str(),
+        "cm9ib3Q6ZXhhbXBsZQ=="
+    );
+    assert!(execution::basic(b"robot:\n").is_err());
+    assert!(execution::basic(b"no-separator").is_err());
+    let lines =
+        execution::parse(&manifest::ResponseFormat::Ndjson, "{\"i\":1}\n{\"i\":2}\n").unwrap();
+    assert_eq!(lines["items"].as_array().unwrap().len(), 2);
+    assert!(execution::parse(&manifest::ResponseFormat::Ndjson, "{\"i\":1}\nwrong").is_err());
+    let many = "{}\n".repeat(1001);
+    assert!(execution::parse(&manifest::ResponseFormat::Ndjson, &many).is_err());
 }
