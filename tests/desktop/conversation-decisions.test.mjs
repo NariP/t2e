@@ -106,9 +106,77 @@ test("an approval raised by a tool shows its action as the title with the detail
   press("Run command", "이번만 허용");
   await ui.shows("실행이 이미 끝나서 이 요청에는 더 답할 수 없어요.");
   assert.ok(!ui.text().includes("run has ended"), "the raw host message is not shown");
+  await until(() => !named("Run command"), "expired live card clears from screen");
+  const afterExpire = await ask(app, { kind: "pendingDecisions", thread });
+  assert.ok(
+    !afterExpire.some((row) => row.id === live),
+    "expired live decision clears from pending",
+  );
 
   press("Delete build output", "거절");
   await until(() => !named("Delete build output"), "denied card closes");
   const pending = await ask(app, { kind: "pendingDecisions", thread });
   assert.ok(!pending.some((row) => row.id === tool));
+});
+
+test("a multi-question card shows each question header and options, requires all answers, and clears when expired on submit", async (t) => {
+  const app = await conversationApp(t);
+  const { id: project } = await projectWith(app);
+  const thread = (await act(app, { kind: "newThread", space: project, title: "Multi Q topic" })).id;
+  await act(app, { kind: "localExchange", id: thread, text: "Deploy prep", answer: "Need info" });
+  const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
+  const multi = "33333333-3333-4333-8333-333333333333";
+  const questions = [
+    {
+      header: "Target",
+      question: "Target environment?",
+      options: [{ label: "Staging", description: "Test environment" }, { label: "Production" }],
+    },
+    {
+      header: "Checks",
+      question: "Run smoke suite?",
+      options: ["Yes", "Skip"],
+    },
+  ];
+  db.prepare(
+    "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,'[]','{}')",
+  ).run(multi, thread, `live:${multi}`, multi, "Target environment?\nRun smoke suite?");
+  db.prepare("INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,?)").run(
+    multi,
+    thread,
+    JSON.stringify(questions),
+  );
+  db.close();
+  const pendingRows = await ask(app, { kind: "pendingDecisions", thread });
+  assert.equal(pendingRows[0].questions.length, 2);
+
+  const view = await app.restart();
+  const ui = dom(view);
+  await ui.openProjects();
+  await ui.openSession("Multi Q topic");
+  const card = () => view.doc.querySelector(".approval-card");
+  await until(
+    () =>
+      card()?.textContent.includes("Target environment?") &&
+      card()?.textContent.includes("Run smoke suite?"),
+    "multi-question card rendered",
+  );
+  assert.ok(card().textContent.includes("Target"));
+  assert.ok(card().textContent.includes("Checks"));
+  const sendButton = () =>
+    [...card().querySelectorAll("button")].find((b) => b.textContent.trim() === "답변 보내기");
+  assert.equal(sendButton().disabled, true);
+  [...card().querySelectorAll("button")].find((b) => b.textContent.trim() === "Staging").click();
+  await until(
+    () => card().querySelector('input[aria-label="Target environment?"]')?.value === "Staging",
+    "first question filled",
+  );
+  assert.equal(sendButton().disabled, true);
+  [...card().querySelectorAll("button")].find((b) => b.textContent.trim() === "Yes").click();
+  await until(() => !sendButton().disabled, "submit enabled after all answers");
+  sendButton().click();
+  await ui.shows("실행이 이미 끝나서 이 요청에는 더 답할 수 없어요.");
+  await until(() => !card(), "expired multi-question card clears from screen");
+  const after = await ask(app, { kind: "pendingDecisions", thread });
+  assert.equal(after.length, 0);
 });

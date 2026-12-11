@@ -1,4 +1,5 @@
 import { attemptSync, attempt as settle } from "@/lib/attempt";
+import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage } from "@/lib/error-text";
@@ -972,15 +973,18 @@ export function ProjectWorkspace({
                           key={a.id}
                           approval={a}
                           onAnswer={(allow, answers) =>
-                            attempt(async () => {
-                              await call("answer_work", {
-                                sessionId: session.id,
-                                approvalId: a.id,
-                                allow,
-                                answers,
-                              });
-                              await refresh();
-                            })
+                            attempt(() =>
+                              answerWithRefresh(
+                                () =>
+                                  call("answer_work", {
+                                    sessionId: session.id,
+                                    approvalId: a.id,
+                                    allow,
+                                    answers,
+                                  }),
+                                refresh,
+                              ),
+                            )
                           }
                         />
                       ))}

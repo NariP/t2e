@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
@@ -556,14 +557,17 @@ export function TodayWorkspace({
                   approval={a}
                   onAnswer={async (allow, answers) => {
                     await attempt(
-                      async () => {
-                        await call("answer_work", {
-                          sessionId: assistant.id,
-                          approvalId: a.id,
-                          allow,
-                          answers,
-                        });
-                      },
+                      () =>
+                        answerWithRefresh(
+                          () =>
+                            call("answer_work", {
+                              sessionId: assistant.id,
+                              approvalId: a.id,
+                              allow,
+                              answers,
+                            }),
+                          () => workspaceStore.refresh(),
+                        ),
                       (e) => {
                         setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
                       },

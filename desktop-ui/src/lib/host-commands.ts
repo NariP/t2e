@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { formatDecisionAnswer } from "./decision-format.ts";
 import { ignoreOptional } from "./error-text.ts";
 import { accountCommand } from "./host-accounts";
 import { queueConversation, startConversation } from "./host-chat";
@@ -200,12 +201,14 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       return value;
     }
     case "answer_work": {
-      const answers = Object.values((args.answers ?? {}) as Record<string, string[]>).flat();
       const result = await mutate({
         kind: "answerDecision",
         thread: args.sessionId,
         id: args.approvalId,
-        answer: args.allow ? answers.join("\n") || "approve" : "deny",
+        answer: formatDecisionAnswer(
+          Boolean(args.allow),
+          args.answers as Record<string, string | string[]> | undefined,
+        ),
       });
       ignoreOptional(invoke("workspace_drain", { id: args.sessionId }));
       return result;

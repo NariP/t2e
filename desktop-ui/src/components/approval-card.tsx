@@ -59,6 +59,7 @@ export function ApprovalCard({
         const key = q.id || q.question;
         return (
           <label key={key}>
+            {q.header && <small className="approval-header">{q.header}</small>}
             <QuestionText text={q.question} />
             {q.options && (
               <div className="answer-options">

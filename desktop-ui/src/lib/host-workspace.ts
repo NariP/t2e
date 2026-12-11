@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BotRow } from "./bots";
 import { classifiedPrompt } from "./connector-actions";
+import { decisionQuestions } from "./decision-format";
 import { optionalRead } from "./error-text";
 import { ORGS, currentOrg } from "./orgs";
 import type { Provider } from "./providers";
@@ -226,6 +227,7 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
         kind: string;
         choices: string[];
         options?: { operation?: unknown } | null;
+        questions?: unknown[];
       }[]
     >({
       kind: "pendingDecisions",
@@ -248,17 +250,12 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
   }));
   const approvals = decisions.map((d) => {
     const classified = d.kind === "approval" ? classifiedPrompt(d.prompt, d.options) : null;
+    const questions = decisionQuestions(d);
     return {
       id: d.id,
       kind: d.kind,
       ...(classified?.operation ? classified : approvalText(d.kind, d.prompt)),
-      ...(d.kind === "question"
-        ? {
-            questions: [
-              { id: d.id, question: d.prompt, options: d.choices.map((label) => ({ label })) },
-            ],
-          }
-        : {}),
+      ...(questions ? { questions } : {}),
     };
   });
   const activities = reported.map((row) => ({ text: row.text, detail: row.detail }));
