@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openApp } from "./app.mjs";
+import { waitScale } from "./wait-scale.mjs";
 
 export const organizations = {
   organizations: [
@@ -28,7 +29,7 @@ export async function botApp(t, extra = {}) {
 
 export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function until(read, name, ms = 30000) {
-  const end = Date.now() + ms;
+  const end = Date.now() + ms * waitScale;
   for (;;) {
     const value = await read();
     if (value) return value;

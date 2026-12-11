@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildDesktop } from "../tests/desktop/dom-fixture.mjs";
 import { buildFixtureBinary, buildWorkerBinary } from "../tests/desktop/fixture-host.mjs";
+import { testPacing } from "./test-load.mjs";
 import { openRun, saveSuite, summarize } from "./verification.mjs";
 
 const tests = (await readdir("tests", { recursive: true, withFileTypes: true }))
@@ -27,6 +28,14 @@ try {
     ]),
   );
   bins["t2e-worker"] = buildWorkerBinary(root);
+  const pacing = testPacing({
+    load: loadavg()[0],
+    cores: availableParallelism(),
+    env: process.env,
+  });
+  console.log(
+    `Machine load ${pacing.busy.toFixed(1)}x: ${pacing.concurrency} test files at a time, waits x${pacing.waitScale}.`,
+  );
   const result = spawnSync(
     process.execPath,
     [
@@ -37,14 +46,19 @@ try {
       "--test-reporter-destination=stdout",
       "--test-reporter=./scripts/node-reporter.mjs",
       `--test-reporter-destination=${events}`,
-      "--test-timeout=120000",
+      `--test-timeout=${pacing.timeout}`,
       "--test-force-exit",
-      "--test-concurrency=4",
+      `--test-concurrency=${pacing.concurrency}`,
       ...tests,
     ],
     {
       stdio: "inherit",
-      env: { ...process.env, T2E_TEST_UI_BUNDLE: ui, T2E_TEST_BINARIES: JSON.stringify(bins) },
+      env: {
+        ...process.env,
+        T2E_TEST_UI_BUNDLE: ui,
+        T2E_TEST_BINARIES: JSON.stringify(bins),
+        T2E_TEST_WAIT_SCALE: String(pacing.waitScale),
+      },
     },
   );
   if (result.error) throw result.error;
@@ -58,6 +72,9 @@ try {
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+  for (const row of rows)
+    if (row.status === "failed" && row.error?.includes("ended early"))
+      console.error(`${row.file}: ${row.error}`);
   await saveSuite(run, "node", resultCode, rows, problem);
   await summarize(run);
   await rm(root, { recursive: true, force: true });

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { openApp } from "./app.mjs";
 import { cleanup } from "./fixture-host.mjs";
+import { waitScale } from "./wait-scale.mjs";
 
 export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 export const organizations = {
@@ -23,7 +24,7 @@ export const models = {
 const ready = { installed: true, subscription: true };
 
 export async function until(read, name, ms = 30000) {
-  const end = Date.now() + ms;
+  const end = Date.now() + ms * waitScale;
   for (;;) {
     const value = await read();
     if (value) return value;

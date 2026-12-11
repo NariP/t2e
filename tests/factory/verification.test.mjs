@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { testPacing } from "../../scripts/test-load.mjs";
 import { evaluate, nodeObservation, rustObservations } from "../../scripts/verification.mjs";
 
 test("source verification distinguishes failed, skipped and missing mapped tests, including similarly named tests in another file", () => {
@@ -216,4 +217,58 @@ test("a source snapshot includes executable mode and file type while ignoring ge
   await unlink(name);
   await symlink("target", name);
   assert.notEqual(digest(), file);
+});
+
+test("a test file that ends before its tests finish is recorded with its exit code and signal", () => {
+  const ended = nodeObservation({
+    type: "test:fail",
+    data: {
+      file: "tests/a.test.mjs",
+      name: "tests/a.test.mjs",
+      details: {
+        duration_ms: 1,
+        error: { message: "test failed", cause: "test failed", exitCode: null, signal: "SIGKILL" },
+      },
+    },
+  });
+  assert.equal(
+    ended.error,
+    "test failed (the test file process ended early: exit code none, signal SIGKILL)",
+  );
+  const asserted = nodeObservation({
+    type: "test:fail",
+    data: {
+      file: "tests/a.test.mjs",
+      name: "connect",
+      details: { duration_ms: 1, error: { message: "Expected 1 to equal 2" } },
+    },
+  });
+  assert.equal(asserted.error, "Expected 1 to equal 2");
+});
+
+test("a busy machine runs fewer test files at once and waits longer, and explicit settings win", () => {
+  assert.deepEqual(testPacing({ load: 2, cores: 10 }), {
+    busy: 0.2,
+    concurrency: 4,
+    waitScale: 1,
+    timeout: 120000,
+  });
+  assert.deepEqual(
+    [testPacing({ load: 12, cores: 10 }), testPacing({ load: 86, cores: 10 })].map((p) => [
+      p.concurrency,
+      p.waitScale,
+      p.timeout,
+    ]),
+    [
+      [2, 2, 240000],
+      [1, 4, 480000],
+    ],
+  );
+  const chosen = testPacing({
+    load: 86,
+    cores: 10,
+    env: { T2E_TEST_CONCURRENCY: "3", T2E_TEST_WAIT_SCALE: "1" },
+  });
+  assert.deepEqual([chosen.concurrency, chosen.waitScale], [3, 1]);
+  assert.equal(testPacing({ load: 5, cores: 0 }).concurrency, 4);
 });

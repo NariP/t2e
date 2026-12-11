@@ -57,8 +57,18 @@ export function nodeObservation({ type, data }) {
       .join(" "),
   };
   if (data.line) row.line = data.line;
-  if (status === "failed")
-    row.error = String(data.details?.error?.message ?? "Test failed").slice(0, 2048);
+  if (status === "failed") {
+    const error = data.details?.error;
+    const cause =
+      error?.exitCode != null || error?.signal != null || typeof error?.cause !== "object"
+        ? error
+        : error.cause;
+    const ended =
+      cause?.exitCode != null || cause?.signal != null
+        ? ` (the test file process ended early: exit code ${cause.exitCode ?? "none"}, signal ${cause.signal ?? "none"})`
+        : "";
+    row.error = `${String(error?.message ?? "Test failed")}${ended}`.slice(0, 2048);
+  }
   if (status === "skipped" || status === "todo") row.reason = String(data.skip ?? data.todo);
   return row;
 }

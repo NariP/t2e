@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { Script } from "node:vm";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { waitScale } from "./wait-scale.mjs";
 export async function buildDesktop(replaced = {}) {
   if (process.env.T2E_TEST_UI_BUNDLE && !Object.keys(replaced).length)
     return readFile(process.env.T2E_TEST_UI_BUNDLE, "utf8");
@@ -32,7 +33,7 @@ export async function buildDesktop(replaced = {}) {
   return bundle.outputFiles[0].text;
 }
 async function until(read, description, doc) {
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + 15000 * waitScale;
   while (Date.now() < deadline) {
     const match = read();
     if (match) return match;
