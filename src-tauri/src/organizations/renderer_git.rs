@@ -4,10 +4,14 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
+    process::Command,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 use tauri::State;
+use url::Url;
 
 fn cwd(
     root: &ProfileRoot,
@@ -199,7 +203,154 @@ pub fn code_view(
     Ok(json!({"base":base,"from":from,"files":files.into_values().collect::<Vec<_>>()}))
 }
 
-fn session_status(root: &ProfileRoot, id: &str) -> Result<Value, String> {
+fn parse_pr(raw: &[u8]) -> Option<Value> {
+    let list: Value = serde_json::from_slice(raw).ok()?;
+    let entry = list.as_array()?.first()?;
+    let number = entry["number"].as_u64()?;
+    let url = entry["url"].as_str()?;
+    let parsed = Url::parse(url).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("github.com"))
+    {
+        return None;
+    }
+    let state = match entry["state"].as_str()? {
+        "OPEN" => "OPEN",
+        "MERGED" => "MERGED",
+        "CLOSED" => "CLOSED",
+        _ => return None,
+    };
+    let base = entry["baseRefName"].as_str().filter(|s| !s.is_empty())?;
+    let draft = entry["isDraft"].as_bool()?;
+    Some(json!({
+        "number": number,
+        "url": url,
+        "state": state,
+        "base": base,
+        "draft": draft
+    }))
+}
+
+fn github_repo(origin: &Url) -> Option<String> {
+    if !origin
+        .host_str()
+        .is_some_and(|h| h.eq_ignore_ascii_case("github.com"))
+    {
+        return None;
+    }
+    let trimmed = origin.path().trim_start_matches('/').trim_end_matches('/');
+    let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    let mut parts = trimmed.split('/').filter(|s| !s.is_empty());
+    let owner = parts.next()?;
+    let repo = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    if !safe(owner) || !safe(repo) {
+        return None;
+    }
+    Some(format!("{owner}/{repo}"))
+}
+
+fn query_pr(
+    root: &ProfileRoot,
+    cwd: &Path,
+    org: &str,
+    branch: &str,
+    source: &Path,
+) -> Option<Value> {
+    let origin = super::git_actions::origin(source).ok()?;
+    let repo = github_repo(&origin)?;
+    let gh = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
+        .into_iter()
+        .map(Path::new)
+        .find(|p| p.is_file())?;
+    let secret = super::clone::bound_key(root, org, source, &origin, |id| {
+        super::vault::read_secret(&root.0, &super::vault::Keychain, id)
+    })
+    .ok()
+    .flatten()?;
+    let token = std::str::from_utf8(&secret).ok()?.trim();
+    if token.is_empty() {
+        return None;
+    }
+    let home = tempfile::tempdir().ok()?;
+    let output = Command::new(gh)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home.path())
+        .env("GH_CONFIG_DIR", home.path())
+        .env("GH_TOKEN", token)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1")
+        .args([
+            "pr",
+            "list",
+            "--repo",
+            &repo,
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--limit",
+            "1",
+            "--json",
+            "number,url,state,baseRefName,isDraft",
+        ])
+        .current_dir(cwd)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_pr(&output.stdout)
+}
+
+fn lookup_pr_live(
+    root: &ProfileRoot,
+    cwd: &Path,
+    org: &str,
+    branch: &str,
+    source: &Path,
+) -> Option<Value> {
+    if std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
+        return None;
+    }
+    type PrCache = Mutex<HashMap<(PathBuf, String), (Instant, Option<Value>)>>;
+    static CACHE: OnceLock<PrCache> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (cwd.to_path_buf(), branch.to_owned());
+    let ttl = Duration::from_secs(60);
+    if let Ok(guard) = cache.lock() {
+        if let Some((at, value)) = guard.get(&key) {
+            if at.elapsed() < ttl {
+                return value.clone();
+            }
+        }
+    }
+    let result = query_pr(root, cwd, org, branch, source);
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, (Instant::now(), result.clone()));
+    }
+    result
+}
+
+fn session_status_with(
+    root: &ProfileRoot,
+    id: &str,
+    want_pr: bool,
+    lookup: impl FnOnce(&Path, &str, &str, &Path) -> Option<Value>,
+) -> Result<Value, String> {
     let loc = super::git_actions::location(&root.0, id)?;
     let dir = &loc.cwd;
     let branch = line(dir, &["branch", "--show-current"])?;
@@ -251,19 +402,37 @@ fn session_status(root: &ProfileRoot, id: &str) -> Result<Value, String> {
     .into_iter()
     .map(str::to_owned)
     .collect::<Vec<_>>();
+    let merge_into = base.as_deref().map(|v| v.trim_start_matches("origin/"));
+    let pr = if want_pr && !branch.is_empty() && merge_into != Some(branch.as_str()) {
+        lookup(dir, &loc.org, &branch, &loc.source)
+    } else {
+        None
+    };
     Ok(
-        json!({"repo":dir,"branch":branch,"worktree":(dir!=&loc.source).then_some(dir),"changed":changed,"upstream":line(dir,&["rev-parse","--abbrev-ref","@{upstream}"]).ok(),"mergeInto":base.as_deref().map(|v|v.trim_start_matches("origin/")),"base":base,"ahead":counts.next(),"behind":counts.next(),"inProgress":progress,"conflicts":conflicts,"undo":commit(dir,&format!("refs/t2e/recovery/{id}")),"pr":null}),
+        json!({"repo":dir,"branch":branch,"worktree":(dir!=&loc.source).then_some(dir),"changed":changed,"upstream":line(dir,&["rev-parse","--abbrev-ref","@{upstream}"]).ok(),"mergeInto":merge_into,"base":base,"ahead":counts.next(),"behind":counts.next(),"inProgress":progress,"conflicts":conflicts,"undo":commit(dir,&format!("refs/t2e/recovery/{id}")),"pr":pr}),
     )
 }
 #[tauri::command(async)]
-pub fn session_git(root: State<ProfileRoot>, ids: Vec<String>) -> Result<Value, String> {
+pub fn session_git(
+    root: State<ProfileRoot>,
+    ids: Vec<String>,
+    pr: Option<bool>,
+) -> Result<Value, String> {
     if ids.len() > 12 {
         return Err("Choose at most 12 conversations.".into());
     }
+    let want_pr = pr.unwrap_or(false);
     let mut rows = serde_json::Map::new();
     for id in ids {
-        let row = session_status(&root, &id).unwrap_or(Value::Null);
+        let row = session_status_with(&root, &id, want_pr, |cwd, org, branch, source| {
+            lookup_pr_live(&root, cwd, org, branch, source)
+        })
+        .unwrap_or(Value::Null);
         rows.insert(id, row);
     }
     Ok(Value::Object(rows))
 }
+
+#[cfg(test)]
+#[path = "renderer_git_tests.rs"]
+mod tests;
