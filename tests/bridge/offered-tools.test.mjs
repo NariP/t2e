@@ -136,3 +136,13 @@ test("session_inquiry uses the app declaration and needs no approval", () => {
   assert.equal(needsAppToolApproval("session_inquiry", { operation: "ask" }), false);
   assert.match(toolHelp("session_inquiry").instructions, /find.*ask.*notify.*status.*cancel/);
 });
+
+test("bot_run help comes from the app declaration without stale steered claims and bot_handoff stays separate", () => {
+  offerAsApp(["bot_run", "bot_handoff"]);
+  const run = toolHelp("bot_run").instructions;
+  assert.match(run, /requestId:UUID/);
+  assert.doesNotMatch(run, /steered/);
+  const handoff = toolHelp("bot_handoff").instructions;
+  assert.match(handoff, /bot_handoff/);
+  assert.doesNotMatch(handoff, /bot_run:|steered/);
+});
