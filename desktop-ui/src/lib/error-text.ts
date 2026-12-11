@@ -8,6 +8,7 @@ export const displayLanguage = (): Language =>
   (typeof document !== "undefined" && document.documentElement.lang.startsWith("en") ? "en" : "ko");
 export function setDisplayLanguage(next: Language) {
   chosen = next;
+  if (typeof document !== "undefined") document.documentElement.dataset.displayLanguage = next;
 }
 
 const copy = (value: Copy, lang: Language) => (typeof value === "string" ? value : value[lang]);

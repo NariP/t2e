@@ -99,7 +99,10 @@ for (const [language, pageLanguage] of [
         ),
       "display language read",
     );
-    await new Promise((r) => setTimeout(r, 100));
+    await view.find(
+      () => view.doc.documentElement.dataset.displayLanguage === language,
+      "display language applied",
+    );
     await view.click("마이크로 입력");
     await view.find(() => speech.length === 1, "speech start");
     assert.equal(speech[0][1].language, language);

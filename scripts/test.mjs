@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildDesktop } from "../tests/desktop/dom-fixture.mjs";
-import { buildFixtureBinary } from "../tests/desktop/fixture-host.mjs";
+import { buildFixtureBinary, buildWorkerBinary } from "../tests/desktop/fixture-host.mjs";
 import { openRun, saveSuite, summarize } from "./verification.mjs";
 
 const tests = (await readdir("tests", { recursive: true, withFileTypes: true }))
@@ -26,6 +26,7 @@ try {
       buildFixtureBinary(name),
     ]),
   );
+  buildWorkerBinary();
   const result = spawnSync(
     process.execPath,
     [
