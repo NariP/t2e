@@ -67,6 +67,9 @@ fn runner_tools(
         if let Some(request) = result.get("approvalRequired") {
             hold_for_approval(root, &db, thread, options, item, request)?;
         }
+        if let Some(request) = result.get("questionRequired") {
+            hold_for_question(root, &db, thread, options, item, request)?;
+        }
         if let Some(show) = result["show"].as_str() {
             shown.push_str(&format!("\n{show}"));
         }
@@ -114,6 +117,34 @@ fn hold_for_approval(
         json!({"thread": thread, "options": options, "action": item["action"], "args": args});
     std::fs::write(&file, held.to_string()).map_err(|e| e.to_string())
 }
+fn hold_for_question(
+    root: &std::path::Path,
+    db: &rusqlite::Connection,
+    thread: &str,
+    options: &t2e::workspace::Options,
+    item: &Value,
+    request: &Value,
+) -> Result<(), String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let labels: Vec<&Value> = request["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| &c["label"])
+        .collect();
+    db.execute(
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,?,'{}')",
+        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, request["question"].as_str().unwrap_or(""), json!(labels).to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    let file = root.join("fixture-tool-approvals.json");
+    let mut held: Value = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({}));
+    held[&id] = json!({"thread": thread, "options": options, "action": item["action"], "args": item["args"], "field": request["field"], "choices": request["choices"]});
+    std::fs::write(&file, held.to_string()).map_err(|e| e.to_string())
+}
 fn release_approval(root: &std::path::Path, mutation: &Value) -> Result<(), String> {
     if mutation["kind"] != "answerDecision" {
         return Ok(());
@@ -124,11 +155,22 @@ fn release_approval(root: &std::path::Path, mutation: &Value) -> Result<(), Stri
     };
     let mut held: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let id = mutation["id"].as_str().unwrap_or("");
-    let Some(entry) = held.as_object_mut().and_then(|m| m.remove(id)) else {
+    let Some(mut entry) = held.as_object_mut().and_then(|m| m.remove(id)) else {
         return Ok(());
     };
     std::fs::write(&file, held.to_string()).map_err(|e| e.to_string())?;
-    if mutation["answer"] != "approve" {
+    if let Some(field) = entry["field"].as_str().map(str::to_owned) {
+        let Some(value) = entry["choices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["label"] == mutation["answer"])
+            .map(|c| c["value"].clone())
+        else {
+            return Ok(());
+        };
+        entry["args"][field] = value;
+    } else if mutation["answer"] != "approve" {
         return Ok(());
     }
     let options: t2e::workspace::Options =

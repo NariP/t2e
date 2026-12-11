@@ -13,6 +13,7 @@ import {BrowserLearningBatch,browserLearningInstructions} from './browser-learni
 const chromeInstructions = baseChromeInstructions + '\n' + browserLearningInstructions;
 
 import {approveCaptchaResult} from './captcha-tools.ts';
+import {answerToolQuestion} from './tool-question.ts';
 import {classifyAppTool} from './risk.ts';
 import {isUsageLimit} from './limit-detect.ts';
 import {runGemini,geminiInfo} from './gemini.ts';
@@ -64,6 +65,7 @@ async function appTool(args: {action: string; input: string}): Promise<ToolResul
   if(risk.risk==='high'){const approval=await ask('permission','T2E '+args.action,JSON.stringify({reason:risk.reason,input:parsed}));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
  } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await ask('permission','T2E '+args.action,JSON.stringify(parsed));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
  let result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed))));
+ ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});
  const required=approvalRequired(result);
  if(required){
   const approval=await ask('permission',required.title,required.details,undefined,undefined,undefined,required.operation);

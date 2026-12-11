@@ -47,34 +47,11 @@ struct Binding {
     key_id: Option<String>,
 }
 
-pub fn authorize_reference(
-    settings: &Value,
+fn choose<'a>(
+    settings: &'a Settings,
     org: &str,
-    connector_id: &str,
-    url: &Url,
-    selected: Option<&str>,
-    requires_auth: bool,
-) -> Result<Option<String>, String> {
-    let settings: Settings =
-        serde_json::from_value(settings.clone()).map_err(|_| "Invalid credential settings.")?;
-    let binding = settings
-        .bindings
-        .iter()
-        .find(|b| b.organization == org && b.connector_id == connector_id);
-    let Some(binding) = binding else {
-        if requires_auth || selected.is_some() {
-            return Err("Connect credentials for this connector and organization.".into());
-        }
-        return Ok(None);
-    };
-    if !settings.organizations.iter().any(|o| o.id == org)
-        || url.scheme() != "https"
-        || url.username() != ""
-        || url.password().is_some()
-        || url.origin().ascii_serialization() != binding.origin
-    {
-        return Err("The connector credential binding does not match this request.".into());
-    }
+    binding: &'a Binding,
+) -> (Vec<&'a str>, Option<&'a str>) {
     let candidates: Vec<&str> = settings
         .accounts
         .iter()
@@ -103,6 +80,66 @@ pub fn authorize_reference(
             [only] => Some(*only),
             _ => None,
         });
+    (candidates, intended)
+}
+
+pub struct AccountChoice {
+    pub chosen: Option<String>,
+    pub candidates: Vec<String>,
+}
+
+pub fn account_choice(
+    settings: &Value,
+    org: &str,
+    connector_id: &str,
+) -> Result<Option<AccountChoice>, String> {
+    let settings: Settings =
+        serde_json::from_value(settings.clone()).map_err(|_| "Invalid credential settings.")?;
+    let Some(binding) = settings
+        .bindings
+        .iter()
+        .find(|b| b.organization == org && b.connector_id == connector_id)
+    else {
+        return Ok(None);
+    };
+    let (candidates, intended) = choose(&settings, org, binding);
+    Ok(Some(AccountChoice {
+        chosen: intended
+            .filter(|id| candidates.contains(id))
+            .map(str::to_owned),
+        candidates: candidates.into_iter().map(str::to_owned).collect(),
+    }))
+}
+
+pub fn authorize_reference(
+    settings: &Value,
+    org: &str,
+    connector_id: &str,
+    url: &Url,
+    selected: Option<&str>,
+    requires_auth: bool,
+) -> Result<Option<String>, String> {
+    let settings: Settings =
+        serde_json::from_value(settings.clone()).map_err(|_| "Invalid credential settings.")?;
+    let binding = settings
+        .bindings
+        .iter()
+        .find(|b| b.organization == org && b.connector_id == connector_id);
+    let Some(binding) = binding else {
+        if requires_auth || selected.is_some() {
+            return Err("Connect credentials for this connector and organization.".into());
+        }
+        return Ok(None);
+    };
+    if !settings.organizations.iter().any(|o| o.id == org)
+        || url.scheme() != "https"
+        || url.username() != ""
+        || url.password().is_some()
+        || url.origin().ascii_serialization() != binding.origin
+    {
+        return Err("The connector credential binding does not match this request.".into());
+    }
+    let (candidates, intended) = choose(&settings, org, binding);
     match (intended, selected) {
         (Some(id), Some(chosen)) if id == chosen && candidates.contains(&id) => {
             let reference = settings

@@ -179,3 +179,195 @@ fn a_read_only_conversation_cannot_run_a_create_action() {
     assert!(refused.unwrap_err().contains("read-only"));
     assert!(sent.borrow().is_empty());
 }
+
+fn today(f: &mut Fixture) -> (String, String) {
+    let thread = act(
+        &mut f.db,
+        json!({"kind":"newThread","space":"today","title":"All"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let manifest = json!({
+        "schemaVersion":1,"packageId":"desk","name":"Desk","version":"1.0.0","kind":"connector",
+        "baseUrl":"https://desk.example.invalid",
+        "actions":[{"id":"list","title":"List tickets","operation":"read","path":"/tickets"}]
+    });
+    let created = crate::artifacts::handle(
+        f.profile.path(),
+        json!({"op":"create","requestId":uuid::Uuid::new_v4(),"bundle":{"manifest":manifest},
+               "context":{"organization":"company"}}),
+    )
+    .unwrap();
+    (thread, created["id"].as_str().unwrap().to_owned())
+}
+
+fn profile(f: &Fixture, section: &str, value: Value) {
+    crate::profile::ProfileRoot(f.profile.path().to_path_buf())
+        .write(section, &value)
+        .unwrap();
+}
+
+fn settings(connector: &str, key: Option<&str>, defaults: Value, accounts: &[&str]) -> Value {
+    json!({
+        "organizations":[{"id":"personal","name":"Personal"},{"id":"company","name":"Company"},{"id":"vault","name":"Vault"}],
+        "accounts": accounts.iter().map(|id| json!({"id":id,"label":format!("Label {id}"),"scope":["company"],"service":"desk","secretRef":format!("ref-{id}")})).collect::<Vec<_>>(),
+        "defaults": defaults,
+        "connectorBindings":[{"connectorId":connector,"organization":"company","origin":"https://desk.example.invalid","service":"desk","keyId":key}]
+    })
+}
+
+fn run_with_accounts(
+    f: &Fixture,
+    thread: &str,
+    args: Value,
+    sent: &RefCell<Vec<String>>,
+) -> Result<Value> {
+    let root = crate::profile::ProfileRoot(f.profile.path().to_path_buf());
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &f.db,
+        root: f.profile.path(),
+        thread,
+        options: &options,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let scope = super::super::scope(&f.db, thread)?;
+    call_with(&ctx, &scope, &args, &mut |c| {
+        crate::artifacts::run_with_transport(&root, c, |plan| {
+            let settings = root.read("organizations").unwrap().unwrap_or(json!({}));
+            let reference = crate::organizations::connector::authorize_reference(
+                &settings,
+                &plan.organization,
+                &plan.connector_id,
+                &plan.url,
+                plan.account.as_deref(),
+                plan.requires_auth,
+            )?;
+            sent.borrow_mut().push(format!(
+                "{} {} {}",
+                plan.method,
+                plan.url,
+                reference.unwrap_or_default()
+            ));
+            Ok(json!({"ok":true}))
+        })
+    })
+}
+
+#[test]
+fn an_all_organizations_today_chat_asks_which_visible_organization_before_any_call() {
+    let mut f = fixture();
+    let (thread, desk) = today(&mut f);
+    profile(
+        &f,
+        "organizations",
+        json!({"organizations":[{"id":"personal","name":"Personal"},{"id":"company","name":"Company"},{"id":"vault","name":"Vault"}]}),
+    );
+    profile(
+        &f,
+        "preferences",
+        json!({"privacy":{"enabled":true,"organizations":["vault"],"bots":[]}}),
+    );
+    let sent = RefCell::new(vec![]);
+    let args = json!({"connectorId":desk,"action":"list"});
+    let asked = run(&f, &thread, args.clone(), false, &sent).unwrap();
+    let question = &asked["questionRequired"];
+    assert_eq!(question["field"], "org");
+    assert!(!question["question"].as_str().unwrap().is_empty());
+    assert_eq!(
+        question["choices"],
+        json!([{"label":"Personal","value":"personal"},{"label":"Company","value":"company"}])
+    );
+    assert!(sent.borrow().is_empty());
+    let listed = run(&f, &thread, json!({}), false, &sent).unwrap();
+    assert!(listed["questionRequired"].is_object());
+    let mut answered = args.clone();
+    answered["org"] = json!("company");
+    let done = run(&f, &thread, answered, false, &sent).unwrap();
+    assert_eq!(done["result"], json!({"ok":true}));
+    assert_eq!(*sent.borrow(), ["GET https://desk.example.invalid/tickets"]);
+}
+
+#[test]
+fn an_unnamed_account_follows_the_binding_then_the_default_then_the_only_candidate() {
+    let mut f = fixture();
+    let (_, desk) = today(&mut f);
+    let args = json!({"connectorId":desk,"action":"list","org":"company"});
+    let thread = act(
+        &mut f.db,
+        json!({"kind":"newThread","space":"today","title":"Another"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cases = [
+        (Some("a2"), json!([]), vec!["a1", "a2"], "ref-a2"),
+        (
+            None,
+            json!([{"org":"company","service":"desk","account":"a1"}]),
+            vec!["a1", "a2"],
+            "ref-a1",
+        ),
+        (None, json!([]), vec!["a3"], "ref-a3"),
+    ];
+    for (key, defaults, accounts, expected) in cases {
+        profile(
+            &f,
+            "organizations",
+            settings(&desk, key, defaults, &accounts),
+        );
+        let sent = RefCell::new(vec![]);
+        let done = run_with_accounts(&f, &thread, args.clone(), &sent).unwrap();
+        assert_eq!(done["result"], json!({"ok":true}), "{expected}");
+        assert_eq!(
+            *sent.borrow(),
+            [format!(
+                "GET https://desk.example.invalid/tickets {expected}"
+            )]
+        );
+    }
+}
+
+#[test]
+fn an_account_that_cannot_be_chosen_returns_the_candidates_without_any_call() {
+    let mut f = fixture();
+    let (thread, desk) = today(&mut f);
+    profile(
+        &f,
+        "organizations",
+        settings(&desk, None, json!([]), &["a1", "a2"]),
+    );
+    let sent = RefCell::new(vec![]);
+    let refused = run_with_accounts(
+        &f,
+        &thread,
+        json!({"connectorId":desk,"action":"list","org":"company"}),
+        &sent,
+    )
+    .unwrap();
+    assert!(refused["error"].as_str().unwrap().contains("account"));
+    assert_eq!(
+        refused["accounts"],
+        json!([{"id":"a1","label":"Label a1"},{"id":"a2","label":"Label a2"}])
+    );
+    assert!(sent.borrow().is_empty());
+    let listed = run_with_accounts(&f, &thread, json!({"org":"company"}), &sent).unwrap();
+    let entry = &listed["connectors"][0];
+    assert_eq!(entry["account"], Value::Null);
+    assert_eq!(entry["accounts"], refused["accounts"]);
+    assert!(!listed.to_string().contains("ref-"));
+    profile(
+        &f,
+        "organizations",
+        settings(&desk, Some("a2"), json!([]), &["a1", "a2"]),
+    );
+    let listed = run_with_accounts(&f, &thread, json!({"org":"company"}), &sent).unwrap();
+    assert_eq!(
+        listed["connectors"][0]["account"],
+        json!({"id":"a2","label":"Label a2"})
+    );
+    assert!(!listed.to_string().contains("ref-"));
+}
