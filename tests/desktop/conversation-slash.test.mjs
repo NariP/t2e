@@ -50,6 +50,8 @@ const pages = {
 const actions = ["remote-control", "new", "model", "effort", "attach", "help"];
 const requests = ["storage"];
 
+const claudeBuiltIns = ["/clear", "/cost", "/doctor", "/init", "/pr-comments", "/security-review"];
+
 test("typing / lists every built-in command and each one opens its panel, page or action in place without asking the runner", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);
@@ -63,16 +65,17 @@ test("typing / lists every built-in command and each one opens its panel, page o
   await ui.shows("Local runner response");
   let box = await ui.composer();
   ui.type(box, "/");
+  const builtIn = [...Object.keys(panels), ...Object.keys(pages), ...actions, ...requests].map(
+    (n) => `/${n}`,
+  );
+  const expected = [...builtIn, ...claudeBuiltIns];
   const listed = await until(() => {
     const names = ui
       .all('[role="listbox"][aria-label="명령어 선택"] [role="option"] strong')
       .map((el) => el.textContent);
-    return names.length >= 38 ? names : null;
+    return names.length >= expected.length ? names : null;
   }, "slash menu");
-  const builtIn = [...Object.keys(panels), ...Object.keys(pages), ...actions, ...requests].map(
-    (n) => `/${n}`,
-  );
-  assert.deepEqual([...listed].sort(), [...builtIn].sort());
+  assert.deepEqual([...listed].sort(), [...expected].sort());
   assert.equal(builtIn.length, 38);
   ui.type(box, "");
 
@@ -136,14 +139,17 @@ test("typing / lists every built-in command and each one opens its panel, page o
 
 const skill = (name, description) =>
   `---\nname: ${name}\ndescription: ${description}\n---\n\nFollow the ${name} steps.\n`;
+const commandDoc = (description, body) => `---\ndescription: ${description}\n---\n\n${body}\n`;
 
-test("typing / also lists the runner's own skills for the chosen runner, picking one fills the composer, and sending it with arguments reaches the runner as typed while an unknown command is stopped", async (t) => {
+test("typing / also lists the runner's own skills and commands for the chosen runner, picking one fills the composer, and sending it with arguments reaches the runner as typed while an unknown command is stopped", async (t) => {
   const app = await conversationApp(t);
   const path = await folder(app, "sample-app", {
     "README.md": "sample project\n",
     ".claude/skills/release-notes/SKILL.md": skill("release-notes", "Write release notes"),
     ".claude/skills/old-steps/SKILL.disabled.md": skill("old-steps", "Retired steps"),
+    ".claude/commands/check-api.md": commandDoc("Check API routes", "Inspect REST handlers."),
     ".agents/skills/ship-check/SKILL.md": skill("ship-check", "Check before shipping"),
+    ".codex/prompts/triage.md": commandDoc("Triage bugs", "Classify incoming issues."),
   });
   await mkdir(join(app.root, "runner-home", ".claude", "skills", "daily-digest"), {
     recursive: true,
@@ -172,16 +178,40 @@ test("typing / also lists the runner's own skills for the chosen runner, picking
     options()
       .filter((o) => !builtIn.includes(o.name))
       .map((o) => [o.name, o.kind])
-      .sort();
+      .sort((a, b) => a[0].localeCompare(b[0]));
   let box = await ui.composer();
   ui.type(box, "/");
-  await until(() => skills().length === 2, "Claude skills listed");
+  await until(() => skills().length === 9, "Claude skills and commands listed");
   assert.deepEqual(skills(), [
+    ["/check-api", "실행기 명령"],
+    ["/clear", "실행기 명령"],
+    ["/cost", "실행기 명령"],
     ["/daily-digest", "스킬"],
+    ["/doctor", "실행기 명령"],
+    ["/init", "실행기 명령"],
+    ["/pr-comments", "실행기 명령"],
     ["/release-notes", "스킬"],
+    ["/security-review", "실행기 명령"],
   ]);
-  assert.equal(options().length, 40, "38 built-in commands and two skills");
+  assert.equal(options().length, 47, "38 T2E commands, 2 skills, and 7 runner commands");
 
+  ui.type(box, "/check-api");
+  const customOption = await until(() => {
+    const rows = options();
+    return rows.length === 1 && rows[0].name === "/check-api" ? rows[0] : null;
+  }, "filtered to custom command");
+  customOption.el.click();
+  await until(async () => (await ui.composer()).value === "/check-api", "command in composer");
+  ui.type(await ui.composer(), "/check-api v2");
+  ui.key(await ui.composer(), "Enter");
+  const customSent = await until(
+    async () => (await runs(app)).find((row) => row.text === "/check-api v2"),
+    "custom command reaches the Claude runner",
+  );
+  assert.equal(customSent.options.runner, "claude");
+  await ui.shows("Local runner response");
+
+  box = await ui.composer();
   ui.type(box, "/rel");
   const found = await until(() => {
     const rows = options();
@@ -189,7 +219,7 @@ test("typing / also lists the runner's own skills for the chosen runner, picking
   }, "filtered to the skill");
   found.el.click();
   await until(async () => (await ui.composer()).value === "/release-notes", "skill in composer");
-  assert.equal((await runs(app)).length, 0, "picking a skill does not send");
+  assert.equal((await runs(app)).length, 1, "picking a skill does not send");
   box = await ui.composer();
   ui.type(box, "/release-notes for v2");
   ui.key(box, "Enter");
@@ -210,7 +240,7 @@ test("typing / also lists the runner's own skills for the chosen runner, picking
     async () => (await runs(app)).some((row) => row.text === "/daily-digest today"),
     "a skill typed with spaces is sent under its own name",
   );
-  assert.equal((await runs(app)).length, 2, "the disabled skill was not sent");
+  assert.equal((await runs(app)).length, 3, "the disabled skill was not sent");
 
   await ui.choose("실행기 선택", "Codex");
   box = await ui.composer();
@@ -229,5 +259,21 @@ test("typing / also lists the runner's own skills for the chosen runner, picking
     "Codex skill request reaches the runner",
   );
   assert.equal(codex.options.runner, "codex");
+
+  box = await ui.composer();
+  ui.type(box, "/prompts:triage");
+  const promptOpt = await until(() => {
+    const rows = options();
+    return rows.length === 1 && rows[0].name === "/prompts:triage" ? rows[0] : null;
+  }, "Codex prompt command listed");
+  assert.equal(promptOpt.kind, "실행기 명령");
+  promptOpt.el.click();
+  await until(async () => (await ui.composer()).value === "/prompts:triage", "prompt in composer");
+  ui.key(await ui.composer(), "Enter");
+  const codexPrompt = await until(
+    async () => (await runs(app)).find((row) => row.text === "/prompts:triage"),
+    "Codex prompt reaches the runner",
+  );
+  assert.equal(codexPrompt.options.runner, "codex");
   assert.deepEqual(problems(app), []);
 });

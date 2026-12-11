@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   type EngineCommand,
   filterEngineCommands,
+  mergeEngineCommands,
   resolveEngineCommand,
 } from "../src/lib/engine-commands.ts";
 const skill = (name: string, enabled = true): EngineCommand => ({
@@ -46,4 +47,61 @@ test("disabled, unknown, and ambiguous aliases never invoke a different skill", 
   assert.equal(resolveEngineCommand("/search query", list), null);
   assert.equal(resolveEngineCommand("/two:search query", list)?.text, "/two:search query");
   assert.equal(resolveEngineCommand("ordinary prompt", list), null);
+});
+
+test("mergeEngineCommands combines skills with runner built-in/custom commands and separates $ vs /", () => {
+  const claude = mergeEngineCommands(
+    [
+      {
+        name: "clear",
+        insert: "/clear",
+        enabled: true,
+        description: "Clear session",
+        kind: "command",
+      },
+      {
+        name: "release-notes",
+        insert: "/release-notes",
+        enabled: true,
+        description: "dup",
+        kind: "command",
+      },
+    ],
+    [{ name: "release-notes", enabled: true }],
+    "claude",
+  );
+  assert.deepEqual(
+    claude.map((c) => [c.insert, c.kind]),
+    [
+      ["/release-notes", "skill"],
+      ["/clear", "command"],
+    ],
+  );
+
+  const codex = mergeEngineCommands(
+    [
+      {
+        name: "triage",
+        insert: "/prompts:triage",
+        enabled: true,
+        description: "Triage bugs",
+        kind: "command",
+      },
+    ],
+    [{ name: "ship-check", enabled: true }],
+    "codex",
+  );
+  assert.deepEqual(
+    filterEngineCommands("$", codex).map((c) => c.insert),
+    ["$ship-check"],
+  );
+  assert.deepEqual(
+    filterEngineCommands("/prompts:triage", codex).map((c) => c.insert),
+    ["/prompts:triage"],
+  );
+  assert.equal(
+    resolveEngineCommand("/prompts:triage issue 7", codex)?.text,
+    "/prompts:triage issue 7",
+  );
+  assert.equal(resolveEngineCommand("/triage issue 7", codex)?.text, "/prompts:triage issue 7");
 });

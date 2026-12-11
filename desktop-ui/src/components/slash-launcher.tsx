@@ -168,7 +168,7 @@ export function useSlashLauncher({
           {matches.map((c, i) => (
             <Item
               size="sm"
-              key={c.name}
+              key={"insert" in c ? `${c.kind ?? "skill"}:${c.insert}:${c.name}` : `slash:${c.name}`}
               id={`${id}-${i}`}
               type="button"
               // biome-ignore lint/a11y/useSemanticElements: 입력칸이 aria-activedescendant로 조작하는 자동완성 목록이다. 네이티브 select로는 이 팝업을 만들 수 없다
@@ -179,7 +179,9 @@ export function useSlashLauncher({
             >
               <span>
                 <strong>{"insert" in c ? c.insert.trim() : `/${c.name}`}</strong>
-                <small>{"insert" in c ? "스킬" : c.label}</small>
+                <small>
+                  {"insert" in c ? (c.kind === "command" ? "실행기 명령" : "스킬") : c.label}
+                </small>
               </span>
               <span>
                 {c.description.length > 180 ? `${c.description.slice(0, 180)}…` : c.description}

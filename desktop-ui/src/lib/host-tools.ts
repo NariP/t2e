@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { library } from "../features/artifacts/client";
 import { selectConnectorKey } from "../features/organizations/connector-keys";
 import { readDirectory } from "../features/organizations/store";
+import { type EngineCommand, mergeEngineCommands } from "./engine-commands";
 import { optionalRead } from "./error-text";
 import { ORGS } from "./orgs";
 
@@ -23,11 +24,10 @@ function checked(runner: string, rows: McpRow[]) {
 }
 export async function engineCapabilities(args: Args) {
   const runner = String(args.provider);
-  const [skills, servers] = await Promise.all([
-    invoke<{ name: string; enabled: boolean }[]>("runner_skills", {
-      project: args.projectId || null,
-      runner,
-    }),
+  const target = { project: args.projectId || null, runner };
+  const [skills, commands, servers] = await Promise.all([
+    invoke<{ name: string; enabled: boolean }[]>("runner_skills", target),
+    invoke<EngineCommand[]>("runner_commands", target),
     runner === "gemini"
       ? []
       : mcp(runner, { kind: "list" }).then((rows) =>
@@ -35,13 +35,7 @@ export async function engineCapabilities(args: Args) {
         ),
   ]);
   return {
-    commands: skills.map((s) => ({
-      name: s.name,
-      insert: (runner === "codex" ? "$" : "/") + s.name,
-      enabled: s.enabled,
-      description: s.name,
-      kind: "skill",
-    })),
+    commands: mergeEngineCommands(commands, skills, runner),
     servers: servers.map((s) => ({
       ...s,
       status: s.status === "login required" ? "needs-auth" : s.status,

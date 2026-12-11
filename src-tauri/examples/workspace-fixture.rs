@@ -904,6 +904,7 @@ fn main() -> Result<(), String> {
                 "external_stop" => t2e::external_logs::stop(&root.0,args["project"].as_str().ok_or("missing project")?,args["thread"].as_str().ok_or("missing thread")?).map(|_|Value::Null),
                 "fixture_external_tick" => t2e::external_logs::sync_all(&root.0).map(|(_,changed)|Value::Bool(changed)),
                 "runner_skills" => t2e::external_logs::skills::list_for(&root,args["project"].as_str().map(str::to_owned),args["runner"].as_str().ok_or("missing runner")?.into()).map(Value::Array),
+                "runner_commands" => t2e::external_logs::skills::commands_for(&root,args["project"].as_str().map(str::to_owned),args["runner"].as_str().ok_or("missing runner")?.into()).map(Value::Array),
                 "runner_skill_change" => t2e::external_logs::skills::handle(&root,args["project"].as_str().map(str::to_owned),args["runner"].as_str().ok_or("missing runner")?.into(),serde_json::from_value(args["change"].clone()).map_err(|e|e.to_string())?),
                 "artifact_library" => t2e::artifacts::handle(
                     &root.0,
