@@ -902,6 +902,8 @@ fn main() -> Result<(), String> {
                 },
                 "external_sources" => t2e::external_logs::list(&root.0,args["project"].as_str().ok_or("missing project")?).map(Value::Array),
                 "external_stop" => t2e::external_logs::stop(&root.0,args["project"].as_str().ok_or("missing project")?,args["thread"].as_str().ok_or("missing thread")?).map(|_|Value::Null),
+                "search_external_sessions" => t2e::external_logs::search(&root.0,args["projectId"].as_str().ok_or("missing projectId")?,args["provider"].as_str().ok_or("missing provider")?,args["search"].as_str().unwrap_or(""),args["cursor"].as_str()),
+                "sync_external_session" => t2e::external_logs::sync_one(&root.0,args["sessionId"].as_str().ok_or("missing sessionId")?),
                 "fixture_external_tick" => t2e::external_logs::sync_all(&root.0).map(|(_,changed)|Value::Bool(changed)),
                 "runner_skills" => t2e::external_logs::skills::list_for(&root,args["project"].as_str().map(str::to_owned),args["runner"].as_str().ok_or("missing runner")?.into()).map(Value::Array),
                 "runner_commands" => t2e::external_logs::skills::commands_for(&root,args["project"].as_str().map(str::to_owned),args["runner"].as_str().ok_or("missing runner")?.into()).map(Value::Array),
@@ -932,7 +934,12 @@ fn main() -> Result<(), String> {
                     t2e::jobs::worker::run_with(&root.0,action,&|alias,input|{
                         if alias!="fixture-worker"{return Err("Unknown fixture worker".into());}
                         let binary=std::env::var_os("T2E_FIXTURE_WORKER_BIN").ok_or("No synthetic worker binary configured")?;
-                        let mut proc=std::process::Command::new(binary).arg("rpc").env_clear().env("T2E_WORKER_ROOT",root.0.join("server")).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e|e.to_string())?;
+                        let mut cmd=std::process::Command::new(binary);
+                        cmd.arg("rpc").env_clear().env("T2E_WORKER_ROOT",root.0.join("server"));
+                        if let Some(docker)=std::env::var_os("T2E_WORKER_DOCKER"){
+                            cmd.env("T2E_WORKER_DOCKER",docker);
+                        }
+                        let mut proc=cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e|e.to_string())?;
                         serde_json::to_writer(proc.stdin.take().ok_or("Missing fixture RPC stdin")?,&input).map_err(|e|e.to_string())?;
                         let out=proc.wait_with_output().map_err(|e|e.to_string())?;
                         let response:Value=serde_json::from_slice(&out.stdout).map_err(|e|e.to_string())?;

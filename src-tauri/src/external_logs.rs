@@ -52,7 +52,7 @@ fn store(
         }
         id
     } else {
-        let id = uuid::Uuid::new_v4().to_string();
+        let id = uuid::Uuid::new_v4().simple().to_string();
         let title = log
             .entries
             .iter()
@@ -242,15 +242,14 @@ pub fn external_stop(root: State<'_, ProfileRoot>, project: String, thread: Stri
     stop(&root.0, &project, &thread)
 }
 
-#[tauri::command(async)]
-pub fn search_external_sessions(
-    root: State<ProfileRoot>,
-    project_id: String,
-    provider: String,
-    search: String,
-    cursor: Option<String>,
+pub fn search(
+    root: &Path,
+    project_id: &str,
+    provider: &str,
+    search: &str,
+    cursor: Option<&str>,
 ) -> Result<Value> {
-    let db = open(&root.0)?;
+    let db = open(root)?;
     let offset = cursor
         .map(|v| v.parse::<u32>())
         .transpose()
@@ -264,19 +263,28 @@ pub fn search_external_sessions(
 }
 
 #[tauri::command(async)]
-pub fn sync_external_session(root: State<ProfileRoot>, session_id: String) -> Result<Value> {
-    let db = open(&root.0)?;
-    let (project,path,last):(String,String,String)=db.query_row("SELECT e.project,e.path,e.stamp FROM external_logs e JOIN spaces s ON s.id=e.project WHERE e.thread=? AND s.connected=1",[&session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"Choose a linked conversation.")?;
+pub fn search_external_sessions(
+    root: State<ProfileRoot>,
+    project_id: String,
+    provider: String,
+    search: String,
+    cursor: Option<String>,
+) -> Result<Value> {
+    self::search(&root.0, &project_id, &provider, &search, cursor.as_deref())
+}
+
+pub fn sync_one(root: &Path, session_id: &str) -> Result<Value> {
+    let db = open(root)?;
+    let (project,path,last):(String,String,String)=db.query_row("SELECT e.project,e.path,e.stamp FROM external_logs e JOIN spaces s ON s.id=e.project WHERE e.thread=? AND s.connected=1",[session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"Choose a linked conversation.")?;
     let path = Path::new(&path);
     if parse::stamp(path)? == last {
         return Ok(json!({"status":"current"}));
     }
-    store(
-        &root.0,
-        &project,
-        path,
-        parse::read(path)?,
-        Some(&session_id),
-    )?;
+    store(root, &project, path, parse::read(path)?, Some(session_id))?;
     Ok(json!({"status":"updated"}))
+}
+
+#[tauri::command(async)]
+pub fn sync_external_session(root: State<ProfileRoot>, session_id: String) -> Result<Value> {
+    sync_one(&root.0, &session_id)
 }
