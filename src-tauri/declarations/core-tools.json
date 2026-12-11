@@ -338,5 +338,60 @@
     "name": "mobile",
     "mutating": true,
     "description": "mobile:{operation?:status|list|request,org?,id?,action?:frame|tap|swipe|text|home|back,epoch?,requestId?,x?,y?,toX?,toY?,text?} reads connected iOS/Android simulator connections and operates a simulator only after the user grants agent control. Requires finite normalized coordinates (0..1), current epoch, and a unique requestId for inputs; never opens the panel automatically."
+  },
+  {
+    "name": "preview_share",
+    "mutating": true,
+    "description": "preview_share:{action?:list|create|open|share|remove,org?,id?,path?,content?,html?,text?,kind?,name?,minutes?:1..60,confirmToken?} manages organization and project previews; list and open read directly while share and remove ask the user for approval first."
+  },
+  {
+    "name": "project_outputs",
+    "mutating": true,
+    "description": "project_outputs:{action?:list|review|trash,name?,kind?,bytes?,version?} lists generated files of this connected project, reviews one output, or moves a reviewed output to Trash after user approval."
+  },
+  {
+    "name": "mutual_review",
+    "mutating": true,
+    "description": "mutual_review:{action?:changes|start,paths?:string[],instruction?,first?:claude|codex,claudeModel?,codexModel?,confirmToken?} reads changed files in this project and starts a two-runner mutual review after user approval."
+  },
+  {
+    "name": "polish_text",
+    "mutating": false,
+    "description": "polish_text:{text,style?,goal?,humanize?,account?,org?} polishes text through this organization's installed polish service without modifying project files or revealing secrets."
+  },
+  {
+    "name": "app_update",
+    "mutating": true,
+    "description": "app_update:{action?:status|install,version?,confirmToken?} checks whether an application update is available and starts installer execution for an exact version after user approval."
+  },
+  {
+    "name": "desktop_pet",
+    "mutating": true,
+    "description": "desktop_pet:{enabled?:boolean} reads or toggles the local screen companion preference."
+  },
+  {
+    "name": "migration",
+    "mutating": true,
+    "description": "migration:{action?:status|id_page|preview|apply|cancel,kind?,after?,path?,organizations?,confirmToken?} reads migration reports or ID history, stages a backup preview, cancels a staged backup, or applies migration with the preview id after user approval."
+  },
+  {
+    "name": "start_project",
+    "mutating": true,
+    "description": "start_project:{action?:start|connect|disconnect,projectId?,provider?:claude|codex,prompt?,sessionId?,model?,effort?,path?,name?,org?,confirmToken?} starts work in a visible connected project or connects/disconnects a workspace folder after user approval."
+  },
+  {
+    "name": "external_sessions",
+    "mutating": true,
+    "description": "external_sessions:{action?:list|search|import|sync|stop,provider?:claude|codex,query?,limit?,cursor?,path?,sessionId?,thread?,confirmToken?} lists or searches external agent logs for this project and imports, syncs, or stops attached logs."
+  },
+  {
+    "name": "inbox_mark",
+    "mutating": true,
+    "description": "inbox_mark:{noticeId,action:read|unread|archive|unarchive|remove|open,org?} updates notification read/archive state or resolves the service link for one collected notification."
+  },
+  {
+    "name": "inbox_todo",
+    "mutating": true,
+    "description": "inbox_todo:{noticeId,projectId?,org?} adds one collected notification as a todo item in this organization."
   }
 ]

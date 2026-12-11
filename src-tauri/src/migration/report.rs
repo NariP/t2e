@@ -8,7 +8,7 @@ pub struct IdPage {
     pub next: Option<String>,
 }
 
-pub(super) fn database(profile: &Path, table: &str) -> Result<Option<Connection>, String> {
+pub(crate) fn database(profile: &Path, table: &str) -> Result<Option<Connection>, String> {
     let path = profile.join("workspace.sqlite3");
     if !path.try_exists().map_err(|e| e.to_string())? {
         return Ok(None);
@@ -25,7 +25,7 @@ pub(super) fn database(profile: &Path, table: &str) -> Result<Option<Connection>
     Ok(exists.then_some(db))
 }
 
-pub(super) fn last(profile: &Path) -> Result<Option<serde_json::Value>, String> {
+pub(crate) fn last(profile: &Path) -> Result<Option<serde_json::Value>, String> {
     let Some(db) = database(profile, "migration_last_report")? else {
         return Ok(None);
     };
@@ -41,7 +41,7 @@ pub(super) fn last(profile: &Path) -> Result<Option<serde_json::Value>, String> 
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn page(
+pub(crate) fn page(
     db: &Connection,
     kind: &str,
     after: Option<&str>,

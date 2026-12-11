@@ -274,6 +274,40 @@ pub fn restore(app: &tauri::AppHandle, root: &Path) {
         }
     });
 }
+pub(crate) fn share_preview(
+    org: &str,
+    bytes: Vec<u8>,
+    mime: &'static str,
+    minutes: u16,
+) -> Result<(uuid::Uuid, String, i64), String> {
+    let shared = Remote::shared();
+    let active = shared.0.lock().map_err(|_| "Remote service unavailable")?;
+    let s = active
+        .as_ref()
+        .ok_or("Turn on private remote access first")?;
+    let origin = s.proxy.origin.clone();
+    let payload = previews::Payload {
+        bytes: bytes.into(),
+        mime,
+    };
+    let now = store::unix_now();
+    let expires = now + i64::from(minutes) * 60;
+    let id = s
+        .previews
+        .lock()
+        .map_err(|_| "Preview service unavailable")?
+        .publish(org, payload, minutes, now)?;
+    Ok((id, format!("{origin}/api/preview/{id}"), expires))
+}
+pub(crate) fn revoke_preview(id: uuid::Uuid) {
+    if let Ok(active) = Remote::shared().0.lock() {
+        if let Some(s) = active.as_ref() {
+            if let Ok(mut bank) = s.previews.lock() {
+                bank.revoke(&id);
+            }
+        }
+    }
+}
 #[tauri::command]
 pub async fn remote_control(
     profile: State<'_, ProfileRoot>,

@@ -396,6 +396,26 @@ fn execute_with(
 ) -> Result<String, String> {
     execute_stream(root, ctx, options, cmd, None, |_, _| {})
 }
+pub(crate) fn run_one_shot(
+    root: &Path,
+    ctx: RunContext,
+    options: Options,
+) -> Result<String, String> {
+    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        return Err("Personal AI is disabled in isolated profiles.".into());
+    }
+    cancel::check()?;
+    let executable = options.runner.executable()?;
+    validate_model(&options.model)?;
+    execute_stream(
+        root,
+        ctx,
+        options,
+        Command::new(&executable),
+        None,
+        |_, _| {},
+    )
+}
 fn execute_stream(
     root: &Path,
     ctx: RunContext,

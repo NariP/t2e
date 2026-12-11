@@ -239,3 +239,46 @@ test("browser, chrome_profile, and mobile allow read actions without approval an
   for (const action of ["tap", "swipe", "text", "home", "back"])
     assert.equal(needsAppToolApproval("mobile", { operation: "request", action }), true, action);
 });
+
+test("remaining management and convenience tools declare proper help and approval behavior", () => {
+  const names = [
+    "preview_share",
+    "project_outputs",
+    "mutual_review",
+    "polish_text",
+    "app_update",
+    "desktop_pet",
+    "migration",
+    "start_project",
+    "external_sessions",
+    "inbox_mark",
+    "inbox_todo",
+  ];
+  offerAsApp(names);
+  const offered = dynamicTool().inputSchema.properties.action.enum;
+  for (const name of names) {
+    assert.ok(offered.includes(name), name);
+    assert.match(toolHelp(name).instructions, new RegExp(`^${name}:`));
+  }
+  assert.equal(needsAppToolApproval("polish_text", { text: "hi" }), false);
+  assert.equal(needsAppToolApproval("desktop_pet", {}), false);
+  assert.equal(needsAppToolApproval("desktop_pet", { enabled: true }), true);
+  assert.equal(needsAppToolApproval("preview_share", { action: "list" }), false);
+  assert.equal(needsAppToolApproval("preview_share", { action: "create" }), true);
+  assert.equal(needsAppToolApproval("preview_share", { action: "share" }), false);
+  assert.equal(needsAppToolApproval("project_outputs", { action: "list" }), false);
+  assert.equal(needsAppToolApproval("project_outputs", { action: "trash" }), false);
+  assert.equal(needsAppToolApproval("mutual_review", { action: "changes" }), false);
+  assert.equal(needsAppToolApproval("mutual_review", { action: "start" }), false);
+  assert.equal(needsAppToolApproval("app_update", { action: "status" }), false);
+  assert.equal(needsAppToolApproval("app_update", { action: "install" }), false);
+  assert.equal(needsAppToolApproval("migration", { action: "status" }), false);
+  assert.equal(needsAppToolApproval("migration", { action: "preview" }), true);
+  assert.equal(needsAppToolApproval("migration", { action: "apply" }), false);
+  assert.equal(needsAppToolApproval("start_project", { action: "start" }), true);
+  assert.equal(needsAppToolApproval("start_project", { action: "connect" }), false);
+  assert.equal(needsAppToolApproval("external_sessions", { action: "search" }), false);
+  assert.equal(needsAppToolApproval("external_sessions", { action: "sync" }), true);
+  assert.equal(needsAppToolApproval("inbox_mark", { action: "read" }), true);
+  assert.equal(needsAppToolApproval("inbox_todo", { noticeId: 1 }), true);
+});

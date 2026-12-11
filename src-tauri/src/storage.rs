@@ -401,6 +401,20 @@ pub fn release_status() -> Result<Option<String>> {
     };
     release::available(&mut feed, env!("CARGO_PKG_VERSION"))
 }
+static CHAT_DISTRIBUTION: Mutex<Option<MacDistribution>> = Mutex::new(None);
+pub(crate) fn install_release(version: &str) -> Result<()> {
+    if isolated() {
+        return Err("Updates are disabled for isolated profiles".into());
+    }
+    let mut guard = lock(&CHAT_DISTRIBUTION)?;
+    if guard.is_some() {
+        return Err("The installer is already open".into());
+    }
+    let mut feed = MacDistribution::configured()?.ok_or("No release channel configured")?;
+    release::install(&mut feed, env!("CARGO_PKG_VERSION"), version)?;
+    *guard = Some(feed);
+    Ok(())
+}
 #[tauri::command(async)]
 pub fn release_install(state: State<Maintenance>, version: String) -> Result<()> {
     if isolated() {

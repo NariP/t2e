@@ -11,9 +11,9 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 const LIMIT: usize = 8 * 1024 * 1024;
-pub(super) type Shared = Arc<Mutex<Bank>>;
+pub(crate) type Shared = Arc<Mutex<Bank>>;
 #[derive(Clone)]
-pub(super) struct Payload {
+pub(crate) struct Payload {
     pub bytes: Arc<[u8]>,
     pub mime: &'static str,
 }
@@ -75,7 +75,7 @@ struct Snapshot {
     payload: Payload,
 }
 #[derive(Default)]
-pub(super) struct Bank(HashMap<Uuid, Snapshot>);
+pub(crate) struct Bank(HashMap<Uuid, Snapshot>);
 impl Bank {
     pub fn publish(
         &mut self,

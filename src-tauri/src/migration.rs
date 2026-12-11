@@ -7,7 +7,7 @@ mod attachments;
 mod bots;
 mod generated;
 mod preferences;
-mod report;
+pub(crate) mod report;
 #[cfg(test)]
 mod tests;
 mod workspace;
@@ -47,6 +47,38 @@ pub fn preview_selected(
     Ok(report)
 }
 
+pub(crate) fn apply_selected(
+    target: &std::path::Path,
+    ticket: &str,
+    organizations: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, u64>, String> {
+    let mut selection = SELECTION
+        .lock()
+        .map_err(|_| "Could not open the selected backup.")?;
+    let staged = selection
+        .as_ref()
+        .filter(|s| s.preview.ticket == ticket)
+        .ok_or("Preview the backup again.")?;
+    let directory = ProfileRoot(target.to_path_buf())
+        .read("organizations")
+        .map_err(|e| e.to_string())?;
+    let known = directory
+        .as_ref()
+        .and_then(|v| v["organizations"].as_array());
+    for org in organizations.values() {
+        let exists = known.map_or(org == "personal", |rows| {
+            rows.iter().any(|row| row["id"].as_str() == Some(org))
+        });
+        if !exists {
+            return Err("Choose an organization registered in this profile.".into());
+        }
+    }
+    let mut db = crate::workspace::model::database(target)?;
+    let added = workspace::apply(staged, &mut db, organizations)?;
+    *selection = None;
+    Ok(added)
+}
+
 #[tauri::command]
 pub async fn migration_apply(
     root: State<'_, ProfileRoot>,
@@ -54,35 +86,9 @@ pub async fn migration_apply(
     organizations: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, u64>, String> {
     let target = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut selection = SELECTION
-            .lock()
-            .map_err(|_| "Could not open the selected backup.")?;
-        let staged = selection
-            .as_ref()
-            .filter(|s| s.preview.ticket == ticket)
-            .ok_or("Preview the backup again.")?;
-        let directory = ProfileRoot(target.clone())
-            .read("organizations")
-            .map_err(|e| e.to_string())?;
-        let known = directory
-            .as_ref()
-            .and_then(|v| v["organizations"].as_array());
-        for org in organizations.values() {
-            let exists = known.map_or(org == "personal", |rows| {
-                rows.iter().any(|row| row["id"].as_str() == Some(org))
-            });
-            if !exists {
-                return Err("Choose an organization registered in this profile.".into());
-            }
-        }
-        let mut db = crate::workspace::model::database(&target)?;
-        let added = workspace::apply(staged, &mut db, &organizations)?;
-        *selection = None;
-        Ok(added)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || apply_selected(&target, &ticket, &organizations))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

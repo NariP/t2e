@@ -10,18 +10,28 @@ mod chrome;
 pub mod connector_drafts;
 mod connectors;
 mod conversations;
+mod deliverables;
 mod deploy_reads;
 mod deploy_writes;
+mod external;
 mod flow_calls;
 mod git;
 mod inbox;
+mod inbox_manage;
 mod inquiries;
 mod journal;
 mod memory;
+mod migration;
 mod mobile;
 mod panels;
+mod pet;
+mod polish;
+mod previews;
+mod projects;
 mod reads;
 mod reconnect;
+mod releases;
+mod review;
 mod routines;
 mod scripts;
 mod settings;
@@ -35,7 +45,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 68] = [
+pub const AVAILABLE: [&str; 79] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -104,6 +114,17 @@ pub const AVAILABLE: [&str; 68] = [
     "browser",
     "chrome_profile",
     "mobile",
+    "preview_share",
+    "project_outputs",
+    "mutual_review",
+    "polish_text",
+    "app_update",
+    "desktop_pet",
+    "migration",
+    "start_project",
+    "external_sessions",
+    "inbox_mark",
+    "inbox_todo",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -263,6 +284,16 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "browser" => browser::call(ctx, &scope, args),
         "chrome_profile" => chrome::call(ctx, &scope, args),
         "mobile" => mobile::call(ctx, &scope, args),
+        "preview_share" => previews::call(ctx, &scope, args),
+        "project_outputs" => deliverables::call(ctx, &scope, args),
+        "mutual_review" => review::call(ctx, &scope, args),
+        "polish_text" => polish::call(ctx, &scope, args),
+        "app_update" => releases::call(ctx, args),
+        "desktop_pet" => pet::call(ctx, args),
+        "migration" => migration::call(ctx, args),
+        "start_project" => projects::call(ctx, &scope, args),
+        "external_sessions" => external::call(ctx, &scope, args),
+        "inbox_mark" | "inbox_todo" => inbox_manage::call(ctx, &scope, action, args),
         "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, thread, ctx.read_only, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",
