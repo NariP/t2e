@@ -248,3 +248,43 @@ pub async fn github_actions_commit<R: tauri::Runtime>(
     .await
     .map_err(|_| "전송 결과 불명확. 재시도하지 말고 GitHub에서 확인해 주세요.")?
 }
+pub enum ChatRead<'a> {
+    Actions { repo: &'a str },
+    Builds { project: &'a str, region: &'a str },
+    Releases,
+}
+pub fn chat_read(
+    root: &ProfileRoot,
+    org: &str,
+    account_id: &str,
+    request: ChatRead,
+    probe: Option<Probe>,
+) -> Result<Value, String> {
+    let v = Vault::deployments(root, org)?;
+    let a = v.account(org, account_id)?;
+    let (services, label): (&[&str], _) = match &request {
+        ChatRead::Actions { repo } => (&["github"], format!("github_actions {repo}")),
+        ChatRead::Builds { project, region } => {
+            (&["gcp"], format!("cloud_builds {project} {region}"))
+        }
+        ChatRead::Releases => (&["vercel", "oci"], "cloud_releases".to_owned()),
+    };
+    if !services.contains(&a.service.as_str()) {
+        return Err(format!(
+            "Account {account_id} is a {} account; this read needs {}.",
+            a.service,
+            services.join(" or ")
+        ));
+    }
+    if let Some(probe) = probe {
+        return probe(&deployments::account_info(&a), &label);
+    }
+    match request {
+        ChatRead::Actions { repo } => github_actions::list(&v, org, account_id, repo),
+        ChatRead::Builds { project, region } => {
+            let d = LocalData::profile(&root.0);
+            cloud_builds::list(&d, &v, org, account_id, project, region)
+        }
+        ChatRead::Releases => cloud_releases::list(&v, org, account_id, None),
+    }
+}

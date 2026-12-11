@@ -1,0 +1,47 @@
+use super::{organization, Context, Result, Scope};
+use crate::profile::ProfileRoot;
+use crate::renderer::deployment::commands::{chat_read, ChatRead, Probe};
+use serde_json::{json, Value};
+
+pub(super) fn call(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> Result<Value> {
+    call_with(ctx, scope, action, args, None)
+}
+
+fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args[key].as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
+pub(super) fn call_with(
+    ctx: &Context,
+    scope: &Scope,
+    action: &str,
+    args: &Value,
+    probe: Option<Probe>,
+) -> Result<Value> {
+    let root = ProfileRoot(ctx.root.to_path_buf());
+    let org = organization(ctx.root, scope, args)?;
+    let account = text(args, "accountId")
+        .ok_or("Name the accountId. deployments:{} lists the saved accounts.")?;
+    let request = match action {
+        "github_actions" => ChatRead::Actions {
+            repo: text(args, "repo").ok_or("Name the repo as owner/name.")?,
+        },
+        "cloud_builds" => ChatRead::Builds {
+            project: text(args, "project").ok_or("Name the GCP project ID.")?,
+            region: text(args, "region").unwrap_or("global"),
+        },
+        "cloud_releases" => ChatRead::Releases,
+        _ => return Err(format!("{action} is not a deployment read.")),
+    };
+    let mut result = chat_read(&root, &org, account, request, probe)?;
+    if !result.is_object() {
+        result = json!({ "value": result });
+    }
+    result["panel"] = json!("deployments");
+    result["targetOrg"] = json!(org);
+    Ok(result)
+}
+
+#[cfg(test)]
+#[path = "deploy_reads_tests.rs"]
+mod tests;

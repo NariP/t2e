@@ -8,6 +8,7 @@ mod briefing;
 pub mod connector_drafts;
 mod connectors;
 mod conversations;
+mod deploy_reads;
 mod flow_calls;
 mod git;
 mod inquiries;
@@ -28,7 +29,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 53] = [
+pub const AVAILABLE: [&str; 56] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -82,6 +83,9 @@ pub const AVAILABLE: [&str; 53] = [
     "artifact_share",
     "git",
     "dev_servers",
+    "github_actions",
+    "cloud_builds",
+    "cloud_releases",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -217,6 +221,9 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "ticket" => tickets::read(ctx, args),
         "deployments" | "usage" | "system_status" | "notices" => {
             reads::call(ctx, &scope, action, args)
+        }
+        "github_actions" | "cloud_builds" | "cloud_releases" => {
+            deploy_reads::call(ctx, &scope, action, args)
         }
         "open_panel" => panels::open(
             ctx,
