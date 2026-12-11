@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -183,5 +183,107 @@ test("a key account copied from a backup is listed for its organization only as 
   assert.equal(after.secretRef, stored[0].args.id);
   assert.deepEqual([...after.scope], ["personal"]);
   assert.ok(!view.doc.body.textContent.includes("synthetic-home-secret"));
+  assert.deepEqual(problems(app), []);
+});
+
+test("project_reconnect lists disconnected imported projects, requires approval card confirmation, keeps project disconnected on deny, and preserves ID and history on approve", async (t) => {
+  const { app, view, ui, home } = await migrated(t);
+
+  assert.deepEqual(await ask(app, { kind: "projects" }), [], "project starts disconnected");
+  const pendingBefore = await ask(app, { kind: "importedProjects", org: "personal" });
+  assert.equal(pendingBefore.length, 1);
+  const importedProjectId = pendingBefore[0].id;
+  assert.ok(importedProjectId);
+  assert.equal(pendingBefore[0].name, "Garden notes");
+
+  await writeFile(
+    join(app.root, "fixture-runner-tools.json"),
+    JSON.stringify({
+      "이관 프로젝트 목록 보여줘": [{ action: "project_reconnect", args: {} }],
+      "Garden notes 폴더 다시 연결해줘": [
+        { action: "project_reconnect", args: {} },
+        { action: "project_reconnect", args: { id: importedProjectId, path: home } },
+      ],
+    }),
+  );
+
+  const sendToday = async (text) => {
+    const box = await until(
+      () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)'),
+      "Today composer",
+    );
+    ui.type(box, text);
+    await ui.click("요청 보내기");
+  };
+  const approvalCard = () =>
+    until(
+      () =>
+        ui
+          .all(".approval-card")
+          .find((el) => el.textContent.includes("이관 프로젝트 다시 연결 · Garden notes")),
+      "project_reconnect approval card",
+    );
+
+  await sendToday("이관 프로젝트 목록 보여줘");
+  await ui.shows("Local runner response");
+  assert.deepEqual(
+    await ask(app, { kind: "projects" }),
+    [],
+    "listing imported projects does not connect anything",
+  );
+
+  await sendToday("Garden notes 폴더 다시 연결해줘");
+  const firstCard = await approvalCard();
+  assert.match(firstCard.textContent, /수정/);
+  assert.match(firstCard.textContent, /조직: personal/);
+  assert.match(
+    firstCard.textContent,
+    new RegExp(`새 폴더: ${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+  );
+  assert.deepEqual(
+    await ask(app, { kind: "projects" }),
+    [],
+    "proposing reconnect leaves project disconnected before approval",
+  );
+
+  await ui.click("거절");
+  await until(() => !view.doc.querySelector(".approval-card"), "denied approval card closes");
+  assert.deepEqual(
+    await ask(app, { kind: "projects" }),
+    [],
+    "denying reconnect leaves project disconnected",
+  );
+  assert.equal(
+    (await ask(app, { kind: "importedProjects", org: "personal" })).length,
+    1,
+    "denied project stays in pending imported list",
+  );
+
+  await sendToday("Garden notes 폴더 다시 연결해줘");
+  await approvalCard();
+  await ui.click("이번만 허용");
+  await until(() => !view.doc.querySelector(".approval-card"), "approved card closes");
+
+  const reconnected = await until(
+    async () => (await ask(app, { kind: "projects" })).find((row) => row.path === home),
+    "imported project reconnected",
+  );
+  assert.equal(reconnected.id, importedProjectId, "original imported project ID is preserved");
+  assert.equal(reconnected.name, "Garden notes");
+  assert.equal(reconnected.org, "personal");
+  assert.deepEqual(await ask(app, { kind: "importedProjects", org: "personal" }), []);
+
+  await ui.openProjects();
+  await ui.shows("Garden notes");
+  await ui.openSession("Seed plan");
+  await ui.shows("Start with herbs");
+  assert.deepEqual(
+    ui.all("article.work-message .markdown p").map((el) => el.textContent),
+    ["Plan the spring beds", "Start with herbs"],
+  );
+  assert.deepEqual(
+    ui.all("article.work-message .sent-attachments").map((el) => el.textContent),
+    ["beds.txt"],
+  );
   assert.deepEqual(problems(app), []);
 });
