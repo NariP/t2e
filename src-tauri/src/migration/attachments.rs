@@ -152,14 +152,24 @@ pub fn record(tx: &Transaction, message: &str, files: &[StagedAttachment]) -> Re
     }
     Ok(())
 }
-pub fn restore(tx: &Transaction, thread: &str, items: &[StagedAttachment]) -> Result<(), String> {
+pub fn restore(
+    tx: &Transaction,
+    thread: &str,
+    message: i64,
+    items: &[StagedAttachment],
+) -> Result<(), String> {
     for item in items {
-        media::store_in(
+        let stored = media::store_in(
             tx,
             thread,
             &item.name,
             File::open(&item.file).map_err(|e| e.to_string())?,
         )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO message_attachments(message,digest,name) VALUES(?,?,?)",
+            rusqlite::params![message, stored.digest, item.name],
+        )
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }

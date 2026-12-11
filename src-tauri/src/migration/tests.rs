@@ -190,6 +190,19 @@ fn imported_shared_files_open_in_their_conversation_and_missing_files_block_impo
     let thread = target_id("session", "s1");
     let items = crate::storage::media::list(&db, &thread).unwrap();
     assert_eq!(items.len(), 1);
+    let attached: i64 = db
+        .query_row("SELECT count(*) FROM message_attachments", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(attached, 2);
+    let feed = crate::workspace::model::query(
+        &db,
+        serde_json::from_value(json!({"kind":"messageFeed","id":thread})).unwrap(),
+    )
+    .unwrap();
+    let messages = feed["messages"].as_array().unwrap();
+    assert!(messages
+        .iter()
+        .all(|m| m["attachments"][0]["name"] == "note.txt"));
     assert_eq!(staged.preview.counts.get("attachmentReference"), Some(&2));
     let links = super::report::page(&db, "attachmentReference", None, 50).unwrap();
     assert_eq!(links.rows.len(), 2);

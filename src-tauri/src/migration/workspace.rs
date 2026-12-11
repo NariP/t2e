@@ -627,9 +627,9 @@ pub fn apply(
                         params![target, field(&body, "role")?, text],
                     )
                     .map_err(|_| "A message could not be linked to its conversation.")?;
-                    let message_id = tx.last_insert_rowid().to_string();
-                    attachments::restore(&tx, &target, attachments)?;
-                    message_id
+                    let message = tx.last_insert_rowid();
+                    attachments::restore(&tx, &target, message, attachments)?;
+                    message.to_string()
                 }
             };
             tx.execute(

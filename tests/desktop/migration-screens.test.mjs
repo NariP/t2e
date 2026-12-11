@@ -85,8 +85,12 @@ test("after a backup is copied, adding the project's folder again opens its old 
   await ui.openSession("Seed plan");
   await ui.shows("Start with herbs");
   assert.deepEqual(
-    ui.all("article.work-message .markdown").map((el) => el.textContent),
+    ui.all("article.work-message .markdown p").map((el) => el.textContent),
     ["Plan the spring beds", "Start with herbs"],
+  );
+  assert.deepEqual(
+    ui.all("article.work-message .sent-attachments").map((el) => el.textContent),
+    ["beds.txt"],
   );
 
   ui.w.location.hash = "bots";
