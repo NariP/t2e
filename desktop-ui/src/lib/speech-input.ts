@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ignoreOptional, optionalRead, optionalSync } from "./error-text.ts";
+import { displayLanguage, ignoreOptional, optionalRead, optionalSync } from "./error-text.ts";
 
 export type SpeechEvent = {
   id: string;
@@ -89,7 +89,7 @@ export const speechDriver: SpeechDriver = {
       try {
         await invoke("speech_input_start", {
           id,
-          language: document.documentElement.lang.startsWith("en") ? "en" : "ko",
+          language: displayLanguage(),
         });
       } catch (e) {
         unlisten();

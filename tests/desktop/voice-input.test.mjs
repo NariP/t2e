@@ -12,10 +12,10 @@ const organizations = {
 };
 const sending = ["start_assistant", "today_dialogue", "workspace_run", "submit_followup"];
 
-async function dictation(t) {
+async function dictation(t, language = "ko", pageLanguage = "ko") {
   const speech = [];
   const app = await openApp(t, {
-    language: "ko",
+    language,
     sections: { organizations },
     commands: {
       speech_input_start: (args) => {
@@ -30,7 +30,7 @@ async function dictation(t) {
   });
   const view = app.view;
   Object.defineProperty(view.doc.defaultView, "crypto", { configurable: true, value: webcrypto });
-  view.doc.documentElement.lang = "ko";
+  view.doc.documentElement.lang = pageLanguage;
   const h = ui(view);
   await view.click("오늘");
   const composer = await view.find(
@@ -85,3 +85,24 @@ test("cancelling dictation stops the Mac listener and leaves the composer unchan
   assert.equal(composer.value, "");
   assert.equal(sent().length, 0);
 });
+
+for (const [language, pageLanguage] of [
+  ["en", "ko"],
+  ["ko", "en"],
+])
+  test(`the Mac listens in the app's display language (${language}), not the language written in the page (${pageLanguage})`, async (t) => {
+    const { app, view, speech } = await dictation(t, language, pageLanguage);
+    await view.find(
+      () =>
+        app.backend.calls.some(
+          (c) => c.command === "read_profile_section" && c.args.section === "onboarding",
+        ),
+      "display language read",
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    await view.click("마이크로 입력");
+    await view.find(() => speech.length === 1, "speech start");
+    assert.equal(speech[0][1].language, language);
+    await view.click("음성 입력 취소");
+    await view.find(() => speech.length === 2, "speech cancel");
+  });

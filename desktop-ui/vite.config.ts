@@ -5,6 +5,7 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 import { diagrams } from "./diagrams";
+import { renderProfile } from "./render-profile";
 
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
@@ -12,7 +13,10 @@ export default defineConfig({
   publicDir: "../public",
   resolve: {
     dedupe: ["react", "react-dom"],
-    alias: [{ find: "@", replacement: fileURLToPath(new URL("./src", import.meta.url)) }],
+    alias: [
+      ...Object.entries(renderProfile()).map(([find, replacement]) => ({ find, replacement })),
+      { find: "@", replacement: fileURLToPath(new URL("./src", import.meta.url)) },
+    ],
   },
   build: {
     outDir: "../dist",

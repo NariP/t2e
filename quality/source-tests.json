@@ -1264,6 +1264,24 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/migration-screens.test.mjs",
+    "name": "after a backup is copied, adding the project's folder again opens its old conversation, and its bot, paused routine and finished todo are on their screens",
+    "ids": [
+      "N-15",
+      "AC-25"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/migration-screens.test.mjs",
+    "name": "a key account copied from a backup is listed for its organization only as registered without a key, and entering the key again in the vault makes it usable",
+    "ids": [
+      "N-15",
+      "AC-27"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/organization-scope-accounts.test.mjs",
     "name": "an account owned by Personal and scoped to Personal and Company A is chosen and used in Company A, while Company B can neither choose it nor run with it",
     "ids": [
@@ -1903,6 +1921,22 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/dev-performance.test.mjs",
+    "name": "a build made for render timing writes which part of the screen was drawn, and for how long, next to the stall it preceded",
+    "ids": [
+      "F13-12"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-performance.test.mjs",
+    "name": "an ordinary build records stalls without render time marks",
+    "ids": [
+      "F13-12"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/dev-pr-stack.test.mjs",
     "name": "the pull request stack shows each PR as a card, restacks the branch onto the merged parent's base, pushes with lease and updates the PR base through the GitHub connector",
     "ids": [
@@ -2362,6 +2396,22 @@
     "suite": "node",
     "file": "tests/desktop/voice-input.test.mjs",
     "name": "cancelling dictation stops the Mac listener and leaves the composer unchanged",
+    "ids": [
+      "F12-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/voice-input.test.mjs",
+    "name": "the Mac listens in the app's display language (en), not the language written in the page (ko)",
+    "ids": [
+      "F12-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/voice-input.test.mjs",
+    "name": "the Mac listens in the app's display language (ko), not the language written in the page (en)",
     "ids": [
       "F12-01"
     ]

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { renderProfile } from "../../desktop-ui/render-profile.ts";
 import { ui as panels } from "./addon-helpers.mjs";
 import { conversationApp, dom, until } from "./conversation-helpers.mjs";
+import { buildDesktop } from "./dom-fixture.mjs";
 
 const saved = (app, key) =>
   JSON.parse(
@@ -72,4 +74,54 @@ test("turning on the stall meter in settings records a frozen screen and typing 
   while (Date.now() < frozen);
   await new Promise((r) => setTimeout(r, 11000));
   assert.equal(saved(app, "jank-probe").length, before, "no record after turning off");
+});
+
+const renderMarks = (record) =>
+  record.blocks.flatMap((b) => b.recent).filter((line) => /\brender:[\w:-]+ \d+ms$/.test(line));
+
+async function stalledAfterDrawing(t, env) {
+  const app = await conversationApp(
+    t,
+    {},
+    { bundle: await buildDesktop({ ...renderProfile(env) }) },
+  );
+  const view = await app.restart();
+  const general = await panels(view).openSettingsTab("일반");
+  const box = await until(
+    () =>
+      [...general.querySelectorAll("label.ui-checkbox")]
+        .find((el) => el.textContent.includes("막힘 측정 켜기"))
+        ?.querySelector('[role="checkbox"]'),
+    "stall meter",
+  );
+  box.click();
+  await until(() => saved(app, "debug").some((v) => v.on === true), "debug saved on");
+  for (const page of ["오늘", "연결 및 설정", "오늘"]) {
+    await view.click(page);
+    await new Promise((r) => setTimeout(r, 60));
+    const stalledUntil = Date.now() + 350;
+    while (Date.now() < stalledUntil);
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  return until(
+    () => saved(app, "jank-probe").find((v) => v.blocks.some((b) => b.ms >= 250)),
+    "stall record",
+    15000,
+  );
+}
+
+test("a build made for render timing writes which part of the screen was drawn, and for how long, next to the stall it preceded", async (t) => {
+  assert.deepEqual(renderProfile({}), {}, "an ordinary build keeps the ordinary renderer");
+  const record = await stalledAfterDrawing(t, { T2E_PROFILE: "1" });
+  const marks = renderMarks(record);
+  assert.ok(marks.length > 0, `render time marks are recorded: ${JSON.stringify(record.blocks)}`);
+  assert.ok(
+    marks.every((line) => Number(/ (\d+)ms$/.exec(line)[1]) >= 4),
+    "only draws of 4ms or longer are kept",
+  );
+});
+
+test("an ordinary build records stalls without render time marks", async (t) => {
+  const record = await stalledAfterDrawing(t, {});
+  assert.deepEqual(renderMarks(record), []);
 });

@@ -4,11 +4,12 @@ import { resolve } from "node:path";
 import { Script } from "node:vm";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-export async function buildDesktop() {
-  if (process.env.T2E_TEST_UI_BUNDLE) return readFile(process.env.T2E_TEST_UI_BUNDLE, "utf8");
+export async function buildDesktop(replaced = {}) {
+  if (process.env.T2E_TEST_UI_BUNDLE && !Object.keys(replaced).length)
+    return readFile(process.env.T2E_TEST_UI_BUNDLE, "utf8");
   const bundle = await build({
     entryPoints: [resolve("desktop-ui/src/bootstrap.ts")],
-    alias: { "@": resolve("desktop-ui/src") },
+    alias: { "@": resolve("desktop-ui/src"), ...replaced },
     bundle: true,
     write: false,
     format: "iife",

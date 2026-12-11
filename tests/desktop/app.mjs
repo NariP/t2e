@@ -12,12 +12,12 @@ export const desktopCode = () => {
 
 export async function openApp(
   t,
-  { sections = {}, language, env = {}, path, root, visible, commands = {} } = {},
+  { sections = {}, language, env = {}, path, root, visible, commands = {}, bundle } = {},
 ) {
   const profile = root ?? (await mkdtemp(join(tmpdir(), "t2e-app-")));
   await writeFile(join(profile, "fixture-marker"), "synthetic");
   const binary = buildFixtureBinary("workspace-fixture");
-  const source = await desktopCode();
+  const source = bundle ?? (await desktopCode());
   const errors = [];
   let backend;
   let view;

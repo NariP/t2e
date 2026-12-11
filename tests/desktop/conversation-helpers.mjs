@@ -32,7 +32,7 @@ export async function until(read, name, ms = 30000) {
   }
 }
 
-export async function conversationApp(t, sections = {}) {
+export async function conversationApp(t, sections = {}, options = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-conversations-"));
   cleanup(t, () => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, "fixture-models.json"), JSON.stringify(models));
@@ -41,6 +41,7 @@ export async function conversationApp(t, sections = {}) {
     JSON.stringify({ nodeFound: true, claude: ready, codex: ready, gemini: ready }),
   );
   const app = await openApp(t, {
+    ...options,
     root,
     language: "ko",
     visible: true,

@@ -205,8 +205,8 @@ export function Migration({ korean: ko }: { korean: boolean }) {
           {(preview.counts.project ?? 0) > 0 && (
             <p className="text-[13px] leading-relaxed text-muted-foreground">
               {ko
-                ? "복사한 뒤 작업 공간 → 폴더 연결에서 가져온 프로젝트의 현재 폴더를 선택하세요. 기존 대화와 생성물이 다시 연결돼요."
-                : "After copying, open Workspace → Connect folder and choose the current folder for each imported project. Its conversations and local outputs will be available there."}
+                ? "복사한 뒤 프로젝트 → 프로젝트 추가에서 가져온 프로젝트의 원래 폴더를 선택하세요. 기존 대화와 생성물이 다시 연결돼요."
+                : "After copying, open Projects → Add project and choose each imported project's original folder. Its conversations and local outputs will be available there."}
             </p>
           )}
           {preview.attachedMessages > 0 && (
