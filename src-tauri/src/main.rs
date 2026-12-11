@@ -142,6 +142,8 @@ fn main() {
                 artifacts::templates::connector_template_bundle,
                 t2e::workspace::tools::connector_drafts::connector_draft_review,
                 t2e::workspace::tools::connector_drafts::connector_draft_decide,
+                t2e::workspace::tools::addon_drafts::addon_draft_review,
+                t2e::workspace::tools::addon_drafts::addon_draft_decide,
                 artifacts::google::google_import_client,
                 artifacts::google::google_authorize,
                 artifacts::google::google_cancel,

@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
+pub mod addon_drafts;
 mod background;
 mod bot_calls;
 mod bots;
@@ -26,7 +27,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 49] = [
+pub const AVAILABLE: [&str; 50] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -76,6 +77,7 @@ pub const AVAILABLE: [&str; 49] = [
     "terminal",
     "session_inquiry",
     "project_reconnect",
+    "addon_draft",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -203,6 +205,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "weather_places" => weather::places(args),
         "briefing" => briefing::read(ctx, &scope, args),
         "connector_draft" => connector_drafts::call(ctx, &scope, args),
+        "addon_draft" => addon_drafts::call(ctx, &scope, args),
         "session_manage" => tickets::manage(ctx, &scope, args),
         "ticket" => tickets::read(ctx, args),
         "deployments" | "usage" | "system_status" | "notices" => {

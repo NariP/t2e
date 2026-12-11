@@ -243,5 +243,10 @@
     "name": "project_reconnect",
     "mutating": false,
     "description": "project_reconnect:{org?} lists imported migration projects waiting to be reconnected to a local folder, excluding hidden organizations unless scoped. project_reconnect:{id,path} asks the user for approval first (without opening or executing the saved backup path beforehand) and reconnects the imported project to path on approval while preserving its project id, threads, and attachments."
+  },
+  {
+    "name": "addon_draft",
+    "description": "addon_draft:{} lists the add-on, workflow and script originals you can change in this conversation (artifactId, name, kind, revision), so the user can name one without a path. addon_draft:{manifest,files?,org?} drafts a new package; addon_draft:{artifactId,manifest,files?} drafts a revision of that original (same kind; its package id is kept). manifest is an artifact.json of kind addon (panels, headers, scripts), workflow or script (steps); files holds every file the manifest refers to. A wrong or missing file path is refused with that path. Connectors use connector_draft. It returns a show block: put it in your reply exactly. Nothing is saved until the user presses Save on that card, and the exported copy changes only when the user exports again, so never say it is saved, exported or installed before that.",
+    "mutating": false
   }
 ]
