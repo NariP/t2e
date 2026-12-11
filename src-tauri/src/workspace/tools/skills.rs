@@ -1,0 +1,59 @@
+use super::{Context, Result, Scope};
+use crate::external_logs::skills;
+use crate::profile::ProfileRoot;
+use serde_json::{json, Value};
+
+fn runner(ctx: &Context, args: &Value) -> Result<String> {
+    if let Some(name) = args["runner"].as_str() {
+        return Ok(name.to_owned());
+    }
+    serde_json::to_value(ctx.options.runner)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or_else(|| "Choose the runner whose skills to use.".into())
+}
+
+pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let action = args["action"].as_str().unwrap_or("list");
+    let runner = runner(ctx, args)?;
+    let profile = ProfileRoot(ctx.root.to_path_buf());
+    let project = scope.project.then(|| scope.space.clone());
+    if action == "list" {
+        let rows: Vec<Value> = skills::list_for(&profile, project, runner.clone())?
+            .into_iter()
+            .map(|mut row| {
+                row["scope"] = json!(if row["scope"] == "Project" {
+                    "project"
+                } else {
+                    "global"
+                });
+                row
+            })
+            .collect();
+        return Ok(json!({"runner": runner, "skills": rows}));
+    }
+    if !matches!(action, "read" | "create" | "save" | "enable" | "disable") {
+        return Err("skills action is list, read, create, save, enable or disable.".into());
+    }
+    if action != "read" && ctx.read_only {
+        return Err("This conversation is read-only; it can only list and read skills.".into());
+    }
+    let place = match args["scope"].as_str() {
+        Some("project") => "Project",
+        Some("global") | None => "User",
+        _ => return Err("scope is project or global.".into()),
+    };
+    let change = serde_json::from_value(json!({
+        "op": action,
+        "scope": place,
+        "folder": args["folder"].as_str().unwrap_or(""),
+        "content": args["content"].as_str().unwrap_or(""),
+        "revision": args["revision"].as_str().unwrap_or(""),
+    }))
+    .map_err(|e| e.to_string())?;
+    skills::handle(&profile, project, runner, change)
+}
+
+#[cfg(test)]
+#[path = "skills_tests.rs"]
+mod tests;

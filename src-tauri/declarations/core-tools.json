@@ -288,5 +288,10 @@
     "name": "generation_status",
     "description": "generation_status:{org?} lists this organization's confirmed generation jobs (id, state, due, error, prompt, conversation), newest first. Unconfirmed drafts are not listed. Use it to answer how a generation is going; never invent results.",
     "mutating": false
+  },
+  {
+    "name": "skills",
+    "description": "skills:{action:list|read|create|save|enable|disable,runner?,scope?:project|global,folder?,content?,revision?} manages runner skills for this conversation's runner (or runner given). list shows global and project skills with their folder id; read returns a skill's content and revision. create (folder name and SKILL.md content), save (content with the revision you read), enable and disable change files the runner loads, so they ask the user for approval; a read-only conversation can only list and read. Use the folder id from list as folder.",
+    "mutating": true
   }
 ]

@@ -20,6 +20,7 @@ mod reconnect;
 mod routines;
 mod scripts;
 mod settings;
+mod skills;
 mod storage;
 mod terminals;
 #[cfg(test)]
@@ -29,7 +30,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 58] = [
+pub const AVAILABLE: [&str; 59] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -88,6 +89,7 @@ pub const AVAILABLE: [&str; 58] = [
     "cloud_releases",
     "generate",
     "generation_status",
+    "skills",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -217,6 +219,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "connector_draft" => connector_drafts::call(ctx, &scope, args),
         "addon_draft" => addon_drafts::call(ctx, &scope, args),
         "artifact_share" => tickets::share(ctx, &scope, args),
+        "skills" => skills::call(ctx, &scope, args),
         "git" => git::call(ctx, args),
         "dev_servers" => crate::workspace::dev_servers::chat(ctx.root, thread, ctx.read_only, args),
         "generate" => tickets::generate(ctx, &scope, args),
