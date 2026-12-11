@@ -11,6 +11,7 @@ mod conversations;
 mod deploy_reads;
 mod flow_calls;
 mod git;
+mod inbox;
 mod inquiries;
 mod journal;
 mod memory;
@@ -30,7 +31,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 59] = [
+pub const AVAILABLE: [&str; 63] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -90,6 +91,10 @@ pub const AVAILABLE: [&str; 59] = [
     "generate",
     "generation_status",
     "skills",
+    "inbox_reply",
+    "notice_rules",
+    "notification_sources",
+    "telegram_read",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -231,6 +236,9 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         }
         "github_actions" | "cloud_builds" | "cloud_releases" => {
             deploy_reads::call(ctx, &scope, action, args)
+        }
+        "inbox_reply" | "notice_rules" | "notification_sources" | "telegram_read" => {
+            inbox::call(ctx, &scope, action, args)
         }
         "open_panel" => panels::open(
             ctx,

@@ -7,7 +7,11 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connector_approvals(token TEXT 
 
 const NO_ORG: &str = "Choose the account tag (org) for this connector.";
 
-fn context(root: &std::path::Path, scope: &Scope, args: &Value) -> Result<Option<Value>> {
+pub(super) fn context(
+    root: &std::path::Path,
+    scope: &Scope,
+    args: &Value,
+) -> Result<Option<Value>> {
     let org = if !scope.org.is_empty() {
         scope.org.as_str()
     } else {
@@ -94,7 +98,7 @@ fn accounts(settings: &Value, org: &str, id: &str) -> Result<Option<(Option<Stri
     Ok(Some((choice.chosen, candidates)))
 }
 
-fn installed(ctx: &Context, context: &Value) -> Result<Vec<Value>> {
+pub(super) fn installed(ctx: &Context, context: &Value) -> Result<Vec<Value>> {
     let listed = crate::artifacts::handle(ctx.root, json!({"op":"list","context":context}))?;
     Ok(listed
         .as_array()
