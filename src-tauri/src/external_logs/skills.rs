@@ -42,7 +42,10 @@ fn folders(runner: &str, home: Option<&Path>, project: Option<&Path>) -> Result<
     }
     Ok(out)
 }
-fn scopes(root: &ProfileRoot, project: Option<String>, runner: String) -> Result<Vec<Folder>> {
+fn resolve_paths(
+    root: &ProfileRoot,
+    project: Option<String>,
+) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
     let proj = project
         .map(|id| {
             model::database(&root.0)?
@@ -62,6 +65,10 @@ fn scopes(root: &ProfileRoot, project: Option<String>, runner: String) -> Result
     } else {
         std::env::var_os("HOME").map(PathBuf::from)
     };
+    Ok((home, proj))
+}
+fn scopes(root: &ProfileRoot, project: Option<String>, runner: String) -> Result<Vec<Folder>> {
+    let (home, proj) = resolve_paths(root, project)?;
     folders(&runner, home.as_deref(), proj.as_deref())
 }
 fn metadata(root: &Folder, dir: &Path, enabled: bool) -> Value {
@@ -291,6 +298,166 @@ pub fn runner_skill_change(
     change: Change,
 ) -> Result<Value> {
     handle(&root, project, runner, change)
+}
+const CLAUDE_BUILTINS: [(&str, &str); 6] = [
+    ("init", "Initialize project instructions"),
+    ("cost", "Show session token usage and cost"),
+    ("clear", "Clear the current runner session"),
+    ("doctor", "Check runner health and setup"),
+    (
+        "pr-comments",
+        "Address comments on the current pull request",
+    ),
+    (
+        "security-review",
+        "Review pending changes for security issues",
+    ),
+];
+fn command_description(path: &Path) -> String {
+    let Ok(file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let mut text = String::new();
+    let _ = file.take(8192).read_to_string(&mut text);
+    let trimmed = text.trim_start();
+    let body = if let Some(rest) = trimmed.strip_prefix("---\n") {
+        if let Some((head, tail)) = rest.split_once("\n---") {
+            if let Some(found) = head.lines().find_map(|line| {
+                line.trim_start()
+                    .strip_prefix("description:")
+                    .map(|v| v.trim().trim_matches('"').trim_matches('\''))
+                    .filter(|v| !v.is_empty())
+            }) {
+                return found.chars().take(160).collect();
+            }
+            tail
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    body.lines()
+        .map(str::trim)
+        .map(|l| l.trim_start_matches('#').trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(160)
+        .collect()
+}
+pub fn list_commands(
+    runner: &str,
+    home: Option<&Path>,
+    project: Option<&Path>,
+) -> Result<Vec<Value>> {
+    let (rel, prefix): (&str, &str) = match runner {
+        "claude" => (".claude/commands", "/"),
+        "codex" => (".codex/prompts", "/prompts:"),
+        "gemini" => (".gemini/commands", "/"),
+        _ => return Err("Unknown runner.".into()),
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (scope, base) in [("Project", project), ("User", home)] {
+        let Some(base) = base else {
+            continue;
+        };
+        let root = base.join(rel);
+        let Ok(canonical) = root.canonicalize() else {
+            continue;
+        };
+        if !canonical.is_dir() {
+            continue;
+        }
+        for entry in walkdir::WalkDir::new(&canonical)
+            .max_depth(3)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|r| r.ok())
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("md") {
+                continue;
+            }
+            let Ok(resolved) = path.canonicalize() else {
+                continue;
+            };
+            if !resolved.starts_with(&canonical) {
+                continue;
+            }
+            let Ok(relative) = path.strip_prefix(&canonical) else {
+                continue;
+            };
+            let stem = relative.with_extension("");
+            let parts: Vec<&str> = stem
+                .components()
+                .filter_map(|c| c.as_os_str().to_str())
+                .collect();
+            if parts.is_empty() {
+                continue;
+            }
+            let name = parts.join(":");
+            if !seen.insert((name.clone(), scope.to_owned())) {
+                continue;
+            }
+            out.push(json!({
+                "name": name,
+                "description": command_description(&resolved),
+                "insert": format!("{prefix}{name}"),
+                "kind": "command",
+                "enabled": true,
+                "scope": scope,
+                "builtin": false,
+            }));
+        }
+    }
+    if runner == "claude" {
+        for (name, description) in CLAUDE_BUILTINS {
+            if seen.insert((name.to_owned(), "Built-in".into())) {
+                out.push(json!({
+                    "name": name,
+                    "description": description,
+                    "insert": format!("/{name}"),
+                    "kind": "command",
+                    "enabled": true,
+                    "scope": "Built-in",
+                    "builtin": true,
+                }));
+            }
+        }
+    }
+    let rank = |scope: &str| match scope {
+        "Project" => 0u8,
+        "User" => 1,
+        _ => 2,
+    };
+    out.sort_by_key(|v| {
+        (
+            rank(v["scope"].as_str().unwrap_or("")),
+            v["name"].as_str().unwrap_or("").to_owned(),
+        )
+    });
+    Ok(out)
+}
+pub fn commands_for(
+    root: &ProfileRoot,
+    project: Option<String>,
+    runner: String,
+) -> Result<Vec<Value>> {
+    let (home, proj) = resolve_paths(root, project)?;
+    list_commands(&runner, home.as_deref(), proj.as_deref())
+}
+#[tauri::command(async)]
+pub fn runner_commands(
+    root: State<'_, ProfileRoot>,
+    project: Option<String>,
+    runner: String,
+) -> Result<Vec<Value>> {
+    commands_for(&root, project, runner)
 }
 #[cfg(test)]
 #[path = "skills_tests.rs"]

@@ -106,6 +106,7 @@ fn main() {
         .invoke_handler({
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 t2e::external_logs::skills::runner_skills,
+                t2e::external_logs::skills::runner_commands,
                 t2e::external_logs::skills::runner_skill_change,
                 t2e::external_logs::external_choose,
                 t2e::external_logs::search_external_sessions,

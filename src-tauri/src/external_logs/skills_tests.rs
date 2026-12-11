@@ -51,3 +51,100 @@ fn a_link_cannot_read_an_unrelated_document() {
     .unwrap();
     assert!(edit(&roots, request).is_err());
 }
+
+#[test]
+fn claude_commands_lists_builtins_and_custom_markdown_commands_with_colon_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let global = dir.path().join("home");
+    let project = dir.path().join("repo");
+    fs::create_dir_all(project.join(".claude/commands/review")).unwrap();
+    fs::create_dir_all(global.join(".claude/commands")).unwrap();
+    fs::write(
+        project.join(".claude/commands/deploy.md"),
+        "---\ndescription: Deploy staging\n---\nDeploy now.\n",
+    )
+    .unwrap();
+    fs::write(
+        project.join(".claude/commands/review/pr.md"),
+        "Check PR diff\n",
+    )
+    .unwrap();
+    fs::write(
+        global.join(".claude/commands/standup.md"),
+        "# Daily standup\nSummarize.\n",
+    )
+    .unwrap();
+
+    let rows = list_commands("claude", Some(&global), Some(&project)).unwrap();
+    for builtin in [
+        "init",
+        "cost",
+        "clear",
+        "doctor",
+        "pr-comments",
+        "security-review",
+    ] {
+        assert!(
+            rows.iter().any(|r| {
+                r["name"] == builtin
+                    && r["kind"] == "command"
+                    && r["builtin"] == true
+                    && r["enabled"] == true
+                    && r["insert"] == format!("/{builtin}")
+            }),
+            "missing builtin {builtin}: {rows:?}"
+        );
+    }
+    let deploy = rows
+        .iter()
+        .find(|r| r["name"] == "deploy" && r["scope"] == "Project")
+        .unwrap();
+    assert_eq!(deploy["description"], "Deploy staging");
+    assert_eq!(deploy["insert"], "/deploy");
+    assert_eq!(deploy["builtin"], false);
+
+    let nested = rows
+        .iter()
+        .find(|r| r["name"] == "review:pr" && r["scope"] == "Project")
+        .unwrap();
+    assert_eq!(nested["insert"], "/review:pr");
+    assert_eq!(nested["description"], "Check PR diff");
+
+    let user = rows
+        .iter()
+        .find(|r| r["name"] == "standup" && r["scope"] == "User")
+        .unwrap();
+    assert_eq!(user["description"], "Daily standup");
+    assert_eq!(user["builtin"], false);
+}
+
+#[test]
+fn codex_and_gemini_commands_scan_custom_folders_without_claude_builtins() {
+    let dir = tempfile::tempdir().unwrap();
+    let global = dir.path().join("home");
+    let project = dir.path().join("repo");
+    fs::create_dir_all(project.join(".codex/prompts")).unwrap();
+    fs::create_dir_all(project.join(".gemini/commands")).unwrap();
+    fs::write(project.join(".codex/prompts/ship.md"), "Ship release\n").unwrap();
+    fs::write(
+        project.join(".gemini/commands/audit.md"),
+        "Audit codebase\n",
+    )
+    .unwrap();
+
+    let codex = list_commands("codex", Some(&global), Some(&project)).unwrap();
+    assert!(!codex.iter().any(|r| r["builtin"] == true));
+    assert_eq!(codex.len(), 1);
+    assert_eq!(codex[0]["name"], "ship");
+    assert_eq!(codex[0]["insert"], "/prompts:ship");
+    assert_eq!(codex[0]["description"], "Ship release");
+
+    let gemini = list_commands("gemini", Some(&global), Some(&project)).unwrap();
+    assert!(!gemini.iter().any(|r| r["builtin"] == true));
+    assert_eq!(gemini.len(), 1);
+    assert_eq!(gemini[0]["name"], "audit");
+    assert_eq!(gemini[0]["insert"], "/audit");
+    assert_eq!(gemini[0]["description"], "Audit codebase");
+
+    assert!(list_commands("unknown", Some(&global), Some(&project)).is_err());
+}
