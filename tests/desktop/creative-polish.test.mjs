@@ -26,6 +26,7 @@ const organizations = {
 const ledger = async (app) =>
   (await readFile(join(app.root, "fixture-generation-calls.jsonl"), "utf8").catch(() => ""))
     .split("\n")
+    .slice(0, -1)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 
@@ -89,9 +90,14 @@ test("the polish panel sends the original with the chosen Gemini account and the
     "humanizer off",
   );
   await view.click("Flash로 윤문");
-  for (let i = 0; i < 100 && (await ledger(app)).length < 2; i++)
+  let nextCalls = [];
+  for (let i = 0; i < 100 && nextCalls.length < 2; i++) {
+    nextCalls = await ledger(app).catch(() => nextCalls);
+    if (nextCalls.length >= 2) break;
     await new Promise((resolve) => setTimeout(resolve, 20));
-  const plain = (await ledger(app))[1];
+  }
+  const plain = nextCalls[1];
+  assert.ok(plain, "second polish ledger call recorded");
   assert.doesNotMatch(plain.body.systemInstruction.parts[0].text, /명사형/);
   assert.deepEqual(
     app.errors.filter(([command]) => ["artifact_library", "run_artifact_action"].includes(command)),

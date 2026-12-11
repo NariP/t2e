@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { serviceBundle } from "../../desktop-ui/src/features/artifacts/author.ts";
 import { ui } from "./addon-helpers.mjs";
@@ -194,7 +195,10 @@ test("the inbox screen lists every source together, filters by service, importan
   assert.equal(rows.find((r) => r.title === "Channel review").bucket, "normal");
   await choose(view, h, "알림 보기", "중요");
   await view.find(
-    () => cards(view).length === 1 && cards(view)[0].includes("Fixture mail"),
+    () =>
+      cards(view).length === 1 &&
+      cards(view)[0].includes("Fixture mail") &&
+      cards(view)[0].includes("중요 메일"),
     "important mail only",
   );
   await choose(view, h, "알림 보기", "읽지 않음");
@@ -546,5 +550,35 @@ test("a Telegram account signed in from the connectors page becomes a notice sou
   const calls = await connectorCalls(app);
   assert.ok(
     calls.length > 0 && calls.every((c) => new URL(c.url).hostname === "telegram.org" && c.account),
+  );
+});
+
+test("Gmail notice cards show distinct relation labels for important and normal mail", async (t) => {
+  const { app } = await collected(t, ["googleGmail"], {});
+  const [source] = await app.backend.invoke("inbox_action", {
+    request: { kind: "sources", organization: org },
+  });
+  const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
+  db.prepare(
+    "INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?,'normal-mail-1','news@example.com','Weekly digest','All clear','','',0,0)",
+  ).run(source.id);
+  db.close();
+  const view = await app.restart();
+  await view.click("알림함");
+  const cardByTitle = (title) =>
+    [...view.doc.querySelectorAll(".inbox-list .notice-chat-card")].find((el) =>
+      el.textContent.includes(title),
+    );
+  await view.find(
+    () => cardByTitle("Fixture mail") && cardByTitle("Weekly digest"),
+    "both Gmail cards rendered",
+  );
+  assert.equal(
+    cardByTitle("Fixture mail").querySelector(".notice-relation")?.textContent.trim(),
+    "중요 메일",
+  );
+  assert.equal(
+    cardByTitle("Weekly digest").querySelector(".notice-relation")?.textContent.trim(),
+    "새 메일",
   );
 });

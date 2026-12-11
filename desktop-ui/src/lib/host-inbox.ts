@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { visibleOrganizations } from "./host-workspace";
+import { mapInboxNoticeMeta } from "./inbox-notice-map";
 import type { InboxState, Notice, NotificationSource } from "./inbox-store";
 
 type Source = {
@@ -92,10 +93,7 @@ export async function nativeInbox(): Promise<InboxState> {
         timestamp: "",
         read: !row.unread,
         archived: row.archived ?? false,
-        important: row.bucket === "reply" || row.bucket === "important",
-        reason: row.bucket,
-        classification: { label: "important", rule: true, score: row.score, confidence: 1 },
-        context: { sender: row.sender, location: row.place, kind: src.service, mentionedYou: null },
+        ...mapInboxNoticeMeta(src.service, row),
       });
     }
   }

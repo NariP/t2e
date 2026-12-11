@@ -2679,5 +2679,29 @@
     "ids": [
       "F01-09"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-decisions.test.mjs",
+    "name": "a multi-question card shows each question header and options, requires all answers, and clears when expired on submit",
+    "ids": [
+      "F01-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/hide-mode.test.mjs",
+    "name": "toggling hide mode on and off preserves hidden organization tabs and unsent drafts",
+    "ids": [
+      "F15-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/inbox.test.mjs",
+    "name": "Gmail notice cards show distinct relation labels for important and normal mail",
+    "ids": [
+      "F05-02"
+    ]
   }
 ]
