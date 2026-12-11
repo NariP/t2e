@@ -225,3 +225,239 @@ test("chat reports every user setting, changes each one, and the settings screen
     [],
   );
 });
+
+test("AC-33 chat settings tool updates org name/color, shared account scope with approval, and declared add-on settings across restart", async (t) => {
+  const accountId = "acc-shared-1";
+  const app = await openApp(t, {
+    language: "ko",
+    visible: true,
+    sections: {
+      organizations: {
+        organizations: [
+          { id: "personal", name: "Personal", color: "#487b69" },
+          { id: "company", name: "Company", color: "#5971a7" },
+        ],
+        accounts: [
+          {
+            id: accountId,
+            owner: "personal",
+            label: "Shared GitHub",
+            service: "github",
+            kind: "api-key",
+            scope: ["personal"],
+          },
+        ],
+        defaults: [{ org: "personal", service: "github", account: accountId }],
+        connectorBindings: [],
+        current: null,
+      },
+    },
+  });
+  await app.backend.invoke("artifact_library", {
+    request: {
+      op: "create",
+      requestId: crypto.randomUUID(),
+      context: { organization: "personal", project: null },
+      bundle: {
+        manifest: {
+          schemaVersion: 1,
+          packageId: "monitor",
+          name: "Monitor",
+          version: "1.0.0",
+          kind: "addon",
+          panels: [],
+          headers: [],
+          scripts: [],
+          settings: [
+            {
+              key: "mode",
+              label: "Mode",
+              kind: "enum",
+              choices: ["fast", "deep"],
+              default: "fast",
+            },
+            { key: "interval", label: "Interval", kind: "integer", min: 5, max: 60, default: 15 },
+          ],
+        },
+        files: {},
+      },
+    },
+  });
+
+  const SHARE_ACCOUNT = "공용 GitHub 계정 범위를 Company로 바꿔줘";
+  const REMOTE_ON = "원격 연결 켜줘";
+  const EXTENDED_CHANGE = "조직 이름, 색상, 애드온 설정 바꿔줘";
+  await writeFile(
+    join(app.root, "fixture-runner-tools.json"),
+    JSON.stringify({
+      [ASK]: [{ action: "settings", args: {} }],
+      [EXTENDED_CHANGE]: [
+        {
+          action: "settings",
+          args: {
+            changes: [
+              { key: "org.personal.name", value: "Home" },
+              { key: "org.personal.color", value: "#123456" },
+              { key: "addon.monitor.mode", value: "deep" },
+              { key: "addon.monitor.interval", value: "30" },
+            ],
+          },
+        },
+      ],
+      [SHARE_ACCOUNT]: [
+        {
+          action: "settings",
+          args: {
+            changes: [{ key: `account.${accountId}.organizations`, value: "company" }],
+          },
+        },
+      ],
+      [REMOTE_ON]: [
+        {
+          action: "settings",
+          args: { changes: [{ key: "remote.enabled", value: "on" }] },
+        },
+      ],
+    }),
+  );
+
+  let view = app.view;
+  const count = 41;
+  await send(view, ASK);
+  const before = await reported(view, "현재 설정", count);
+  assert.equal(before["org.personal.name"], "Personal");
+  assert.equal(before["org.personal.color"], "#487b69");
+  assert.equal(before["remote.enabled"], "off");
+  assert.equal(before[`account.${accountId}.organizations`], "personal");
+  assert.equal(before["addon.monitor.mode"], "fast");
+  assert.equal(before["addon.monitor.interval"], "15");
+
+  await send(view, EXTENDED_CHANGE);
+  const changed = await reported(view, "바꾼 설정", 4);
+  assert.equal(changed["org.personal.name"], "Home");
+  assert.equal(changed["org.personal.color"], "#123456");
+  assert.equal(changed["addon.monitor.mode"], "deep");
+  assert.equal(changed["addon.monitor.interval"], "30");
+
+  const approvalCard = (text) =>
+    view.find(
+      () =>
+        [...view.doc.querySelectorAll(".approval-card")].find((el) =>
+          el.textContent.includes(text),
+        ),
+      `${text} approval card`,
+    );
+
+  await send(view, REMOTE_ON);
+  const remoteCard = await approvalCard("원격 연결 (remote.enabled): off → on");
+  assert.match(remoteCard.textContent, /티투이 설정 변경/);
+  await view.click("거절");
+  await view.find(() => !view.doc.querySelector(".approval-card"), "remote approval denied");
+
+  await send(view, SHARE_ACCOUNT);
+  const firstShareCard = await approvalCard(`account.${accountId}.organizations`);
+  assert.match(firstShareCard.textContent, /personal → company/);
+  await view.click("거절");
+  await view.find(() => !view.doc.querySelector(".approval-card"), "share approval denied");
+
+  const checkCompanyVault = async (v, expectedPresent) => {
+    v.doc.defaultView.location.hash = "vault";
+    const select = await v.find(
+      () => v.doc.querySelector('[role="combobox"][aria-label="조직 태그"]'),
+      "vault org select",
+    );
+    select.dispatchEvent(
+      new v.doc.defaultView.KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        key: "Enter",
+      }),
+    );
+    const option = await v.find(
+      () =>
+        [...v.doc.querySelectorAll('[role="option"]')].find(
+          (el) => el.textContent.trim() === "Company",
+        ),
+      "Company option",
+    );
+    option.click();
+    const secretsTab = await v.find(
+      () =>
+        [...v.doc.querySelectorAll('[role="tab"]')].find(
+          (el) => el.textContent.trim() === "API 키·비밀번호",
+        ),
+      "API keys tab",
+    );
+    secretsTab.dispatchEvent(
+      new v.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }),
+    );
+    const panel = await v.find(() => {
+      const body = v.doc.getElementById(secretsTab.getAttribute("aria-controls"));
+      return body?.getAttribute("data-state") === "active" && body.firstElementChild ? body : null;
+    }, "API keys panel");
+    if (expectedPresent) {
+      await v.find(
+        () => panel.textContent.includes("Shared GitHub"),
+        "shared account in Company vault",
+      );
+    } else {
+      await v.find(() => panel.querySelector(".account-empty"), "empty Company vault");
+      assert.ok(!panel.textContent.includes("Shared GitHub"));
+    }
+  };
+
+  await checkCompanyVault(view, false);
+  await view.click("오늘");
+
+  await send(view, SHARE_ACCOUNT);
+  await approvalCard(`account.${accountId}.organizations`);
+  await view.click("이번만 허용");
+  await view.find(() => !view.doc.querySelector(".approval-card"), "share approval confirmed");
+  await checkCompanyVault(view, true);
+
+  view = await app.restart();
+  await settingsScreen(view);
+  const orgTab = await view.find(
+    () =>
+      [...view.doc.querySelectorAll('[role="tab"]')].find((b) => b.textContent.trim() === "조직"),
+    "organizations tab",
+  );
+  orgTab.dispatchEvent(
+    new view.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }),
+  );
+  const homeEdit = await view.find(
+    () => view.doc.querySelector('button[aria-label="Home 편집"]'),
+    "Home org row",
+  );
+  const orgRow = homeEdit.closest(".settings-row");
+  assert.ok(orgRow.textContent.includes("Home"));
+  assert.equal(orgRow.querySelector('span[aria-hidden="true"]').style.color, "rgb(18, 52, 86)");
+
+  await checkCompanyVault(view, true);
+  await view.click("오늘");
+
+  await send(view, ASK);
+  const reopened = await reported(view, "현재 설정", count, "바꾼 설정");
+  assert.equal(reopened["org.personal.name"], "Home");
+  assert.equal(reopened["org.personal.color"], "#123456");
+  assert.equal(reopened["remote.enabled"], "off");
+  assert.equal(reopened[`account.${accountId}.organizations`], "company");
+  assert.equal(reopened["addon.monitor.mode"], "deep");
+  assert.equal(reopened["addon.monitor.interval"], "30");
+
+  const orgsDoc = await app.backend.invoke("read_profile_section", { section: "organizations" });
+  assert.equal(orgsDoc.organizations[0].name, "Home");
+  assert.equal(orgsDoc.organizations[0].color, "#123456");
+  assert.deepEqual(orgsDoc.accounts[0].scope, ["company"]);
+  assert.deepEqual(orgsDoc.defaults, []);
+  const addonSettings = await app.backend.invoke("read_profile_section", {
+    section: "addon-settings",
+  });
+  assert.deepEqual(addonSettings, { monitor: { mode: "deep", interval: 30 } });
+  assert.deepEqual(
+    app.errors.filter(([command]) =>
+      /profile_section|app_data|pet_set|workspace_run|workspace_mutate/.test(command),
+    ),
+    [],
+  );
+});
