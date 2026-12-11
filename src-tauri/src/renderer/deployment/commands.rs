@@ -288,3 +288,65 @@ pub fn chat_read(
         ChatRead::Releases => cloud_releases::list(&v, org, account_id, None),
     }
 }
+
+fn chat_vault(root: &ProfileRoot, org: &str) -> Result<(LocalData, Vault), String> {
+    Ok((LocalData::profile(&root.0), Vault::deployments(root, org)?))
+}
+pub fn chat_prepare(
+    root: &ProfileRoot,
+    org: &str,
+    account: &str,
+    service: &str,
+    request: &Value,
+) -> Result<Value, String> {
+    let (d, v) = chat_vault(root, org)?;
+    let text = |key: &str| request[key].as_str().unwrap_or("");
+    match service {
+        "github_actions" => github_actions::prepare(
+            &d,
+            &v,
+            org,
+            account,
+            serde_json::from_value(request.clone()).map_err(|e| e.to_string())?,
+        ),
+        "cloud_builds" => cloud_builds::prepare(
+            &d,
+            &v,
+            org,
+            account,
+            cloud_builds::BuildDecision {
+                project: text("project"),
+                region: if text("region").is_empty() {
+                    "global"
+                } else {
+                    text("region")
+                },
+                build_id: text("buildId"),
+                decision: text("decision"),
+            },
+        ),
+        "cloud_releases" => cloud_releases::prepare(
+            &d,
+            &v,
+            org,
+            account,
+            serde_json::from_value(request.clone()).map_err(|e| e.to_string())?,
+        ),
+        _ => Err(format!("{service} has no deployment change.")),
+    }
+}
+pub fn chat_commit(
+    root: &ProfileRoot,
+    org: &str,
+    account: &str,
+    service: &str,
+    ticket: &str,
+) -> Result<Value, String> {
+    let (d, v) = chat_vault(root, org)?;
+    match service {
+        "github_actions" => github_actions::commit(&d, &v, org, account, ticket),
+        "cloud_builds" => cloud_builds::commit(&d, &v, org, account, ticket),
+        "cloud_releases" => cloud_releases::commit(&d, &v, org, account, ticket),
+        _ => Err(format!("{service} has no deployment change.")),
+    }
+}

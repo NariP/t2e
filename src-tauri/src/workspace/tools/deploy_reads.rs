@@ -4,6 +4,9 @@ use crate::renderer::deployment::commands::{chat_read, ChatRead, Probe};
 use serde_json::{json, Value};
 
 pub(super) fn call(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> Result<Value> {
+    if args.get("request").is_some() {
+        return super::deploy_writes::call(ctx, scope, action, args);
+    }
     call_with(ctx, scope, action, args, None)
 }
 

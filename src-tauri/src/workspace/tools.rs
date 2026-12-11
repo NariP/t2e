@@ -9,6 +9,7 @@ pub mod connector_drafts;
 mod connectors;
 mod conversations;
 mod deploy_reads;
+mod deploy_writes;
 mod flow_calls;
 mod git;
 mod inbox;
