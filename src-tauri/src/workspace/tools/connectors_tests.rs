@@ -371,3 +371,102 @@ fn an_account_that_cannot_be_chosen_returns_the_candidates_without_any_call() {
     );
     assert!(!listed.to_string().contains("ref-"));
 }
+
+#[test]
+fn google_calendar_crud_uses_connector_approval_path() {
+    let mut f = fixture();
+    let manifest = json!({
+        "schemaVersion":1,"packageId":"google-calendar","name":"Google Calendar","version":"1.0.0",
+        "kind":"connector","provider":"googleCalendar","baseUrl":"https://www.googleapis.com","requiresAuth":true,
+        "actions":[
+            {"id":"list","title":"List events","operation":"read","path":"/calendar/v3/calendars"},
+            {"id":"create","title":"Create event","operation":"create","path":"/calendar/v3/calendars"},
+            {"id":"update","title":"Update event","operation":"update","path":"/calendar/v3/calendars"},
+            {"id":"delete","title":"Delete event","operation":"delete","path":"/calendar/v3/calendars"}
+        ]
+    });
+    let cal_id = crate::artifacts::handle(
+        f.profile.path(),
+        json!({"op":"create","requestId":uuid::Uuid::new_v4(),"bundle":{"manifest":manifest},
+               "context":{"organization":"personal","project":Value::Null}}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (thread, _) = today(&mut f);
+    profile(
+        &f,
+        "organizations",
+        json!({"organizations":[{"id":"personal","name":"Personal"}]}),
+    );
+    let sent = RefCell::new(vec![]);
+    let invoke = |args: Value| {
+        let root = crate::profile::ProfileRoot(f.profile.path().to_path_buf());
+        let options: crate::workspace::Options =
+            serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+        let ctx = Context {
+            db: &f.db,
+            root: f.profile.path(),
+            thread: &thread,
+            options: &options,
+            notify: &|_| {},
+            read_only: false,
+        };
+        let scope = super::super::scope(&f.db, &thread).unwrap();
+        call_with(&ctx, &scope, &args, &mut |c| {
+            crate::artifacts::run_with_transport(&root, c, |plan| {
+                sent.borrow_mut()
+                    .push(format!("{} {}", plan.method, plan.url));
+                if plan.method == "GET" {
+                    Ok(json!({"items": []}))
+                } else {
+                    Ok(json!({"id": "evt-1", "etag": "\"v2\"", "summary": "Sync"}))
+                }
+            })
+        })
+    };
+    let read = invoke(json!({
+        "connectorId": cal_id,
+        "action": "list",
+        "org": "personal",
+        "input": {"calendarId":"primary","timeMin":"2026-12-11T00:00:00Z","timeMax":"2026-12-12T00:00:00Z"}
+    }))
+    .unwrap();
+    assert_eq!(read["result"]["events"], json!([]));
+    assert_eq!(sent.borrow().len(), 1);
+    for (act_id, input) in [
+        (
+            "create",
+            json!({"calendarId":"primary","summary":"Sync","start":"2026-12-11","end":"2026-12-12"}),
+        ),
+        (
+            "update",
+            json!({"calendarId":"primary","eventId":"evt-1","etag":"\"v1\"","summary":"Sync 2"}),
+        ),
+        (
+            "delete",
+            json!({"calendarId":"primary","eventId":"evt-1","etag":"\"v1\""}),
+        ),
+    ] {
+        let before = sent.borrow().len();
+        let asked =
+            invoke(json!({"connectorId":cal_id,"action":act_id,"org":"personal","input":input}))
+                .unwrap();
+        assert_eq!(sent.borrow().len(), before);
+        let token = asked["approvalRequired"]["token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let done = invoke(json!({
+            "connectorId": cal_id,
+            "action": act_id,
+            "org": "personal",
+            "input": input,
+            "confirmToken": token
+        }))
+        .unwrap();
+        assert!(done["result"].is_object());
+        assert_eq!(sent.borrow().len(), before + 1);
+    }
+}

@@ -1396,3 +1396,30 @@ fn an_interrupted_queue_delivery_is_explained_in_korean() {
         "전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요."
     );
 }
+#[test]
+fn calendar_request_does_not_inject_t2e_calendar_block_instructions() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Cal"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    turn(
+        &mut db,
+        &Turn {
+            id,
+            request: "req-cal-no-block".into(),
+            text: "내일 캘린더 일정 추가해줘".into(),
+        },
+        |ctx| {
+            assert!(!ctx.prompt.contains("t2e-calendar"));
+            assert!(!ctx.agent.as_ref().unwrap().preface.contains("t2e-calendar"));
+            Ok("ok".into())
+        },
+    )
+    .unwrap();
+}

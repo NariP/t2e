@@ -126,7 +126,11 @@ test("terminal reads need no approval while opening, typing and closing do", () 
 test("the key-entry form is one open_panel call, not a second tool", () => {
   offerAsApp(undefined);
   assert.equal(isAction("request_secret"), false);
-  assert.match(toolHelp("open_panel").instructions, /vault-add/);
+  const openPanel = toolHelp("open_panel").instructions;
+  assert.match(openPanel, /vault-add/);
+  assert.match(openPanel, /\.env.*CSV|CSV.*\.env/);
+  assert.match(openPanel, /another T2E profile|profile transfer|transfer/i);
+  assert.match(description(), /vault-add[^.\n]*(import|transfer)/i);
   assert.doesNotMatch(description(), /request_secret/);
 });
 
