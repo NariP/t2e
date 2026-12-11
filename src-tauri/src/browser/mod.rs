@@ -4,6 +4,7 @@ pub mod forms;
 mod isolated;
 pub mod login;
 pub mod page;
+pub mod page_script;
 use crate::profile::ProfileRoot;
 use serde::Deserialize;
 use serde_json::json;

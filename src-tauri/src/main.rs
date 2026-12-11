@@ -165,6 +165,7 @@ fn main() {
                 t2e::browser::forms::browser_form,
                 t2e::browser::login::browser_login,
                 t2e::browser::page::browser_page,
+                t2e::browser::page_script::addon_page_script,
                 chrome::chrome_pair_revoke,
                 t2e::renderer::comfy::provider_check,
                 t2e::renderer::comfy::provider_submit,
@@ -283,7 +284,6 @@ fn main() {
                 t2e::speech_input::speech_input_start,
                 t2e::speech_input::speech_input_stop,
                 profile::read_profile_section,
-                youtube::control::youtube_control,
                 youtube::youtube_library,
                 youtube::youtube_search,
                 profile::write_profile_section

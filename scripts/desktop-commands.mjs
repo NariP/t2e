@@ -54,9 +54,12 @@ export async function inspectCommandRoutes() {
   const unresolved = [];
   const payloads = [];
   const contracts = await argumentContracts();
-  for (const root of ["desktop-ui/src"]) {
+  for (const root of ["desktop-ui/src", "addons"]) {
     const files = (await readdir(root, { recursive: true })).filter(
-      (file) => /\.tsx?$/.test(file) && !/\.(test|d)\.tsx?$/.test(file),
+      (file) =>
+        /\.tsx?$/.test(file) &&
+        !/\.(test|d)\.tsx?$/.test(file) &&
+        (root !== "addons" || /^[^/]+\/ui\//.test(file)),
     );
     for (const file of files.sort()) {
       const path = join(root, file);

@@ -87,12 +87,5 @@
   ],
   "src-tauri/src/storage/creative/queue.rs": [
     "api.minimax.io"
-  ],
-  "src-tauri/src/youtube/control.rs": [
-    "i.ytimg.com"
-  ],
-  "src-tauri/src/youtube/youtube-catalog.js": [
-    "i.ytimg.com",
-    "www.youtube.com"
   ]
 }

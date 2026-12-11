@@ -419,6 +419,7 @@ export default function App() {
             return (
               <NativeAddonPanel
                 native={addonTab.native}
+                addon={addonTab.addon.id}
                 org={panelOrg}
                 accountTag={
                   chooseAccount ? (

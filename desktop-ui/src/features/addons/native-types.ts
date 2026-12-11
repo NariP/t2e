@@ -1,6 +1,11 @@
 import type { ComponentType, ReactNode } from "react";
 
-export type AddonPanelProps = { org: string; active: boolean; accountTag?: ReactNode };
+export type AddonPanelProps = {
+  addon: string;
+  org: string;
+  active: boolean;
+  accountTag?: ReactNode;
+};
 export type AddonHeaderProps = {
   org: string;
   onOpen: () => void;

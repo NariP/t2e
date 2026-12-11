@@ -2,7 +2,7 @@ use super::{Context, Result, Scope};
 use crate::renderer::terminals::Terminals;
 use serde_json::{json, Map, Value};
 
-pub(super) const PANELS: [&str; 31] = [
+pub(super) const PANELS: [&str; 30] = [
     "deployments",
     "terminal",
     "chrome",
@@ -20,7 +20,6 @@ pub(super) const PANELS: [&str; 31] = [
     "skills",
     "review",
     "weather",
-    "youtube",
     "changes",
     "memory",
     "artifacts",

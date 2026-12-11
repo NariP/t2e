@@ -3,7 +3,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
 use tauri::State;
-pub mod control;
 pub mod model;
 #[cfg(test)]
 mod tests;

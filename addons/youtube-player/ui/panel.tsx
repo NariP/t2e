@@ -16,6 +16,7 @@ import {
   Settings2,
   Trash2,
 } from "@/features/addons/icons";
+import type { AddonPanelProps } from "@/features/addons/native-types";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
 import { isShared } from "@/lib/orgs";
@@ -36,6 +37,7 @@ import {
   useState,
 } from "react";
 import { YoutubePlayerControls } from "./controls.tsx";
+import { controlPage } from "./page.ts";
 import { type YoutubeTrack, sameYoutubeCatalog, youtubeQueue } from "./queue.ts";
 import { ADDON_KEY, takeYoutube } from "./request.ts";
 import { type Playback, publishYoutubePlayer, removeYoutubePlayer } from "./state.ts";
@@ -81,7 +83,7 @@ type PanelPrefs = {
   showBrowser: boolean;
   setShowBrowser: Dispatch<SetStateAction<boolean>>;
 };
-export function YoutubePanel(props: { org: string; active: boolean; accountTag?: ReactNode }) {
+export function YoutubePanel(props: AddonPanelProps) {
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<"off" | "all" | "one">("off");
   const [showBrowser, setShowBrowser] = useState(false);
@@ -94,11 +96,12 @@ export function YoutubePanel(props: { org: string; active: boolean; accountTag?:
   );
 }
 function YoutubePanelBody({
+  addon,
   org,
   active,
   accountTag,
   prefs,
-}: { org: string; active: boolean; accountTag?: ReactNode; prefs: PanelPrefs }) {
+}: AddonPanelProps & { prefs: PanelPrefs }) {
   const { shuffle, setShuffle, repeat, setRepeat, showBrowser, setShowBrowser } = prefs;
   const [player, setPlayer] = useState<Playback>({ ready: false });
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -286,11 +289,10 @@ function YoutubePanelBody({
       inflight = true;
       return await attempt(
         async () => {
-          const data = await call<CatalogPage>("youtube_control", {
-            org: space,
-            tab: catalog.id,
-            action: "catalog",
-          });
+          const data = await controlPage<CatalogPage>(
+            { addon, org: space, tab: catalog.id },
+            "catalog",
+          );
           if (!live) return;
           if (sameYoutubeCatalog(data.url, catalog.url) && data.items?.length) {
             setResults(data.items);
@@ -325,7 +327,7 @@ function YoutubePanelBody({
       live = false;
       clearInterval(timer);
     };
-  }, [catalog, loading, active, visible, space, tab?.id]);
+  }, [addon, catalog, loading, active, visible, space, tab?.id]);
   async function playTrack(track: YoutubeTrack[] | YoutubeTrack, index = 0) {
     const song = Array.isArray(track) ? track[index] : track;
     if (!song) return;
@@ -350,12 +352,11 @@ function YoutubePanelBody({
     }
     await attempt(
       async () => {
-        const v = await call<Playback>("youtube_control", {
-          org: space,
-          tab: playTab.id,
+        const v = await controlPage<Playback>(
+          { addon, org: space, tab: playTab.id },
           action,
           value,
-        });
+        );
         if (v.error) throw new Error(v.error);
         setPlayer(v);
         setError("");
@@ -411,18 +412,13 @@ function YoutubePanelBody({
       inflight = true;
       return await attempt(
         async () => {
-          const state = await call<Playback>("youtube_control", {
-            org: space,
-            tab: playTabId,
-            action: "state",
-          });
+          const state = await controlPage<Playback>({ addon, org: space, tab: playTabId }, "state");
           if (!live) return;
           if (state.ready && state.videoId === playRequest.id) {
-            const result = await call<Playback>("youtube_control", {
-              org: space,
-              tab: playTabId,
-              action: "play",
-            });
+            const result = await controlPage<Playback>(
+              { addon, org: space, tab: playTabId },
+              "play",
+            );
             if (live) {
               setPlayer(result);
               setPlayRequest(null);
@@ -457,7 +453,7 @@ function YoutubePanelBody({
       live = false;
       clearInterval(timer);
     };
-  }, [playTabId, playRequest, space]);
+  }, [addon, playTabId, playRequest, space]);
   const advanceIfEnded = useEffectEvent((now: Playback) => {
     if (!now.ended || advancing.current || !queue[cursor] || now.videoId !== queue[cursor].id)
       return;
@@ -473,11 +469,7 @@ function YoutubePanelBody({
       if (inflight) return;
       inflight = true;
       await optionalRead(async () => {
-        const v = await call<Playback>("youtube_control", {
-          org: space,
-          tab: playTabId,
-          action: "state",
-        });
+        const v = await controlPage<Playback>({ addon, org: space, tab: playTabId }, "state");
         if (live) {
           setPlayer(v);
           advanceIfEnded(v);
@@ -491,21 +483,16 @@ function YoutubePanelBody({
       live = false;
       clearInterval(timer);
     };
-  }, [active, space, playTabId]);
+  }, [addon, active, space, playTabId]);
   const embedded = showBrowser && !settingsOpen && !!playTab && tab?.id === playTab.id;
   const playingVideo = player.videoId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     if (!playTabId || !nativeWorkspace) return;
     ignoreOptional(
-      call("youtube_control", {
-        org: space,
-        tab: playTabId,
-        action: "video_view",
-        value: embedded ? 1 : 0,
-      }),
+      controlPage({ addon, org: space, tab: playTabId }, "video_view", embedded ? 1 : 0),
     );
-  }, [embedded, space, playTabId, playingVideo]);
+  }, [addon, embedded, space, playTabId, playingVideo]);
   const displayedPlayer: Playback = {
     ...player,
     shuffle,
