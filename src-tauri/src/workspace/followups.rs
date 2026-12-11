@@ -111,7 +111,7 @@ fn claim_next(db: &mut Connection, thread: &str, wanted: Option<&str>) -> Result
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
-    let next:Option<(i64,String,String,String)>=tx.query_row("UPDATE followups SET state='running' WHERE id=(SELECT f.id FROM followups f JOIN threads t ON t.id=f.thread WHERE f.thread=?1 AND f.state='ready' AND t.archived=0 AND (?2 IS NULL OR f.request=?2) ORDER BY rank,f.id LIMIT 1) RETURNING id,request,text,options",params![thread,wanted],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?;
+    let next:Option<(i64,String,String,String)>=tx.query_row("UPDATE followups SET state='running' WHERE id=(SELECT f.id FROM followups f JOIN threads t ON t.id=f.thread WHERE f.thread=?1 AND f.state='ready' AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM followups s WHERE s.thread=?1 AND s.state='sending') AND (?2 IS NULL OR f.request=?2) ORDER BY rank,f.id LIMIT 1) RETURNING id,request,text,options",params![thread,wanted],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?;
     let value = match next {
         Some((id, request, text, raw)) => Some(Claim {
             id,
@@ -134,6 +134,7 @@ pub fn finish(db: &Connection, item: &Claim, result: std::result::Result<(), &st
 pub fn recover(db: &Connection, thread: &str) -> Result<()> {
     db.execute("DELETE FROM followups WHERE thread=? AND state='running' AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=followups.request AND d.state='done')",[thread]).map_err(error)?;
     db.execute("UPDATE followups SET state='failed',error='Delivery was interrupted. Check the conversation before retrying.' WHERE thread=? AND state='running'",[thread]).map_err(error)?;
+    db.execute("UPDATE followups SET state='failed',error='실행기의 수신 확인을 받지 못했어요.' WHERE thread=? AND state='sending'",[thread]).map_err(error)?;
     Ok(())
 }
 

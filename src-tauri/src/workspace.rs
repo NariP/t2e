@@ -93,7 +93,26 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         Mutation::SaveEntry { .. } | Mutation::DeleteEntry { .. }
     );
     let decision = matches!(&request, Mutation::AnswerDecision { .. });
+    let first = match &request {
+        Mutation::QueueControl {
+            thread,
+            id,
+            op: model::followups::Control::First,
+            ..
+        } => Some((thread.clone(), Some(*id))),
+        Mutation::QueueSubmission {
+            thread,
+            first: true,
+            ..
+        } => Some((thread.clone(), None)),
+        _ => None,
+    };
     let value = processes.mutate(&mut db, request)?;
+    if let Some((thread, id)) = first {
+        if let Some(id) = id.or_else(|| value["id"].as_i64()) {
+            bridge::steer(&profile.0, &db, &thread, id)?;
+        }
+    }
     if decision {
         crate::jobs::notify_wakes(&profile.0);
     }

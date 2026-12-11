@@ -229,6 +229,11 @@ impl Drop for Registered<'_> {
 }
 
 fn expire(db: &Connection, thread: &str) -> Result<(), String> {
+    db.execute(
+        "UPDATE followups SET state='failed',error=? WHERE thread=? AND state='sending'",
+        params![UNCONFIRMED, thread],
+    )
+    .map_err(|e| e.to_string())?;
     db.execute("UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions WHERE thread=?)",[thread]).map_err(|e| e.to_string())?;
     db.execute("DELETE FROM live_decisions WHERE thread=?", [thread])
         .map_err(|e| e.to_string())?;
@@ -442,6 +447,109 @@ fn note(db: &Connection, request: &Request, event: &Value) -> Result<(), String>
     .map_err(|e| e.to_string())?;
     Ok(())
 }
+const UNCONFIRMED: &str = "실행기의 수신 확인을 받지 못했어요.";
+fn steer_id(request: &str) -> Option<String> {
+    let hex = request.as_bytes();
+    (hex.len() == 32 && hex.iter().all(u8::is_ascii_hexdigit)).then(|| {
+        format!(
+            "remote-{}-{}-{}-{}-{}",
+            &request[..8],
+            &request[8..12],
+            &request[12..16],
+            &request[16..20],
+            &request[20..]
+        )
+    })
+}
+fn steer_failed(db: &Connection, thread: &str, request: &str, reason: &str) -> Result<(), String> {
+    db.execute(
+        "UPDATE followups SET state='failed',error=? WHERE thread=? AND request=? AND state='sending'",
+        params![reason, thread, request],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+pub fn steer(root: &Path, db: &Connection, thread: &str, id: i64) -> Result<bool, String> {
+    let Some(input) = live()
+        .lock()
+        .map_err(|_| "Runner state unavailable")?
+        .get(thread)
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    let claimed: Option<(String, String, String)> = db
+        .query_row(
+            "UPDATE followups SET state='sending' WHERE thread=?1 AND id=?2 AND state='ready' AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state='sending') RETURNING request,text,options",
+            params![thread, id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((request, text, options)) = claimed else {
+        return Ok(false);
+    };
+    let packet = (|| {
+        let options: super::Options = serde_json::from_str(&options).map_err(|e| e.to_string())?;
+        let attachments = crate::storage::runner_files::stage(
+            root,
+            thread,
+            &options.attachments,
+            &root
+                .join("run-files")
+                .join(thread)
+                .join(format!("steer-{request}")),
+        )?;
+        let id = steer_id(&request).ok_or("Invalid queued message")?;
+        Ok::<_, String>(json!({"type":"steer","id":id,"prompt":text,"attachments":attachments}))
+    })();
+    match packet {
+        Ok(packet) => {
+            if send(&input, &packet).is_err() {
+                steer_failed(db, thread, &request, UNCONFIRMED)?;
+            }
+        }
+        Err(reason) => steer_failed(db, thread, &request, &reason)?,
+    }
+    Ok(true)
+}
+fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String> {
+    let request: String = event["id"]
+        .as_str()
+        .and_then(|id| id.strip_prefix("remote-"))
+        .unwrap_or("")
+        .chars()
+        .filter(|c| *c != '-')
+        .collect();
+    match event["status"].as_str() {
+        Some("received") => {
+            let text: Option<String> = db
+                .query_row(
+                    "DELETE FROM followups WHERE thread=? AND request=? AND state='sending' RETURNING text",
+                    params![thread, request],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(text) = text {
+                db.execute(
+                    "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
+                    params![thread, text],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        Some("defer") => {
+            db.execute(
+                "UPDATE followups SET state='ready' WHERE thread=? AND request=? AND state='sending'",
+                params![thread, request],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        _ => steer_failed(db, thread, &request, UNCONFIRMED)?,
+    }
+    Ok(())
+}
 pub fn run(
     mut cmd: Command,
     request: &Request,
@@ -546,6 +654,7 @@ pub fn run(
                 resolved(&db, event["id"].as_str().unwrap_or(""))?;
                 crate::jobs::awaiting_user(request.request, false);
             }
+            "steer_ack" => steer_ack(&db, request.thread, &event)?,
             "usage" => meter(&event["data"], &mut usage),
             "compaction" => {
                 usage = Meter::default();

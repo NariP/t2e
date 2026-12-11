@@ -1,5 +1,6 @@
 use super::*;
 use crate::workspace::model::{self, database};
+use rusqlite::OptionalExtension;
 use std::{fs, os::unix::fs::PermissionsExt};
 use tempfile::tempdir;
 
@@ -501,4 +502,129 @@ printf '%s\n' '{"type":"done","status":"completed"}'
         )
         .unwrap();
     assert_eq!(kept, 0);
+}
+
+fn queued(fixture: &Fixture, text: &str) -> i64 {
+    let db = database(fixture.profile.path()).unwrap();
+    model::followups::add(&db, &fixture.thread, text, fixture.options.clone()).unwrap()["id"]
+        .as_i64()
+        .unwrap()
+}
+fn state(fixture: &Fixture, id: i64) -> Option<(String, String)> {
+    database(fixture.profile.path())
+        .unwrap()
+        .query_row("SELECT state,error FROM followups WHERE id=?", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()
+        .unwrap()
+}
+
+#[test]
+fn send_first_reaches_the_running_agent_and_waits_for_its_receipt() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let first = queued(&fixture, "Also update the changelog");
+    let second = queued(&fixture, "Then rerun the checks");
+    let db = database(fixture.profile.path()).unwrap();
+    assert!(!steer(fixture.profile.path(), &db, &fixture.thread, first).unwrap());
+    assert_eq!(state(&fixture, first).unwrap().0, "ready");
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+IFS= read -r one
+printf '%s' "$one" > "$OUT/steer"
+sleep 0.4
+id=$(printf '%s' "$one" | sed 's/.*"id":"\([^"]*\)".*/\1/')
+printf '{"type":"steer_ack","id":"%s","status":"received"}\n' "$id"
+IFS= read -r two
+id=$(printf '%s' "$two" | sed 's/.*"id":"\([^"]*\)".*/\1/')
+printf '{"type":"steer_ack","id":"%s","status":"defer"}\n' "$id"
+printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let root = fixture.profile.path().to_path_buf();
+    let thread = fixture.thread.clone();
+    let steering = std::thread::spawn(move || {
+        let mut db = database(&root).unwrap();
+        let mut sent = false;
+        for _ in 0..200 {
+            if steer(&root, &db, &thread, first).unwrap() {
+                sent = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(sent, "the running agent never became reachable");
+        let during = db
+            .query_row("SELECT state FROM followups WHERE id=?", [first], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap();
+        let blocked = !steer(&root, &db, &thread, second).unwrap()
+            && model::followups::claim(&mut db, &thread).unwrap().is_none();
+        for _ in 0..200 {
+            if steer(&root, &db, &thread, second).unwrap() {
+                return (during, blocked);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the second message was never sent");
+    });
+    let agent = agent("ask");
+    let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    assert_eq!(finished.reply, "Updated");
+    assert_eq!(steering.join().unwrap(), ("sending".into(), true));
+    let packet: Value =
+        serde_json::from_str(&fs::read_to_string(out.path().join("steer")).unwrap()).unwrap();
+    assert_eq!(packet["type"], "steer");
+    assert_eq!(packet["prompt"], "Also update the changelog");
+    assert_eq!(packet["attachments"], json!([]));
+    assert!(packet["id"].as_str().unwrap().starts_with("remote-"));
+    assert_eq!(state(&fixture, first), None);
+    assert_eq!(state(&fixture, second).unwrap().0, "ready");
+    let said: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread=? AND role='user' ORDER BY id DESC LIMIT 1",
+            [&fixture.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(said, "Also update the changelog");
+}
+
+#[test]
+fn a_send_first_message_without_a_receipt_is_marked_uncertain_when_the_run_ends() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let item = queued(&fixture, "Stop after the build");
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+IFS= read -r one
+printf '%s\n' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let root = fixture.profile.path().to_path_buf();
+    let thread = fixture.thread.clone();
+    let steering = std::thread::spawn(move || {
+        let db = database(&root).unwrap();
+        for _ in 0..200 {
+            if steer(&root, &db, &thread, item).unwrap() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the running agent never became reachable");
+    });
+    let agent = agent("ask");
+    run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    steering.join().unwrap();
+    assert_eq!(
+        state(&fixture, item),
+        Some((
+            "failed".into(),
+            "실행기의 수신 확인을 받지 못했어요.".into()
+        ))
+    );
 }
