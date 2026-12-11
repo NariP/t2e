@@ -23,14 +23,15 @@ export function hasSubmittedMessage(sessions: Session[], item: SubmittedMark) {
     wanted ? text.trim() === wanted : item.files.length > 0 || !text.trim();
   return sessions.some(
     (s) =>
-      s.messages.some((m) => m.id === id) ||
-      s.followUps?.some((q) => q.message.id === id) ||
+      s.messages.some((m) => m.id === id || m.request === item.clientMessageId) ||
+      s.followUps?.some((q) => q.message.id === id || q.message.request === item.clientMessageId) ||
       (s.id === item.sessionId &&
         (s.messages.some(
-          (m) => m.role === "user" && !seen.has(messageKey(m.id)) && matches(m.text),
+          (m) => m.role === "user" && !m.request && !seen.has(messageKey(m.id)) && matches(m.text),
         ) ||
           !!s.followUps?.some(
-            (q) => !seen.has(queueKey(q.message.id)) && matches(q.message.text),
+            (q) =>
+              !q.message.request && !seen.has(queueKey(q.message.id)) && matches(q.message.text),
           ))),
   );
 }

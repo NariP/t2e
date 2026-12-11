@@ -48,6 +48,7 @@ type Page = {
     id: number;
     role: string;
     text: string;
+    request?: string | null;
     attachments?: Session["messages"][number]["attachments"];
   }[];
   context?: {
@@ -214,7 +215,10 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
   );
   const [firstPage, queue, decisions, reported] = await Promise.all([
     pageRequest,
-    query<{ id: number; text: string; state: string; error: string }[]>({ kind: "followups", id }),
+    query<{ id: number; text: string; state: string; error: string; request?: string | null }[]>({
+      kind: "followups",
+      id,
+    }),
     query<
       {
         id: string;
@@ -231,7 +235,12 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
   ]);
   let page = firstPage;
   const followUps = queue.map((row) => ({
-    message: { id: String(row.id), text: row.text, role: "user" },
+    message: {
+      id: String(row.id),
+      text: row.text,
+      role: "user",
+      request: row.request ?? undefined,
+    },
     state:
       ({ ready: "pending", held: "editing" } as Record<string, string>)[row.state] ?? row.state,
     immediate: false,
@@ -292,13 +301,15 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
       const index = history.positions.get(key) ?? history.messages.length;
       const old = history.messages[index];
       const attachments = row.attachments?.length ? row.attachments : undefined;
+      const request = row.request ?? undefined;
       if (
         old?.text === row.text &&
         old.role === row.role &&
+        old.request === request &&
         JSON.stringify(old.attachments) === JSON.stringify(attachments)
       )
         continue;
-      const message = { id: key, role: row.role, text: row.text, attachments };
+      const message = { id: key, role: row.role, text: row.text, request, attachments };
       history.positions.set(key, index);
       history.messages[index] = message;
       changes.set(index, message);

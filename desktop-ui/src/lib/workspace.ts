@@ -83,6 +83,7 @@ export type Session = {
     id: string;
     role: string;
     text: string;
+    request?: string | null;
     attachments?: { id: string; name: string; mime: string; size: number }[];
   }[];
   activities: { text: string; detail: string }[];
