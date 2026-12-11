@@ -62,8 +62,8 @@ impl Host for Mac {
     fn system(&self, root: &Path) -> Result<Value> {
         serde_json::to_value(crate::storage::system(root)?).map_err(error)
     }
-    fn engines(&self, root: &ProfileRoot) -> Result<Value> {
-        crate::onboarding::engines::read(root)
+    fn engines(&self, _: &ProfileRoot) -> Result<Value> {
+        crate::onboarding::engines::read()
     }
     fn skills(&self, root: &ProfileRoot, project: Option<String>, runner: &str) -> Result<Value> {
         crate::external_logs::skills::list_for(root, project, runner.to_owned()).map(Value::from)

@@ -4,8 +4,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Command,
-    time::{Duration, Instant},
+    sync::Arc,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -16,13 +15,9 @@ pub enum RunnerId {
     Gemini,
 }
 
+pub mod auth;
 pub mod engines;
-
-struct Runner {
-    executable: &'static str,
-    arguments: &'static str,
-    bundles: &'static [&'static str],
-}
+pub mod login;
 
 pub(crate) fn find_program(executable: &str, bundles: &[&str]) -> Result<PathBuf, String> {
     let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
@@ -69,117 +64,73 @@ pub(crate) fn find_program(executable: &str, bundles: &[&str]) -> Result<PathBuf
 }
 impl RunnerId {
     pub(crate) fn executable(self) -> Result<PathBuf, String> {
-        let runner = self.definition();
-        find_program(runner.executable, runner.bundles)
-    }
-    fn definition(self) -> Runner {
-        match self {
-            Self::Claude => Runner {
-                executable: "claude",
-                arguments: "auth login",
-                bundles: &[],
-            },
-            Self::Codex => Runner {
-                executable: "codex",
-                arguments: "login",
-                bundles: &[
-                    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-                    "/Applications/Codex.app/Contents/Resources/codex",
-                ],
-            },
-            Self::Gemini => Runner {
-                executable: "agy",
-                arguments: "acp --login",
-                bundles: &[],
-            },
-        }
+        auth::auth_adapter(self).locate()
     }
 }
 
-fn sign_in_script(runner: Runner) -> String {
-    format!(
-        r#"#!/bin/zsh -l
-umask 077
-result="${{0:A:h}}/result"
-complete() {{
-  print -r -- "$1" > "$result.tmp" && /bin/mv -f "$result.tmp" "$result"
-}}
-trap 'complete 130; exit 130' HUP INT TERM
-exe="$(/usr/bin/readlink "${{0:A:h}}/runner")"
-export PATH="${{exe:h}}:$PATH"
-"$exe" {args}
-code=$?
-complete "$code"
-exit "$code"
-"#,
-        args = runner.arguments
-    )
+fn personal() -> Result<(), String> {
+    if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        return Err("This isolated profile does not launch a personal CLI.".into());
+    }
+    Ok(())
 }
 
-fn run_sign_in(
-    id: RunnerId,
-    executable: &Path,
-    deadline: Duration,
-    launch: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<(), String> {
-    let session = tempfile::Builder::new()
-        .prefix("t2e-sign-in-")
-        .tempdir()
-        .map_err(|e| e.to_string())?;
-    std::os::unix::fs::symlink(executable, session.path().join("runner"))
-        .map_err(|e| e.to_string())?;
-    let script = session.path().join("T2E Sign In.command");
-    fs::write(&script, sign_in_script(id.definition())).map_err(|e| e.to_string())?;
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-    launch(&script)?;
-    let result = session.path().join("result");
-    let start = Instant::now();
-    loop {
-        match fs::read_to_string(&result) {
-            Ok(status) => return match status.trim() {
-                "0" => Ok(()),
-                "127" => Err(format!("Install the {} CLI, then try again.",id.definition().executable)),
-                "130" => Err("Sign-in cancelled. You can try again.".into()),
-                _ => Err("The official CLI could not complete sign-in. Check its Terminal window and try again.".into()),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
-        }
-        if start.elapsed() >= deadline {
-            return Err(
-                "Sign-in timed out. Close the previous Terminal window before retrying.".into(),
-            );
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
+fn publisher(app: tauri::AppHandle) -> login::Publish {
+    use tauri::Emitter;
+    Arc::new(move |event: &login::LoginEvent| {
+        let _ = app.emit(login::EVENT, event);
+    })
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn onboarding_connect(runner: RunnerId) -> Result<(), String> {
-    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("This isolated profile does not launch a personal CLI.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        run_sign_in(
-            runner,
-            &runner.executable()?,
-            Duration::from_secs(300),
-            |path| {
-                let status = Command::new("/usr/bin/open")
-                    .args(["-b", "com.apple.Terminal"])
-                    .arg(path)
-                    .status()
-                    .map_err(|e| e.to_string())?;
-                if status.success() {
-                    Ok(())
-                } else {
-                    Err("Could not open Terminal for sign-in.".into())
-                }
-            },
+pub async fn onboarding_connect(app: tauri::AppHandle, runner: RunnerId) -> Result<(), String> {
+    personal()?;
+    blocking(move || {
+        let adapter = auth::auth_adapter(runner);
+        login::Logins::shared().connect(
+            adapter,
+            &adapter.locate()?,
+            publisher(app),
+            login::LOGIN_TIMEOUT,
         )
     })
     .await
-    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn onboarding_login_start(
+    app: tauri::AppHandle,
+    runner: RunnerId,
+) -> Result<login::LoginStart, String> {
+    personal()?;
+    blocking(move || {
+        let adapter = auth::auth_adapter(runner);
+        login::Logins::shared().start(
+            adapter,
+            &adapter.locate()?,
+            publisher(app),
+            login::LOGIN_TIMEOUT,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn onboarding_login_cancel(id: String) -> Result<(), String> {
+    blocking(move || login::Logins::shared().cancel(&id)).await
+}
+
+#[tauri::command]
+pub async fn onboarding_login_submit_code(id: String, code: String) -> Result<(), String> {
+    blocking(move || login::Logins::shared().submit_code(&id, &code)).await
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -248,94 +199,6 @@ pub async fn onboarding_candidates() -> Result<Vec<ChromeProfile>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn terminal_script_executes_only_the_synthetic_login_with_fixed_arguments() {
-        let root = tempfile::tempdir().unwrap();
-        let cli = root.path().join("mock runner");
-        fs::write(
-            &cli,
-            r#"#!/bin/sh
-[ "$#" -eq 2 ] && [ "$1" = auth ] && [ "$2" = login ]
-"#,
-        )
-        .unwrap();
-        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
-        let result = run_sign_in(RunnerId::Claude, &cli, Duration::ZERO, |script| {
-            let exit = Command::new("/bin/zsh")
-                .args(["-df"])
-                .arg(script)
-                .env_clear()
-                .env("HOME", root.path())
-                .env("PATH", "/bin:/usr/bin")
-                .current_dir(root.path())
-                .status()
-                .map_err(|e| e.to_string())?;
-            assert!(exit.success());
-            Ok(())
-        });
-        assert_eq!(result, Ok(()));
-    }
-
-    #[test]
-    fn terminal_receipt_is_required_for_success_and_failures_retry() {
-        for (runner, command) in [
-            (RunnerId::Codex, "login"),
-            (RunnerId::Claude, "auth login"),
-            (RunnerId::Gemini, "acp --login"),
-        ] {
-            let result = run_sign_in(
-                runner,
-                Path::new("/synthetic/cli"),
-                Duration::ZERO,
-                |script| {
-                    let body = fs::read_to_string(script).unwrap();
-                    assert!(body.contains(&format!("\"$exe\" {command}\n")));
-                    assert_eq!(
-                        fs::metadata(script).unwrap().permissions().mode() & 0o777,
-                        0o700
-                    );
-                    fs::write(script.with_file_name("result"), "0").unwrap();
-                    Ok(())
-                },
-            );
-            assert_eq!(result, Ok(()));
-        }
-        for (code, reason) in [
-            ("127", "Install"),
-            ("130", "cancelled"),
-            ("1", "could not complete"),
-        ] {
-            let error = run_sign_in(
-                RunnerId::Codex,
-                Path::new("/synthetic/cli"),
-                Duration::ZERO,
-                |script| {
-                    fs::write(script.with_file_name("result"), code).unwrap();
-                    Ok(())
-                },
-            )
-            .unwrap_err();
-            assert!(error.contains(reason));
-        }
-        assert!(run_sign_in(
-            RunnerId::Gemini,
-            Path::new("/synthetic/cli"),
-            Duration::ZERO,
-            |_| Ok(())
-        )
-        .unwrap_err()
-        .contains("timed out"));
-        assert_eq!(
-            run_sign_in(
-                RunnerId::Claude,
-                Path::new("/synthetic/cli"),
-                Duration::ZERO,
-                |_| Err("launch failure".into())
-            ),
-            Err("launch failure".into())
-        );
-    }
 
     #[test]
     fn chrome_discovery_returns_only_profile_ids_and_names_from_chosen_directory() {

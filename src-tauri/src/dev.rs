@@ -137,6 +137,9 @@ mod tests {
         for action in [
             "workspace_run",
             "onboarding_connect",
+            "onboarding_login_start",
+            "onboarding_login_cancel",
+            "onboarding_login_submit_code",
             "chrome_pair_start",
             "store_key",
             "clone_git_repository",

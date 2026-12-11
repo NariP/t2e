@@ -3007,5 +3007,85 @@
     "ids": [
       "F01-21"
     ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::auth::tests::n01_registry_maps_every_runner_to_its_own_adapter_with_fixed_login_commands",
+    "ids": [
+      "N-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::auth::tests::n01_gemini_status_uses_login_status_exit_code_only",
+    "ids": [
+      "N-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::auth::tests::n01_output_recognition_finds_https_urls_and_only_declared_code_prompts",
+    "ids": [
+      "N-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::login::tests::n01_already_signed_in_succeeds_immediately_without_spawning_a_login",
+    "ids": [
+      "N-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::login::tests::n01_login_runs_the_adapter_command_and_reports_browser_then_success",
+    "ids": [
+      "N-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::login::tests::n01_code_prompt_accepts_one_code_on_stdin_and_never_publishes_it",
+    "ids": [
+      "N-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::login::tests::n01_cancel_kills_the_whole_process_group_and_reports_cancelled",
+    "ids": [
+      "N-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::login::tests::n01_failures_report_plain_reasons_without_cli_output",
+    "ids": [
+      "N-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::login::tests::n01_only_one_login_per_runner_runs_at_a_time",
+    "ids": [
+      "N-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::login::tests::n01_shutdown_kills_running_logins",
+    "ids": [
+      "N-01"
+    ]
   }
 ]
