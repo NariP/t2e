@@ -1,4 +1,4 @@
-use super::{error, number, page, word, Result, Scope, SUMMARY};
+use super::{error, number, page, word, Context, Result, Scope, SUMMARY};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 pub(super) fn memory_list(db: &Connection, scope: &Scope, args: &Value) -> Result<Value> {
@@ -85,4 +85,26 @@ pub(super) fn memory_save(db: &Connection, scope: &Scope, args: &Value) -> Resul
     )
     .map_err(error)?;
     Ok(json!({"id":db.last_insert_rowid(),"saved":true}))
+}
+pub(super) fn memory_delete(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if !scope.project {
+        return Err("Project memory is only kept for project conversations.".into());
+    }
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot delete project memory.".into());
+    }
+    let id = args["id"]
+        .as_i64()
+        .ok_or("Specify the numeric memory id to delete.")?;
+    let deleted = ctx
+        .db
+        .execute(
+            "DELETE FROM memories WHERE id=? AND space=?",
+            params![id, scope.space],
+        )
+        .map_err(error)?;
+    if deleted == 0 {
+        return Err("No such memory in this project.".into());
+    }
+    Ok(json!({"id": id, "deleted": true}))
 }

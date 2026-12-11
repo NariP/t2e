@@ -968,3 +968,130 @@ fn briefing_reads_the_today_overview_only_within_the_conversations_organization(
     assert_eq!(company["projects"], 1);
     assert_eq!(titles(&company), ["Quarterly budget"]);
 }
+
+#[test]
+fn memory_delete_removes_only_this_projects_memory_and_refuses_read_only() {
+    let mut f = fixture();
+    let other_dir = tempfile::tempdir().unwrap();
+    let other_proj = act(
+        &mut f.db,
+        json!({"kind":"connectProject","path":other_dir.path(),"org":"personal"}),
+    );
+    let other_thread = text(
+        &act(
+            &mut f.db,
+            json!({"kind":"newThread","space":other_proj["id"],"title":"Other"}),
+        )["id"],
+    );
+    let mine = call(
+        &f.db,
+        &f.thread,
+        "memory_save",
+        &json!({"kind":"note","content":"Mine to delete"}),
+    );
+    let my_id = mine["id"].as_i64().unwrap();
+    let theirs = call(
+        &f.db,
+        &other_thread,
+        "memory_save",
+        &json!({"kind":"note","content":"Theirs stays"}),
+    );
+    let their_id = theirs["id"].as_i64().unwrap();
+
+    assert!(call_as(
+        &f.db,
+        &f.thread,
+        "memory_delete",
+        &json!({"id": my_id}),
+        &|_| {},
+        true
+    )["error"]
+        .is_string());
+    assert!(call(&f.db, &f.thread, "memory_delete", &json!({"id": their_id}))["error"].is_string());
+
+    let deleted = call(&f.db, &f.thread, "memory_delete", &json!({"id": my_id}));
+    assert_eq!(deleted, json!({"id": my_id, "deleted": true}));
+    let list_mine = call(&f.db, &f.thread, "memory_list", &json!({}));
+    assert_eq!(list_mine["total"], 0);
+    let list_theirs = call(&f.db, &other_thread, "memory_list", &json!({}));
+    assert_eq!(list_theirs["total"], 1);
+}
+
+#[test]
+fn routine_manage_pauses_resumes_and_deletes_only_in_scope_and_notifies_scheduler() {
+    let mut f = fixture();
+    let other_dir = tempfile::tempdir().unwrap();
+    let other_proj = act(
+        &mut f.db,
+        json!({"kind":"connectProject","path":other_dir.path(),"org":"personal"}),
+    );
+    let other_thread = text(
+        &act(
+            &mut f.db,
+            json!({"kind":"newThread","space":other_proj["id"],"title":"Other"}),
+        )["id"],
+    );
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":"","name":"Check","provider":"claude","prompt":"Run","nextRun":"2030-01-02T09:00:00+09:00","repeat":"daily","enabled":true}),
+    );
+    let id = saved["id"].as_str().unwrap().to_owned();
+
+    assert!(call_as(
+        &f.db,
+        &f.thread,
+        "routine_manage",
+        &json!({"id": id, "action": "pause"}),
+        &|_| {},
+        true
+    )["error"]
+        .is_string());
+    assert!(call(
+        &f.db,
+        &other_thread,
+        "routine_manage",
+        &json!({"id": id, "action": "pause"})
+    )["error"]
+        .is_string());
+
+    let woke = std::cell::Cell::new(false);
+    let paused = call_noting(
+        &f.db,
+        &f.thread,
+        "routine_manage",
+        &json!({"id": id, "action": "pause"}),
+        &|effect| woke.set(woke.get() || matches!(effect, Effect::Routines)),
+    );
+    assert_eq!(paused, json!({"id": id, "action": "pause", "ok": true}));
+    assert!(woke.get());
+    assert_eq!(
+        call(&f.db, &f.thread, "routines", &json!({}))["routines"][0]["enabled"],
+        false
+    );
+
+    let resumed = call(
+        &f.db,
+        &f.thread,
+        "routine_manage",
+        &json!({"id": id, "action": "resume"}),
+    );
+    assert_eq!(resumed, json!({"id": id, "action": "resume", "ok": true}));
+    assert_eq!(
+        call(&f.db, &f.thread, "routines", &json!({}))["routines"][0]["enabled"],
+        true
+    );
+
+    let deleted = call(
+        &f.db,
+        &f.thread,
+        "routine_manage",
+        &json!({"id": id, "action": "delete"}),
+    );
+    assert_eq!(deleted, json!({"id": id, "action": "delete", "ok": true}));
+    assert_eq!(
+        call(&f.db, &f.thread, "routines", &json!({}))["routines"],
+        json!([])
+    );
+}

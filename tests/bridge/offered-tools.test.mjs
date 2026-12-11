@@ -204,3 +204,13 @@ test("notification tools come from the app: reads run directly, rule and source 
   assert.equal(isAction("telegram_send"), false);
   assert.doesNotMatch(description(), /telegram_send/);
 });
+
+test("memory_delete and routine_manage are offered as mutating tools from core declarations", () => {
+  offerAsApp(["memory_delete", "routine_manage"]);
+  const offered = dynamicTool().inputSchema.properties.action.enum;
+  for (const name of ["memory_delete", "routine_manage"]) {
+    assert.ok(offered.includes(name), name);
+    assert.equal(needsAppToolApproval(name, {}), true, name);
+    assert.match(toolHelp(name).instructions, new RegExp(`^${name}:`));
+  }
+});

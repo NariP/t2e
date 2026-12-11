@@ -64,3 +64,40 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     };
     Ok(json!({"id":saved,"saved":true}))
 }
+pub(super) fn manage(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot change routines.".into());
+    }
+    let org = super::organization(ctx.root, scope, args)?;
+    let id = args["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("Specify the routine id.")?;
+    let action = args["action"].as_str().map(str::trim).unwrap_or("");
+    let operation = match action {
+        "pause" => Action::Toggle {
+            id: id.to_owned(),
+            enabled: false,
+        },
+        "resume" => Action::Toggle {
+            id: id.to_owned(),
+            enabled: true,
+        },
+        "delete" => Action::Remove { id: id.to_owned() },
+        _ => return Err("action must be pause, resume or delete.".into()),
+    };
+    let listed = control(ctx.root, &org, Action::List)?;
+    let found = listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["id"] == id)
+        .ok_or("No such routine in this organization.")?;
+    if scope.project && found["spec"]["project"] != scope.space {
+        return Err("Choose a routine belonging to this project.".into());
+    }
+    control(ctx.root, &org, operation)?;
+    (ctx.notify)(Effect::Routines);
+    Ok(json!({"id": id, "action": action, "ok": true}))
+}

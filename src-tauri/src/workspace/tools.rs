@@ -31,7 +31,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 63] = [
+pub const AVAILABLE: [&str; 65] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -95,6 +95,8 @@ pub const AVAILABLE: [&str; 63] = [
     "notice_rules",
     "notification_sources",
     "telegram_read",
+    "memory_delete",
+    "routine_manage",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -195,6 +197,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         }
         "memory_list" => memory::memory_list(db, &scope, args),
         "memory_save" => memory::memory_save(db, &scope, args),
+        "memory_delete" => memory::memory_delete(ctx, &scope, args),
         "wait_for" => waits::wait_for(ctx, args),
         "journal_list" => journal::list(db, &scope, args),
         "journal_save" => journal::save(db, &scope, args),
@@ -211,6 +214,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "bot_stop" => bots::stop(ctx, args),
         "routines" => routines::list(ctx, &scope),
         "routine_save" => routines::save(ctx, &scope, args),
+        "routine_manage" => routines::manage(ctx, &scope, args),
         "send_session" => conversations::send_session(ctx, &scope, args),
         "settings" => settings::call(ctx, args),
         "script_list" => scripts::list(db, &scope),
