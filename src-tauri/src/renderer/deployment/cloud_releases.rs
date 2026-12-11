@@ -95,10 +95,51 @@ struct Provider<'a> {
     account: &'a Account,
     token: zeroize::Zeroizing<String>,
     team: Option<String>,
+    base: String,
     client: reqwest::blocking::Client,
+}
+fn resolved_base(override_url: Option<&str>, allow_override: bool) -> String {
+    if !allow_override {
+        return "https://api.vercel.com".into();
+    }
+    let Some(raw) = override_url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return "https://api.vercel.com".into();
+    };
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return "https://api.vercel.com".into();
+    };
+    let loopback = match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        None => false,
+    };
+    if matches!(url.scheme(), "http" | "https") && loopback {
+        raw.trim_end_matches('/').to_owned()
+    } else {
+        "https://api.vercel.com".into()
+    }
+}
+fn vercel_base() -> String {
+    let allow = cfg!(debug_assertions) || std::env::var_os("T2E_PROFILE_ROOT").is_some();
+    resolved_base(std::env::var("T2E_VERCEL_API_BASE").ok().as_deref(), allow)
 }
 impl<'a> Provider<'a> {
     fn new(vault: &Vault, a: &'a Account) -> Result<Self, String> {
+        let token = if !a.archived
+            && matches!(
+                (a.service.as_str(), a.kind.as_str()),
+                ("vercel", "api-key") | ("oci", "cli")
+            )
+            && super::cloud_services::uses_api_key(&a.service)
+        {
+            vault.api_key_for_collection(&a.org, &a.id, &a.service, false)?
+        } else {
+            String::new()
+        };
+        Self::with_base(a, token, vercel_base())
+    }
+    fn with_base(a: &'a Account, token: String, base: impl Into<String>) -> Result<Self, String> {
         if a.archived
             || !matches!(
                 (a.service.as_str(), a.kind.as_str()),
@@ -109,12 +150,9 @@ impl<'a> Provider<'a> {
         }
         let mut p = Self {
             account: a,
-            token: zeroize::Zeroizing::new(if super::cloud_services::uses_api_key(&a.service) {
-                vault.api_key_for_collection(&a.org, &a.id, &a.service, false)?
-            } else {
-                String::new()
-            }),
+            token: zeroize::Zeroizing::new(token),
             team: None,
+            base: base.into().trim_end_matches('/').to_owned(),
             client: reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(20))
                 .redirect(reqwest::redirect::Policy::none())
@@ -150,8 +188,8 @@ impl<'a> Provider<'a> {
         Ok(p)
     }
     fn request(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
-        let mut url = reqwest::Url::parse(&format!("https://api.vercel.com{path}"))
-            .map_err(|_| "Vercel 경로 오류")?;
+        let mut url =
+            reqwest::Url::parse(&format!("{}{path}", self.base)).map_err(|_| "Vercel 경로 오류")?;
         if let Some(t) = &self.team {
             url.query_pairs_mut().append_pair("teamId", t);
         }

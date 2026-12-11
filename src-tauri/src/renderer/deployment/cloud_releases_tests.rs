@@ -291,3 +291,58 @@ fn oracle_blocks_cross_compartment_wrong_pipeline_or_completed_stage() {
         assert!(m.writes.borrow().is_empty());
     }
 }
+#[test]
+fn vercel_provider_uses_injected_loopback_base_url_and_sends_bearer_and_team_id() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let n = stream.read(&mut buf).unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+        let body = r#"{"deployments":[{"uid":"dpl_1"}]}"#;
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(reply.as_bytes()).unwrap();
+        req
+    });
+    let mut a = account("vercel");
+    a.scope = "team_abc".into();
+    let p = Provider::with_base(&a, "tok-123".into(), format!("http://{addr}/")).unwrap();
+    let res = p.get("/v6/deployments?limit=20").unwrap();
+    assert_eq!(res["deployments"][0]["uid"], "dpl_1");
+    let raw = server.join().unwrap();
+    assert!(
+        raw.starts_with("GET /v6/deployments?limit=20&teamId=team_abc HTTP/1.1"),
+        "{raw}"
+    );
+    assert!(
+        raw.to_ascii_lowercase()
+            .contains("authorization: bearer tok-123"),
+        "{raw}"
+    );
+}
+#[test]
+fn vercel_base_env_override_accepts_only_loopback_urls() {
+    assert_eq!(
+        resolved_base(Some("http://127.0.0.1:9999/"), false),
+        "https://api.vercel.com"
+    );
+    assert_eq!(
+        resolved_base(Some("http://127.0.0.1:9999/"), true),
+        "http://127.0.0.1:9999"
+    );
+    assert_eq!(
+        resolved_base(Some("http://localhost:8080/"), true),
+        "http://localhost:8080"
+    );
+    assert_eq!(
+        resolved_base(Some("https://evil.example.invalid"), true),
+        "https://api.vercel.com"
+    );
+    assert_eq!(resolved_base(None, true), "https://api.vercel.com");
+}

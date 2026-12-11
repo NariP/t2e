@@ -121,3 +121,44 @@ fn any_locally_registered_recipe_sends_reviewed_models_to_the_fixed_runner() {
         "$$10"
     );
 }
+#[test]
+fn docker_with_runs_injected_executable_for_config_and_up() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let compose = dir.path().join("compose.yml");
+    let args_log = dir.path().join("args.txt");
+    let stdin_log = dir.path().join("stdin.txt");
+    let script = dir.path().join("fake-docker.sh");
+    std::fs::write(&compose, "services:\n  web:\n    image: alpine\n").unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"{}\"\ncat > \"{}\"\nprintf '{{\"services\":{{\"web\":{{}}}}}}\\n'\n",
+            args_log.display(),
+            stdin_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = t2e_worker::compose::docker_with(&script, &compose, None).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap().trim(),
+        r#"{"services":{"web":{}}}"#
+    );
+    let config_args = std::fs::read_to_string(&args_log).unwrap();
+    assert!(
+        config_args.contains("compose --project-directory"),
+        "{config_args}"
+    );
+    assert!(
+        config_args.contains("config --format json"),
+        "{config_args}"
+    );
+    t2e_worker::compose::docker_with(&script, &compose, Some(br#"{"services":{}}"#)).unwrap();
+    let up_args = std::fs::read_to_string(&args_log).unwrap();
+    assert!(up_args.contains("-f - up --detach"), "{up_args}");
+    assert_eq!(
+        std::fs::read_to_string(&stdin_log).unwrap(),
+        r#"{"services":{}}"#
+    );
+}

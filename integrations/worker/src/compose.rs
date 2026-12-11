@@ -200,11 +200,21 @@ pub fn execute_with(
     Ok(json!({"revision":revision,"services":services}))
 }
 pub fn docker(file: &Path, config: Option<&[u8]>) -> Result<Vec<u8>> {
-    let dir = file.parent().ok_or("Invalid recipe path")?;
-    let executable = ["/usr/bin/docker", "/usr/local/bin/docker"]
-        .iter()
-        .find(|p| Path::new(p).is_file())
+    let executable = std::env::var_os("T2E_WORKER_DOCKER")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            ["/usr/bin/docker", "/usr/local/bin/docker"]
+                .iter()
+                .map(Path::new)
+                .find(|p| p.is_file())
+                .map(Path::to_path_buf)
+        })
         .ok_or("Install Docker with Compose v2 on the server")?;
+    docker_with(&executable, file, config)
+}
+pub fn docker_with(executable: &Path, file: &Path, config: Option<&[u8]>) -> Result<Vec<u8>> {
+    let dir = file.parent().ok_or("Invalid recipe path")?;
     let mut cmd = Command::new(executable);
     cmd.current_dir(dir)
         .arg("compose")
