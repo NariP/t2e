@@ -96,3 +96,18 @@ test("help and approval for app-handled tools come from the declarations the app
   );
   assert.equal(needsAppToolApproval("memory_save", {}), false);
 });
+
+test("status reads are offered as read-only tools with the app's own help", () => {
+  const reads = ["deployments", "usage", "system_status", "notices"];
+  offerAsApp(reads);
+  const offered = dynamicTool().inputSchema.properties.action.enum;
+  for (const name of reads) {
+    assert.ok(offered.includes(name), name);
+    assert.equal(needsAppToolApproval(name, { refresh: true }), false, name);
+  }
+  const deployments = toolHelp("deployments").instructions;
+  assert.match(deployments, /Only refresh:true with accountId/);
+  assert.doesNotMatch(deployments, /deploymentLinks|inline dashboard card/);
+  assert.match(toolHelp("usage").instructions, /tokens.*balances.*limits/);
+  assert.match(toolHelp("notices").instructions, /does not mark, archive or reply/);
+});

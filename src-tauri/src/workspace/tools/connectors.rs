@@ -4,15 +4,8 @@ use serde_json::{json, Value};
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connector_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM connector_approvals WHERE expires<unixepoch()";
 
-fn context(scope: &Scope, args: &Value) -> Result<Value> {
-    let org = if scope.org.is_empty() {
-        args["org"]
-            .as_str()
-            .filter(|o| !o.is_empty())
-            .ok_or("Choose the account tag (org) for this connector.")?
-    } else {
-        scope.org.as_str()
-    };
+fn context(root: &std::path::Path, scope: &Scope, args: &Value) -> Result<Value> {
+    let org = super::organization(root, scope, args)?;
     Ok(json!({"organization": org, "project": scope.project.then(|| scope.space.clone())}))
 }
 
@@ -67,7 +60,7 @@ pub(super) fn call_with(
     args: &Value,
     run: &mut dyn FnMut(Value) -> std::result::Result<Value, String>,
 ) -> Result<Value> {
-    let context = context(scope, args)?;
+    let context = context(ctx.root, scope, args)?;
     let items = installed(ctx, &context)?;
     let Some(id) = args["connectorId"].as_str() else {
         if args.get("action").is_some() {

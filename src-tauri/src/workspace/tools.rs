@@ -10,6 +10,7 @@ mod conversations;
 mod flow_calls;
 mod journal;
 mod memory;
+mod reads;
 mod routines;
 mod scripts;
 mod settings;
@@ -21,7 +22,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 41] = [
+pub const AVAILABLE: [&str; 45] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -63,6 +64,10 @@ pub const AVAILABLE: [&str; 41] = [
     "connector_draft",
     "session_manage",
     "ticket",
+    "deployments",
+    "usage",
+    "system_status",
+    "notices",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -115,6 +120,18 @@ pub(super) fn number(args: &Value, key: &str, default: i64, max: i64) -> i64 {
 }
 pub(super) fn word(args: &Value, key: &str) -> String {
     args[key].as_str().unwrap_or("").trim().to_lowercase()
+}
+pub(super) fn organization(root: &std::path::Path, scope: &Scope, args: &Value) -> Result<String> {
+    if !scope.org.is_empty() {
+        return Ok(scope.org.clone());
+    }
+    let org = args["org"]
+        .as_str()
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+        .ok_or("Choose the account tag (org) for this request.")?;
+    crate::today::dialogue::privacy(root, org)?;
+    Ok(org.to_owned())
 }
 pub(super) fn page(offset: i64, shown: usize, total: i64) -> Value {
     let next = offset + shown as i64;
@@ -180,6 +197,9 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "connector_draft" => connector_drafts::call(ctx, &scope, args),
         "session_manage" => tickets::manage(ctx, &scope, args),
         "ticket" => tickets::read(ctx, args),
+        "deployments" | "usage" | "system_status" | "notices" => {
+            reads::call(ctx, &scope, action, args)
+        }
         "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, thread, ctx.read_only, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",
