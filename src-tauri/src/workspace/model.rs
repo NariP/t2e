@@ -13,7 +13,7 @@ pub mod followups;
 #[path = "history.rs"]
 mod history;
 #[path = "imported_folders.rs"]
-mod imported_folders;
+pub(crate) mod imported_folders;
 #[path = "journal.rs"]
 pub mod journal;
 #[path = "memory_tools.rs"]

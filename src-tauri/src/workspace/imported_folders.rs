@@ -22,7 +22,7 @@ pub(super) fn setup(db: &mut Connection) -> Result<()> {
     tx.commit().map_err(error)
 }
 
-pub(super) fn connect(
+pub(crate) fn connect(
     db: &Connection,
     org: &str,
     path: &str,

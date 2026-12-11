@@ -238,5 +238,10 @@
     "name": "session_inquiry",
     "mutating": false,
     "description": "session_inquiry:{operation:find|ask|notify|status|cancel,messageId?,targetHint?,targetId?,instruction?,requestId?,id?} finds, asks or notifies another active conversation in this same organization without asking the user to relay through Today. find lists matching active conversations (with recommended when targetHint matches) and validates an optional user messageId from this conversation. ask records an inquiry and queues the instruction in targetId, returning the answer here when target finishes. notify leaves a one-way message in targetId without starting a run. status lists this conversation's inquiries; cancel:{id} cancels a waiting inquiry that has not started running. Reuse requestId for retries; read-only conversations can only find and status."
+  },
+  {
+    "name": "project_reconnect",
+    "mutating": false,
+    "description": "project_reconnect:{org?} lists imported migration projects waiting to be reconnected to a local folder, excluding hidden organizations unless scoped. project_reconnect:{id,path} asks the user for approval first (without opening or executing the saved backup path beforehand) and reconnects the imported project to path on approval while preserving its project id, threads, and attachments."
   }
 ]
