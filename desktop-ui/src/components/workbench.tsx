@@ -7,6 +7,7 @@ import {
 import type { MediaItem } from "@/lib/creative-media";
 import { KeptScope, dropKept } from "@/lib/kept-state";
 import { isScope } from "@/lib/orgs";
+import { type BuiltinPanelId, isBuiltinPanel, panelCatalog } from "@/lib/panel-catalog";
 import { panelMaximum, panelWidth } from "@/lib/panel-width";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { Maximize2, Minimize2, PanelRightClose, PanelRightOpen, X } from "lucide-react";
@@ -24,76 +25,7 @@ import { MediaViewer } from "./media-viewer";
 import { Timed } from "./render-probe";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/rows";
-export type PanelId =
-  | "simulator"
-  | "mcp"
-  | "deployments"
-  | "terminal"
-  | "chrome"
-  | "gmail"
-  | "google-calendar"
-  | "vault-add"
-  | "vault-import"
-  | "vault-transfer"
-  | "figma-login"
-  | "rename"
-  | "resume"
-  | "status"
-  | "compact"
-  | "remote-control"
-  | "todo"
-  | "journal"
-  | "create"
-  | "browser"
-  | "usage"
-  | "agents"
-  | "media"
-  | "polish"
-  | "skills"
-  | "review"
-  | "weather"
-  | "changes"
-  | "memory"
-  | "artifacts"
-  | "settings"
-  | "bot"
-  | "tasks"
-  | AddonPanelId;
-const names: Record<Exclude<PanelId, AddonPanelId>, string> = {
-  simulator: "시뮬레이터",
-  mcp: "MCP 연결",
-  deployments: "배포 상황판",
-  terminal: "터미널",
-  chrome: "기존 Chrome 연결",
-  gmail: "Gmail 연결",
-  "google-calendar": "Google 캘린더 연결",
-  "vault-add": "키 등록",
-  "vault-import": "키·비밀번호 가져오기",
-  "vault-transfer": "금고 이전",
-  "figma-login": "Figma 로그인",
-  rename: "이름 변경",
-  resume: "대화 이어하기",
-  status: "사용량",
-  compact: "대화 압축",
-  "remote-control": "원격 제어",
-  todo: "할 일",
-  journal: "일지",
-  create: "생성 요청",
-  browser: "브라우저",
-  usage: "사용량",
-  agents: "실행 현황",
-  media: "소재 뷰어",
-  polish: "윤문",
-  skills: "도구·스킬",
-  review: "상호 리뷰",
-  weather: "날씨",
-  changes: "변경 파일",
-  memory: "메모리",
-  artifacts: "결과물",
-  settings: "설정",
-  bot: "봇 일",
-  tasks: "task",
-};
+export type PanelId = BuiltinPanelId | AddonPanelId;
 
 type WindowState = {
   tabs: PanelId[];
@@ -102,7 +34,7 @@ type WindowState = {
   orgs?: Partial<Record<PanelId, string>>;
   width: number;
 };
-const known = (id: string): id is PanelId => Object.hasOwn(names, id) || isAddonPanel(id);
+const known = (id: string): id is PanelId => isBuiltinPanel(id) || isAddonPanel(id);
 const initial = (): WindowState => ({ tabs: [], active: null, width: 440 });
 function savedWindows(): Record<string, WindowState> {
   try {
@@ -169,7 +101,8 @@ export function Workbench({
 }) {
   const installed = useInstalledAddons().items;
   const addonTitles = new Map(addonTabs(installed).map((tab) => [tab.id, tab.title]));
-  const label = (id: PanelId) => (isAddonPanel(id) ? (addonTitles.get(id) ?? "애드온") : names[id]);
+  const label = (id: PanelId) =>
+    isAddonPanel(id) ? (addonTitles.get(id) ?? "애드온") : panelCatalog[id].title;
   const [media, setMedia] = useState<Record<string, MediaItem>>({});
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; start: string } | null>(null);
   const [scope, setScope] = useState("today");

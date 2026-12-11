@@ -1,38 +1,8 @@
 import type { PanelId } from "../components/workbench";
 import type { AddonPanelId } from "../features/addons/model";
+import { builtinPanelIds, panelCatalog } from "./panel-catalog.ts";
 
-const panels = new Set<string>([
-  "deployments",
-  "terminal",
-  "chrome",
-  "gmail",
-  "google-calendar",
-  "vault-add",
-  "vault-import",
-  "vault-transfer",
-  "figma-login",
-  "browser",
-  "usage",
-  "agents",
-  "media",
-  "polish",
-  "skills",
-  "review",
-  "weather",
-  "changes",
-  "memory",
-  "artifacts",
-  "settings",
-  "todo",
-  "journal",
-  "create",
-  "simulator",
-  "mcp",
-  "remote-control",
-  "status",
-  "tasks",
-  "bot",
-]);
+const panels = new Set<string>(builtinPanelIds.filter((id) => panelCatalog[id].agent));
 
 export const isAddonPanelId = (id: string): id is AddonPanelId => /^addon:[^:]+:[^:]+$/.test(id);
 

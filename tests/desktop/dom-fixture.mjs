@@ -41,7 +41,11 @@ async function until(read, description, doc) {
   }
   throw new Error(`Missing ${description}. ${doc.body.textContent.slice(-1000)}`);
 }
-export function mountDesktop(code, profile, { events = false, path = "/", visible = false } = {}) {
+export function mountDesktop(
+  code,
+  profile,
+  { events = false, path = "/", visible = false, storage = {} } = {},
+) {
   const dom = new JSDOM(
     '<!doctype html><html lang="en"><body><div id="root"></div></body></html>',
     {
@@ -144,6 +148,7 @@ export function mountDesktop(code, profile, { events = false, path = "/", visibl
     addListener() {},
     removeListener() {},
   });
+  for (const [key, value] of Object.entries(storage)) w.localStorage.setItem(key, value);
   new Script(code).runInContext(dom.getInternalVMContext());
   const doc = w.document;
   const find = (fn, name) => until(fn, name, doc);

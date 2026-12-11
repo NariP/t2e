@@ -2667,6 +2667,14 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/panel-registry.test.mjs",
+    "name": "every registered work panel opens as a tab with its registered name, renders without a render failure, and account-tag panels show the chooser in the All scope",
+    "ids": [
+      "F15-06"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/dev-compose.test.mjs",
     "name": "Compose preview inspects configuration, cancelling sends no deployment, and confirming runs docker compose up once to completion",
     "ids": [

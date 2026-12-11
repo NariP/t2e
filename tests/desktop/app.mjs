@@ -12,7 +12,7 @@ export const desktopCode = () => {
 
 export async function openApp(
   t,
-  { sections = {}, language, env = {}, path, root, visible, commands = {}, bundle } = {},
+  { sections = {}, language, env = {}, path, root, visible, commands = {}, bundle, storage } = {},
 ) {
   const profile = root ?? (await mkdtemp(join(tmpdir(), "t2e-app-")));
   await writeFile(join(profile, "fixture-marker"), "synthetic");
@@ -40,7 +40,7 @@ export async function openApp(
             : forward();
         },
       },
-      { events: true, path, visible },
+      { events: true, path, visible, storage },
     );
   };
   const stop = async () => {

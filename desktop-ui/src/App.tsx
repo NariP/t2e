@@ -1,27 +1,19 @@
 import { IntegrationDialog, SearchDialog, TaskDialog } from "@/app/dialogs";
 import { TasksPage, UsageHistory, UsageInfo } from "@/app/pages";
-import { CodeViewPanel } from "@/components/code-view/panel";
 import { ConnectorPanel } from "@/components/connector-panel";
 import { EnergyPopover } from "@/components/energy-control";
-import { FigmaConnectionPanel } from "@/components/figma-connection";
-import { GoogleConnect } from "@/components/google-connect";
 import { JournalPanel } from "@/components/journal-panel";
 import { NotificationInbox } from "@/components/notification-inbox";
 import { OrganizationTagSelect } from "@/components/organization-tag-select";
-import { ProjectContextPanel } from "@/components/project-context-panel";
 import { ProviderBalances } from "@/components/provider-balances";
 import { CreativePanel, ProviderPanel } from "@/components/provider-panel";
 import { ReleaseButton } from "@/components/release-button";
-import { ReviewPanel } from "@/components/review-panel";
-import { SecretEntry } from "@/components/secret-entry";
 import { SettingsPanel } from "@/components/settings-panel";
 import { SidebarIcon } from "@/components/sidebar-icon";
 import { SubscriptionLimits } from "@/components/subscription-limits";
-import { TaskPanel } from "@/components/task-list/panel";
 import { ImportantNoticeBadge } from "@/components/today-notices";
-import { AgentActivity, TodayWorkspace } from "@/components/today-workspace";
+import { TodayWorkspace } from "@/components/today-workspace";
 import { notify } from "@/components/ui/toast";
-import { WeatherPanel } from "@/components/weather-panel";
 import { type PanelId, Workbench, WorkbenchScope } from "@/components/workbench";
 import { AddonTabView } from "@/features/addons/AddonTab";
 import { NativeAddonHeader, NativeAddonPanel } from "@/features/addons/NativeAddon";
@@ -31,11 +23,9 @@ import {
   isAddonPanel,
   useInstalledAddons,
 } from "@/features/addons/model";
-import { EnvImport } from "@/features/organizations/EnvImport";
-import { OrganizationLanguage } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
-import { displayLanguage, errorMessage } from "@/lib/error-text";
+import { errorMessage } from "@/lib/error-text";
 import { hidesOrg, setHide, useHide } from "@/lib/hide-mode";
 import {
   ALL,
@@ -46,7 +36,6 @@ import {
   useOrganizations,
   visibleIn,
 } from "@/lib/orgs";
-import type { Provider } from "@/lib/providers";
 import { usePersistentPreferences } from "@/lib/settings";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored, writeStoredJson } from "@/lib/stored";
@@ -61,7 +50,7 @@ import "@/workbench.css";
 import "@/shell-layout.css";
 import "@/utility-pages.css";
 import { RailBots } from "@/components/bot-roster";
-import { type BrowserSeed, BrowserWorkspace } from "@/components/browser-workspace";
+import type { BrowserSeed } from "@/components/browser-workspace";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -72,7 +61,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SidebarTooltip } from "@/components/ui/sidebar-tooltip";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { UsageOverview } from "@/components/usage-panel";
 import { VaultPanel } from "@/components/vault-panel";
 import { type UsageReport, readUsage } from "@/lib/usage";
 import {
@@ -102,20 +90,13 @@ import {
   navGroups,
   secondaryPages,
 } from "@/app/navigation";
+import { panelRegistry } from "@/app/panel-registry";
 import {
-  BotSidePanel,
   BotsPanel,
-  ChromePanel,
   DeploymentDashboard,
-  McpPanel,
-  PolishPanel,
   ProjectDesk,
   RoutinesPanel,
-  ScopedDeploymentDashboard,
-  SessionCommandPanel,
-  SimulatorPanel,
   SkillManager,
-  TerminalPanel,
   WorkerLocations,
 } from "@/app/panels";
 export default function App() {
@@ -385,59 +366,30 @@ export default function App() {
         const scopeOrg = scope.split(":")[0] ?? "";
         const scopedOrg = isScope(scopeOrg) ? scopeOrg : org;
         const addonTab = isAddonPanel(id) ? findAddonTab(addons, id) : null;
+        const entry = isAddonPanel(id) ? null : panelRegistry[id];
         const chooseAccount =
-          scopedOrg === "all" &&
-          (!!addonTab?.native?.chooseAccount ||
-            [
-              "browser",
-              "chrome",
-              "create",
-              "polish",
-              "gmail",
-              "google-calendar",
-              "vault-import",
-              "vault-transfer",
-            ].includes(id));
+          scopedOrg === "all" && (!!addonTab?.native?.chooseAccount || !!entry?.accountTag);
         const panelOrg = chooseAccount
           ? (panelTags[id] ?? (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL)))
           : scopedOrg;
-        const accountTool = (body: React.ReactNode) =>
-          chooseAccount ? (
-            <div className="account-tool">
-              <div className="account-tool-toolbar">
-                <OrganizationTagSelect
-                  onOpenChange={setAccountTagOpen}
-                  label="계정 태그"
-                  value={panelOrg}
-                  onChange={(tag) => {
-                    if (tag !== "all") setPanelTags((prev) => ({ ...prev, [id]: tag }));
-                  }}
-                />
-              </div>
-              <div className="account-tool-body">{body}</div>
-            </div>
-          ) : (
-            body
-          );
-        if (isAddonPanel(id)) {
+        const tagSelect = (
+          <OrganizationTagSelect
+            onOpenChange={setAccountTagOpen}
+            label="계정 태그"
+            value={panelOrg}
+            onChange={(tag) => {
+              if (tag !== "all") setPanelTags((prev) => ({ ...prev, [id]: tag }));
+            }}
+          />
+        );
+        if (!entry) {
           if (addonTab?.native)
             return (
               <NativeAddonPanel
                 native={addonTab.native}
                 addon={addonTab.addon.id}
                 org={panelOrg}
-                accountTag={
-                  chooseAccount ? (
-                    <OrganizationTagSelect
-                      onOpenChange={setAccountTagOpen}
-                      label="계정 태그"
-                      value={panelOrg}
-                      onChange={(tag) => {
-                        if (tag !== "all") setPanelTags((prev) => ({ ...prev, [id]: tag }));
-                      }}
-                    />
-                  ) : undefined
-                }
+                accountTag={chooseAccount ? tagSelect : undefined}
                 active={
                   active &&
                   !accountTagOpen &&
@@ -456,157 +408,33 @@ export default function App() {
             <p className="tool-pane muted">설치한 애드온에서 이 탭을 찾을 수 없어요.</p>
           );
         }
-        if (id === "tasks") return <TaskPanel />;
-        if (id === "changes") return <CodeViewPanel projectId={scope.split(":")[2] || ""} />;
-        if (id === "memory" || id === "artifacts")
-          return <ProjectContextPanel scope={scope} kind={id} />;
-        if (id === "rename" || id === "resume" || id === "compact" || id === "remote-control")
-          return (
-            <SessionCommandPanel
-              scope={scope}
-              command={id}
-              onOpen={(seed) => {
-                setWorkSeed(seed);
-                navigate("projects");
-              }}
-            />
-          );
-        if (id === "todo" || id === "journal")
-          return (
-            <JournalPanel
-              org={panelOrg}
-              kind={id === "todo" ? "todo" : undefined}
-              projectId={scope.split(":")[1] === "project" ? scope.split(":")[2] : undefined}
-            />
-          );
-        if (id === "create")
-          return accountTool(
-            <ProviderPanel org={panelOrg} mode="create" onVault={() => navigate("providers")} />,
-          );
-        if (id === "deployments")
-          return (
-            <ScopedDeploymentDashboard
-              scope={scope}
-              active={active}
-              onAccounts={() => navigate("vault")}
-            />
-          );
-        if (id === "gmail" || id === "google-calendar")
-          return accountTool(
-            <div className="tool-pane">
-              <GoogleConnect org={panelOrg} service={id} />
-            </div>,
-          );
-        if (id === "vault-add") return <SecretEntry org={panelOrg} active={active} />;
-        if (id === "vault-import" || id === "vault-transfer")
-          return accountTool(
-            <div className="tool-pane">
-              <OrganizationLanguage.Provider value={displayLanguage()}>
-                <EnvImport
-                  key={`${id}:${panelOrg}`}
-                  organization={panelOrg}
-                  only={id === "vault-transfer" ? "transfer" : undefined}
-                  onImported={() => signals.vaultChange.send()}
-                />
-              </OrganizationLanguage.Provider>
-            </div>,
-          );
-        if (id === "figma-login")
-          return (
-            <div className="tool-pane">
-              <FigmaConnectionPanel />
-            </div>
-          );
-        if (id === "simulator") return <SimulatorPanel scope={scope} active={active} />;
-        if (id === "chrome")
-          return accountTool(
-            <ChromePanel
-              scope={[panelOrg, ...scope.split(":").slice(1)].join(":")}
-              active={active}
-            />,
-          );
-        if (id === "mcp") return <McpPanel scope={scope} active={active} />;
-        if (id === "terminal") return <TerminalPanel scope={scope} active={active} />;
-        if (id === "settings") return <SettingsPanel />;
-        if (id === "review")
-          return (
-            <ReviewPanel
-              org={panelOrg}
-              onProject={(seed) => {
-                setWorkSeed(seed);
-                navigate("projects");
-              }}
-            />
-          );
-        if (id === "weather") return <WeatherPanel />;
-        if (id === "browser")
-          return (
-            <BrowserWorkspace
-              org={panelOrg}
-              active={active}
-              suspended={
-                sidebarOpen ||
-                searchOpen ||
-                !!selectedTask ||
-                !!selectedIntegration ||
-                !!overflowMenu
-              }
-              seed={active ? browserSeed : null}
-              onAccountTagChange={(tag) => {
-                setPanelTags((prev) => ({ ...prev, browser: tag as OrganizationTag }));
-                setPanelRequest({ id: "browser", org: tag, nonce: Date.now() });
-              }}
-            />
-          );
-        if (id === "polish")
-          return accountTool(
-            <PolishPanel key={panelOrg} org={panelOrg} onVault={() => navigate("providers")} />,
-          );
-        if (id === "skills") return <SkillManager org={panelOrg} />;
-        if (id === "bot")
-          return (
-            <BotSidePanel
-              id={botId.replace(/^edit:/, "")}
-              canExecute
-              onOpenTask={(s: { provider: Provider; projectId: string; id: string }) => {
-                setWorkSeed({
-                  prompt: "",
-                  provider: s.provider,
-                  projectId: s.projectId,
-                  sessionId: s.id,
-                  nonce: Date.now(),
-                });
-                navigate("projects");
-              }}
-            />
-          );
-        if (id === "agents")
-          return (
-            <AgentActivity
-              org={panelOrg}
-              onProject={(seed) => {
-                setWorkSeed(seed);
-                navigate("projects");
-              }}
-            />
-          );
-        return (
-          <div className="tool-pane">
-            <h2>사용량</h2>
-            <SubscriptionLimits />
-            <ProviderBalances
-              key={panelOrg}
-              org={panelOrg}
-              active={active}
-              openConsole={openBillingConsole}
-            />
-            <UsageOverview
-              report={report}
-              loading={loading}
-              error={error}
-              refresh={() => void refresh()}
-            />
+        const body = entry.render({
+          scope,
+          active,
+          org: panelOrg,
+          botId,
+          browserSeed,
+          suspended:
+            sidebarOpen || searchOpen || !!selectedTask || !!selectedIntegration || !!overflowMenu,
+          usage: { report, loading, error, refresh: () => void refresh() },
+          navigate,
+          openProject: (seed) => {
+            setWorkSeed(seed);
+            navigate("projects");
+          },
+          openBillingConsole,
+          onBrowserAccountTag: (tag) => {
+            setPanelTags((prev) => ({ ...prev, browser: tag as OrganizationTag }));
+            setPanelRequest({ id: "browser", org: tag, nonce: Date.now() });
+          },
+        });
+        return chooseAccount && entry.accountTag === "toolbar" ? (
+          <div className="account-tool">
+            <div className="account-tool-toolbar">{tagSelect}</div>
+            <div className="account-tool-body">{body}</div>
           </div>
+        ) : (
+          body
         );
       }}
     >
