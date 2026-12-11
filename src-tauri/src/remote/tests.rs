@@ -887,3 +887,42 @@ fn answering_an_expired_live_decision_from_phone_clears_it_and_reports_expiry() 
     let listed = access(&mut db, &token, Command::Decisions, now).unwrap();
     assert_eq!(listed["items"], json!([]));
 }
+
+#[tokio::test]
+async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable_stops_it() {
+    let dir = tempdir().unwrap();
+    let _ = model::database(dir.path()).unwrap();
+    let lock = std::sync::Mutex::new(None);
+    let resume: super::Resume = std::sync::Arc::new(|_| {});
+
+    let enabled = super::control_with(
+        Some(resume.clone()),
+        &lock,
+        dir.path().to_path_buf(),
+        super::Action::Enable,
+        true,
+    )
+    .unwrap();
+    let url = enabled["url"].as_str().unwrap().to_owned();
+    assert!(url.starts_with("http://127.0.0.1:"), "{enabled}");
+
+    let status = super::control_with(
+        Some(resume.clone()),
+        &lock,
+        dir.path().to_path_buf(),
+        super::Action::Status,
+        true,
+    )
+    .unwrap();
+    assert_eq!(status["url"], json!(url));
+
+    let disabled = super::control_with(
+        Some(resume),
+        &lock,
+        dir.path().to_path_buf(),
+        super::Action::Disable,
+        true,
+    )
+    .unwrap();
+    assert_eq!(disabled["url"], serde_json::Value::Null);
+}

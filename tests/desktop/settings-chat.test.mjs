@@ -288,6 +288,8 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
 
   const SHARE_ACCOUNT = "공용 GitHub 계정 범위를 Company로 바꿔줘";
   const REMOTE_ON = "원격 연결 켜줘";
+  const REMOTE_OFF = "원격 연결 꺼줘";
+  const ASK_REMOTE_ON = "원격 켠 뒤 설정 값 알려줘";
   const EXTENDED_CHANGE = "조직 이름, 색상, 애드온 설정 바꿔줘";
   const ASK_UI = "UI에서 바꾼 설정 값 알려줘";
   const ASK_REOPENED = "재시작 후 설정 값 전부 알려줘";
@@ -296,6 +298,7 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
     JSON.stringify({
       [ASK]: [{ action: "settings", args: {} }],
       [ASK_UI]: [{ action: "settings", args: {} }],
+      [ASK_REMOTE_ON]: [{ action: "settings", args: {} }],
       [ASK_REOPENED]: [{ action: "settings", args: {} }],
       [EXTENDED_CHANGE]: [
         {
@@ -324,6 +327,12 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
         {
           action: "settings",
           args: { changes: [{ key: "remote.enabled", value: "on" }] },
+        },
+      ],
+      [REMOTE_OFF]: [
+        {
+          action: "settings",
+          args: { changes: [{ key: "remote.enabled", value: "off" }] },
         },
       ],
     }),
@@ -499,6 +508,37 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
   assert.match(remoteCard.textContent, /티투이 설정 변경/);
   await view.click("거절");
   await view.find(() => !view.doc.querySelector(".approval-card"), "remote approval denied");
+  assert.equal(
+    (await app.backend.invoke("remote_control", { action: { kind: "status" } })).url,
+    null,
+  );
+
+  await send(view, REMOTE_ON);
+  await approvalCard("원격 연결 (remote.enabled): off → on");
+  await view.click("이번만 허용");
+  await view.find(() => !view.doc.querySelector(".approval-card"), "remote approval confirmed");
+  await view.find(
+    () => view.doc.body.textContent.includes("off → on · 원격 연결 상태에 바로 반영"),
+    "remote enabled applied",
+  );
+  const liveRemote = await app.backend.invoke("remote_control", { action: { kind: "status" } });
+  assert.match(liveRemote.url ?? "", /^http:\/\/127\.0\.0\.1:\d+$/);
+  await send(view, ASK_REMOTE_ON);
+  const afterRemoteOn = await reported(view, "현재 설정", count, ASK_REMOTE_ON);
+  assert.equal(afterRemoteOn["remote.enabled"], "on");
+
+  await send(view, REMOTE_OFF);
+  await approvalCard("원격 연결 (remote.enabled): on → off");
+  await view.click("이번만 허용");
+  await view.find(() => !view.doc.querySelector(".approval-card"), "remote disable confirmed");
+  await view.find(
+    () => view.doc.body.textContent.includes("on → off · 원격 연결 상태에 바로 반영"),
+    "remote disabled applied",
+  );
+  assert.equal(
+    (await app.backend.invoke("remote_control", { action: { kind: "status" } })).url,
+    null,
+  );
 
   await send(view, SHARE_ACCOUNT);
   const firstShareCard = await approvalCard(`account.${accountId}.organizations`);
