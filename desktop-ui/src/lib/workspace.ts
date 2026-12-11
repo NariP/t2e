@@ -5,6 +5,7 @@ import type { Operation } from "./connector-actions";
 import { useHide, withoutHiddenOrgs } from "./hide-mode";
 import { hostCommand } from "./host-commands";
 import { mark } from "./jank-probe";
+import { publishOnSuccess } from "./signals";
 import { createStablePoll } from "./stable-poll.ts";
 export const remoteWorkspace = location.pathname === "/remote" || location.pathname === "/remote/";
 export const nativeWorkspace = isTauri() || remoteWorkspace;
@@ -115,26 +116,29 @@ export class RemoteRpcError extends Error {
     this.status = status;
   }
 }
+function remoteCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return fetch("/api/rpc", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ command, args: args || {} }),
+  }).then(async (response) => {
+    const body = await response.json();
+    if (!response.ok) throw new RemoteRpcError(body.error || "원격 연결 오류", response.status);
+    return body.result as T;
+  });
+}
 export function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  if (remoteWorkspace)
-    return fetch("/api/rpc", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command, args: args || {} }),
-    }).then(async (response) => {
-      const body = await response.json();
-      if (!response.ok) throw new RemoteRpcError(body.error || "원격 연결 오류", response.status);
-      return body.result as T;
-    });
+  if (remoteWorkspace) return publishOnSuccess(command, args, remoteCall<T>(command, args));
   if (!nativeWorkspace)
     return Promise.reject(new Error("프로젝트 연결과 실행은 설치한 T2E Mac 앱에서 이용해 주세요."));
   const started = performance.now();
-  return (hostCommand(command, args) as Promise<T>)
+  const pending = (hostCommand(command, args) as Promise<T>)
     .then((result) =>
       command === "workspace_sync" ? result : withoutHiddenOrgs(result, useHide.getState()),
     )
     .finally(() => mark(`call:${command}`, performance.now() - started));
+  return publishOnSuccess(command, args, pending);
 }
 
 export const poll = createStablePoll(call) as <T>(

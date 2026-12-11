@@ -37,7 +37,6 @@ import {
   panelCatalog,
 } from "@/lib/panel-catalog";
 import type { Provider } from "@/lib/providers";
-import { signals } from "@/lib/signals";
 import type { UsageReport } from "@/lib/usage";
 import type { ReactNode } from "react";
 
@@ -88,7 +87,6 @@ const envImport =
           key={`${id}:${p.org}`}
           organization={p.org}
           only={id === "vault-transfer" ? "transfer" : undefined}
-          onImported={() => signals.vaultChange.send()}
         />
       </OrganizationLanguage.Provider>
     </div>

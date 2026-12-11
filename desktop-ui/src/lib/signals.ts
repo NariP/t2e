@@ -1,3 +1,4 @@
+import { afterCommand } from "./command-signals";
 import { useWindowEvent } from "./use-event";
 export type Signal<T> = {
   send: (detail: T) => void;
@@ -55,3 +56,6 @@ export const signals = {
   language: signal<"en" | "ko">("t2e:language"),
   profileSync: signal("t2e:profile-sync"),
 };
+export const publishOnSuccess = afterCommand((topic, detail) =>
+  (signals[topic] as Signal<unknown>).send(detail),
+);

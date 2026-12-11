@@ -36,10 +36,6 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
         context: review.context,
       });
       update(next);
-      if (next.state === "registered") {
-        signals.connectorsChange.send();
-        signals.vaultChange.send();
-      }
     });
   }
   const failed = loadError ?? failure?.error ?? null;

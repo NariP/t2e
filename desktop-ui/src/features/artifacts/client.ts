@@ -1,4 +1,4 @@
-import { signals } from "@/lib/signals";
+import { publishOnSuccess } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import type { Artifact, ArtifactContext, Bundle } from "./author";
 export type Catalog = {
@@ -16,10 +16,11 @@ export const marketPackage = (url: string, packageId: string) =>
 export type Context = ArtifactContext | null;
 export type SourcePreview = { origin: string; commit: string | null; bundle: Bundle };
 export function artifactRequest<T>(request: Record<string, unknown>) {
-  return invoke<T>("artifact_library", { request }).then((value) => {
-    if (request.op === "install") signals.addonsChange.send();
-    return value;
-  });
+  return publishOnSuccess(
+    "artifact_library",
+    { request },
+    invoke<T>("artifact_library", { request }),
+  );
 }
 export const library = {
   get: (id: string, context: Context) => artifactRequest<Artifact>({ op: "get", id, context }),

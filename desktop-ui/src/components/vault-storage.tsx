@@ -37,7 +37,6 @@ export function VaultStorage({ org }: { org: string }) {
     await attempt(
       async () => {
         setStatus(await call<Status>("local_vault_action", { action, id: id ?? null }));
-        signals.vaultChange.send();
       },
       (e) => {
         setError(errorMessage(e, "저장 위치를 바꾸지 못했어요."));

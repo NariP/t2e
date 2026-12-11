@@ -3,6 +3,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { publishOnSuccess } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
@@ -18,11 +19,9 @@ interface Summary {
 export function EnvImport({
   organization,
   only,
-  onImported,
 }: {
   organization: string;
   only?: "api-key" | "password" | "transfer";
-  onImported?: () => void;
 }) {
   const t = useText();
   const [preview, setPreview] = useState<Summary | null>(null);
@@ -111,26 +110,27 @@ export function EnvImport({
             onClick={() =>
               void run(async () => {
                 const chosen = preview.entries.filter((row) => selected.includes(row.id));
-                await invoke(
-                  format === "transfer" ? "apply_vault_transfer" : "import_env_credentials",
-                  { ticket: preview.ticket, ids: selected },
+                const command =
+                  format === "transfer" ? "apply_vault_transfer" : "import_env_credentials";
+                const imported = invoke(command, { ticket: preview.ticket, ids: selected }).then(
+                  () =>
+                    updateDirectory((s) =>
+                      chosen.reduce(
+                        (next, row) =>
+                          saveAccount(next, {
+                            id: row.id,
+                            label: row.name,
+                            service: row.service || service.trim() || row.name,
+                            scope: [organization],
+                            owner: organization,
+                            kind: format === "transfer" ? (row.kind ?? "api-key") : format,
+                          }),
+                        s,
+                      ),
+                    ),
                 );
-                await updateDirectory((s) =>
-                  chosen.reduce(
-                    (next, row) =>
-                      saveAccount(next, {
-                        id: row.id,
-                        label: row.name,
-                        service: row.service || service.trim() || row.name,
-                        scope: [organization],
-                        owner: organization,
-                        kind: format === "transfer" ? (row.kind ?? "api-key") : format,
-                      }),
-                    s,
-                  ),
-                );
+                await publishOnSuccess(command, {}, imported);
                 setPreview(null);
-                onImported?.();
                 setNotice(t(`Imported ${chosen.length}.`, `${chosen.length}개를 가져왔어요.`));
               })
             }

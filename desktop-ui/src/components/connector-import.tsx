@@ -1,7 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import type { Connector } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
-import { signals } from "@/lib/signals";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
 import { Button } from "./ui/button";
@@ -36,7 +35,6 @@ export function ConnectorImport({ onImported }: { onImported: (items: Connector[
       async () => {
         const items = await call<Connector[]>("import_connectors", { definition });
         onImported(items);
-        signals.connectorsChange.send();
         setOpen(false);
         setPreview(null);
         setDefinition("");

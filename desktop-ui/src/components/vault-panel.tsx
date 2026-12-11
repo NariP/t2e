@@ -521,10 +521,10 @@ export function VaultPanel({
                   {details}
                 </TabsContent>
                 <TabsContent value="passwords" className="vault-dialog-body">
-                  <PasswordImport org={org} onImported={() => signals.vaultChange.send()} />
+                  <PasswordImport org={org} />
                 </TabsContent>
                 <TabsContent value="keys" className="vault-dialog-body">
-                  <EnvImport org={org} onImported={() => signals.vaultChange.send()} />
+                  <EnvImport org={org} />
                 </TabsContent>
               </Tabs>
             ) : (

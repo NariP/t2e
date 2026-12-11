@@ -5,7 +5,6 @@ import { Input } from "./ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import "@/vault.css";
 import type { Connector } from "@/lib/connector-spec";
-import { signals } from "@/lib/signals";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { Check, LockKeyhole } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -137,7 +136,6 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
                     if (version === generation.current) {
                       setSecret("");
                       setSaved(true);
-                      signals.vaultChange.send();
                     }
                   },
                   () => {
@@ -227,7 +225,7 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
           )}
         </TabsContent>
         <TabsContent value="file">
-          <EnvImport org={org} onImported={() => signals.vaultChange.send()} />
+          <EnvImport org={org} />
         </TabsContent>
       </Tabs>
     </section>

@@ -1,6 +1,5 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
-import { signals } from "@/lib/signals";
 import { type Session, call } from "@/lib/workspace";
 import { ArrowUp, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -99,7 +98,6 @@ function FollowupMessage({
     return await attempt(
       async () => {
         await call(command, { sessionId: session.id, messageId: q.message.id, ...args });
-        signals.workspaceChange.send();
         return true;
       },
       (e) => {

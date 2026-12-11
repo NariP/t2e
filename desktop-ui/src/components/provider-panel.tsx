@@ -5,7 +5,6 @@ import { useKept } from "@/lib/kept-state";
 import { isShared, visibleIn } from "@/lib/orgs";
 import { preferredProviderId } from "@/lib/provider-selection";
 import { mutateRecord, readRecords, watchRecords } from "@/lib/records";
-import { signals } from "@/lib/signals";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -208,7 +207,6 @@ export function ProviderPanel({
             expected: providers.find((p) => p.id === draft.id) || null,
           }),
         );
-        signals.recordsChange.send("providers");
         setSelected(draft.id);
         setDraft(null);
       },
@@ -250,7 +248,6 @@ export function ProviderPanel({
             ? "접수 여부를 확인하지 못했어요. 크리에이티브에서 확인하세요."
             : "생성 요청을 보냈어요. 크리에이티브에서 진행 상태를 볼 수 있어요.",
         );
-        signals.recordsChange.send("api-jobs");
       },
       (e) => {
         setError(errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."));

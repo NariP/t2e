@@ -7,8 +7,11 @@ export async function readRecords<T>(key: string, fallback: T): Promise<T> {
   return readStoredJson<T | null>(`t2e.${key}`, null) ?? fallback;
 }
 export async function saveRecords(key: string, value: unknown) {
-  if (nativeWorkspace) await call("save_app_data", { key, value });
-  else writeStoredJson(`t2e.${key}`, value);
+  if (nativeWorkspace) {
+    await call("save_app_data", { key, value });
+    return;
+  }
+  writeStoredJson(`t2e.${key}`, value);
   changed(key);
 }
 export async function mutateRecord<T extends { id: string }>(
@@ -17,18 +20,15 @@ export async function mutateRecord<T extends { id: string }>(
   value: T | null,
   expected: T | null,
 ): Promise<T[]> {
-  let result: T[];
-  if (nativeWorkspace) result = await call<T[]>("mutate_app_record", { key, id, value, expected });
-  else {
-    const current: T[] = JSON.parse(readStored(`t2e.${key}`) || "[]");
-    if (JSON.stringify(current.find((v) => v.id === id) || null) !== JSON.stringify(expected))
-      throw new Error(
-        "다른 화면에서 변경된 기록입니다. 새로 불러온 내용을 확인한 뒤 다시 저장해 주세요.",
-      );
-    result = current.filter((v) => v.id !== id);
-    if (value) result.push(value);
-    writeStoredJson(`t2e.${key}`, result);
-  }
+  if (nativeWorkspace) return call<T[]>("mutate_app_record", { key, id, value, expected });
+  const current: T[] = JSON.parse(readStored(`t2e.${key}`) || "[]");
+  if (JSON.stringify(current.find((v) => v.id === id) || null) !== JSON.stringify(expected))
+    throw new Error(
+      "다른 화면에서 변경된 기록입니다. 새로 불러온 내용을 확인한 뒤 다시 저장해 주세요.",
+    );
+  const result = current.filter((v) => v.id !== id);
+  if (value) result.push(value);
+  writeStoredJson(`t2e.${key}`, result);
   changed(key);
   return result;
 }

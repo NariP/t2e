@@ -54,7 +54,7 @@ export function useFollowupComposer(
           sessionId: draft.sessionId,
           messageId: draft.messageId,
           hold: false,
-        }).then(() => signals.workspaceChange.send()),
+        }),
       );
     }
   };
@@ -80,7 +80,6 @@ export function useFollowupComposer(
           },
         }));
         clear(draft);
-        signals.workspaceChange.send();
         focus();
       },
       (e) => {
@@ -137,7 +136,6 @@ export function useFollowupComposer(
                 files: q.message.attachments,
               },
             }));
-            signals.workspaceChange.send();
             focus();
           })
           .catch(() => signals.workspaceChange.send())

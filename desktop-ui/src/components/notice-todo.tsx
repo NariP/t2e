@@ -3,7 +3,6 @@ import { errorMessage } from "@/lib/error-text";
 import type { Notice } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
 import { tagLabel } from "@/lib/orgs";
-import { signals } from "@/lib/signals";
 import { call } from "@/lib/workspace";
 import { Check, ListPlus } from "lucide-react";
 import { useState } from "react";
@@ -62,7 +61,6 @@ export function NoticeTodo({ notice }: { notice: Notice }) {
           draft: { title: title.trim(), date, content },
         });
         setSaved(entry);
-        signals.recordsChange.send("journal");
       },
       (e) => {
         setError(errorMessage(e, "할 일을 저장하지 못했어요."));

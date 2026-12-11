@@ -3,7 +3,6 @@ import { perWorkspace, sameRows, useBots, useSyncedProjects, useWorkspaceSelect 
 import { errorMessage } from "@/lib/error-text";
 import { type OrganizationTag, PERSONAL, visibleIn } from "@/lib/orgs";
 import { projectGroups } from "@/lib/project-navigation";
-import { signals } from "@/lib/signals";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { type Project, call, nativeWorkspace } from "@/lib/workspace";
 import { workspaceLoaded, workspaceStore } from "@/lib/workspace-store";
@@ -79,7 +78,6 @@ export function ProjectNavigator({
       async () => {
         await call("disconnect_project", { projectId: removing.id });
         await workspaceStore.refresh();
-        signals.workspaceChange.send();
         setRemoving(null);
       },
       (e) => {
@@ -132,8 +130,6 @@ export function ProjectNavigator({
         await call("delete_archived_sessions", { sessionIds: ids });
         setSelected([]);
         setDeleteOpen(false);
-        signals.sessionsDeleted.send(ids);
-        signals.workspaceChange.send();
         await workspaceStore.refresh();
       },
       (e) => {

@@ -5,7 +5,6 @@ import {
   applyTicketOutcome,
 } from "@/lib/confirm-ticket";
 import { errorMessage } from "@/lib/error-text";
-import { signals } from "@/lib/signals";
 import { call } from "@/lib/workspace";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
@@ -35,7 +34,6 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
       async () => {
         const outcome = await call<ConfirmOutcome>(command, { ticket });
         update((prev) => (prev ? applyTicketOutcome(prev, outcome) : prev));
-        if (outcome.state === "done") signals.workspaceChange.send();
       },
       refresh,
     );
