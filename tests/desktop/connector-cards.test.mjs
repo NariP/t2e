@@ -8,6 +8,7 @@ import {
   ask,
   conversationApp,
   dom,
+  organizations,
   problems,
   projectWith,
   until,
@@ -401,5 +402,93 @@ test("AC-43 the connector list shows where each connector came from: made here, 
   assert.equal(listed["Made here"], "직접 만듦");
   assert.equal(listed["From a repository"], "Git · https://git.example.invalid/tools.git");
   assert.equal(listed["From a folder"], "폴더 · /synthetic/tools");
+  assert.deepEqual(problems(app), []);
+});
+
+test("AC-54 Today chat asks which organization to use before running a connector without org and auto-selects its bound account", async (t) => {
+  const api = await standIn(t);
+  const accountId = "8a9b0c1d-2222-4333-8444-555566667777";
+  const app = await conversationApp(t, {
+    organizations: {
+      ...organizations,
+      accounts: [
+        {
+          id: accountId,
+          owner: "personal",
+          label: "Personal Desk Key",
+          service: "desk",
+          kind: "api-key",
+          secretRef: accountId,
+          scope: ["personal"],
+        },
+      ],
+    },
+  });
+  await app.backend.invoke("store_key", { id: accountId, value: "synthetic-desk-key" });
+  const created = await app.backend.invoke("artifact_library", {
+    request: {
+      op: "create",
+      requestId: crypto.randomUUID(),
+      context: { organization: "personal" },
+      bundle: {
+        manifest: {
+          schemaVersion: 1,
+          packageId: "desk",
+          name: "Synthetic Desk",
+          version: "1.0.0",
+          kind: "connector",
+          baseUrl: api.url,
+          auth: { type: "api-key", header: "X-Api-Key" },
+          actions: [{ id: "list", title: "티켓 목록", operation: "read", path: "/tickets" }],
+        },
+        files: {},
+      },
+    },
+  });
+  const directory = await app.backend.invoke("read_profile_section", { section: "organizations" });
+  await app.backend.invoke("write_profile_section", {
+    section: "organizations",
+    value: {
+      ...directory,
+      connectorBindings: [
+        {
+          connectorId: created.id,
+          organization: "personal",
+          origin: api.url,
+          service: "desk",
+          keyId: accountId,
+        },
+      ],
+    },
+  });
+  await plan(app, {
+    "티켓 목록 보여 줘": [
+      { action: "connector", args: { connectorId: created.id, action: "list" } },
+    ],
+  });
+
+  const view = await app.restart();
+  const ui = dom(view);
+  const box = await until(
+    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)'),
+    "Today composer",
+  );
+  ui.type(box, "티켓 목록 보여 줘");
+  await ui.click("요청 보내기");
+
+  const question = await approval(view, "어느 조직의 커넥터를 쓸까요?");
+  assert.ok(button(question, "Personal"), "Personal choice rendered");
+  assert.ok(button(question, "Company"), "Company choice rendered");
+  assert.deepEqual(await sends(app), [], "nothing runs before organization choice");
+
+  button(question, "Personal").click();
+  await ui.click("답변 보내기");
+  const [sent] = await until(async () => {
+    const all = await sends(app);
+    return all.length ? all : null;
+  }, "connector call after org choice");
+  assert.match(sent, new RegExp(`^started ${created.id}\\n`), "connector ran after org choice");
+  await until(() => !view.doc.querySelector(".approval-card"), "question card closes");
+  assert.equal(api.seen.connections, 0);
   assert.deepEqual(problems(app), []);
 });

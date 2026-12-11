@@ -2082,6 +2082,15 @@
   },
   {
     "suite": "node",
+    "file": "tests/desktop/dev-terminal.test.mjs",
+    "name": "F08-06 choosing a vault key in the terminal panel injects it into the new shell and redacts its value from output",
+    "ids": [
+      "F08-06",
+      "F13-01"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/desktop/conversation-fallback.test.mjs",
     "name": "when Claude hits its subscription limit the next installed runner picks up in the same conversation with the resume prompt, not the same request, and the conversation says so",
     "ids": [
@@ -2276,6 +2285,15 @@
     "ids": [
       "F08-07",
       "AC-43"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/connector-cards.test.mjs",
+    "name": "AC-54 Today chat asks which organization to use before running a connector without org and auto-selects its bound account",
+    "ids": [
+      "F08-07",
+      "AC-54"
     ]
   },
   {
@@ -2626,6 +2644,14 @@
     "suite": "node",
     "file": "tests/desktop/workbench-panels.test.mjs",
     "name": "panels open as tabs beside each conversation, each conversation keeps its own tabs and unsent panel drafts, and a panel's account follows the conversation's organization",
+    "ids": [
+      "F15-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/workbench-panels.test.mjs",
+    "name": "open_panel opens built-in panels like vault-add and installed addon panels in the workbench",
     "ids": [
       "F15-06"
     ]
