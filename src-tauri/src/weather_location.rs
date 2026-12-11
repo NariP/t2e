@@ -67,19 +67,23 @@ mod location {
         response.map_err(|_| "Timed out obtaining Mac location")?
     }
 }
-#[tauri::command]
-pub async fn weather_location(allow_prompt: Option<bool>) -> Result<Value, String> {
+pub fn current(allow_prompt: bool) -> Result<Value, String> {
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("Mac location is unavailable in this isolated profile".into());
     }
     #[cfg(target_os = "macos")]
     {
-        tauri::async_runtime::spawn_blocking(move || location::get(allow_prompt.unwrap_or(true)))
-            .await
-            .map_err(|e| e.to_string())?
+        location::get(allow_prompt)
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = allow_prompt;
         Err("Current location requires macOS".into())
     }
+}
+#[tauri::command]
+pub async fn weather_location(allow_prompt: Option<bool>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || current(allow_prompt.unwrap_or(true)))
+        .await
+        .map_err(|e| e.to_string())?
 }
