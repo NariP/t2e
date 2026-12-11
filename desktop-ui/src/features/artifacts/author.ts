@@ -28,6 +28,7 @@ export type Manifest = {
   kind: Kind;
   baseUrl?: string;
   requiresAuth?: boolean;
+  auth?: "basic" | { header: string };
   provider?:
     | "recordLookup"
     | "telegram"
@@ -283,9 +284,10 @@ export function serviceBundle(id: ServiceId): Bundle {
     {
       slack: ["https://slack.com", "/api/conversations.history", "/api/chat.postMessage"],
       notion: ["https://api.notion.com", "/v1/comments", "/v1/comments"],
-      figma: ["https://api.figma.com", "/v1/files", "/v1/files"],
+      figma: ["https://api.figma.com", "/v1/files", "/v1/files", "X-Figma-Token"],
     } as const
   )[id];
+  const header = source[3];
   return {
     files: {},
     manifest: {
@@ -297,6 +299,7 @@ export function serviceBundle(id: ServiceId): Bundle {
       provider: id,
       baseUrl: source[0],
       requiresAuth: true,
+      ...(header ? { auth: { header } } : {}),
       actions: [
         { id: "collect", title: "Read notifications", operation: "read", path: source[1] },
         { id: "reply", title: "Reply", operation: "create", path: source[2] },

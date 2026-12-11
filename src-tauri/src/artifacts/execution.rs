@@ -73,6 +73,7 @@ pub struct HttpAction {
     pub body: Option<Value>,
     pub auth: Auth,
     pub response: ResponseFormat,
+    pub headers: Vec<(&'static str, &'static str)>,
 }
 
 pub fn execute(
@@ -195,9 +196,7 @@ pub fn execute(
         .map_err(|e| e.to_string())?;
     let mut plan = HttpAction {
         oracle_cli: matches!(&provider, Some(Provider::Deployment))
-            && url
-                .host_str()
-                .is_some_and(|h| h.ends_with(".oraclecloud.com")),
+            && super::deployment::uses_cli(&url),
         public_no_credentials: matches!(&provider, Some(Provider::OpenMeteo)),
         url,
         organization: call.context.organization,
@@ -209,6 +208,7 @@ pub fn execute(
         etag: None,
         auth,
         response: action.response.clone(),
+        headers: vec![],
     };
     let result = match provider {
         Some(Provider::RecordLookup) => {
@@ -220,7 +220,7 @@ pub fn execute(
             plan.url.query_pairs_mut().append_pair("reference", key);
             send(&plan)
         }
-        Some(Provider::GeminiText) => super::polish::run(plan, &mut send),
+        Some(text @ Provider::GeminiText) => super::polish::run(&text, plan, &mut send),
         Some(Provider::CloudResources) => super::resources::run(plan, &action.id, &mut send),
         Some(Provider::Generation) => super::generation::run(plan, &action.id, &mut send),
         Some(Provider::Deployment) => super::deployment::run(plan, &action.id, &mut send),
@@ -439,11 +439,10 @@ pub fn public_host(ip: IpAddr) -> bool {
 pub fn send_http(action: &HttpAction, bearer: Option<&str>) -> Result<Value, String> {
     send_authenticated(action, bearer, &[])
 }
-pub fn send_authenticated(
+pub(super) fn request_config(
     action: &HttpAction,
     bearer: Option<&str>,
-    sensitive: &[&str],
-) -> Result<Value, String> {
+) -> Result<zeroize::Zeroizing<String>, String> {
     let mut config = zeroize::Zeroizing::new(String::new());
     if let Some(token) = bearer {
         if token.is_empty()
@@ -455,22 +454,15 @@ pub fn send_authenticated(
         {
             return Err("Invalid bearer credential format".into());
         }
-        if action.url.host_str() == Some("generativelanguage.googleapis.com")
-            && action.url.path() == "/v1beta/models/gemini-3.8-flash:generateContent"
-        {
-            config.push_str("header = \"x-goog-api-key: ");
-        } else if action.auth == Auth::Basic {
-            config.push_str("header = \"Authorization: Basic ");
-        } else if let Auth::Header { header } = &action.auth {
-            config.push_str("header = \"");
-            config.push_str(header);
-            config.push_str(": ");
-        } else if action.url.host_str() == Some("api.figma.com") {
-            config.push_str("header = \"X-Figma-Token: ");
-        } else {
-            config.push_str("header = \"Authorization: Bearer ");
+        config.push_str("header = \"");
+        match &action.auth {
+            Auth::Bearer => config.push_str("Authorization: Bearer "),
+            Auth::Basic => config.push_str("Authorization: Basic "),
+            Auth::Header { header } => {
+                config.push_str(header);
+                config.push_str(": ");
+            }
         }
-
         config.push_str(token);
         config.push_str("\"\n");
     }
@@ -485,6 +477,14 @@ pub fn send_authenticated(
         }
         config.push_str("\"\n");
     }
+    Ok(config)
+}
+pub fn send_authenticated(
+    action: &HttpAction,
+    bearer: Option<&str>,
+    sensitive: &[&str],
+) -> Result<Value, String> {
+    let config = request_config(action, bearer)?;
     let host = action
         .url
         .host_str()
@@ -545,8 +545,8 @@ pub fn send_authenticated(
     if action.body.is_some() {
         cmd.args(["--header", "Content-Type: application/json"]);
     }
-    if host == "api.notion.com" {
-        cmd.args(["--header", "Notion-Version: 2022-06-28"]);
+    for (name, value) in &action.headers {
+        cmd.args(["--header", &format!("{name}: {value}")]);
     }
     if let Some(etag) = &action.etag {
         cmd.args(["--header", &format!("If-Match: {etag}")]);

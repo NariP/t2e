@@ -26,6 +26,7 @@ pub fn request(
         requires_auth: false,
         method: "GET",
         etag: None,
+        headers: vec![],
         body: Some(body),
     };
     run(call, id, send)

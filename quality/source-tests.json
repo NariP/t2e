@@ -3374,5 +3374,50 @@
       "F01-03",
       "F01-17"
     ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::adapters_tests::text_and_generation_adapters_send_and_parse_exactly_the_recorded_bytes",
+    "ids": [
+      "F08-15",
+      "F09-01",
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::credentials_tests::gemini_text_and_figma_send_the_header_their_manifest_declares_and_undeclared_ones_use_bearer",
+    "ids": [
+      "F05-04",
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::credentials_tests::a_service_adapter_accepts_only_bearer_or_its_own_credential_header",
+    "ids": [
+      "F08-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::credentials_tests::notion_comment_calls_carry_the_adapter_version_header_and_figma_calls_none",
+    "ids": [
+      "F05-04",
+      "F05-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::credentials_tests::installed_figma_and_gemini_text_connectors_gain_their_credential_header_exactly_once",
+    "ids": [
+      "F05-04",
+      "F09-07"
+    ]
   }
 ]

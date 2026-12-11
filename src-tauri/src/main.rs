@@ -57,6 +57,9 @@ fn main() {
             if let Err(e) = t2e::artifacts::replace_retired(&root.0, &templates) {
                 eprintln!("connector templates: {e}");
             }
+            if let Err(e) = t2e::artifacts::declare_credential_headers(&root.0) {
+                eprintln!("connector credentials: {e}");
+            }
             t2e::artifacts::templates::use_folder(templates);
             let store = root.webview_id();
             if !dev::isolated() {

@@ -360,6 +360,7 @@ mod tests {
                 requires_auth: true,
                 method,
                 etag: None,
+                headers: vec![],
                 body: Some(json!({"scope":scope})),
             };
             let raw = cli_with(&call, credential.as_bytes(), |program, args, secret| {

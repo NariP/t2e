@@ -209,6 +209,7 @@ pub async fn artifact_market(request: Market) -> Result<Value, String> {
                         requires_auth: false,
                         method: "GET",
                         etag: None,
+                        headers: vec![],
                         body: None,
                     },
                     None,

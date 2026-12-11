@@ -51,6 +51,10 @@ fn service(base: &str, path: &str) -> Option<Service> {
         _ => None,
     }
 }
+pub(super) fn uses_cli(url: &Url) -> bool {
+    url.host_str()
+        .is_some_and(|h| h.ends_with(".oraclecloud.com"))
+}
 pub fn region<'a>(origin: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
     origin
         .strip_prefix("https://")?

@@ -4,22 +4,65 @@ use super::{
 };
 use serde_json::{json, Value};
 type Result<T> = std::result::Result<T, String>;
-const MINI: &str = "https://api.minimax.io";
-const MUSIC: &str = "https://api.mureka.ai";
-const SEED: &str = "https://ark.cn-beijing.volces.com";
-const BYTE: &str = "https://ark.ap-southeast.bytepluses.com";
+struct Vendor {
+    origin: &'static str,
+    paths: &'static [(&'static str, &'static str)],
+    health_query: Option<(&'static str, &'static str)>,
+    healthy: fn(&Value) -> bool,
+    resolutions: &'static [&'static str],
+}
+const TASKS: &str = "/api/v3/contents/generations/tasks";
+const SEEDANCE_PATHS: &[(&str, &str)] = &[("health", TASKS), ("video", TASKS), ("status", TASKS)];
+const VENDORS: &[Vendor] = &[
+    Vendor {
+        origin: "https://api.minimax.io",
+        paths: &[
+            ("health", "/v1/models"),
+            ("image", "/v1/image_generation"),
+            ("video", "/v2/video_generation"),
+            ("status", "/v2/query/video_generation"),
+        ],
+        health_query: None,
+        healthy: |raw| raw["data"].is_array(),
+        resolutions: &["768P", "2K"],
+    },
+    Vendor {
+        origin: "https://api.mureka.ai",
+        paths: &[
+            ("health", "/v1/account/billing"),
+            ("music", "/v1/song/easy-generate"),
+            ("status", "/v1/song/query"),
+        ],
+        health_query: None,
+        healthy: |raw| raw["balance"].is_number(),
+        resolutions: &[],
+    },
+    Vendor {
+        origin: "https://ark.cn-beijing.volces.com",
+        paths: SEEDANCE_PATHS,
+        health_query: Some(("page_size", "1")),
+        healthy: |raw| raw["items"].is_array(),
+        resolutions: &["480p", "720p"],
+    },
+    Vendor {
+        origin: "https://ark.ap-southeast.bytepluses.com",
+        paths: SEEDANCE_PATHS,
+        health_query: Some(("page_size", "1")),
+        healthy: |raw| raw["items"].is_array(),
+        resolutions: &["480p", "720p"],
+    },
+];
+fn vendor(origin: &str) -> Option<&'static Vendor> {
+    VENDORS.iter().find(|v| v.origin == origin)
+}
 pub(super) fn allowed(base: &str, a: &Action) -> bool {
-    let path = match (base, a.id.as_str()) {
-        (MUSIC, "health") => "/v1/account/billing",
-        (MINI, "health") => "/v1/models",
-        (SEED | BYTE, "health") => "/api/v3/contents/generations/tasks",
-        (MUSIC, "music") => "/v1/song/easy-generate",
-        (MUSIC, "status") => "/v1/song/query",
-        (SEED | BYTE, "video" | "status") => "/api/v3/contents/generations/tasks",
-        (MINI, "image") => "/v1/image_generation",
-        (MINI, "video") => "/v2/video_generation",
-        (MINI, "status") => "/v2/query/video_generation",
-        _ => return false,
+    let Some(path) = vendor(base).and_then(|v| {
+        v.paths
+            .iter()
+            .find(|(id, _)| *id == a.id)
+            .map(|(_, path)| *path)
+    }) else {
+        return false;
     };
     a.path == path
         && a.operation
@@ -88,23 +131,18 @@ pub(super) fn run(
     id: &str,
     mut send: impl FnMut(&HttpAction) -> Result<Value>,
 ) -> Result<Value> {
+    let vendor =
+        vendor(&plan.url.origin().ascii_serialization()).ok_or("Unknown generation service")?;
     if id == "health" {
         if plan.body.is_some() {
             return Err("A connection check takes no request body".into());
         }
-        let origin = plan.url.origin().ascii_serialization();
-        if matches!(origin.as_str(), SEED | BYTE) {
-            plan.url.query_pairs_mut().append_pair("page_size", "1");
+        if let Some((key, value)) = vendor.health_query {
+            plan.url.query_pairs_mut().append_pair(key, value);
         }
         let raw = send(&plan)?;
         response(&raw)?;
-        let valid = match origin.as_str() {
-            MUSIC => raw["balance"].is_number(),
-            MINI => raw["data"].is_array(),
-            SEED | BYTE => raw["items"].is_array(),
-            _ => false,
-        };
-        return if valid {
+        return if (vendor.healthy)(&raw) {
             Ok(json!({"verified":true}))
         } else {
             Err("The service returned an unexpected account response".into())
@@ -177,14 +215,9 @@ pub(super) fn run(
                 .as_i64()
                 .filter(|n| (4..=15).contains(n))
                 .ok_or("Select 4–15 seconds")?;
-            let allowed = if plan.url.origin().ascii_serialization() == MINI {
-                ["768P", "2K"]
-            } else {
-                ["480p", "720p"]
-            };
             let resolution = body["resolution"]
                 .as_str()
-                .filter(|s| allowed.contains(s))
+                .filter(|s| vendor.resolutions.contains(s))
                 .ok_or("Select a supported resolution")?;
             json!({"model":model,"content":content,"duration":duration,"resolution":resolution,"ratio":ratio})
         }

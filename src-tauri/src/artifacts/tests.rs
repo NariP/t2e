@@ -354,6 +354,7 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
         method: "GET",
         body: None,
         etag: None,
+        headers: vec![],
     };
     let mut urls = Vec::new();
     let request_id = Uuid::new_v4();
@@ -419,6 +420,7 @@ fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
         method: "GET",
         body: None,
         etag: None,
+        headers: vec![],
     };
     let mut calls = 0;
     let response=super::gmail::run(&base,"important", &json!({}), &mut |call|{
@@ -453,6 +455,7 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
         method: "GET",
         body: None,
         etag: None,
+        headers: vec![],
     };
     let page = "8288c24c-fb91-44bb-a637-c055110f74b5";
     for (provider, target, host) in [
@@ -730,6 +733,7 @@ fn gmail_reads_today_s_inbox_without_promotions_or_social() {
         method: "GET",
         body: None,
         etag: None,
+        headers: vec![],
     };
     let mut query = String::new();
     let mut size = String::new();

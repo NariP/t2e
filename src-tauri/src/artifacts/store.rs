@@ -457,6 +457,48 @@ pub fn replace_retired(root: &Path, templates: &Path) -> Result<usize, String> {
     Ok(replaced)
 }
 
+pub fn declare_credential_headers(root: &Path) -> Result<usize, String> {
+    if !root.join("studio").exists() && !root.join("connectors").exists() {
+        return Ok(0);
+    }
+    let folder = dirs(root, Path::new("studio"), true)?;
+    let lock = fs::File::open(folder).map_err(|e| e.to_string())?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(|e| e.to_string())?;
+    let mut declared = 0;
+    for record in entries(root)? {
+        let file = record.path.join("artifact.json");
+        let mut raw: Value = read_json(&file)?;
+        if raw["kind"] != "connector" || raw.get("auth").is_some() {
+            continue;
+        }
+        let Some(header) = serde_json::from_value::<manifest::Provider>(raw["provider"].clone())
+            .ok()
+            .and_then(|p| p.credential_header())
+        else {
+            continue;
+        };
+        raw["auth"] = serde_json::json!({ "header": header });
+        let Ok(manifest) = serde_json::from_value::<Manifest>(raw) else {
+            continue;
+        };
+        if manifest.validate().is_err() {
+            continue;
+        }
+        let stage = tempfile::NamedTempFile::new_in(&record.path).map_err(|e| e.to_string())?;
+        write_json(stage.path(), &manifest)?;
+        fs::set_permissions(
+            stage.path(),
+            fs::metadata(&file)
+                .map_err(|e| e.to_string())?
+                .permissions(),
+        )
+        .map_err(|e| e.to_string())?;
+        stage.persist(&file).map_err(|e| e.error.to_string())?;
+        declared += 1;
+    }
+    Ok(declared)
+}
+
 pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
     if let Request::Preview { bundle } = request {
         bundle.validate()?;
@@ -630,6 +672,12 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
         Request::Preview { .. } => unreachable!(),
     }
 }
+#[cfg(test)]
+#[path = "adapters_tests.rs"]
+mod adapters_tests;
+#[cfg(test)]
+#[path = "credentials_tests.rs"]
+mod credentials_tests;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

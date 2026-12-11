@@ -17,6 +17,18 @@ fn base(provider: &Provider) -> Result<&'static str, String> {
         _ => Err("Unknown comment provider".into()),
     }
 }
+fn headers(provider: &Provider) -> &'static [(&'static str, &'static str)] {
+    match provider {
+        Provider::Notion => &[("Notion-Version", "2022-06-28")],
+        _ => &[],
+    }
+}
+pub fn credential_header(provider: &Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Figma => Some("X-Figma-Token"),
+        _ => None,
+    }
+}
 pub fn allowed(provider: &Provider, url: &str, a: &Action) -> bool {
     let expected = match provider {
         Provider::Slack if a.id == "reply" => "/api/chat.postMessage",
@@ -148,6 +160,7 @@ pub fn run(
     let root = base(provider)?;
     let mut call = plan.clone();
     call.body = None;
+    call.headers.extend_from_slice(headers(provider));
     match (provider, action) {
         (Provider::Slack, "collect") => {
             call.method = "GET";

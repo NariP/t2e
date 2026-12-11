@@ -43,6 +43,10 @@ pub fn replace_retired(
     store::replace_retired(root, templates)
 }
 
+pub fn declare_credential_headers(root: &std::path::Path) -> Result<usize, String> {
+    store::declare_credential_headers(root)
+}
+
 pub fn handle(
     root: &std::path::Path,
     request: serde_json::Value,

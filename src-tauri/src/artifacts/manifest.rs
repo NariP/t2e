@@ -103,6 +103,20 @@ pub enum Provider {
     Figma,
 }
 
+impl Provider {
+    pub fn credential_header(&self) -> Option<&'static str> {
+        super::polish::adapter(self)
+            .map(|t| t.header)
+            .or_else(|| super::comments::credential_header(self))
+    }
+    fn accepts(&self, auth: &Auth) -> bool {
+        match auth {
+            Auth::Bearer => true,
+            Auth::Basic => false,
+            Auth::Header { header } => self.credential_header() == Some(header.as_str()),
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
@@ -451,21 +465,21 @@ impl Manifest {
                         );
                     }
                 }
-                if provider.is_some()
-                    && (*auth != Auth::Bearer
+                if provider.as_ref().is_some_and(|p| {
+                    !p.accepts(auth)
                         || actions.iter().any(|a| {
                             !a.inputs.is_empty()
                                 || a.span.is_some()
                                 || a.response != ResponseFormat::Json
-                        }))
-                {
+                        })
+                }) {
                     return Err(
                         "A service adapter defines its own inputs and authentication".into(),
                     );
                 }
                 if let Some(adapter) = provider {
                     let allowed = |a: &Action| match adapter {
-                        Provider::GeminiText => super::polish::allowed(base_url, a),
+                        Provider::GeminiText => super::polish::allowed(adapter, base_url, a),
                         Provider::RecordLookup => {
                             a.id == "lookup" && a.operation == Operation::Read
                         }
