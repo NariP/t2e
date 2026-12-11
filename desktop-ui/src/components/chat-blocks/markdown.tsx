@@ -11,6 +11,7 @@ import {
   routineReferenceSchema,
 } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
+import { confirmTicketId, confirmTicketSchema } from "@/lib/confirm-ticket";
 import { connectorDraftId, connectorDraftSchema } from "@/lib/connector-actions";
 import { mediaReference } from "@/lib/creative-media";
 import { displayLanguage } from "@/lib/error-text";
@@ -37,6 +38,7 @@ import { useWorkbench } from "../workbench";
 import { ChatBot } from "./bot";
 import { ChatBotTasks } from "./bot-tasks";
 import { ChatChart } from "./chart";
+import { ChatConfirm } from "./confirm";
 import { ChatConnectorDraft } from "./connector-draft";
 import { ChatGit, gitCardSchema } from "./git";
 import { ChatHandoff } from "./handoff";
@@ -170,6 +172,13 @@ function Block({
           <ChatStorage
             ticket={parseBlock(storageCardSchema, source).ticket}
             sessionId={sessionId}
+            canExecute={canExecute}
+          />
+        );
+      if (language === "t2e-confirm")
+        return (
+          <ChatConfirm
+            ticket={parseBlock(confirmTicketSchema, source).ticket}
             canExecute={canExecute}
           />
         );
@@ -330,6 +339,7 @@ export function ChatMarkdown({
           if (
             !(card && cardReference(source) === null) &&
             !(language === "t2e-storage" && storageTicket(source) === null) &&
+            !(language === "t2e-confirm" && confirmTicketId(source) === null) &&
             !(language === "t2e-connector-draft" && connectorDraftId(source) === null) &&
             [
               "mermaid",
@@ -353,6 +363,7 @@ export function ChatMarkdown({
               "t2e-chrome-import",
               "t2e-browser-request",
               "t2e-storage",
+              "t2e-confirm",
               "t2e-connector-draft",
             ].includes(language)
           )

@@ -1,0 +1,64 @@
+.confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.confirm-card[data-danger="true"] {
+  border-color: color-mix(in srgb, var(--destructive) 40%, var(--border));
+}
+.confirm-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.markdown .confirm-card-summary {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.markdown .confirm-card-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.markdown .confirm-card-rows li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 4px 0;
+}
+.confirm-card-rows li + li {
+  border-top: 1px dashed var(--border);
+}
+.confirm-card-rows small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.markdown .confirm-card-warnings {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+  color: var(--destructive);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.markdown .confirm-card-warnings li {
+  margin: 0;
+}
+.confirm-card :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.confirm-card-buttons {
+  display: flex;
+  gap: 8px;
+}
