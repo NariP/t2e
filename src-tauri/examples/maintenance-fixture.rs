@@ -149,7 +149,6 @@ fn main() -> Result<(), String> {
             t2e::migration::migration_last_report,
             t2e::migration::migration_id_page,
             t2e::migration::migration_cancel,
-            t2e::youtube::youtube_library,
             storage::creative::creative_index,
             storage::creative::creative_action,
             creative_fixture::creative_fixture_tick,

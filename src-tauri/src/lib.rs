@@ -16,7 +16,6 @@ pub mod skill_delivery;
 pub mod storage;
 pub mod tickets;
 pub mod workspace;
-pub mod youtube;
 
 pub mod inbox;
 

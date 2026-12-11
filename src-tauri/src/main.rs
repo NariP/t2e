@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use t2e::youtube;
 use t2e::{
     artifacts, chrome, dev, migration, onboarding, organizations,
     profile::{self, ProfileRoot},
@@ -288,8 +287,6 @@ fn main() {
                 t2e::speech_input::speech_input_start,
                 t2e::speech_input::speech_input_stop,
                 profile::read_profile_section,
-                youtube::youtube_library,
-                youtube::youtube_search,
                 profile::write_profile_section
             ];
             move |request: tauri::ipc::Invoke<tauri::Wry>| {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { openApp } from "./app.mjs";
@@ -41,7 +41,11 @@ test("a backup preview maps hobby to Personal and each company to its own organi
       Number(row.querySelector("dd").textContent),
     ]),
   );
-  assert.deepEqual(counts, { account: 4, message: 3, playlist: 1, project: 3, session: 2 });
+  assert.deepEqual(counts, { account: 4, message: 3, project: 3, session: 2 });
+  assert.ok(
+    guide.textContent.includes("app-youtube-playlists-hobby.json"),
+    "playlists stay in the backup and are named as not imported",
+  );
   assert.equal(field(guide, "hobby").textContent, "Personal");
   assert.equal(field(guide, "atlas").textContent, "atlas");
   assert.equal(field(guide, "studio").textContent, "studio");
@@ -130,31 +134,6 @@ test("a backup preview maps hobby to Personal and each company to its own organi
     });
     assert.deepEqual(plain(rows.map((row) => row.text)), texts);
   }
-  await assert.rejects(
-    app.backend.invoke("youtube_library", {
-      organization: "personal",
-      profile: null,
-      request: { op: "list" },
-    }),
-  );
-  await cp("addons/youtube-player", join(app.root, "fixture-package"), { recursive: true });
-  const source = await app.backend.invoke("pick_artifact_folder");
-  await app.backend.invoke("artifact_library", {
-    request: {
-      op: "install",
-      origin: source.origin,
-      bundle: source.bundle,
-      context: { organization: "personal", project: null },
-    },
-  });
-  const library = await app.backend.invoke("youtube_library", {
-    organization: "personal",
-    profile: null,
-    request: { op: "list" },
-  });
-  assert.deepEqual(plain(library.map((row) => [row.name, row.tracks.map((track) => track.id)])), [
-    ["Focus mix", ["trackA1b2C3"]],
-  ]);
   assert.deepEqual(await readFile(join(backup, "workspace.sqlite")), workspace, "source unchanged");
   await pause();
 });

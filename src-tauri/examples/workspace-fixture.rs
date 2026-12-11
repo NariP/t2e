@@ -650,7 +650,6 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::migration::migration_last_report,
             t2e::migration::migration_id_page,
             t2e::migration::migration_cancel,
-            t2e::youtube::youtube_library,
             t2e::storage::creative::creative_index,
             t2e::storage::creative::creative_action,
             t2e::storage::renderer_files::attachment_image,

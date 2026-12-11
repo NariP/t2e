@@ -37,7 +37,6 @@ pub struct Staged {
     generated: Vec<super::generated::Output>,
     bots: Vec<(String, String)>,
     journal: Vec<(String, String)>,
-    playlists: Vec<(String, String)>,
     routines: Vec<(String, String)>,
     pub preview: Preview,
 }
@@ -191,31 +190,6 @@ pub fn prepare(source: &Path) -> Result<Staged> {
         let value: Value = serde_json::from_str(raw).map_err(reason)?;
         organizations.push(field(&value, "org")?.to_owned());
     }
-    let mut playlists = Vec::new();
-    for file in fs::read_dir(source).map_err(reason)? {
-        let name = file
-            .map_err(reason)?
-            .file_name()
-            .to_string_lossy()
-            .into_owned();
-        let Some(org) = name
-            .strip_prefix("app-youtube-playlists-")
-            .and_then(|s| s.strip_suffix(".json"))
-        else {
-            continue;
-        };
-        organizations.push(org.to_owned());
-        for (id, raw) in sidecar(source, &name)? {
-            let mut value: Value = serde_json::from_str(&raw).map_err(reason)?;
-            let key = format!("{org}/{id}");
-            value["id"] = Value::String(key.clone());
-            value["org"] = Value::String(org.to_owned());
-            playlists.push((key, value.to_string()));
-        }
-    }
-    if !playlists.is_empty() {
-        counts.insert("playlist".into(), playlists.len() as u64);
-    }
     organizations.sort();
     organizations.dedup();
     if !journal.is_empty() {
@@ -232,7 +206,7 @@ pub fn prepare(source: &Path) -> Result<Staged> {
         .keys()
         .filter(|k| {
             ![
-                "project", "bot", "memory", "session", "message", "account", "journal", "playlist",
+                "project", "bot", "memory", "session", "message", "account", "journal",
                 "routine","generated",
             ]
             .contains(&k.as_str())
@@ -245,24 +219,23 @@ pub fn prepare(source: &Path) -> Result<Staged> {
             .file_name()
             .to_string_lossy()
             .into_owned();
-        if !name.starts_with("app-youtube-playlists-")
-            && ![
-                "workspace.sqlite",
-                "workspace.sqlite-wal",
-                "workspace.sqlite-shm",
-                "workspace.sqlite-journal",
-                "vault.sqlite",
-                "vault.sqlite-wal",
-                "vault.sqlite-shm",
-                "vault.sqlite-journal",
-                "attachments",
-                "app-journal.json",
-                "app-api-jobs.json",
-                "app-agent-bots.json",
-                "app-preferences.json",
-                "routines.json",
-            ]
-            .contains(&name.as_str())
+        if ![
+            "workspace.sqlite",
+            "workspace.sqlite-wal",
+            "workspace.sqlite-shm",
+            "workspace.sqlite-journal",
+            "vault.sqlite",
+            "vault.sqlite-wal",
+            "vault.sqlite-shm",
+            "vault.sqlite-journal",
+            "attachments",
+            "app-journal.json",
+            "app-api-jobs.json",
+            "app-agent-bots.json",
+            "app-preferences.json",
+            "routines.json",
+        ]
+        .contains(&name.as_str())
         {
             let recovery = match name.as_str() {
                 "generated" => "Only the local files referenced by the generation history are imported. Keep other files in the source backup.",
@@ -300,7 +273,6 @@ pub fn prepare(source: &Path) -> Result<Staged> {
         generated,
         bots,
         journal,
-        playlists,
         routines,
         preview: Preview {
             ticket: uuid::Uuid::new_v4().to_string(),
@@ -363,7 +335,6 @@ pub fn apply(
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(reason)?;
     crate::storage::media::setup(&tx)?;
-    crate::youtube::model::install_schema(&tx)?;
     crate::routines::model::install(&tx)?;
     crate::today::install(&tx)?;
     let mut routine_specs = Vec::new();
@@ -371,7 +342,7 @@ pub fn apply(
     let mut added = Counts::new();
     let mut existing = Counts::new();
     for kind in [
-        "project", "bot", "memory", "session", "message", "journal", "playlist", "routine",
+        "project", "bot", "memory", "session", "message", "journal", "routine",
     ] {
         let mut stmt = source
             .prepare("SELECT id,body FROM workspace_entities WHERE kind=? ORDER BY id")
@@ -380,8 +351,6 @@ pub fn apply(
             Box::new(staged.bots.iter().cloned().map(Ok))
         } else if kind == "routine" {
             Box::new(staged.routines.iter().cloned().map(Ok))
-        } else if kind == "playlist" {
-            Box::new(staged.playlists.iter().cloned().map(Ok))
         } else if kind == "journal" {
             Box::new(staged.journal.iter().cloned().map(Ok))
         } else {
@@ -557,13 +526,6 @@ pub fn apply(
                     routine_specs.push((target.clone(), organization.clone(), spec));
                     target
                 }
-                "playlist" => crate::youtube::model::migrate(
-                    &tx,
-                    orgs.get(field(&body, "org")?)
-                        .ok_or("Choose a playlist destination.")?,
-                    id,
-                    &body,
-                )?,
                 "journal" => {
                     let kind = field(&body, "kind")?;
                     let org = orgs

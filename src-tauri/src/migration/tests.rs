@@ -310,7 +310,7 @@ fn journal_entries_keep_the_original_message_project_date_and_completion_evidenc
 }
 
 #[test]
-fn selected_legacy_playlists_are_available_to_the_separately_installed_player() {
+fn legacy_playlists_are_left_in_the_backup_and_named_as_not_imported() {
     let source = tempfile::tempdir().unwrap();
     let target = tempfile::tempdir().unwrap();
     drop(backup(source.path()));
@@ -321,13 +321,16 @@ fn selected_legacy_playlists_are_available_to_the_separately_installed_player() 
     )
     .unwrap();
     let staged = prepare(source.path()).unwrap();
+    assert!(!staged.preview.counts.contains_key("playlist"));
+    assert!(staged
+        .preview
+        .deferred
+        .iter()
+        .any(|d| d.starts_with("app-youtube-playlists-hobby.json")));
     let mut db = crate::workspace::model::database(target.path()).unwrap();
     let orgs = BTreeMap::from([("hobby".into(), "personal".into())]);
     let result = apply(&staged, &mut db, &orgs).unwrap();
-    assert_eq!(result.get("playlist"), Some(&1));
-    let rows = crate::youtube::model::list(&db, "personal", None).unwrap();
-    assert_eq!(rows[0]["name"], "Focus");
-    assert_eq!(rows[0]["tracks"][0]["id"], "abcdefghijk");
+    assert!(!result.contains_key("playlist"));
 }
 
 #[test]

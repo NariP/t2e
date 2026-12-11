@@ -59,7 +59,6 @@ pub fn permits(command: &str) -> bool {
             | "today_overview"
             | "today_control"
             | "routines_control"
-            | "youtube_library"
             | "read_app_data"
             | "save_app_data"
             | "mutate_app_record"
