@@ -264,10 +264,17 @@ test("the journal keeps todos and notes by date, tag and project, moves a todo t
   await choose(view, h, "Invoice review 상태", "진행 중");
   await view.find(() => column(view, "Invoice review") === "진행 중", "in progress");
   await choose(view, h, "Invoice review 상태", "완료");
+  const proof = await view.find(
+    () => view.doc.querySelector('input[aria-label="완료 근거"]'),
+    "completion proof input",
+  );
+  h.type(proof, "April ledger checked");
+  await view.click("완료 확인");
   await view.find(
     () =>
       column(view, "Invoice review") === "완료" &&
-      journalEntry(view, "Invoice review").textContent.includes("완료 근거"),
+      journalEntry(view, "Invoice review").textContent.includes("완료 근거") &&
+      journalEntry(view, "Invoice review").textContent.includes("April ledger checked"),
     "done with completion proof",
   );
   await write(view, h, "일지 작성", {
@@ -321,6 +328,7 @@ test("the journal keeps todos and notes by date, tag and project, moves a todo t
     () =>
       column(view, "Invoice review") === "완료" &&
       journalEntry(view, "Invoice review").textContent.includes("완료 근거") &&
+      journalEntry(view, "Invoice review").textContent.includes("April ledger checked") &&
       journalEntry(view, "Mood board notes"),
     "saved records after reopening",
   );

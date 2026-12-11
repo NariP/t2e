@@ -68,13 +68,23 @@ export function setTodoStatus(
   entry: JournalEntry,
   status: TodoStatus,
   now = new Date().toISOString(),
+  evidence?: string,
 ): JournalEntry {
+  const note = evidence?.trim();
+  const completion =
+    status === "done"
+      ? note
+        ? { evidence: note, at: now }
+        : entry.done
+          ? entry.completion
+          : undefined
+      : undefined;
   return {
     ...entry,
     status,
     done: status === "done",
     updatedAt: now,
     completedAt: status === "done" ? now : undefined,
-    completion: undefined,
+    completion,
   };
 }

@@ -275,3 +275,12 @@
   background: var(--secondary);
   color: var(--foreground);
 }
+.journal-complete-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.journal-complete-form > input {
+  flex: 1 1 180px;
+}

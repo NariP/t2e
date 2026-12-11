@@ -51,6 +51,7 @@ export function JournalPanel({
   const [entries, setEntries] = useState<Entry[]>([]);
   const [draft, setDraft] = useState<Entry | null>(null);
   const [original, setOriginal] = useState<Entry | null>(null);
+  const [completing, setCompleting] = useState<{ entry: Entry; evidence: string } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [removed, setRemoved] = useState<Entry | null>(null);
   const [error, setError] = useState("");
@@ -85,6 +86,7 @@ export function JournalPanel({
     setShownOrg(org);
     setDraft(null);
     setOriginal(null);
+    setCompleting(null);
     setDeleting(null);
   }
   useEffect(() => {
@@ -102,6 +104,7 @@ export function JournalPanel({
         setEntries(await mutateRecord("journal", id, value, expected));
         setDraft(null);
         setOriginal(null);
+        setCompleting(null);
         setDeleting(null);
       },
       async (e) => {
@@ -178,6 +181,32 @@ export function JournalPanel({
     { value: "waiting", label: "대기" },
     { value: "done", label: "완료" },
   ];
+  const completionForm = (e: Entry) =>
+    completing?.entry.id === e.id && (
+      <form
+        className="journal-complete-form"
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          void persist(setTodoStatus(e, "done", undefined, completing.evidence), e);
+        }}
+      >
+        <Input
+          aria-label="완료 근거"
+          maxLength={4000}
+          placeholder="완료 근거 (예: PR #12, 배포 확인)"
+          value={completing.evidence}
+          onChange={(ev) =>
+            setCompleting((old) => (old ? { ...old, evidence: ev.target.value } : old))
+          }
+        />
+        <Button type="submit" size="sm" disabled={busy}>
+          완료 확인
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setCompleting(null)}>
+          취소
+        </Button>
+      </form>
+    );
   function renderEntry(e: Entry) {
     if (presentation === "brief") {
       const body =
@@ -217,7 +246,10 @@ export function JournalPanel({
                 variant="outline"
                 size="sm"
                 disabled={busy}
-                onClick={() => void persist(setTodoStatus(e, e.done ? "todo" : "done"), e)}
+                onClick={() => {
+                  if (e.done) void persist(setTodoStatus(e, "todo"), e);
+                  else setCompleting({ entry: e, evidence: e.completion?.evidence ?? "" });
+                }}
               >
                 {e.done ? "완료 취소" : "완료했어요"}
               </Button>
@@ -239,6 +271,7 @@ export function JournalPanel({
               </ChatLink>
             )}
           </div>
+          {completionForm(e)}
         </article>
       );
     }
@@ -272,12 +305,19 @@ export function JournalPanel({
         {e.kind === "todo" && (
           <Select
             label={`${e.title} 상태`}
-            value={todoStatus(e)}
+            value={completing?.entry.id === e.id ? "done" : todoStatus(e)}
             disabled={busy || readOnly}
-            onValueChange={(status) => void persist(setTodoStatus(e, status as TodoStatus), e)}
+            onValueChange={(status) => {
+              if (status === "done" && !e.done) {
+                setCompleting({ entry: e, evidence: e.completion?.evidence ?? "" });
+                return;
+              }
+              void persist(setTodoStatus(e, status as TodoStatus), e);
+            }}
             options={statuses}
           />
         )}
+        {completionForm(e)}
         <div className="journal-entry-actions">
           {!readOnly && (
             <>
@@ -455,6 +495,25 @@ export function JournalPanel({
             value={draft.content}
             onChange={(e) => setDraft({ ...draft, content: e.target.value })}
           />
+          {draft.kind === "todo" && draft.done && (
+            <Input
+              aria-label="완료 근거"
+              maxLength={4000}
+              placeholder="완료 근거"
+              value={draft.completion?.evidence ?? ""}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  completion: e.target.value.trim()
+                    ? {
+                        evidence: e.target.value,
+                        at: draft.completion?.at || draft.completedAt || new Date().toISOString(),
+                      }
+                    : undefined,
+                })
+              }
+            />
+          )}
           <div className="tool-controls">
             <Button disabled={busy || !draft.title.trim()}>저장</Button>
             <Button type="button" variant="ghost" onClick={() => setDraft(null)}>
