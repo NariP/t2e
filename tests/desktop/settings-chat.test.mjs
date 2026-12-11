@@ -103,8 +103,9 @@ test("chat reports every user setting, changes each one, and the settings screen
   );
   let view = app.view;
   const keys = Object.keys(changes);
+  const listed = [...keys, "org.personal.name", "org.personal.color", "remote.enabled"];
   await send(view, ASK);
-  const bare = await reported(view, "현재 설정", keys.length - 1);
+  const bare = await reported(view, "현재 설정", listed.length - 1);
   assert.ok(!("addon.pet.window" in bare), "a missing add-on has no settings to report");
   const addon = (path) => readFile(join("addons/desktop-pet", path), "utf8").then(JSON.parse);
   await app.backend.invoke("artifact_library", {
@@ -119,8 +120,8 @@ test("chat reports every user setting, changes each one, and the settings screen
     },
   });
   await send(view, ASK);
-  const before = await reported(view, "현재 설정", keys.length);
-  assert.deepEqual(Object.keys(before).sort(), keys.sort(), "every user setting is listed once");
+  const before = await reported(view, "현재 설정", listed.length);
+  assert.deepEqual(Object.keys(before).sort(), listed.sort(), "every user setting is listed once");
   assert.equal(before["ui.theme"], "light");
   assert.equal(before["bot.motion"], "on");
   assert.equal(before["history.days"], "30");
@@ -128,6 +129,9 @@ test("chat reports every user setting, changes each one, and the settings screen
   assert.equal(before["review.second"], "codex");
   assert.equal(before.language, "ko");
   assert.equal(before["addon.pet.window"], "off");
+  assert.equal(before["org.personal.name"], "Personal");
+  assert.equal(before["org.personal.color"], "#487b69");
+  assert.equal(before["remote.enabled"], "off");
   assert.equal(before["sleep.during-work"], "on");
   assert.equal(before["sleep.window"], "off");
   assert.equal(before["jobs.stall-minutes"], "30");
@@ -194,7 +198,7 @@ test("chat reports every user setting, changes each one, and the settings screen
   await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark after reopen");
   await check(view);
   await send(view, ASK);
-  const reopened = await reported(view, "현재 설정", keys.length, "바꾼 설정");
+  const reopened = await reported(view, "현재 설정", listed.length, "바꾼 설정");
   for (const [key, value] of Object.entries(changes))
     assert.equal(reopened[key], value, `${key} keeps its value after reopening`);
 
