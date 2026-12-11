@@ -134,6 +134,13 @@ test("the usage page shows the last seven days of Claude Code and Codex tokens f
     "터미널 등에서 직접": "$7.50 · 2.1M 토큰 · 요청 2회",
   });
   assert.equal(page.querySelector(".chart-summary strong").textContent, "$12.00");
+  await view.find(
+    () =>
+      [...page.querySelectorAll(".usage-card .metric")].every(
+        (m) => m.firstChild.textContent !== "···",
+      ) || null,
+    "usage cards finished loading",
+  );
   const cards = Object.fromEntries(
     [...page.querySelectorAll(".usage-card")].map((c) => [
       c.getAttribute("aria-label"),
