@@ -1,0 +1,214 @@
+diff --git a/crates/macos/src/tree/properties/array_fallback.rs b/crates/macos/src/tree/properties/array_fallback.rs
+new file mode 100644
+index 0000000..64c32c9
+--- /dev/null
++++ b/crates/macos/src/tree/properties/array_fallback.rs
+@@ -0,0 +1,56 @@
++use accessibility_sys::{
++    kAXErrorAttributeUnsupported, kAXErrorFailure, kAXErrorIllegalArgument, kAXErrorNotImplemented,
++    kAXErrorSuccess,
++};
++use core_foundation::{
++    array::CFArray,
++    base::{CFType, CFTypeRef},
++};
++use core_foundation_sys::base::{CFIndex, CFRelease};
++
++pub(crate) fn copy_array(
++    error: i32,
++    read: impl FnOnce() -> (i32, CFTypeRef),
++) -> Result<CFArray<CFType>, i32> {
++    if ![
++        kAXErrorFailure,
++        kAXErrorNotImplemented,
++        kAXErrorAttributeUnsupported,
++    ]
++    .contains(&error)
++    {
++        return Err(error);
++    }
++    let (fallback_error, value) = read();
++    if fallback_error != kAXErrorSuccess {
++        if !value.is_null() {
++            unsafe { CFRelease(value) };
++        }
++        return Err(fallback_error);
++    }
++    super::cf_type::created_cf_array(value).ok_or(i32::MIN)
++}
++
++pub(crate) fn copy_page(
++    error: i32,
++    index: CFIndex,
++    limit: CFIndex,
++    read: impl FnOnce() -> (i32, CFTypeRef),
++) -> Result<CFArray<CFType>, i32> {
++    if index < 0 || limit < 0 {
++        return Err(kAXErrorIllegalArgument);
++    }
++    let array = copy_array(error, read)?;
++    if index > array.len() {
++        return Err(kAXErrorIllegalArgument);
++    }
++    let end = index.saturating_add(limit).min(array.len());
++    let items: Vec<CFType> = (index..end)
++        .filter_map(|i| array.get(i).map(|v| (*v).clone()))
++        .collect();
++    Ok(CFArray::from_CFTypes(&items))
++}
++
++#[cfg(test)]
++#[path = "array_fallback_tests.rs"]
++mod tests;
+diff --git a/crates/macos/src/tree/properties/array_fallback_tests.rs b/crates/macos/src/tree/properties/array_fallback_tests.rs
+new file mode 100644
+index 0000000..2b74e51
+--- /dev/null
++++ b/crates/macos/src/tree/properties/array_fallback_tests.rs
+@@ -0,0 +1,91 @@
++use super::*;
++use accessibility_sys::{
++    kAXErrorAPIDisabled, kAXErrorCannotComplete, kAXErrorInvalidUIElement, kAXErrorNoValue,
++};
++use core_foundation::{
++    base::{CFRetain, TCFType},
++    string::CFString,
++};
++
++fn strings() -> (i32, CFTypeRef) {
++    let values = [
++        CFString::new("one"),
++        CFString::new("two"),
++        CFString::new("three"),
++    ];
++    let array = CFArray::from_CFTypes(&values);
++    (kAXErrorSuccess, unsafe { CFRetain(array.as_CFTypeRef()) })
++}
++
++#[test]
++fn unsupported_count_or_page_reader_uses_direct_attribute_once() {
++    for error in [
++        kAXErrorFailure,
++        kAXErrorNotImplemented,
++        kAXErrorAttributeUnsupported,
++    ] {
++        let mut calls = 0;
++        let array = copy_array(error, || {
++            calls += 1;
++            strings()
++        })
++        .unwrap();
++        assert_eq!(array.len(), 3);
++        assert_eq!(calls, 1);
++    }
++}
++
++#[test]
++fn permission_timeout_invalid_and_absent_errors_do_not_fallback() {
++    for error in [
++        kAXErrorAPIDisabled,
++        kAXErrorCannotComplete,
++        kAXErrorInvalidUIElement,
++        kAXErrorNoValue,
++    ] {
++        assert_eq!(
++            copy_array(error, || panic!("unexpected second read")).unwrap_err(),
++            error
++        );
++    }
++}
++
++#[test]
++fn recovered_page_keeps_offset_and_requested_bound() {
++    let array = copy_page(kAXErrorFailure, 1, 1, strings).unwrap();
++    assert_eq!(array.len(), 1);
++    assert_eq!(
++        array
++            .get(0)
++            .unwrap()
++            .downcast::<CFString>()
++            .unwrap()
++            .to_string(),
++        "two"
++    );
++    assert_eq!(copy_page(kAXErrorFailure, 2, 99, strings).unwrap().len(), 1);
++    assert_eq!(copy_page(kAXErrorFailure, 3, 5, strings).unwrap().len(), 0);
++    assert!(copy_page(kAXErrorFailure, 4, 5, strings).is_err());
++    assert!(copy_page(kAXErrorFailure, -1, 5, || panic!("invalid range read")).is_err());
++}
++
++#[test]
++fn unreadable_or_malformed_array_is_not_an_empty_success() {
++    assert_eq!(
++        copy_array(kAXErrorFailure, || (
++            kAXErrorCannotComplete,
++            std::ptr::null()
++        ))
++        .unwrap_err(),
++        kAXErrorCannotComplete
++    );
++    assert!(copy_array(kAXErrorFailure, || (kAXErrorSuccess, std::ptr::null())).is_err());
++    let text = CFString::new("not an array");
++    assert!(
++        copy_array(kAXErrorFailure, || (kAXErrorSuccess, unsafe {
++            CFRetain(text.as_CFTypeRef())
++        }))
++        .is_err()
++    );
++    assert_eq!(text.to_string(), "not an array");
++}
+diff --git a/crates/macos/src/tree/properties/ax_ipc.rs b/crates/macos/src/tree/properties/ax_ipc.rs
+index 951b697..453df6b 100644
+--- a/crates/macos/src/tree/properties/ax_ipc.rs
++++ b/crates/macos/src/tree/properties/ax_ipc.rs
+@@ -148,7 +148,22 @@ pub(crate) fn copy_attribute_values(
+         },
+         Err(error) => adapter_error_to_ax(&error),
+     };
+-    (error, values)
++    if error == kAXErrorSuccess {
++        return (error, values);
++    }
++    if !values.is_null() {
++        unsafe { core_foundation_sys::base::CFRelease(values as CFTypeRef) };
++    }
++    match super::array_fallback::copy_page(error, index, max_values, || {
++        copy_attribute_value(element, attribute, deadline)
++    }) {
++        Ok(array) => {
++            use core_foundation::base::TCFType;
++            let value = unsafe { core_foundation_sys::base::CFRetain(array.as_CFTypeRef()) };
++            (kAXErrorSuccess, value as CFArrayRef)
++        }
++        Err(error) => (error, std::ptr::null()),
++    }
+ }
+ 
+ #[cfg(target_os = "macos")]
+@@ -183,10 +198,13 @@ pub(crate) fn attribute_value_count(
+         Ok(_) => unsafe { AXUIElementGetAttributeValueCount(element.0, attribute, &mut count) },
+         Err(error) => adapter_error_to_ax(&error),
+     };
+-    if error != kAXErrorSuccess {
+-        return Err(error);
++    if error == kAXErrorSuccess {
++        return usize::try_from(count).map_err(|_| i32::MIN);
+     }
+-    usize::try_from(count).map_err(|_| i32::MIN)
++    let array = super::array_fallback::copy_array(error, || {
++        copy_attribute_value(element, attribute, deadline)
++    })?;
++    usize::try_from(array.len()).map_err(|_| i32::MIN)
+ }
+ 
+ #[cfg(target_os = "macos")]
+diff --git a/crates/macos/src/tree/properties/mod.rs b/crates/macos/src/tree/properties/mod.rs
+index f30fc8d..91e1637 100644
+--- a/crates/macos/src/tree/properties/mod.rs
++++ b/crates/macos/src/tree/properties/mod.rs
+@@ -1,3 +1,5 @@
++#[cfg(target_os = "macos")]
++pub(crate) mod array_fallback;
+ pub(crate) mod action_list;
+ pub(crate) mod attributes;
+ pub(crate) mod ax_absence;

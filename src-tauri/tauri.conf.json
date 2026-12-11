@@ -33,7 +33,8 @@
       "../NOTICE": "NOTICE",
       "../TRADEMARK.md": "TRADEMARK.md",
       "../.out/simulator/": "simulator/",
-      "../.out/agent-bridge/": "agent-bridge/"
+      "../.out/agent-bridge/": "agent-bridge/",
+      "../.out/agent-desktop/": "agent-desktop/"
     },
     "icon": [
       "icons/icon.png",
