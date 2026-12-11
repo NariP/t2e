@@ -87,17 +87,27 @@ fn status(binary: &OsStr, args: &[&str]) -> Result<Value> {
 }
 pub struct Proxy {
     pub origin: String,
-    child: Child,
+    child: Option<Child>,
 }
 impl Drop for Proxy {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 impl Proxy {
     pub fn active(&mut self) -> bool {
-        self.child.try_wait().is_ok_and(|s| s.is_none())
+        self.child
+            .as_mut()
+            .is_none_or(|child| child.try_wait().is_ok_and(|s| s.is_none()))
+    }
+    pub fn loopback(port: u16) -> Self {
+        Self {
+            origin: format!("http://127.0.0.1:{port}"),
+            child: None,
+        }
     }
     pub fn open(port: u16) -> Result<Self> {
         Self::with_cli(cli(), port)
@@ -128,7 +138,7 @@ impl Proxy {
             .map_err(|_| "Could not start Tailscale Serve".to_owned())?;
         let mut proxy = Self {
             origin: format!("https://{key}"),
-            child,
+            child: Some(child),
         };
         for _ in 0..12 {
             if !proxy.active() {

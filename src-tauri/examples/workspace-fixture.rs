@@ -612,13 +612,17 @@ fn chrome_pair_start(
 }
 type Forwarder = (App<MockRuntime>, WebviewWindow<MockRuntime>);
 fn forwarder(path: &Path) -> Result<Forwarder, String> {
+    let remote = t2e::remote::Remote::shared().clone();
+    remote.set_resume(std::sync::Arc::new(|_| {}));
     let app = mock_builder()
         .manage(ProfileRoot::open(path.to_owned()).map_err(|e| e.to_string())?)
         .manage(t2e::storage::Maintenance::default())
         .manage(t2e::organizations::process::Processes::default())
         .manage(t2e::renderer::replies::Replies::default())
+        .manage(remote)
         .invoke_handler(tauri::generate_handler![
             t2e::renderer::replies::reply_snapshot,
+            t2e::remote::remote_control,
             t2e::organizations::renderer_git::session_git,
             t2e::storage::media_host::archived_preview,
             t2e::storage::media_host::archived_clean,

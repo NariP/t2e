@@ -30,8 +30,13 @@ impl Remote {
         static SHARED: OnceLock<Remote> = OnceLock::new();
         SHARED.get_or_init(Remote::default)
     }
+    pub fn set_resume(&self, resume: Resume) {
+        if let Ok(mut saved) = self.1.lock() {
+            *saved = Some(resume);
+        }
+    }
 }
-pub(super) type Resume = Arc<dyn Fn(String) + Send + Sync>;
+pub type Resume = Arc<dyn Fn(String) + Send + Sync>;
 struct Active {
     previews: previews::Shared,
     proxy: serve::Proxy,
@@ -75,15 +80,22 @@ pub enum Action {
     },
 }
 
+fn isolated_profile() -> bool {
+    crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some()
+}
 fn connect(resume: Resume, root: &Path) -> Result<Active, String> {
-    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("A test profile uses an isolated Tailscale transport.".into());
-    }
+    connect_with(resume, root, isolated_profile())
+}
+fn connect_with(resume: Resume, root: &Path, isolated: bool) -> Result<Active, String> {
     let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .map_err(|e| format!("Could not open loopback listener: {e}"))?;
     socket.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = socket.local_addr().map_err(|e| e.to_string())?.port();
-    let proxy = serve::Proxy::open(port)?;
+    let proxy = if isolated {
+        serve::Proxy::loopback(port)
+    } else {
+        serve::Proxy::open(port)?
+    };
     let previews = previews::Shared::default();
     let router = http::with_resume(
         root.to_owned(),
@@ -91,9 +103,10 @@ fn connect(resume: Resume, root: &Path) -> Result<Active, String> {
         previews.clone(),
         resume,
     );
-    let listener = tokio::net::TcpListener::from_std(socket).map_err(|e| e.to_string())?;
-    let task = tokio::spawn(async move {
-        let _ = axum::serve(listener, router).await;
+    let tauri::async_runtime::JoinHandle::Tokio(task) = tauri::async_runtime::spawn(async move {
+        if let Ok(listener) = tokio::net::TcpListener::from_std(socket) {
+            let _ = axum::serve(listener, router).await;
+        }
     });
     Ok(Active {
         proxy,
@@ -106,6 +119,15 @@ fn control(
     lock: &Mutex<Option<Active>>,
     root: PathBuf,
     action: Action,
+) -> Result<Value, String> {
+    control_with(resume, lock, root, action, isolated_profile())
+}
+fn control_with(
+    resume: Option<Resume>,
+    lock: &Mutex<Option<Active>>,
+    root: PathBuf,
+    action: Action,
+    isolated: bool,
 ) -> Result<Value, String> {
     let mut session = lock.lock().map_err(|_| "Remote session unavailable")?;
     if session
@@ -128,9 +150,10 @@ fn control(
         Action::Enable => {
             if session.is_none() {
                 store::invalidate_codes(&db)?;
-                *session = Some(connect(
+                *session = Some(connect_with(
                     resume.ok_or("Remote service is unavailable in an isolated host")?,
                     &root,
+                    isolated,
                 )?);
             }
         }
@@ -222,10 +245,8 @@ pub fn restore(app: &tauri::AppHandle, root: &Path) {
                 .await;
         });
     });
-    if let Ok(mut saved) = app.state::<Remote>().1.lock() {
-        *saved = Some(resume.clone());
-    }
-    let isolated = crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some();
+    app.state::<Remote>().set_resume(resume.clone());
+    let isolated = isolated_profile();
     if isolated || !root.join("workspace.sqlite3").is_file() {
         return;
     }
