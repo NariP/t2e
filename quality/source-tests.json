@@ -2916,5 +2916,37 @@
     "ids": [
       "F01-19"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-chat-lifecycle.test.mjs",
+    "name": "AC-23 a list add-on asked for in chat is saved, exported, installed from that exported folder through the add-on install flow, and its header menu item opens the one tab that shows the list",
+    "ids": [
+      "AC-23"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-chat-lifecycle.test.mjs",
+    "name": "AC-23 an add-on draft whose panel entry path has no file is refused by the creation tool, the conversation names that path, shows no draft card and saves nothing",
+    "ids": [
+      "AC-23"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-chat-lifecycle.test.mjs",
+    "name": "AC-23 an add-on with no screen goes through the same chat draft, save, export and folder install, shows no tab or header entry, and its registered action runs from the installed copy",
+    "ids": [
+      "AC-23"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-chat-lifecycle.test.mjs",
+    "name": "AC-26 a chat-made Muse tab is previewed, exported and installed from the private Git stand-in; a menu rename asked in chat shows on the card while the exported and installed copies keep the old name until export and update, and a later version without its entry file fails on update while the tab still opens",
+    "ids": [
+      "AC-26"
+    ]
   }
 ]

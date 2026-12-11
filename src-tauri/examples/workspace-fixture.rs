@@ -96,6 +96,9 @@ fn runner_tools(
         if let Some(card) = result["card"].as_str() {
             shown.push_str(&format!("\n{card}"));
         }
+        if let Some(error) = result["error"].as_str() {
+            shown.push_str(&format!("\n{action}: {error}"));
+        }
         let mut log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
