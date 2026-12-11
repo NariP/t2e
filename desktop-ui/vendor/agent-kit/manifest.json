@@ -1,0 +1,26 @@
+{
+  "repository": "https://github.com/NariP/agent-kit",
+  "commit": "e7ef131b1cf8c7785fc85ec84a76e3e54f161d88",
+  "localChanges": [],
+  "files": {
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "NOTICE": "c3f38ef5fcc0569b0a1ab6d76202cb954573e50e7473e76d6dae18cd279fe6ac",
+    "chat-core/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "chat-core/README.md": "f572c67981c6ac32fff87a0b2e8280c7d3a370dd9b23306ea4ca93512fe0a4b7",
+    "chat-core/package.json": "5c58226794ce0d39f0010119630372ef4902e9ec40f09e65c1b0f425336c83e1",
+    "chat-core/src/context.d.mts": "385b42ec5b63dbb227b67cb4f616f03e27d70450a895f1fce1883f9740330940",
+    "chat-core/src/context.mjs": "c1f0ddda255c7810879a692bd2064d4e4756a32fc8d520f6e9eddac6fe1cc132",
+    "chat-core/src/evidence.d.mts": "4bed6c72f60feefb9bfe27b6f5a55c3d7c3790783292c6e9448f586c86e169ed",
+    "chat-core/src/evidence.mjs": "6e0de41a7ed8e1b56a0ade961b4344cd4eaa6fd5e66fb20a61876cbbe7484411",
+    "chat-core/src/feedback.d.mts": "5c537282c74b20d2708197d9ef5f07aacdbd08d4136f90b1638c15d924890014",
+    "chat-core/src/feedback.mjs": "0f5fe0bdfd2db412504c05264e6fdca2697914bc04c98123a2d3a4b504968e19",
+    "chat-core/src/index.d.mts": "8ed40f0f205a099b0d4b4cd4c8635d044303320fce9c8d7ced769f761d6d6ca1",
+    "chat-core/src/index.mjs": "8ed40f0f205a099b0d4b4cd4c8635d044303320fce9c8d7ced769f761d6d6ca1",
+    "chat-core/src/structured.d.mts": "f8646e97affbd63a6a60a2f39c9e210388983ee5e9fcb2ce75b07e1039585596",
+    "chat-core/src/structured.mjs": "3a05192432c7ad5df6bed355127a0809995a93eeb49a25e60e97588aca55408f",
+    "mobile-view/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "mobile-view/package.json": "b8e22c83f06d00b28f17399fef43e829d2e73163f9c6cbee00b2bd143f397181",
+    "mobile-view/src/index.d.mts": "4f7c8e67a2745b5770f52bc16aa061dd1584fe1cfd21efbb82ea401b6aab37ee",
+    "mobile-view/src/index.mjs": "d9cae5837a3de53e5c014096fce521d255742313b71636b8cbae2db543b51ad2"
+  }
+}

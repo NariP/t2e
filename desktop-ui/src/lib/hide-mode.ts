@@ -85,18 +85,21 @@ export function visibleWorkspace(data: Workspace, hide: HideSettings): Workspace
 export function withoutHiddenOrgs<T>(value: T, hide: HideSettings): T {
   if (!hide.on || !hide.orgs.length) return value;
   const orgs = new Set(hide.orgs);
+  const hiddenItem = (item: unknown) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+    const row = item as { org?: unknown; organization?: unknown; organizations?: unknown };
+    if (typeof row.org === "string" && orgs.has(row.org)) return true;
+    if (typeof row.organization === "string" && orgs.has(row.organization)) return true;
+    if (Array.isArray(row.organizations))
+      return row.organizations.some((id) => typeof id === "string" && orgs.has(id));
+    return false;
+  };
   const walk = (node: unknown): unknown => {
     if (Array.isArray(node)) {
       let changed = false;
       const out: unknown[] = [];
       for (const item of node) {
-        if (
-          item &&
-          typeof item === "object" &&
-          !Array.isArray(item) &&
-          typeof (item as { org?: unknown }).org === "string" &&
-          orgs.has((item as { org: string }).org)
-        ) {
+        if (hiddenItem(item)) {
           changed = true;
           continue;
         }

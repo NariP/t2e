@@ -159,10 +159,18 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
     return () => clearInterval(timer);
   }, [sid, active, session?.owner, rpc]);
   useEffect(() => {
-    if (sessionId)
-      void rpc<{ id: string; name?: string }[]>("request", { id: sessionId, action: "apps" })
-        .then(setApps)
-        .catch(() => setApps([]));
+    if (!sessionId) return;
+    let live = true;
+    void rpc<{ id: string; name?: string }[]>("request", { id: sessionId, action: "apps" })
+      .then((next) => {
+        if (live) setApps(next);
+      })
+      .catch(() => {
+        if (live) setApps([]);
+      });
+    return () => {
+      live = false;
+    };
   }, [sessionId, rpc]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {

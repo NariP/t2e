@@ -5,6 +5,8 @@ import { PROVIDERS, providerName } from "@/lib/providers";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useState } from "react";
 
+const FIGMA_PROVIDERS = PROVIDERS.filter((provider) => provider !== "gemini");
+
 const labels: Record<string, string> = {
   connected: "연결 확인",
   authenticated: "로그인 확인 · 도구 호출 미검증",
@@ -50,7 +52,7 @@ export function FigmaConnectionPanel() {
       >
         연결 상태 확인
       </Button>
-      {PROVIDERS.map((provider) => (
+      {FIGMA_PROVIDERS.map((provider) => (
         <div className="figma-provider" key={provider}>
           <strong>{providerName(provider, true)}</strong>
           <span>{labels[status?.[provider] || ""] || "확인 전"}</span>
@@ -72,6 +74,7 @@ export function FigmaConnectionPanel() {
           </Button>
         </div>
       ))}
+      <p>Figma MCP는 Claude Code·Codex에서 지원합니다.</p>
       <p>
         로그인을 누르면 브라우저에서 계정과 접근 권한을 확인합니다. 연결 후 새 프로젝트 대화에서
         Figma 링크를 붙여 넣어 요청하세요.

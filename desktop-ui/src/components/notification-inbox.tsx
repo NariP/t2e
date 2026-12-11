@@ -174,7 +174,7 @@ export function NotificationInbox({
                   ? `마지막 확인 ${new Date(s.lastChecked).toLocaleString("ko-KR")}`
                   : "아직 수집하지 않았어요"}
               </p>
-              {s.error && <p role="alert">{s.error}</p>}
+              {s.error && <p role="alert">{errorMessage(s.error, "알림을 가져오지 못했어요.")}</p>}
               <Button
                 variant="outline"
                 disabled={busy}

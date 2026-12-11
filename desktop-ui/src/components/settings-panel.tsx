@@ -4,7 +4,7 @@ import { useBots } from "@/lib/bots";
 import { useDebug } from "@/lib/debug";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { setHide, useHide } from "@/lib/hide-mode";
-import { ORGS, SHARED } from "@/lib/orgs";
+import { ORGS } from "@/lib/orgs";
 import { PROVIDERS, providerName } from "@/lib/providers";
 import { type Preference, applyPreferences } from "@/lib/settings";
 import { signals } from "@/lib/signals";
@@ -54,10 +54,7 @@ function HideSettings() {
           <div className="hide-pick">
             <span>가릴 조직</span>
             <div>
-              {[
-                ...ORGS.map((o) => ({ id: o.id, label: o.label })),
-                { id: SHARED, label: "공용" },
-              ].map(({ id, label }) => (
+              {ORGS.map(({ id, label }) => (
                 <Checkbox
                   key={id}
                   checked={hide.orgs.includes(id)}

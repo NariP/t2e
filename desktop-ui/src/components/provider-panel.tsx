@@ -764,7 +764,7 @@ export function CreativePanel({ org }: { org: string }) {
                 일부 결과를 로컬에 보관하지 못했어요. 새로고침으로 다시 시도할 수 있어요.
               </output>
             ) : null}
-            {job.error && <p>{job.error}</p>}
+            {job.error && <p>{errorMessage(job.error, "생성 작업을 마치지 못했어요.")}</p>}
             {job.pollError && <output>상태 조회 지연: {job.pollError}</output>}
             {stage(job) === "unknown" && (
               <p>공급자에서 접수 여부를 확인하세요. 자동으로 재요청하지 않습니다.</p>

@@ -71,3 +71,19 @@ test("backend answers lose rows of hidden organizations and are returned as-is w
   assert.equal(withoutHiddenOrgs(clean, hide), clean);
   assert.equal(withoutHiddenOrgs(answer, { ...hide, on: false }), answer);
 });
+test("withoutHiddenOrgs also filters records carrying organization or organizations fields", () => {
+  const remoteStatus = {
+    devices: [
+      { id: "d1", organization: "open" },
+      { id: "d2", organization: "secret" },
+      { id: "d3", organizations: ["open"] },
+      { id: "d4", organizations: ["open", "secret"] },
+    ],
+  };
+  assert.deepEqual(withoutHiddenOrgs(remoteStatus, hide), {
+    devices: [
+      { id: "d1", organization: "open" },
+      { id: "d3", organizations: ["open"] },
+    ],
+  });
+});

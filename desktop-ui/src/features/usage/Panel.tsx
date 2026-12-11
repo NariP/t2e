@@ -96,6 +96,9 @@ export function Balances({ org, language }: { org: string; language: Language })
     );
   }
   const item = items.find((i) => i.id === id);
+  const boundService = directory?.connectorBindings?.find(
+    (b) => b.connectorId === id && b.organization === org,
+  )?.service;
   return (
     <Card className="gap-4 rounded-[14px] py-5 shadow-none">
       <CardHeader className="px-5">
@@ -245,7 +248,7 @@ export function Balances({ org, language }: { org: string; language: Language })
                           !a.archived &&
                           !a.needsReconnect &&
                           a.scope.includes(org) &&
-                          a.service === id,
+                          (!boundService || a.service === boundService),
                       )
                       .map((a) => ({ value: a.id, label: a.label })) ?? []),
                   ]}

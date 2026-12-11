@@ -445,3 +445,74 @@ test("billing console reading appears only with the billing add-on, names only t
     { service: "Sample Billing", value: "17.25", unit: "USD", binding: null },
   ]);
 });
+
+test("balance connector account dropdown lists eligible accounts for the bound service instead of comparing against the connector UUID", async (t) => {
+  const authConnector = {
+    manifest: {
+      schemaVersion: 1,
+      packageId: "7a9b3c4d-1e2f-4a5b-8c6d-9e0f1a2b3c4d",
+      name: "Auth balance",
+      version: "1.0.0",
+      kind: "connector",
+      requiresAuth: true,
+      baseUrl: "https://auth-balance.example.invalid",
+      actions: [{ id: "balance", title: "Read balance", operation: "read", path: "/account" }],
+    },
+    files: {},
+  };
+  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const created = await app.backend.invoke("artifact_library", {
+    request: {
+      op: "create",
+      requestId: crypto.randomUUID(),
+      bundle: authConnector,
+      context: { organization: "personal" },
+    },
+  });
+  await app.backend.invoke("write_profile_section", {
+    section: "organizations",
+    value: {
+      ...organizations,
+      accounts: [
+        {
+          id: "acc-sample",
+          label: "Sample Cloud Key",
+          service: "sample-cloud",
+          owner: "personal",
+          scope: ["personal"],
+        },
+        {
+          id: "acc-other",
+          label: "Other Service Key",
+          service: "other-service",
+          owner: "personal",
+          scope: ["personal"],
+        },
+      ],
+      connectorBindings: [
+        {
+          connectorId: created.id,
+          organization: "personal",
+          origin: "https://auth-balance.example.invalid",
+          service: "sample-cloud",
+        },
+      ],
+    },
+  });
+  const view = await app.restart();
+  const page = await usagePage(app);
+  await view.find(() => page.textContent.includes("기록된 잔액이 없어요."), "empty balances");
+  type(view, "서비스", "Sample Cloud");
+  type(view, "금액", "10");
+  type(view, "단위", "USD");
+  await view.click("잔액 저장");
+  await view.find(() => page.textContent.includes("Sample Cloud"), "saved balance");
+  await view.click("Sample Cloud 연결");
+  await chooseOption(view, "잔액 커넥터", "Auth balance");
+  await chooseOption(view, "조회 동작", "Read balance");
+  await chooseOption(view, "계정", "Sample Cloud Key");
+  await view.click("조회 연결 저장");
+  await view.find(() => page.textContent.includes("읽기 커넥터 연결됨"), "linked with account");
+  const last = app.backend.calls.filter((c) => c.command === "usage_balances").at(-1);
+  assert.equal(last.args.action.binding.account, "acc-sample");
+});

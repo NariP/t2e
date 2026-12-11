@@ -3,6 +3,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import byte from "../../../../integrations/byteplus-video/artifact.json";
@@ -287,7 +288,13 @@ export function Generation({ org, ko, threads }: Props) {
                   {job.remote && ` · ${job.remote}`}
                 </p>
                 {job.error && (
-                  <p className="text-[13px] leading-relaxed text-muted-foreground">{job.error}</p>
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">
+                    {errorMessage(
+                      job.error,
+                      { ko: "생성 작업을 마치지 못했어요.", en: "Could not complete generation." },
+                      ko ? "ko" : "en",
+                    )}
+                  </p>
                 )}
                 {(job.state === "queued" || job.state === "blocked") && (
                   <Button

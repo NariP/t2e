@@ -133,7 +133,11 @@ export function RemoteSettings() {
         </Button>
       </div>
       {!nativeWorkspace && <p>설치한 T2E Mac 앱에서 연결을 설정해 주세요.</p>}
-      {(error || status?.error) && <p role="alert">{error || status?.error}</p>}
+      {(error || status?.error) && (
+        <p role="alert">
+          {error || errorMessage(status?.error, "원격 연결 상태를 확인하지 못했어요.")}
+        </p>
+      )}
       <p>
         Mac이 켜져 있고 T2E와 Tailscale이 연결된 동안 사용할 수 있어요. 휴대폰도 같은 Tailscale
         계정에 연결해 주세요.

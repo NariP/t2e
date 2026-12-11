@@ -116,7 +116,7 @@ export function BotTaskBoard({
                 <span className="bot-board-line">
                   {s.approvals?.[0]?.title ||
                     (s.status === "failed" && s.error
-                      ? s.error.split("\n")[0]
+                      ? errorMessage(s.error, "맡긴 일을 마치지 못했어요.")
                       : s.activities.at(-1)?.text)}
                 </span>
               )}

@@ -291,10 +291,10 @@ export function WorkspaceMedia({
           if (current.current === threadId) setError(String(e));
         },
         async () => {
+          onSaving?.(false);
           if (current.current === threadId) {
             active.current = false;
             setBusy(false);
-            onSaving?.(false);
           }
         },
       );

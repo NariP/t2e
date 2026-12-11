@@ -40,7 +40,7 @@ test("hiding chosen organizations from Settings > General removes their projects
   const names = [...settings.querySelectorAll(".hide-pick label.ui-checkbox")].map((el) =>
     el.textContent.trim(),
   );
-  assert.deepEqual(names.slice(0, 2), ["Personal", "Atelier"]);
+  assert.deepEqual(names, ["Personal", "Atelier"]);
   view.doc.addEventListener("click", (event) => {
     if (event.target.matches?.('label.ui-checkbox > button[role="checkbox"]'))
       event.preventDefault();
@@ -112,6 +112,9 @@ test("a bot chosen in Settings > General disappears from the bots screen while h
   await view.find(() => view.doc.body.textContent.includes("Memo Keeper"), "other bot shown");
   await pause(100);
   assert.ok(!view.doc.body.textContent.includes("Errand Runner"));
+  const w = view.doc.defaultView;
+  w.dispatchEvent(new w.KeyboardEvent("keydown", { key: "H", metaKey: true, shiftKey: true }));
+  await view.find(() => view.doc.body.textContent.includes("Errand Runner"), "hidden bot restored");
 });
 
 test("toggling hide mode on and off preserves hidden organization tabs and unsent drafts", async (t) => {

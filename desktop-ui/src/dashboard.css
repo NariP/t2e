@@ -243,6 +243,10 @@ h1 {
   background: var(--agent-codex);
   color: var(--agent-codex-foreground);
 }
+.agent-mark.gemini {
+  background: var(--agent-gemini);
+  color: var(--agent-gemini-foreground);
+}
 .agent-mark.neutral {
   background: var(--agent-neutral);
   color: var(--agent-neutral-foreground);
@@ -417,6 +421,10 @@ h1 {
 .legend-codex,
 .bar-codex {
   background: var(--chart-3);
+}
+.legend-gemini,
+.bar-gemini {
+  background: var(--agent-gemini-foreground);
 }
 .usage-chart {
   height: 160px;
@@ -1343,7 +1351,8 @@ main {
   }
 }
 .agent-mark.claude,
-.agent-mark.codex {
+.agent-mark.codex,
+.agent-mark.gemini {
   background: transparent;
 }
 .agent-mark img {

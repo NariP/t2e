@@ -213,6 +213,10 @@ test("F08-12 the Figma account page checks each runner's Figma MCP sign-in, sign
   h.key(service, "Enter");
   (await view.find(() => h.byText('[role="option"]', "Figma"), "Figma option")).click();
   const box = await view.find(() => view.doc.querySelector(".figma-connection"), "Figma box");
+  const geminiRow = [...box.querySelectorAll(".figma-provider")].find((r) =>
+    r.textContent.includes("Gemini"),
+  );
+  assert.equal(geminiRow?.querySelector("button:not(:disabled)") ?? null, null);
   await view.click("연결 상태 확인");
   const rows = () =>
     [...box.querySelectorAll(".figma-provider")].map((r) =>
@@ -275,6 +279,10 @@ test("F08-12 a Figma connection that Claude Code has registered but not signed i
   h.key(service, "Enter");
   (await view.find(() => h.byText('[role="option"]', "Figma"), "Figma option")).click();
   const box = await view.find(() => view.doc.querySelector(".figma-connection"), "Figma box");
+  const geminiRow = [...box.querySelectorAll(".figma-provider")].find((r) =>
+    r.textContent.includes("Gemini"),
+  );
+  assert.equal(geminiRow?.querySelector("button:not(:disabled)") ?? null, null);
   await view.click("연결 상태 확인");
   const row = (name) =>
     [...box.querySelectorAll(".figma-provider")].find((r) => r.textContent.includes(name));

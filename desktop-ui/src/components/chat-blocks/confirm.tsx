@@ -5,7 +5,7 @@ import {
   type ConfirmTicket,
   applyTicketOutcome,
 } from "@/lib/confirm-ticket";
-import { optionalRead } from "@/lib/error-text";
+import { errorMessage, optionalRead } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -85,7 +85,7 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
   const shownError =
     loadError ??
     actionError ??
-    (review?.state === "failed" ? (review.error ?? "작업을 완료하지 못했어요.") : null);
+    (review?.state === "failed" ? errorMessage(review.error, "작업을 완료하지 못했어요.") : null);
   const until = review
     ? new Date(review.expires * 1000).toLocaleTimeString("ko-KR", {
         hour: "2-digit",

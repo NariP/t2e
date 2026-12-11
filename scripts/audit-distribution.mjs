@@ -131,6 +131,32 @@ export async function auditDistribution(source, app) {
     }
     fingerprints[kit] = manifest.commit;
   }
+  const uiKitFolder = "desktop-ui/vendor/agent-kit";
+  const uiPinned = await readFile(new URL(`../${uiKitFolder}/manifest.json`, import.meta.url));
+  const uiManifest = JSON.parse(uiPinned);
+  const tarEntries = new Set(
+    execFileSync("tar", ["-tzf", source], { encoding: "utf8" })
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
+  const uiInSource = tarEntries.has(`${uiKitFolder}/manifest.json`);
+  if (
+    uiInSource &&
+    !uiPinned.equals(execFileSync("tar", ["-xOf", source, `${uiKitFolder}/manifest.json`]))
+  )
+    throw Error("Changed desktop-ui agent-kit manifest in candidate");
+  for (const [path, hash] of Object.entries(uiManifest.files)) {
+    const localData = await readFile(new URL(`../${uiKitFolder}/${path}`, import.meta.url));
+    if (createHash("sha256").update(localData).digest("hex") !== hash)
+      throw Error(`Changed desktop-ui agent-kit/${path} on disk`);
+    if (uiInSource) {
+      const sourceData = execFileSync("tar", ["-xOf", source, `${uiKitFolder}/${path}`]);
+      if (createHash("sha256").update(sourceData).digest("hex") !== hash)
+        throw Error(`Changed desktop-ui agent-kit/${path} in source archive`);
+    }
+  }
+  fingerprints["desktop-ui-agent-kit"] = uiManifest.commit;
   const temp = await mkdtemp(join(tmpdir(), "t2e-audit-"));
   try {
     const expected = await generateAttribution(temp);

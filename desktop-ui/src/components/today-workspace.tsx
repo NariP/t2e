@@ -577,7 +577,7 @@ export function TodayWorkspace({
                 />
               ))}
               {assistant?.error && !submission.isPreviousFailure(assistant) && (
-                <p role="alert">{assistant.error}</p>
+                <p role="alert">{errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}</p>
               )}
             </div>
             {!conversation && <TodayBriefing onOpen={launch} onAgents={() => open("agents")} />}

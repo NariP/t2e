@@ -21,6 +21,7 @@ const subscribe = (notify: () => void) => {
     listeners.delete(notify);
   };
 };
+export const subscribeOrganizations = (notify: () => void) => subscribe(notify);
 export const useOrganizations = () => useSyncExternalStore(subscribe, () => ORGS);
 export function setOrganizations(rows: { id: string; name: string }[], current?: string | null) {
   const next = current && rows.some((row) => row.id === current) ? current : ALL;

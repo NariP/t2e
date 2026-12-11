@@ -874,7 +874,9 @@ export default function RemoteApp() {
                   }}
                 />
               )}
-              {session?.error && <p role="alert">{session.error}</p>}
+              {session?.error && (
+                <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
+              )}
               {session?.approvals.map((a) => (
                 <article className="tool-card" key={a.id}>
                   <h3>{a.title}</h3>

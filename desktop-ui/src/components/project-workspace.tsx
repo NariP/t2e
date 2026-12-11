@@ -967,7 +967,9 @@ export function ProjectWorkspace({
                       <SubmittedMessage drafts={submission.pending} projectId={project.id} />
                       {hasDeploymentActivity(session) && <DeploymentChatCard session={session} />}
                       {session?.error && !submission.isPreviousFailure(session) && (
-                        <div className="workspace-error">{session.error}</div>
+                        <div className="workspace-error">
+                          {errorMessage(session.error, "대화 작업을 마치지 못했어요.")}
+                        </div>
                       )}
                       {session?.approvals.map((a) => (
                         <ApprovalCard

@@ -105,6 +105,8 @@
   --agent-claude-foreground: #bf8d72;
   --agent-codex: #f0edf5;
   --agent-codex-foreground: #8e839b;
+  --agent-gemini: #eaf1fb;
+  --agent-gemini-foreground: #5a7fb8;
   --agent-neutral: #f8ebf2;
   --agent-neutral-foreground: #b97a9d;
   --empty-icon: #b4a0ae;
@@ -291,6 +293,8 @@
   --agent-claude-foreground: #bf8d72;
   --agent-codex: #f0edf5;
   --agent-codex-foreground: #8e839b;
+  --agent-gemini: #eaf1fb;
+  --agent-gemini-foreground: #5a7fb8;
   --agent-neutral: #f8ebf2;
   --agent-neutral-foreground: #b97a9d;
   --empty-icon: #b4a0ae;

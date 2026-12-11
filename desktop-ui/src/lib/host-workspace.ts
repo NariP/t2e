@@ -3,7 +3,7 @@ import type { BotRow } from "./bots";
 import { classifiedPrompt } from "./connector-actions";
 import { decisionQuestions } from "./decision-format";
 import { optionalRead } from "./error-text";
-import { ORGS, currentOrg } from "./orgs";
+import { ORGS, currentOrg, subscribeOrganizations } from "./orgs";
 import type { Provider } from "./providers";
 import type { Project, Session } from "./workspace";
 import type { SyncRequest, SyncResponse } from "./workspace-sync";
@@ -73,9 +73,15 @@ let index: Index = { projects: [], sessions: [], bots: [] };
 let summaries = new Map<string, Session>();
 let revision = 0;
 let fingerprint: string | undefined;
+subscribeOrganizations(() => {
+  fingerprint = undefined;
+});
 const query = <T>(request: Record<string, unknown>) => invoke<T>("workspace_query", { request });
 export function setHiddenBots(rows: string[]) {
-  hiddenBots = new Set(rows);
+  const next = new Set(rows);
+  if (next.size === hiddenBots.size && [...next].every((id) => hiddenBots.has(id))) return;
+  hiddenBots = next;
+  fingerprint = undefined;
 }
 
 type Relation = { request: string; parent: string; child: string };

@@ -83,14 +83,20 @@ function Chart({
       key,
       claude: summary(records.filter((r) => r.provider === "claude")).cost,
       codex: summary(records.filter((r) => r.provider === "codex")).cost,
+      gemini: summary(records.filter((r) => r.provider === "gemini")).cost,
     };
   });
-  const max = Math.max(1, ...days.map((d) => d.claude + d.codex));
+  const hasGemini = rows.some((r) => r.provider === "gemini");
+  const max = Math.max(1, ...days.map((d) => d.claude + d.codex + d.gemini));
   return (
     <div
       className="usage-chart"
       role="img"
-      aria-label="최근 7일 Claude Code와 Codex의 일별 API 단가 환산액"
+      aria-label={
+        hasGemini
+          ? "최근 7일 Claude Code·Codex·Gemini의 일별 API 단가 환산액"
+          : "최근 7일 Claude Code와 Codex의 일별 API 단가 환산액"
+      }
     >
       <div className="chart-y">
         <span>{dollars(max)}</span>
@@ -104,30 +110,34 @@ function Chart({
           <i />
         </div>
         <div className="chart-bars">
-          {days.map((d) => (
-            <div className="chart-day" key={d.key}>
-              <div
-                className="bar-track"
-                title={`${d.key} · Claude ${dollars(d.claude)} · Codex ${dollars(d.codex)}`}
-              >
+          {days.map((d) => {
+            const total = d.claude + d.codex + d.gemini;
+            return (
+              <div className="chart-day" key={d.key}>
                 <div
-                  className="stack"
-                  style={{
-                    height: `${((d.claude + d.codex) / max) * 100}%`,
-                    minHeight: d.claude + d.codex ? 4 : 0,
-                  }}
+                  className="bar-track"
+                  title={`${d.key} · Claude ${dollars(d.claude)} · Codex ${dollars(d.codex)}${hasGemini ? ` · Gemini ${dollars(d.gemini)}` : ""}`}
                 >
-                  <i className="bar-codex" style={{ flex: d.codex }} />
-                  <i className="bar-claude" style={{ flex: d.claude }} />
+                  <div
+                    className="stack"
+                    style={{
+                      height: `${(total / max) * 100}%`,
+                      minHeight: total ? 4 : 0,
+                    }}
+                  >
+                    {d.gemini > 0 && <i className="bar-gemini" style={{ flex: d.gemini }} />}
+                    <i className="bar-codex" style={{ flex: d.codex }} />
+                    <i className="bar-claude" style={{ flex: d.claude }} />
+                  </div>
                 </div>
+                <span className={d.key === today ? "today-label" : ""}>
+                  {d.key === today
+                    ? "오늘"
+                    : `${Number(d.key.slice(5, 7))}.${Number(d.key.slice(8))}`}
+                </span>
               </div>
-              <span className={d.key === today ? "today-label" : ""}>
-                {d.key === today
-                  ? "오늘"
-                  : `${Number(d.key.slice(5, 7))}.${Number(d.key.slice(8))}`}
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>
@@ -148,6 +158,7 @@ export function UsageOverview({
   expanded?: boolean;
 }) {
   const rows = report?.rows ?? [];
+  const hasGemini = rows.some((r) => r.provider === "gemini");
   const total = summary(rows);
   const providers = new Map<string, (typeof rows)[number]["provider"]>();
   for (const r of rows) if (!providers.has(r.model)) providers.set(r.model, r.provider);
@@ -198,6 +209,12 @@ export function UsageOverview({
                   <i className="legend-codex" />
                   Codex
                 </span>
+                {hasGemini && (
+                  <span>
+                    <i className="legend-gemini" />
+                    Gemini
+                  </span>
+                )}
               </div>
             </div>
             <Chart report={report} rows={rows} />

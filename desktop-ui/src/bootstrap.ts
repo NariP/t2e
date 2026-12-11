@@ -34,12 +34,14 @@ async function mount() {
     const { directoryStore } = await import("./features/organizations/store");
     const { preferencesStore } = await import("./features/organizations/preferences-store");
     const { visibleDirectory } = await import("./features/organizations/preferences");
+    const { setHiddenBots } = await import("./lib/host-workspace");
     const refresh = () => {
       const raw = directoryStore.getSnapshot().value;
       const preferences = preferencesStore.getSnapshot().value;
       if (!raw || !preferences) return;
       const visible = visibleDirectory(raw, preferences.privacy);
       setOrganizations(visible.organizations, visible.current);
+      setHiddenBots(preferences.privacy.enabled ? preferences.privacy.bots : []);
     };
     directoryStore.subscribe(refresh);
     preferencesStore.subscribe(refresh);
