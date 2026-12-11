@@ -208,7 +208,13 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
                 return Err("Read-only device".into());
             }
             require_thread(&tx, &org, &thread)?;
-            crate::workspace::model::decisions::answer(&tx, &thread, &id, &answer)?
+            match crate::workspace::model::decisions::answer_in_tx(&tx, &thread, &id, &answer)? {
+                crate::workspace::model::decisions::Resolution::Done(value) => value,
+                crate::workspace::model::decisions::Resolution::Expired(message) => {
+                    tx.commit().map_err(err)?;
+                    return Err(message);
+                }
+            }
         }
         Command::Threads => {
             let mut stmt=tx.prepare("SELECT t.id,t.title,s.kind,s.name FROM threads t JOIN spaces s ON s.id=t.space WHERE s.org=? AND s.connected=1 AND t.archived=0 ORDER BY t.rowid DESC LIMIT 250").map_err(err)?;

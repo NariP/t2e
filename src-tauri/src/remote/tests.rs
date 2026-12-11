@@ -831,3 +831,59 @@ fn phone_conversation_reads_carry_request_ids_and_only_the_scoped_queue() {
     assert_eq!(read["followUps"][0]["request"], submitted);
     assert!(access(&mut db, &token, Command::Read { id: other }, 103).is_err());
 }
+
+#[test]
+fn answering_an_expired_live_decision_from_phone_clears_it_and_reports_expiry() {
+    let profile = tempdir().unwrap();
+    let mut db = model::database(profile.path()).unwrap();
+    let space = model::mutate(
+        &mut db,
+        Mutation::NewBot {
+            name: "Bot".into(),
+            org: "work".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let thread = model::mutate(
+        &mut db,
+        Mutation::NewThread {
+            space,
+            title: "Build".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let id = "66666666-6666-4666-8666-666666666666".to_owned();
+    db.execute(
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Deploy\nprod','[\"approve\",\"deny\"]','{}')",
+        rusqlite::params![id, thread, format!("live:{id}"), id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,'[]')",
+        rusqlite::params![id, thread],
+    )
+    .unwrap();
+    let now = unix_now();
+    let (code, _) = issue(&mut db, "work", true, now).unwrap();
+    let token = pair(&mut db, &code, "Phone", now).unwrap();
+    let err = access(
+        &mut db,
+        &token,
+        Command::Answer {
+            thread: thread.clone(),
+            id,
+            answer: "approve".into(),
+        },
+        now,
+    )
+    .unwrap_err();
+    assert!(err.contains("expired"), "{err}");
+    let listed = access(&mut db, &token, Command::Decisions, now).unwrap();
+    assert_eq!(listed["items"], json!([]));
+}

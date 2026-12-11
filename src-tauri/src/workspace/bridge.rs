@@ -300,12 +300,61 @@ fn resolved(db: &Connection, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn answer(
+pub(crate) enum Answer {
+    NotLive,
+    Done(Value),
+    Expired(String),
+}
+
+fn question_answers(questions: &[Value], text: &str) -> serde_json::Map<String, Value> {
+    let mut answers = serde_json::Map::new();
+    if let Ok(map) = serde_json::from_str::<serde_json::Map<String, Value>>(text) {
+        if questions
+            .iter()
+            .any(|q| q["question"].as_str().is_some_and(|k| map.contains_key(k)))
+        {
+            for question in questions {
+                if let Some(key) = question["question"].as_str() {
+                    if let Some(value) = map.get(key) {
+                        let formatted = match value {
+                            Value::String(s) => Some(s.clone()),
+                            Value::Array(items) => {
+                                let joined: Vec<&str> =
+                                    items.iter().filter_map(Value::as_str).collect();
+                                (!joined.is_empty()).then(|| joined.join(", "))
+                            }
+                            other if !other.is_null() => Some(other.to_string()),
+                            _ => None,
+                        };
+                        if let Some(val) = formatted {
+                            answers.insert(key.to_owned(), json!(val));
+                        }
+                    }
+                }
+            }
+            return answers;
+        }
+    }
+    let lines: Vec<&str> = if questions.len() > 1 {
+        text.lines().collect()
+    } else {
+        vec![text]
+    };
+    for (index, question) in questions.iter().enumerate() {
+        if let Some(key) = question["question"].as_str() {
+            let value = lines.get(index).or(lines.last()).copied().unwrap_or(text);
+            answers.insert(key.to_owned(), json!(value));
+        }
+    }
+    answers
+}
+
+pub(crate) fn answer(
     db: &Connection,
     thread: &str,
     id: &str,
     input: &str,
-) -> Result<Option<Value>, String> {
+) -> Result<Answer, String> {
     let row: Option<(String, String, String)> = db
         .query_row(
             "SELECT d.kind,d.choices,l.questions FROM live_decisions l JOIN thread_decisions d ON d.id=l.decision WHERE l.decision=? AND l.thread=? AND d.state='pending'",
@@ -315,7 +364,18 @@ pub fn answer(
         .optional()
         .map_err(|e| e.to_string())?;
     let Some((kind, choices, questions)) = row else {
-        return Ok(None);
+        return Ok(Answer::NotLive);
+    };
+    let pipe = live()
+        .lock()
+        .map_err(|_| "Runner state unavailable")?
+        .get(thread)
+        .cloned();
+    let Some(pipe) = pipe else {
+        expire(db, thread)?;
+        return Ok(Answer::Expired(
+            "This request expired because the run has ended.".into(),
+        ));
     };
     let text = input.trim();
     if text.is_empty() || text.len() > 4000 {
@@ -327,28 +387,10 @@ pub fn answer(
         return Err("Choose one of the displayed answers.".into());
     }
     let questions: Vec<Value> = serde_json::from_str(&questions).map_err(|e| e.to_string())?;
-    let mut answers = serde_json::Map::new();
-    if kind == "question" && !declined {
-        let lines: Vec<&str> = if questions.len() > 1 {
-            text.lines().collect()
-        } else {
-            vec![text]
-        };
-        for (index, question) in questions.iter().enumerate() {
-            if let Some(key) = question["question"].as_str() {
-                let value = lines.get(index).or(lines.last()).copied().unwrap_or(text);
-                answers.insert(key.to_owned(), json!(value));
-            }
-        }
-    }
-    let pipe = live()
-        .lock()
-        .map_err(|_| "Runner state unavailable")?
-        .get(thread)
-        .cloned();
-    let Some(pipe) = pipe else {
-        expire(db, thread)?;
-        return Err("This request expired because the run has ended.".into());
+    let answers = if kind == "question" && !declined {
+        question_answers(&questions, text)
+    } else {
+        serde_json::Map::new()
     };
     send(
         &pipe,
@@ -362,7 +404,7 @@ pub fn answer(
     .map_err(|e| e.to_string())?;
     db.execute("DELETE FROM live_decisions WHERE decision=?", [id])
         .map_err(|e| e.to_string())?;
-    Ok(Some(json!({"state":state})))
+    Ok(Answer::Done(json!({"state":state})))
 }
 
 fn clip(text: &str) -> String {

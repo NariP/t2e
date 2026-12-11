@@ -213,6 +213,7 @@ printf '%s\n' '{"type":"resolved","id":"11111111-1111-4111-8111-111111111111"}' 
                 assert_eq!(card["kind"], "approval");
                 assert_eq!(card["prompt"], "Bash\nrm -rf build");
                 assert_eq!(card["choices"], json!(["approve", "deny"]));
+                assert_eq!(card["options"]["operation"], "delete");
                 return model::mutate(
                     &mut db,
                     serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve"}))
@@ -321,6 +322,109 @@ printf '%s\n' '{"type":"done","status":"failed","error":"The runner stopped earl
             .unwrap(),
     )
     .is_err());
+}
+
+#[test]
+fn expired_live_decision_is_cleared_from_pending_when_answered_after_run_ends() {
+    let fixture = fixture();
+    let mut db = database(fixture.profile.path()).unwrap();
+    let id = "44444444-4444-4444-8444-444444444444";
+    db.execute(
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Run build\ncargo build','[\"approve\",\"deny\"]','{\"operation\":\"create\"}')",
+        rusqlite::params![id, fixture.thread, format!("live:{id}"), id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,'[]')",
+        rusqlite::params![id, fixture.thread],
+    )
+    .unwrap();
+    let err = model::mutate(
+        &mut db,
+        serde_json::from_value(
+            json!({"kind":"answerDecision","thread":fixture.thread,"id":id,"answer":"approve"}),
+        )
+        .unwrap(),
+    )
+    .unwrap_err();
+    assert!(err.contains("expired"), "{err}");
+    let pending = model::query(
+        &db,
+        serde_json::from_value(json!({"kind":"pendingDecisions","thread":fixture.thread})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pending, json!([]));
+    let row: (String, String) = db
+        .query_row(
+            "SELECT state,answer FROM thread_decisions WHERE id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("denied".into(), "expired".into()));
+    let live_count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM live_decisions WHERE decision=?",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(live_count, 0);
+}
+
+#[test]
+fn multi_question_card_exposes_per_question_options_and_returns_each_answer() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"approval","id":"55555555-5555-4555-8555-555555555555","kind":"question","title":"x","questions":[{"question":"Target env?","options":[{"label":"staging","description":"Pre-prod"},{"label":"prod"}]},{"question":"Run migrations?","options":[{"label":"yes"},{"label":"no"}]}]}'
+IFS= read -r answer
+printf '%s' "$answer" > "$OUT/answer"
+printf '%s\n' '{"type":"resolved","id":"55555555-5555-4555-8555-555555555555"}' '{"type":"message","id":"a","text":"Deployed"}' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let root = fixture.profile.path().to_path_buf();
+    let thread = fixture.thread.clone();
+    let answering = std::thread::spawn(move || {
+        let mut db = database(&root).unwrap();
+        for _ in 0..200 {
+            let pending = model::query(
+                &db,
+                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+            )
+            .unwrap();
+            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
+                let questions = card["questions"].as_array().unwrap();
+                assert_eq!(questions.len(), 2);
+                assert_eq!(questions[0]["question"], "Target env?");
+                assert_eq!(questions[0]["options"][0]["label"], "staging");
+                assert_eq!(questions[0]["options"][0]["description"], "Pre-prod");
+                assert_eq!(questions[1]["question"], "Run migrations?");
+                assert_eq!(questions[1]["options"][0]["label"], "yes");
+                assert_eq!(questions[1]["options"][1]["label"], "no");
+                let answer =
+                    json!({"Target env?": "staging", "Run migrations?": "yes"}).to_string();
+                return model::mutate(
+                    &mut db,
+                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":answer}))
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("The multi-question card did not appear");
+    });
+    let agent = agent("risky");
+    let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    assert_eq!(answering.join().unwrap()["state"], "answered");
+    assert_eq!(finished.reply, "Deployed");
+    let answer: Value =
+        serde_json::from_str(&fs::read_to_string(out.path().join("answer")).unwrap()).unwrap();
+    assert_eq!(answer["answers"]["Target env?"], "staging");
+    assert_eq!(answer["answers"]["Run migrations?"], "yes");
 }
 
 #[test]

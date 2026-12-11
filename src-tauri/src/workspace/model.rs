@@ -436,7 +436,10 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     let result = match m {
-        Mutation::AnswerDecision{thread,id,answer}=>decisions::answer(&tx,&thread,&id,&answer)?,
+        Mutation::AnswerDecision{thread,id,answer}=>match decisions::answer_in_tx(&tx,&thread,&id,&answer)?{
+            decisions::Resolution::Done(value)=>value,
+            decisions::Resolution::Expired(message)=>{tx.commit().map_err(error)?;return Err(message);}
+        },
         Mutation::RelayMessage(letter)=>relay::send(&tx,letter)?,
         Mutation::QueueMessage{id,text,options}=>followups::add(&tx,&id,&text,options)?,
         Mutation::QueueSubmission{thread,request,text,first,attachments}=>{

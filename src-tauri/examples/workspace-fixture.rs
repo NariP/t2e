@@ -97,13 +97,13 @@ fn hold_for_approval(
         request["title"].as_str().unwrap_or(""),
         request["details"].as_str().unwrap_or("")
     );
-    let operation = request["operation"]
-        .as_str()
-        .map(|op| json!({"operation": op}))
-        .unwrap_or_else(|| json!({}));
+    let mut stored = serde_json::to_value(options).map_err(|e| e.to_string())?;
+    if let Some(op) = request["operation"].as_str() {
+        stored["operation"] = json!(op);
+    }
     db.execute(
         "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval',?,?,?)",
-        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, prompt.trim(), json!(["approve","deny"]).to_string(), operation.to_string()],
+        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, prompt.trim(), json!(["approve","deny"]).to_string(), stored.to_string()],
     )
     .map_err(|e| e.to_string())?;
     let file = root.join("fixture-tool-approvals.json");
@@ -132,9 +132,10 @@ fn hold_for_question(
         .flatten()
         .map(|c| &c["label"])
         .collect();
+    let stored = serde_json::to_value(options).map_err(|e| e.to_string())?;
     db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,?,'{}')",
-        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, request["question"].as_str().unwrap_or(""), json!(labels).to_string()],
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,?,?)",
+        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, request["question"].as_str().unwrap_or(""), json!(labels).to_string(), stored.to_string()],
     )
     .map_err(|e| e.to_string())?;
     let file = root.join("fixture-tool-approvals.json");

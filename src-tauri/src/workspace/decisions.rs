@@ -70,7 +70,7 @@ pub fn from_reply(
     Ok(Some(card.prompt))
 }
 pub fn pending(db: &Connection, org: Option<&str>, thread: Option<&str>) -> Result<Value> {
-    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space WHERE d.state='pending' AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(d.options),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space LEFT JOIN live_decisions l ON l.decision=d.id WHERE d.state='pending' AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
 }
 #[derive(Deserialize)]
 struct Stored {
@@ -82,16 +82,30 @@ struct Stored {
     options: Options,
     root: String,
 }
+pub enum Resolution {
+    Done(Value),
+    Expired(String),
+}
 pub fn answer(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Value> {
+    match answer_in_tx(db, thread, id, input)? {
+        Resolution::Done(value) => Ok(value),
+        Resolution::Expired(message) => Err(message),
+    }
+}
+pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Resolution> {
     let result = required(input, 4000)?;
-    if let Some(done) = crate::workspace::bridge::answer(db, thread, id, result)? {
-        return Ok(done);
+    match crate::workspace::bridge::answer(db, thread, id, result)? {
+        crate::workspace::bridge::Answer::Done(done) => return Ok(Resolution::Done(done)),
+        crate::workspace::bridge::Answer::Expired(message) => {
+            return Ok(Resolution::Expired(message))
+        }
+        crate::workspace::bridge::Answer::NotLive => {}
     }
     let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json(d.options),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
     let card: Stored = serde_json::from_str(&raw).map_err(error)?;
     if card.state != "pending" {
         return if card.answer == result {
-            Ok(json!({"state":card.state}))
+            Ok(Resolution::Done(json!({"state":card.state})))
         } else {
             Err("This decision already has a different answer.".into())
         };
@@ -137,5 +151,5 @@ pub fn answer(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Va
         );
     }
     db.execute("UPDATE thread_decisions SET state=?,answer=?,resume=? WHERE id=? AND thread=? AND state='pending'",params![state,result,resume,id,thread]).map_err(error)?;
-    Ok(json!({"state":state}))
+    Ok(Resolution::Done(json!({"state":state})))
 }
