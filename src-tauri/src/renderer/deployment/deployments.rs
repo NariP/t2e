@@ -54,7 +54,7 @@ fn target_checked(a: &Account, target: &str) -> Result<(), String> {
     }
     Ok(())
 }
-fn account_info(a: &Account) -> Value {
+pub(super) fn account_info(a: &Account) -> Value {
     json!({"id":a.id,"org":a.org,"service":a.service,"label":a.label,"kind":a.kind})
 }
 fn decorate(a: &Account, target: &str, mut v: Value) -> Value {
@@ -94,6 +94,18 @@ pub fn query(
     id: &str,
     target: &str,
     refresh: bool,
+) -> Result<Value, String> {
+    query_with(data, vault, org, id, target, refresh, &fetch)
+}
+pub(super) type Fetch<'a> = &'a dyn Fn(&Vault, &Account, &str) -> Result<Value, String>;
+pub(super) fn query_with(
+    data: &LocalData,
+    vault: &Vault,
+    org: &str,
+    id: &str,
+    target: &str,
+    refresh: bool,
+    fetch: Fetch,
 ) -> Result<Value, String> {
     let a = vault.account(org, id)?;
     if !supported(&a) {

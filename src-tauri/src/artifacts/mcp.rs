@@ -278,6 +278,9 @@ fn run(runner: Runner, args: &[&str]) -> Result<String> {
         .map(str::to_owned)
         .map_err(|_| "Expected UTF-8 MCP output.".into())
 }
+pub fn listed(runner: Runner) -> Result<Value> {
+    dispatch(&claude_file()?, runner, Operation::List, run)
+}
 #[tauri::command]
 pub async fn mcp_connections(runner: Runner, operation: Operation) -> Result<Value> {
     tauri::async_runtime::spawn_blocking(move || dispatch(&claude_file()?, runner, operation, run))

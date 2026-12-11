@@ -32,22 +32,23 @@ fn status(id: RunnerId, executable: Option<PathBuf>, gemini_connected: bool) -> 
 #[tauri::command]
 pub async fn engines_status(root: tauri::State<'_, ProfileRoot>) -> Result<Value, String> {
     let root = ProfileRoot(root.0.clone());
-    tauri::async_runtime::spawn_blocking(move || {
-        let personal = !crate::dev::isolated() && std::env::var_os("T2E_PROFILE_ROOT").is_none();
-        let runner = |id: RunnerId| personal.then(|| id.executable().ok()).flatten();
-        let gemini = root
-            .read("onboarding")
-            .map_err(|e| e.to_string())?
-            .is_some_and(|v| v["runner"] == "gemini");
-        Ok(json!({
-            "nodeFound": personal && find_program("node", &[]).is_ok(),
-            "claude":status(RunnerId::Claude,runner(RunnerId::Claude),false),
-            "codex":status(RunnerId::Codex,runner(RunnerId::Codex),false),
-            "gemini":status(RunnerId::Gemini,runner(RunnerId::Gemini),gemini)
-        }))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || read(&root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+pub fn read(root: &ProfileRoot) -> Result<Value, String> {
+    let personal = !crate::dev::isolated() && std::env::var_os("T2E_PROFILE_ROOT").is_none();
+    let runner = |id: RunnerId| personal.then(|| id.executable().ok()).flatten();
+    let gemini = root
+        .read("onboarding")
+        .map_err(|e| e.to_string())?
+        .is_some_and(|v| v["runner"] == "gemini");
+    Ok(json!({
+        "nodeFound": personal && find_program("node", &[]).is_ok(),
+        "claude":status(RunnerId::Claude,runner(RunnerId::Claude),false),
+        "codex":status(RunnerId::Codex,runner(RunnerId::Codex),false),
+        "gemini":status(RunnerId::Gemini,runner(RunnerId::Gemini),gemini)
+    }))
 }
 
 #[cfg(test)]

@@ -12,21 +12,40 @@ pub async fn deployment_dashboard(
     target: Option<String>,
     refresh: Option<bool>,
 ) -> Result<Value, String> {
-    let d = LocalData::profile(&root.0);
-    let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || match account_id {
-        Some(id) => deployments::query(
-            &d,
-            &v,
+    let root = ProfileRoot(root.0.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        dashboard(
+            &root,
             &org,
-            &id,
+            account_id.as_deref(),
             target.as_deref().unwrap_or(""),
             refresh.unwrap_or(false),
-        ),
-        None => deployments::overview(&d, &v, &org),
+            None,
+        )
     })
     .await
     .map_err(|_| "배포 상황판 조회 실패")?
+}
+pub type Probe<'a> = &'a dyn Fn(&Value, &str) -> Result<Value, String>;
+pub fn dashboard(
+    root: &ProfileRoot,
+    org: &str,
+    account_id: Option<&str>,
+    target: &str,
+    refresh: bool,
+    probe: Option<Probe>,
+) -> Result<Value, String> {
+    let d = LocalData::profile(&root.0);
+    let v = Vault::deployments(root, org)?;
+    match (account_id, probe) {
+        (Some(id), Some(probe)) => {
+            deployments::query_with(&d, &v, org, id, target, refresh, &|_, a, t| {
+                probe(&deployments::account_info(a), t)
+            })
+        }
+        (Some(id), None) => deployments::query(&d, &v, org, id, target, refresh),
+        (None, _) => deployments::overview(&d, &v, org),
+    }
 }
 #[tauri::command]
 pub async fn cloud_build_regions(

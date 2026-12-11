@@ -437,10 +437,13 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
 }
 #[tauri::command(async)]
 pub fn system_status(root: State<ProfileRoot>) -> Result<SystemStatus> {
+    system(&root.0)
+}
+pub fn system(root: &std::path::Path) -> Result<SystemStatus> {
     if isolated() {
         return Ok(SystemStatus::default());
     }
-    read_system(&root.0)
+    read_system(root)
 }
 fn occupied_memory(text: &str) -> Option<u64> {
     let page_size = text

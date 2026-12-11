@@ -159,7 +159,10 @@ pub fn get_usage(root: tauri::State<crate::profile::ProfileRoot>) -> Result<Repo
     } else {
         PathBuf::from(std::env::var_os("HOME").ok_or("홈 폴더를 찾을 수 없습니다.")?)
     };
-    let db = super::open(&root.0)?;
+    report(&root.0, &home)
+}
+pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
+    let db = super::open(root)?;
     let mut stmt = db
         .prepare("SELECT DISTINCT session FROM usage_events WHERE source='app'")
         .map_err(super::err)?;
@@ -168,7 +171,7 @@ pub fn get_usage(root: tauri::State<crate::profile::ProfileRoot>) -> Result<Repo
         .map_err(super::err)?
         .collect::<rusqlite::Result<HashSet<_>>>()
         .map_err(super::err)?;
-    collect_for(&home, &sessions)
+    collect_for(home, &sessions)
 }
 fn collect_for(home: &Path, app_sessions: &HashSet<String>) -> Result<Report, String> {
     let claude_root = home.join(".claude/projects");
