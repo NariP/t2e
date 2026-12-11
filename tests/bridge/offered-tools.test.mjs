@@ -179,3 +179,28 @@ test("project_reconnect is offered and delegates approval to the backend", () =>
   assert.equal(needsAppToolApproval("project_reconnect", {}), false);
   assert.match(toolHelp("project_reconnect").instructions, /project_reconnect/);
 });
+
+test("notification tools come from the app: reads run directly, rule and source changes ask, replies use the app's own approval", () => {
+  offerAsApp(["notice_rules", "notification_sources", "inbox_reply", "telegram_read", "notices"]);
+  for (const input of [{}, { action: "list" }]) {
+    assert.equal(needsAppToolApproval("notice_rules", input), false);
+    assert.equal(needsAppToolApproval("notification_sources", input), false);
+  }
+  for (const action of ["add", "remove"])
+    assert.equal(needsAppToolApproval("notice_rules", { action }), true, action);
+  for (const action of ["pause", "resume"])
+    assert.equal(needsAppToolApproval("notification_sources", { action }), true, action);
+  assert.equal(needsAppToolApproval("inbox_reply", { noticeId: 1, text: "hi" }), false);
+  assert.equal(needsAppToolApproval("telegram_read", {}), false);
+  const rules = toolHelp("notice_rules").instructions;
+  assert.match(rules, /field\?:subject\|body\|sender\|place/);
+  assert.doesNotMatch(rules, /notification_sources:|note\?/);
+  assert.match(toolHelp("notification_sources").instructions, /lastChecked/);
+  assert.match(toolHelp("inbox_reply").instructions, /only once/);
+  const telegram = toolHelp("telegram_read").instructions;
+  assert.match(telegram, /cannot send/);
+  assert.doesNotMatch(telegram, /accountId/);
+  offer(undefined);
+  assert.equal(isAction("telegram_send"), false);
+  assert.doesNotMatch(description(), /telegram_send/);
+});

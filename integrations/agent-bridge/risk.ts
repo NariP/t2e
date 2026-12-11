@@ -53,7 +53,6 @@ function judged(r: Risk,options?: RiskOptions): Risk{
 export function classifyAppTool(action: string,input: ToolInput={},options: RiskOptions={}): Risk{return judged(appTool(action,input,options),options)}
 function appTool(action: string | undefined,input: ToolInput={},options: RiskOptions={}): Risk{
  if(!action)return low;
- if(action==='telegram_send')return asks('외부로 메시지를 보내요','send');
  if(alwaysHigh[action])return high(...alwaysHigh[action]);
  const op=opOf(input);
  if(['deployments','cloud_releases','cloud_builds','github_actions'].includes(action))
