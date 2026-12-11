@@ -770,3 +770,64 @@ async fn phone_answers_schedule_the_scoped_followup_without_an_open_conversation
     );
     assert_eq!(posted.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn phone_conversation_reads_carry_request_ids_and_only_the_scoped_queue() {
+    let profile = tempdir().unwrap();
+    let mut db = model::database(profile.path()).unwrap();
+    let make_thread = |db: &mut rusqlite::Connection, org: &str| {
+        let space = model::mutate(
+            db,
+            Mutation::NewBot {
+                name: "Bot".into(),
+                org: org.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let thread = model::mutate(
+            db,
+            Mutation::NewThread {
+                space,
+                title: org.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let sent = model::Turn {
+            id: thread.clone(),
+            request: format!("{org}-direct"),
+            text: "Begin".into(),
+        };
+        model::turn(db, &sent, |_| Ok("Begun".into())).unwrap();
+        thread
+    };
+    let mine = make_thread(&mut db, "a");
+    let other = make_thread(&mut db, "b");
+    let submitted = "7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+    for (thread, request) in [
+        (&mine, submitted),
+        (&other, "8e2f3a41-5b6c-4d7e-9f0a-1b2c3d4e5f60"),
+    ] {
+        model::mutate(
+            &mut db,
+            serde_json::from_value(json!({"kind":"queueSubmission","thread":thread,"request":request,"text":"Next","first":false,"attachments":[]})).unwrap(),
+        )
+        .unwrap();
+    }
+    let (code, _) = issue(&mut db, "a", false, 100).unwrap();
+    let token = pair(&mut db, &code, "Phone", 101).unwrap();
+    let read = access(&mut db, &token, Command::Read { id: mine.clone() }, 102).unwrap();
+    assert_eq!(read["messages"][0]["request"], "a-direct");
+    assert_eq!(read["messages"][1]["request"], serde_json::Value::Null);
+    assert_eq!(
+        read["followUps"],
+        model::followups::list(&db, &mine).unwrap()
+    );
+    assert_eq!(read["followUps"][0]["request"], submitted);
+    assert!(access(&mut db, &token, Command::Read { id: other }, 103).is_err());
+}

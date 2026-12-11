@@ -4,6 +4,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS followups(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,text TEXT NOT NULL,options TEXT NOT NULL,rank INTEGER NOT NULL,state TEXT NOT NULL DEFAULT 'ready',request TEXT NOT NULL DEFAULT(lower(hex(randomblob(16)))),error TEXT NOT NULL DEFAULT '');CREATE INDEX IF NOT EXISTS followups_order ON followups(thread,state,rank,id);";
+pub const LINKS: &str = "CREATE TRIGGER IF NOT EXISTS followups_forget_reused_submission AFTER INSERT ON followups BEGIN UPDATE renderer_queue_submissions SET row_id=0 WHERE row_id=new.id; END;";
+const CLIENT_REQUEST: &str = "coalesce((SELECT q.request FROM renderer_queue_submissions q WHERE q.row_id=f.id AND q.thread=f.thread ORDER BY q.rowid DESC LIMIT 1),f.request)";
 #[derive(Deserialize, Copy, Clone)]
 #[serde(rename_all = "camelCase")]
 pub enum Control {
@@ -20,7 +22,18 @@ pub fn add(db: &Connection, thread: &str, text: &str, options: Options) -> Resul
     Ok(json!({"id":id}))
 }
 pub fn list(db: &Connection, thread: &str) -> Result<Value> {
-    rows(db,"SELECT json_object('id',id,'text',text,'state',state,'error',error) FROM followups WHERE thread=? ORDER BY rank,id",[thread])
+    rows(db,&format!("SELECT json_object('id',f.id,'text',f.text,'state',f.state,'error',f.error,'request',{CLIENT_REQUEST}) FROM followups f WHERE f.thread=? ORDER BY f.rank,f.id"),[thread])
+}
+pub fn client_request(db: &Connection, thread: &str, request: &str) -> Result<String> {
+    let found: Option<String> = db
+        .query_row(
+            &format!("SELECT {CLIENT_REQUEST} FROM followups f WHERE f.thread=? AND f.request=?"),
+            params![thread, request],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    Ok(found.unwrap_or_else(|| request.to_owned()))
 }
 pub fn control(
     db: &Connection,
@@ -133,7 +146,7 @@ pub fn finish(db: &Connection, item: &Claim, result: std::result::Result<(), &st
 }
 pub fn recover(db: &Connection, thread: &str) -> Result<()> {
     db.execute("DELETE FROM followups WHERE thread=? AND state='running' AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=followups.request AND d.state='done')",[thread]).map_err(error)?;
-    db.execute("UPDATE followups SET state='failed',error='Delivery was interrupted. Check the conversation before retrying.' WHERE thread=? AND state='running'",[thread]).map_err(error)?;
+    db.execute("UPDATE followups SET state='failed',error='전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요.' WHERE thread=? AND state='running'",[thread]).map_err(error)?;
     db.execute("UPDATE followups SET state='failed',error='실행기의 수신 확인을 받지 못했어요.' WHERE thread=? AND state='sending'",[thread]).map_err(error)?;
     Ok(())
 }

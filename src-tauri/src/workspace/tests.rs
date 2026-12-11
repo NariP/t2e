@@ -1280,3 +1280,119 @@ fn a_peer_review_run_reaches_the_runner_read_only() {
     }
     assert_eq!(seen, vec![Some(true), Some(false)]);
 }
+
+fn queued_request(db: &Connection, id: &Value) -> String {
+    db.query_row(
+        "SELECT request FROM followups WHERE id=?",
+        [id.as_i64()],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+#[test]
+fn messages_and_queued_items_carry_the_request_the_screen_sent() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let thread = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Requests"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let direct = Turn {
+        id: thread.clone(),
+        request: "a5f0c7f2-2d1b-4c55-9e57-3a1b2c3d4e5f".into(),
+        text: "Start".into(),
+    };
+    turn(&mut db, &direct, |_| Ok("Started".into())).unwrap();
+    let submitted = "0b6f1f3e-5a43-4d3c-8a0e-6f7e8d9c0b1a";
+    let row = action(
+        &mut db,
+        json!({"kind":"queueSubmission","thread":thread,"request":submitted,"text":"Later","first":false,"attachments":[]}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let plain = action(&mut db,json!({"kind":"queueMessage","id":thread,"text":"Plain","options":{"runner":"codex","model":"","effort":null}})).unwrap()["id"].clone();
+    assert_ne!(queued_request(&db, &row), submitted);
+    let listed = followups::list(&db, &thread).unwrap();
+    assert_eq!(listed[0]["request"], submitted);
+    assert_eq!(listed[1]["request"], json!(queued_request(&db, &plain)));
+    let plain_request = queued_request(&db, &plain);
+    followups::drain(
+        &mut db,
+        &thread,
+        |db, turn, options| turn_with_options(db, turn, &options, |_| Ok("Done".into())),
+        || {},
+    )
+    .unwrap();
+    let messages = lookup(&db, json!({"kind":"messages","id":thread}));
+    let users: Vec<(Value, Value)> = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .map(|m| (m["text"].clone(), m["request"].clone()))
+        .collect();
+    assert_eq!(
+        users,
+        vec![
+            (json!("Start"), json!(direct.request)),
+            (json!("Later"), json!(submitted)),
+            (json!("Plain"), json!(plain_request)),
+        ]
+    );
+    assert!(messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] != "user")
+        .all(|m| m.get("request") == Some(&Value::Null)));
+    let page = super::feed::page(&db, &thread, None, None, None).unwrap();
+    assert_eq!(page["messages"][2]["request"], submitted);
+    let reused = action(&mut db,json!({"kind":"queueMessage","id":thread,"text":"Again","options":{"runner":"codex","model":"","effort":null}})).unwrap()["id"].clone();
+    assert_eq!(
+        followups::list(&db, &thread).unwrap()[0]["request"],
+        json!(queued_request(&db, &reused))
+    );
+}
+#[test]
+fn messages_saved_before_request_ids_read_as_null() {
+    let root = tempdir().unwrap();
+    {
+        let db = Connection::open(root.path().join("workspace.sqlite3")).unwrap();
+        db.execute_batch("CREATE TABLE spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
+            CREATE TABLE threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE messages(id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL, rating TEXT NOT NULL DEFAULT '',feedback TEXT NOT NULL DEFAULT '');
+            INSERT INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
+            INSERT INTO threads(id,space,title) VALUES('old','today','Old');
+            INSERT INTO messages(thread,role,body) VALUES('old','user','Earlier');").unwrap();
+    }
+    let db = database(root.path()).unwrap();
+    let rows = lookup(&db, json!({"kind":"messages","id":"old"}));
+    assert_eq!(rows[0]["text"], "Earlier");
+    assert_eq!(rows[0].get("request"), Some(&Value::Null));
+}
+#[test]
+fn an_interrupted_queue_delivery_is_explained_in_korean() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Cut"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    action(&mut db,json!({"kind":"queueMessage","id":id,"text":"single","options":{"runner":"codex","model":"","effort":null}})).unwrap();
+    followups::claim(&mut db, &id).unwrap().unwrap();
+    followups::recover(&db, &id).unwrap();
+    let listed = followups::list(&db, &id).unwrap();
+    assert_eq!(listed[0]["state"], "failed");
+    assert_eq!(
+        listed[0]["error"],
+        "전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요."
+    );
+}

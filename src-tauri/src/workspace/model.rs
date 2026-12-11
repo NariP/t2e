@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 pub type Result<T> = std::result::Result<T, String>;
-pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
+pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
 pub(crate) fn with_file_types(list: &mut Value) {
     for message in list.as_array_mut().into_iter().flatten() {
         for file in message["attachments"].as_array_mut().into_iter().flatten() {
@@ -71,6 +71,7 @@ pub fn database(root: &Path) -> Result<Connection> {
     db.execute_batch(crate::workspace::bridge::SCHEMA)
         .map_err(error)?;
     feed::migrate(&db)?;
+    add_message_request(&db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL,row_id INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS thread_activity(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,updated TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS renderer_thread_created AFTER INSERT ON threads BEGIN
@@ -81,6 +82,7 @@ pub fn database(root: &Path) -> Result<Connection> {
         .map_err(error)?;
     db.execute_batch(relay::SCHEMA).map_err(error)?;
     db.execute_batch(followups::SCHEMA).map_err(error)?;
+    db.execute_batch(followups::LINKS).map_err(error)?;
     db.execute_batch(delegation::SCHEMA).map_err(error)?;
     db.execute_batch(journal::SCHEMA).map_err(error)?;
     db.execute_batch(reminders::SCHEMA).map_err(error)?;
@@ -91,6 +93,61 @@ pub fn database(root: &Path) -> Result<Connection> {
     crate::organizations::run_records::prune_due(&db, root)?;
     imported_folders::setup(&mut db)?;
     Ok(db)
+}
+fn add_message_request(db: &Connection) -> Result<()> {
+    let sql = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='request')";
+    let present: bool = db.query_row(sql, [], |r| r.get(0)).map_err(error)?;
+    if present {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let present: bool = tx.query_row(sql, [], |r| r.get(0)).map_err(error)?;
+    if !present {
+        tx.execute_batch("ALTER TABLE messages ADD COLUMN request TEXT")
+            .map_err(error)?;
+    }
+    tx.commit().map_err(error)
+}
+pub(crate) fn link_attachments(
+    tx: &Connection,
+    thread: &str,
+    message: Option<i64>,
+    files: &[crate::storage::runner_files::Selected],
+    strict: bool,
+) -> Result<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    crate::storage::media::setup(tx)?;
+    for file in files {
+        let valid: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM media_links WHERE thread=? AND digest=? AND name=?)",
+                params![thread, file.digest, file.name],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if !valid {
+            if strict {
+                return Err("Selected attachment is unavailable in this conversation".into());
+            }
+            continue;
+        }
+        tx.execute(
+            "DELETE FROM media_drafts WHERE thread=? AND digest=? AND name=?",
+            params![thread, file.digest, file.name],
+        )
+        .map_err(error)?;
+        if let Some(message) = message {
+            tx.execute(
+                "INSERT OR IGNORE INTO message_attachments(message,digest,name) VALUES(?,?,?)",
+                params![message, file.digest, file.name],
+            )
+            .map_err(error)?;
+        }
+    }
+    Ok(())
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -826,9 +883,10 @@ pub fn turn_with_options(
     let switched = fallback::root(&tx, &request.id, &request.request)?;
     let mut sent = None;
     if switched.is_none() && !compact {
+        let client = followups::client_request(&tx, &request.id, &request.request)?;
         tx.execute(
-            "INSERT INTO messages(thread,role,body)VALUES(?,'user',?)",
-            params![request.id, text],
+            "INSERT INTO messages(thread,role,body,request)VALUES(?,'user',?,?)",
+            params![request.id, text, client],
         )
         .map_err(error)?;
         sent = Some(tx.last_insert_rowid());
@@ -841,27 +899,7 @@ pub fn turn_with_options(
         params![request.id, request.text],
     )
     .map_err(error)?;
-    if !options.attachments.is_empty() {
-        crate::storage::media::setup(&tx)?;
-        for file in &options.attachments {
-            let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM media_links WHERE thread=? AND digest=? AND name=?)",params![request.id,file.digest,file.name],|r|r.get(0)).map_err(error)?;
-            if !valid {
-                return Err("Selected attachment is unavailable in this conversation".into());
-            }
-            tx.execute(
-                "DELETE FROM media_drafts WHERE thread=? AND digest=? AND name=?",
-                params![request.id, file.digest, file.name],
-            )
-            .map_err(error)?;
-            if let Some(message) = sent {
-                tx.execute(
-                    "INSERT OR IGNORE INTO message_attachments(message,digest,name) VALUES(?,?,?)",
-                    params![message, file.digest, file.name],
-                )
-                .map_err(error)?;
-            }
-        }
-    }
+    link_attachments(&tx, &request.id, sent, &options.attachments, true)?;
     tx.commit().map_err(error)?;
     let result = run(RunContext { prompt, cwd, agent }).and_then(|s| {
         if native {

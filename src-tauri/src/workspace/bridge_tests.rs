@@ -668,3 +668,89 @@ printf '%s\n' '{"type":"done","status":"completed"}'
         ))
     );
 }
+
+#[test]
+fn a_sent_first_message_keeps_the_screen_request_and_its_attachments() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let mut db = database(fixture.profile.path()).unwrap();
+    db.execute(
+        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,'earlier','{\"runner\":\"claude\",\"model\":\"\",\"effort\":null}')",
+        [&fixture.thread],
+    )
+    .unwrap();
+    let stored = crate::storage::media::store(
+        &mut db,
+        &fixture.thread,
+        "notes.txt",
+        std::io::Cursor::new(b"alpha".to_vec()),
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO media_drafts(thread,digest,name) VALUES(?,?,'notes.txt')",
+        params![fixture.thread, stored.digest],
+    )
+    .unwrap();
+    let submitted = "5c2e8a1f-7b3d-4e6a-9f10-2b3c4d5e6f70";
+    let item = model::mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"queueSubmission","thread":fixture.thread,"request":submitted,"text":"Use these notes","first":true,"attachments":[{"digest":stored.digest,"name":"notes.txt"}]})).unwrap(),
+    )
+    .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        model::followups::list(&db, &fixture.thread).unwrap()[0]["request"],
+        submitted
+    );
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+IFS= read -r one
+id=$(printf '%s' "$one" | sed 's/.*"id":"\([^"]*\)".*/\1/')
+printf '{"type":"steer_ack","id":"%s","status":"received"}\n' "$id"
+printf '%s\n' '{"type":"message","id":"a","text":"Read"}' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let root = fixture.profile.path().to_path_buf();
+    let thread = fixture.thread.clone();
+    let steering = std::thread::spawn(move || {
+        let db = database(&root).unwrap();
+        for _ in 0..200 {
+            if steer(&root, &db, &thread, item).unwrap() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the running agent never became reachable");
+    });
+    let agent = agent("ask");
+    run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    steering.join().unwrap();
+    assert_eq!(state(&fixture, item), None);
+    let messages = model::query(
+        &db,
+        serde_json::from_value(json!({"kind":"messages","id":fixture.thread})).unwrap(),
+    )
+    .unwrap();
+    let sent = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "user")
+        .unwrap();
+    assert_eq!(sent["text"], "Use these notes");
+    assert_eq!(sent["request"], submitted);
+    assert_eq!(
+        sent["attachments"],
+        json!([{"id":stored.digest,"name":"notes.txt","mime":"application/octet-stream","size":5}])
+    );
+    let drafts: i64 = db
+        .query_row(
+            "SELECT count(*) FROM media_drafts WHERE thread=?",
+            [&fixture.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(drafts, 0);
+}

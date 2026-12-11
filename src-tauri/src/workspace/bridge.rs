@@ -529,21 +529,36 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
         .collect();
     match event["status"].as_str() {
         Some("received") => {
-            let text: Option<String> = db
+            let tx =
+                rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|e| e.to_string())?;
+            let client = super::model::followups::client_request(&tx, thread, &request)?;
+            let taken: Option<(String, String)> = tx
                 .query_row(
-                    "DELETE FROM followups WHERE thread=? AND request=? AND state='sending' RETURNING text",
+                    "DELETE FROM followups WHERE thread=? AND request=? AND state='sending' RETURNING text,options",
                     params![thread, request],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
                 .map_err(|e| e.to_string())?;
-            if let Some(text) = text {
-                db.execute(
-                    "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
-                    params![thread, text],
+            if let Some((text, options)) = taken {
+                tx.execute(
+                    "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
+                    params![thread, text, client],
                 )
                 .map_err(|e| e.to_string())?;
+                let message = tx.last_insert_rowid();
+                if let Ok(options) = serde_json::from_str::<super::Options>(&options) {
+                    super::model::link_attachments(
+                        &tx,
+                        thread,
+                        Some(message),
+                        &options.attachments,
+                        false,
+                    )?;
+                }
             }
+            tx.commit().map_err(|e| e.to_string())?;
         }
         Some("defer") => {
             db.execute(
