@@ -3,6 +3,7 @@ pub mod mcp;
 pub mod oci;
 mod store;
 pub mod telegram;
+pub mod templates;
 pub use store::execution::{public_host, send_http, HttpAction};
 pub use store::git::{at_commit, InstallPreview};
 pub use store::weather;

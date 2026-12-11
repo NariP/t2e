@@ -34,7 +34,8 @@
       "../TRADEMARK.md": "TRADEMARK.md",
       "../.out/simulator/": "simulator/",
       "../.out/agent-bridge/": "agent-bridge/",
-      "../.out/agent-desktop/": "agent-desktop/"
+      "../.out/agent-desktop/": "agent-desktop/",
+      "../connectors/templates/": "connector-templates/"
     },
     "icon": [
       "icons/icon.png",

@@ -49,6 +49,9 @@ fn main() {
                     .resource_dir()?
                     .join("agent-desktop/agent-desktop"),
             );
+            t2e::artifacts::templates::use_folder(
+                app.path().resource_dir()?.join("connector-templates"),
+            );
             let store = root.webview_id();
             if !dev::isolated() {
                 chrome::resume_if_registered(&root.0).map_err(std::io::Error::other)?;
@@ -133,6 +136,8 @@ fn main() {
                 migration::migration_cancel,
                 artifacts::run_artifact_action,
                 artifacts::artifact_library,
+                artifacts::templates::connector_templates,
+                artifacts::templates::connector_template_bundle,
                 artifacts::google::google_import_client,
                 artifacts::google::google_authorize,
                 artifacts::google::google_cancel,

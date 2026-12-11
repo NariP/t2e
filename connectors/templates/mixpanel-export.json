@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "packageId": "mixpanel-export",
+  "name": "Mixpanel export",
+  "version": "1.0.0",
+  "kind": "connector",
+  "baseUrl": "https://data.mixpanel.com",
+  "requiresAuth": true,
+  "auth": "basic",
+  "regions": {
+    "us": "data.mixpanel.com",
+    "eu": "data-eu.mixpanel.com",
+    "in": "data-in.mixpanel.com"
+  },
+  "authHint": "Service account username and secret as username:secret",
+  "actions": [
+    {
+      "id": "export",
+      "title": "Raw events",
+      "operation": "read",
+      "path": "/api/2.0/export",
+      "inputs": [
+        { "name": "projectId", "param": "project_id", "in": "query", "type": "integer", "required": true, "min": 1 },
+        { "name": "fromDate", "param": "from_date", "in": "query", "type": "date", "required": true },
+        { "name": "toDate", "param": "to_date", "in": "query", "type": "date", "required": true },
+        { "name": "event", "in": "query", "type": "stringList" },
+        { "name": "limit", "in": "query", "type": "integer", "min": 1, "max": 1000, "default": 100 }
+      ],
+      "span": { "from": "fromDate", "to": "toDate", "maxDays": 31 },
+      "response": "ndjson"
+    }
+  ]
+}

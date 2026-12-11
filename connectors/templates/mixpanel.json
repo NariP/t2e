@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "packageId": "mixpanel",
+  "name": "Mixpanel",
+  "version": "1.0.0",
+  "kind": "connector",
+  "baseUrl": "https://mixpanel.com",
+  "requiresAuth": true,
+  "auth": "basic",
+  "regions": {
+    "us": "mixpanel.com",
+    "eu": "eu.mixpanel.com",
+    "in": "in.mixpanel.com"
+  },
+  "authHint": "Service account username and secret as username:secret",
+  "actions": [
+    {
+      "id": "events",
+      "title": "Event names",
+      "operation": "read",
+      "path": "/api/query/events/names",
+      "inputs": [
+        { "name": "projectId", "param": "project_id", "in": "query", "type": "integer", "required": true, "min": 1 },
+        { "name": "limit", "in": "query", "type": "integer", "min": 1, "max": 100, "default": 100 }
+      ]
+    },
+    {
+      "id": "segmentation",
+      "title": "Event counts by day",
+      "operation": "read",
+      "path": "/api/query/segmentation",
+      "inputs": [
+        { "name": "projectId", "param": "project_id", "in": "query", "type": "integer", "required": true, "min": 1 },
+        { "name": "event", "in": "query", "type": "string", "required": true, "maxLength": 500 },
+        { "name": "fromDate", "param": "from_date", "in": "query", "type": "date", "required": true },
+        { "name": "toDate", "param": "to_date", "in": "query", "type": "date", "required": true }
+      ],
+      "span": { "from": "fromDate", "to": "toDate", "maxDays": 31 }
+    }
+  ]
+}
