@@ -2827,5 +2827,14 @@
     "ids": [
       "AC-23"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/addon-player.test.mjs",
+    "name": "AC-18 a song keeps playing after its tab is closed, the header mini player shows the advanced position and pauses it, and the reopened tab shows the same paused position",
+    "ids": [
+      "AC-18",
+      "F15-01"
+    ]
   }
 ]
