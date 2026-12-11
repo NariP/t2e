@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { ui as h, pause, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { conversationApp, dom, projectWith, until } from "./conversation-helpers.mjs";
+import { makeWorkspaceHost } from "./fixture-host.mjs";
 
 const orgs = [
   { id: "personal", name: "Personal", color: "#487b69" },
@@ -236,14 +239,14 @@ async function openImport(view, h, tab) {
   );
   return panel;
 }
-const choices = (view) =>
-  [...view.doc.querySelectorAll('[role="dialog"] fieldset label.ui-checkbox')].map((l) =>
+const choices = (view, scope = '[role="dialog"]') =>
+  [...view.doc.querySelectorAll(`${scope} fieldset label.ui-checkbox`)].map((l) =>
     l.textContent.trim(),
   );
-async function tick(view, name) {
+async function tick(view, name, scope = '[role="dialog"]') {
   const label = await view.find(
     () =>
-      [...view.doc.querySelectorAll('[role="dialog"] fieldset label.ui-checkbox')].find(
+      [...view.doc.querySelectorAll(`${scope} fieldset label.ui-checkbox`)].find(
         (l) => l.textContent.trim() === name,
       ),
     `${name} choice`,
@@ -329,4 +332,97 @@ test("F08-05 a CSV that cannot be read shows a plain failure next to the button 
   assert.equal(alert.textContent, "가져오지 못했어요. 파일 형식을 확인한 뒤 다시 골라 주세요.");
   assert.equal((await profile(app)).accounts.length, 0);
   assert.equal(calls(app, "import_env_credentials").length, 0);
+});
+
+test("F08-02 vault transfer previews only transferable key and password accounts from another T2E profile and copies only selected entries", async (t) => {
+  const source = await makeWorkspaceHost(t);
+  await source.invoke("vault_control", { action: "initialize" });
+  const apiId = randomUUID();
+  const pwId = randomUUID();
+  const sessionId = randomUUID();
+  await source.invoke("write_profile_section", {
+    section: "organizations",
+    value: directory([
+      {
+        id: apiId,
+        owner: "personal",
+        scope: ["personal"],
+        service: "minimax",
+        label: "Legacy API key",
+        kind: "api-key",
+        secretRef: apiId,
+      },
+      {
+        id: pwId,
+        owner: "personal",
+        scope: ["personal"],
+        service: "example.invalid",
+        label: "Legacy Login",
+        kind: "password",
+        secretRef: pwId,
+      },
+      {
+        id: sessionId,
+        owner: "personal",
+        scope: ["personal"],
+        service: "demo",
+        label: "Legacy Session",
+        kind: "session",
+        secretRef: sessionId,
+      },
+    ]),
+  });
+  await source.invoke("store_key", { id: apiId, value: "synthetic-transfer-api" });
+  await source.invoke("store_key", { id: pwId, value: "synthetic-transfer-pw" });
+  await source.invoke("store_key", { id: sessionId, value: "synthetic-transfer-session" });
+  await source.close();
+
+  const app = await conversationApp(t, { organizations: directory() });
+  await app.backend.invoke("vault_control", { action: "initialize" });
+  await cp(source.root, join(app.root, "transfer-source"), { recursive: true });
+  await projectWith(app, "vault-proj", "company-a");
+  await writeFile(
+    join(app.root, "fixture-runner-tools.json"),
+    JSON.stringify({
+      "금고 이전 열어줘": [{ action: "open_panel", args: { panel: "vault-transfer" } }],
+    }),
+  );
+  const view = await app.restart();
+
+  const c = dom(view);
+  await c.openProjects();
+  await c.click("vault-proj");
+  await c.send("금고 이전 열어줘");
+  await view.find(
+    () => view.doc.body.textContent.includes("다른 티투이 프로필에서 계정 이전…"),
+    "transfer button",
+  );
+  await view.click("다른 티투이 프로필에서 계정 이전…");
+  await view.find(() => choices(view, "#workbench-panel").length === 2, "transferable candidates");
+  assert.deepEqual(choices(view, "#workbench-panel").sort(), ["Legacy API key", "Legacy Login"]);
+  for (const hidden of [
+    "Legacy Session",
+    "synthetic-transfer-api",
+    "synthetic-transfer-pw",
+    "synthetic-transfer-session",
+  ]) {
+    assert.ok(!view.doc.body.textContent.includes(hidden), `secret/session hidden: ${hidden}`);
+  }
+  await tick(view, "Legacy Login", "#workbench-panel");
+  await view.click("선택한 계정 가져오기");
+  await view.find(
+    () => view.doc.body.textContent.includes("1개를 가져왔어요."),
+    "transfer imported",
+  );
+  assert.equal(calls(app, "choose_vault_transfer").length, 1);
+  const [applied] = calls(app, "apply_vault_transfer");
+  assert.equal(applied.args.ids.length, 1);
+  assert.ok(!JSON.stringify(app.backend.calls).includes("synthetic-transfer-pw"));
+  const saved = (await profile(app)).accounts;
+  assert.equal(saved.length, 1);
+  assert.deepEqual(
+    [saved[0].id, saved[0].owner, saved[0].kind, saved[0].label],
+    [applied.args.ids[0], "company-a", "password", "Legacy Login"],
+  );
+  await until(() => true, "settled");
 });

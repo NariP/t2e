@@ -2719,5 +2719,29 @@
     "ids": [
       "F15-06"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/dev-compose.test.mjs",
+    "name": "Compose preview inspects configuration, cancelling sends no deployment, and confirming runs docker compose up once to completion",
+    "ids": [
+      "F13-11"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/conversation-external.test.mjs",
+    "name": "F01-11 external conversation log attaches from the Resume panel, syncs appended turns, and stops syncing when detached",
+    "ids": [
+      "F01-11"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/vault.test.mjs",
+    "name": "F08-02 vault transfer previews only transferable key and password accounts from another T2E profile and copies only selected entries",
+    "ids": [
+      "F08-02"
+    ]
   }
 ]
