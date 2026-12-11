@@ -11,6 +11,32 @@ pub(super) struct Event {
     pub starts: i64,
     pub attention: bool,
     pub important: bool,
+    pub at: Option<i64>,
+    pub url: Option<String>,
+}
+pub(super) fn epoch(v: &Value) -> Option<i64> {
+    let seconds = match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok().or_else(|| {
+            chrono::DateTime::parse_from_rfc3339(s.trim())
+                .or_else(|_| chrono::DateTime::parse_from_rfc2822(s.trim()))
+                .ok()
+                .map(|d| d.timestamp() as f64)
+        }),
+        _ => None,
+    }?;
+    let seconds = if seconds > 1e12 {
+        seconds / 1000.0
+    } else {
+        seconds
+    };
+    (seconds.is_finite() && seconds > 0.0 && seconds < 1e11).then_some(seconds.floor() as i64)
+}
+pub(super) fn link(v: &Value) -> Option<String> {
+    let text = v.as_str()?.trim();
+    let url = url::Url::parse(text).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.host_str().is_some() && text.len() <= 2048)
+        .then(|| url.to_string())
 }
 fn string(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").to_owned()
@@ -66,6 +92,10 @@ pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
             target: String::new(),
             attention: raw["needsReply"].as_bool() == Some(true),
             important: raw["important"].as_bool() == Some(true),
+            at: ["timestamp", "date", "ts", "created_time", "created_at"]
+                .iter()
+                .find_map(|k| epoch(&raw[*k])),
+            url: ["url", "permalink"].iter().find_map(|k| link(&raw[*k])),
         };
         match src.service.as_str() {
             "calendar" => {
@@ -75,6 +105,7 @@ pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
                 e.place = fields.place;
                 e.body = fields.when;
                 e.starts = fields.starts;
+                e.at = (fields.starts > 0).then_some(fields.starts);
             }
             "gmail" => {
                 e.sender = string(raw, "from");

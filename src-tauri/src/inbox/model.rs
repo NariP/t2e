@@ -33,7 +33,23 @@ pub fn setup(db: &Connection) -> Result<()> {
  CREATE INDEX IF NOT EXISTS inbox_errors_group ON inbox_error_members(source,group_id);
  CREATE TABLE IF NOT EXISTS inbox_background(org TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS inbox_poll(source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE,attempted INTEGER NOT NULL,next_attempt INTEGER NOT NULL,failures INTEGER NOT NULL DEFAULT 0);
- CREATE TABLE IF NOT EXISTS inbox_replies(ticket TEXT PRIMARY KEY,notice INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,body TEXT NOT NULL,phase TEXT NOT NULL,source_config TEXT NOT NULL,reviewed_target TEXT NOT NULL,UNIQUE(notice,body));").map_err(error)
+ CREATE TABLE IF NOT EXISTS inbox_replies(ticket TEXT PRIMARY KEY,notice INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,body TEXT NOT NULL,phase TEXT NOT NULL,source_config TEXT NOT NULL,reviewed_target TEXT NOT NULL,UNIQUE(notice,body));").map_err(error)?;
+    for (column, kind) in [("at", "INTEGER"), ("url", "TEXT")] {
+        let present: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('notices') WHERE name=?)",
+                [column],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if !present {
+            match db.execute_batch(&format!("ALTER TABLE notices ADD COLUMN {column} {kind}")) {
+                Err(e) if !e.to_string().contains("duplicate column") => return Err(error(e)),
+                _ => (),
+            }
+        }
+    }
+    Ok(())
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -270,7 +286,7 @@ pub fn ingest_on(
     }
     let mut n = 0;
     for e in events {
-        n+=tx.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,external) DO UPDATE SET unread=CASE WHEN notices.body!=excluded.body OR notices.title!=excluded.title THEN 1 ELSE notices.unread END,sender=excluded.sender,title=excluded.title,body=excluded.body,place=excluded.place,reply_target=excluded.reply_target,attention=excluded.attention,important=excluded.important",params![id,e.id,e.sender,e.title,e.body,e.place,e.target,e.attention,e.important]).map_err(error)?;
+        n+=tx.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important,at,url) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,external) DO UPDATE SET unread=CASE WHEN notices.body!=excluded.body OR notices.title!=excluded.title THEN 1 ELSE notices.unread END,sender=excluded.sender,title=excluded.title,body=excluded.body,place=excluded.place,reply_target=excluded.reply_target,attention=excluded.attention,important=excluded.important,at=coalesce(excluded.at,notices.at),url=coalesce(excluded.url,notices.url)",params![id,e.id,e.sender,e.title,e.body,e.place,e.target,e.attention,e.important,e.at,e.url]).map_err(error)?;
         if let Some(day) = &snapshot {
             tx.execute("INSERT OR REPLACE INTO inbox_calendar_snapshot(notice,day,starts) SELECT id,?1,?4 FROM notices WHERE source=?2 AND external=?3",params![day,id,e.id,e.starts]).map_err(error)?;
         }
@@ -291,7 +307,7 @@ const CLASSIFIED: &str = "WITH stats AS (
  SELECT *, min(100,CASE WHEN important THEN 75 ELSE 47 END + 20*project_match + adjustment) score,
  coalesce(policy,CASE WHEN attention THEN 'reply' WHEN (CASE WHEN important THEN 75 ELSE 47 END + 20*project_match + adjustment)>=60 THEN 'important' ELSE 'normal' END) bucket FROM scored
 )";
-const LIST: &str = "SELECT json_object('id',id,'source',source,'sourceName',source_name,'archived',json(CASE WHEN EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice=classified.id) THEN 'true' ELSE 'false' END),'sender',sender,'title',title,'body',body,'place',place,'bucket',bucket,'score',score,'adjustment',adjustment,'projectMatch',json(CASE WHEN project_match THEN 'true' ELSE 'false' END),'unread',json(CASE WHEN unread THEN 'true' ELSE 'false' END),'todo',todo,'canReply',json(CASE WHEN reply_action IS NOT NULL AND reply_target!='' THEN 'true' ELSE 'false' END),'replyState',(SELECT phase FROM inbox_replies WHERE notice=classified.id ORDER BY rowid DESC LIMIT 1)) FROM classified WHERE (?4 OR bucket!='hide') ORDER BY CASE bucket WHEN 'reply' THEN 0 WHEN 'important' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,score DESC,id DESC LIMIT 100 OFFSET ?5";
+const LIST: &str = "SELECT json_object('id',id,'source',source,'sourceName',source_name,'archived',json(CASE WHEN EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice=classified.id) THEN 'true' ELSE 'false' END),'sender',sender,'title',title,'body',body,'place',place,'timestamp',at,'url',url,'bucket',bucket,'score',score,'adjustment',adjustment,'projectMatch',json(CASE WHEN project_match THEN 'true' ELSE 'false' END),'unread',json(CASE WHEN unread THEN 'true' ELSE 'false' END),'todo',todo,'canReply',json(CASE WHEN reply_action IS NOT NULL AND reply_target!='' THEN 'true' ELSE 'false' END),'replyState',(SELECT phase FROM inbox_replies WHERE notice=classified.id ORDER BY rowid DESC LIMIT 1)) FROM classified WHERE (?4 OR bucket!='hide') ORDER BY CASE bucket WHEN 'reply' THEN 0 WHEN 'important' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,score DESC,id DESC LIMIT 100 OFFSET ?5";
 fn notice(db: &Connection, org: &str, id: i64) -> Result<(String, String, String, String)> {
     db.query_row("SELECT n.source,n.title,n.body,n.reply_target FROM notices n JOIN inbox_sources s ON s.id=n.source WHERE n.id=?2 AND s.org=?1",params![org,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?.ok_or_else(||"Notification is unavailable in this organization".into())
 }

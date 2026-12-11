@@ -585,3 +585,67 @@ fn a_read_notice_comes_back_unread_only_when_its_content_changes() {
         .unwrap();
     assert_eq!(row["unread"], true);
 }
+
+#[test]
+fn a_manual_sync_keeps_each_notice_time_and_original_link_and_records_when_the_source_was_checked()
+{
+    let (dir, mut db) = profile();
+    let org = "personal";
+    let made = crate::artifacts::handle(
+        dir.path(),
+        json!({"op":"create","requestId":uuid::Uuid::new_v4(),"context":{"organization":org},"bundle":{"manifest":{
+            "schemaVersion":1,"packageId":"feed","name":"Feed","version":"1.0.0","kind":"connector",
+            "baseUrl":"https://feed.example.invalid",
+            "actions":[{"id":"list","title":"List","operation":"read","path":"/items"}]}}}),
+    )
+    .unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"saveSource","organization":org,"name":"Feed","service":"generic","connector":made["id"],"revision":1,"readAction":"list","replyAction":null,"account":null,"target":"","place":"Feed"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sources = |db: &mut Connection| {
+        action(db, json!({"kind":"sources","organization":org}))
+            .as_array()
+            .unwrap()[0]
+            .clone()
+    };
+    assert!(sources(&mut db)["lastChecked"].is_null());
+    let root = crate::profile::ProfileRoot(dir.path().to_path_buf());
+    let count = super::sync_with(&root, org, &id, |_| {
+        Ok(json!({"items":[
+            {"id":"a","title":"Build passed","body":"ok","timestamp":1765400000,"url":"https://feed.example.invalid/a"},
+            {"id":"b","title":"Release noted","body":"ok","timestamp":"2025-12-10T09:00:00Z","url":"javascript:alert(1)"},
+            {"id":"c","title":"No time","body":"ok"}
+        ]}))
+    })
+    .unwrap();
+    assert_eq!(count, 3);
+    let rows = notices(&mut db, org);
+    let by = |title: &str| rows.iter().find(|r| r["title"] == title).unwrap().clone();
+    assert_eq!(by("Build passed")["timestamp"], 1765400000);
+    assert_eq!(by("Build passed")["url"], "https://feed.example.invalid/a");
+    assert_eq!(by("Release noted")["timestamp"], 1765357200);
+    assert!(by("Release noted")["url"].is_null());
+    assert!(by("No time")["timestamp"].is_null());
+    assert!(sources(&mut db)["lastChecked"].is_string());
+}
+
+#[test]
+fn service_formats_give_their_own_time_and_link() {
+    let (_dir, mut db) = profile();
+    let org = "personal";
+    let id = source(&mut db, org);
+    ingest(
+        &mut db,
+        org,
+        &id,
+        &json!({"messages":[{"ts":"1765400000.000200","user":"Guest","text":"Deploy?","thread_ts":"1765400000.000200","permalink":"https://chat.example.invalid/p1"}]}),
+    )
+    .unwrap();
+    let row = notices(&mut db, org)[0].clone();
+    assert_eq!(row["timestamp"], 1765400000);
+    assert_eq!(row["url"], "https://chat.example.invalid/p1");
+}

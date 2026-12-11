@@ -111,6 +111,7 @@ pub fn sync_with(
     {
         return Err("This collection source is paused.".into());
     }
+    collector::checked(&db, id, chrono::Utc::now().timestamp())?;
     let requested_day = chrono::Local::now().date_naive();
     let snapshot = (|| {
         let manifest = validate_connector(&root.0, org, &src)?;

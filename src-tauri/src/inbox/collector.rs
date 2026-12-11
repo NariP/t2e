@@ -10,6 +10,14 @@ use tauri::State;
 use uuid::Uuid;
 mod agent;
 const INTERVAL: i64 = 180;
+pub(super) fn checked(db: &Connection, source: &str, now: i64) -> Result<()> {
+    db.execute(
+        "INSERT INTO inbox_poll(source,attempted,next_attempt,failures) VALUES(?1,?2,?2+?3,0) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted",
+        params![source, now, INTERVAL],
+    )
+    .map_err(error)?;
+    Ok(())
+}
 
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()

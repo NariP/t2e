@@ -105,6 +105,8 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
                 body,
                 place,
                 target: String::new(),
+                at: super::normalize::epoch(&serde_json::Value::String(e.date.clone())),
+                url: None,
             });
         }
     }
@@ -133,6 +135,8 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
             sender: group.app,
             place,
             target: String::new(),
+            at: None,
+            url: None,
             attention: false,
             important: matches!(
                 group.environment.to_ascii_lowercase().as_str(),
