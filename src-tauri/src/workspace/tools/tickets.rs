@@ -1,0 +1,22 @@
+use super::{word, Context, Result, Scope};
+use crate::tickets::{self, Origin};
+use serde_json::Value;
+pub(super) fn manage(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let kind = match word(args, "action").as_str() {
+        "archive" => "session.archive",
+        "restore" => "session.restore",
+        "delete" => "session.delete",
+        _ => return Err("session_manage action is archive, restore or delete.".into()),
+    };
+    let origin = Origin {
+        thread: ctx.thread.to_owned(),
+        org: scope.org.clone(),
+        space: scope.space.clone(),
+        project: scope.project,
+    };
+    tickets::prepare(ctx.root, ctx.db, &origin, kind, args)
+}
+pub(super) fn read(ctx: &Context, args: &Value) -> Result<Value> {
+    let ticket = args["ticket"].as_str().unwrap_or("").trim();
+    tickets::read_for(ctx.db, ctx.thread, ticket)
+}

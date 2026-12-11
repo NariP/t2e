@@ -591,7 +591,7 @@ pub(crate) fn run_locally(
         |_, turn, options| run_locked(app, root, turn, options, delegated),
     )
 }
-fn thread_lock(root: &Path, id: &str) -> Result<std::fs::File, String> {
+pub(crate) fn thread_lock(root: &Path, id: &str) -> Result<std::fs::File, String> {
     if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("Invalid conversation.".into());
     }

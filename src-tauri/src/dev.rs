@@ -87,6 +87,9 @@ pub fn permits(command: &str) -> bool {
             | "archived_report"
             | "archived_preview"
             | "archived_clean"
+            | "ticket_review"
+            | "ticket_commit"
+            | "ticket_cancel"
     )
 }
 

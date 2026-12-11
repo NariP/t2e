@@ -17,10 +17,11 @@ mod storage;
 #[cfg(test)]
 #[path = "tools_tests.rs"]
 mod tests;
+mod tickets;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 39] = [
+pub const AVAILABLE: [&str; 41] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -60,6 +61,8 @@ pub const AVAILABLE: [&str; 39] = [
     "weather_places",
     "briefing",
     "connector_draft",
+    "session_manage",
+    "ticket",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -175,6 +178,8 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "weather_places" => weather::places(args),
         "briefing" => briefing::read(ctx, &scope, args),
         "connector_draft" => connector_drafts::call(ctx, &scope, args),
+        "session_manage" => tickets::manage(ctx, &scope, args),
+        "ticket" => tickets::read(ctx, args),
         "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, thread, ctx.read_only, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",

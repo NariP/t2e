@@ -497,6 +497,7 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
     let app = mock_builder()
         .manage(ProfileRoot::open(path.to_owned()).map_err(|e| e.to_string())?)
         .manage(t2e::storage::Maintenance::default())
+        .manage(t2e::organizations::process::Processes::default())
         .manage(t2e::renderer::replies::Replies::default())
         .invoke_handler(tauri::generate_handler![
             t2e::renderer::replies::reply_snapshot,
@@ -504,6 +505,9 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::storage::media_host::archived_preview,
             t2e::storage::media_host::archived_clean,
             t2e::workspace::cancel::stop_work,
+            t2e::tickets::ticket_review,
+            t2e::tickets::ticket_commit,
+            t2e::tickets::ticket_cancel,
             t2e::organizations::renderer_git::code_view,
             t2e::storage::media_host::media_begin,
             t2e::storage::media_host::media_append,

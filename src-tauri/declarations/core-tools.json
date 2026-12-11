@@ -193,5 +193,15 @@
     "name": "connector_draft",
     "description": "connector_draft:{} lists the connector templates you can start from (id, name, regions, actions). connector_draft:{template,region?,org?} or {manifest,org?} prepares a new connector for the user to register. Prefer a template when one fits; then actions come from a checked declaration instead of being invented. manifest is a connector artifact.json (kind connector, https baseUrl, actions with id, title, operation read/create/update/delete, path and declared inputs). It returns a show block: put it in your reply exactly. The user picks the account and presses Register on that card; nothing is registered or connected before that, so never say it is.",
     "mutating": false
+  },
+  {
+    "name": "session_manage",
+    "description": "session_manage:{action:\"archive\"|\"restore\"|\"delete\",ids:string[]} prepares archiving, restoring or deleting conversations of this project (outside a project: of this account tag); take ids from sessions. It changes nothing: it returns {ticket,show,instruction}. Put show in your reply exactly as given; the user confirms on that card and only then T2E does it, once. This conversation itself is refused. delete takes only archived conversations and also removes attachments used only by them; it cannot be undone. A conversation that is replying is noted on the card and kept if it is still replying at confirmation. Afterwards read the outcome with ticket:{ticket}; never claim it happened before that says done.",
+    "mutating": false
+  },
+  {
+    "name": "ticket",
+    "description": "ticket:{ticket:string} reads a confirmation card this conversation made: {state:pending|running|done|failed|cancelled|expired,message?,error?,result?}. pending means the user has not confirmed yet; expired or failed means nothing more will happen on that card, so prepare it again only if the user still wants it.",
+    "mutating": false
   }
 ]
