@@ -124,3 +124,21 @@ fn ui_is_checked_against_what_the_panel_shows() {
     .is_err());
     f.terminals.shutdown();
 }
+
+#[test]
+fn extended_panels_open_without_extra_ui() {
+    let f = fixture();
+    for name in [
+        "simulator",
+        "mcp",
+        "remote-control",
+        "status",
+        "tasks",
+        "bot",
+    ] {
+        let shown = open(&f, json!({"panel": name})).unwrap();
+        assert_eq!(shown["panel"], name);
+        assert_eq!(shown["targetOrg"], "personal");
+        assert_eq!(shown["ui"], Value::Null);
+    }
+}
