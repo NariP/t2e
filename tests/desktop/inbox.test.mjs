@@ -582,3 +582,118 @@ test("Gmail notice cards show distinct relation labels for important and normal 
     "새 메일",
   );
 });
+
+test("inbox notices display timestamp and original link when present, omit link without valid URL, and record manual sync check time", async (t) => {
+  const { data } = slackSearch();
+  const { app, view, h, installed } = await servicesApp(t, ["slack", "googleGmail"]);
+  await writeFile(join(app.root, "slack-search.json"), JSON.stringify(data));
+  await openSettings(view);
+  await register(view, h, installed.slack.bundle.manifest.name, {
+    account: installed.slack.label,
+  });
+  await view.find(
+    () =>
+      [...view.doc.querySelectorAll(".inbox-settings article")].some((a) =>
+        a.textContent.includes(installed.slack.bundle.manifest.name),
+      ),
+    "Slack source",
+  );
+  await register(view, h, installed.googleGmail.bundle.manifest.name, {
+    account: installed.googleGmail.label,
+  });
+  await view.find(
+    () =>
+      [...view.doc.querySelectorAll(".inbox-settings article")].some((a) =>
+        a.textContent.includes(installed.googleGmail.bundle.manifest.name),
+      ),
+    "Gmail source",
+  );
+  const sourceCards = (doc = view.doc) => [
+    ...doc.querySelectorAll(".inbox-settings article.tool-card"),
+  ];
+  assert.equal(sourceCards().length, 2);
+  for (const card of sourceCards()) {
+    assert.ok(card.textContent.includes("아직 수집하지 않았어요"), card.textContent);
+  }
+  await view.click("지금 수집");
+  await view.find(
+    () =>
+      sourceCards().length === 2 &&
+      sourceCards().every(
+        (card) =>
+          card.textContent.includes("마지막 확인 ") &&
+          !card.textContent.includes("아직 수집하지 않았어요") &&
+          !card.textContent.includes("Invalid Date"),
+      ),
+    "manual sync check time displayed on source cards",
+  );
+  const cardByTitle = (title) =>
+    [...view.doc.querySelectorAll(".inbox-list .notice-chat-card")].find((el) =>
+      el.textContent.includes(title),
+    );
+  await view.find(
+    () => cardByTitle("can you approve?") && cardByTitle("Fixture mail"),
+    "Slack and Gmail cards rendered",
+  );
+  const slackCard = cardByTitle("can you approve?");
+  const slackTime = slackCard.querySelector("time.notice-chat-time");
+  assert.ok(slackTime, "slack time element");
+  const slackDateTime = slackTime.getAttribute("datetime");
+  assert.ok(slackDateTime && Number.isFinite(Date.parse(slackDateTime)), slackDateTime);
+  const slackTitleAttr = slackTime.getAttribute("title");
+  assert.ok(slackTitleAttr && !slackTitleAttr.includes("Invalid Date"), slackTitleAttr);
+  const slackAge = slackTime.textContent.trim();
+  assert.ok(
+    slackAge && slackAge !== "시간 확인 안 됨" && !slackAge.includes("Invalid Date"),
+    slackAge,
+  );
+  const originalLink = slackCard.querySelector('a[aria-label="원문 보기"]');
+  assert.ok(originalLink, "원문 보기 link rendered for https:// notice");
+  assert.ok(originalLink.textContent.includes("원문 보기"));
+  assert.equal(originalLink.getAttribute("href"), data["<@U1>"][0].permalink);
+  originalLink.click();
+  const boundaryDeadline = Date.now() + 5000;
+  let openedUrlCall = null;
+  while (Date.now() < boundaryDeadline) {
+    const raw = await readFile(join(app.root, "fixture-boundary-calls.jsonl"), "utf8").catch(
+      () => "",
+    );
+    openedUrlCall = raw
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .find((row) => row.command === "chrome_open_url");
+    if (openedUrlCall) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(openedUrlCall, "inbox_open triggers chrome_open_url");
+  assert.equal(openedUrlCall.args.organizationId, org);
+  assert.equal(openedUrlCall.args.url, "https://app.slack.com/");
+  assert.deepEqual(
+    app.errors.filter(([cmd]) => cmd.startsWith("inbox_") || cmd === "chrome_open_url"),
+    [],
+  );
+  assert.equal(view.doc.querySelector('.notification-inbox [role="alert"]'), null);
+  const gmailCard = cardByTitle("Fixture mail");
+  const gmailTime = gmailCard.querySelector("time.notice-chat-time");
+  assert.ok(gmailTime, "gmail time element");
+  assert.equal(gmailTime.textContent.trim(), "시간 확인 안 됨");
+  assert.equal(gmailTime.getAttribute("datetime"), null);
+  assert.equal(gmailTime.getAttribute("title"), null);
+  assert.equal(gmailCard.querySelector('a[aria-label="원문 보기"]'), null);
+  assert.ok(!gmailCard.textContent.includes("원문 보기"));
+  const reopened = await app.restart();
+  await openSettings(reopened);
+  await reopened.find(
+    () =>
+      sourceCards(reopened.doc).length === 2 &&
+      sourceCards(reopened.doc).every(
+        (card) =>
+          card.textContent.includes("마지막 확인 ") &&
+          !card.textContent.includes("아직 수집하지 않았어요") &&
+          !card.textContent.includes("Invalid Date"),
+      ),
+    "manual sync check time kept after restart",
+  );
+});

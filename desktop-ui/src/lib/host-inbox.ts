@@ -24,6 +24,8 @@ type Item = {
   score: number;
   unread: boolean;
   archived: boolean;
+  timestamp?: number | null;
+  url?: string | null;
 };
 type Agenda = {
   events: {
@@ -37,6 +39,17 @@ type Agenda = {
   }[];
   unavailable: string[];
 };
+function parseLastChecked(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(trimmed)
+    ? `${trimmed.replace(" ", "T")}Z`
+    : trimmed;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
 const action = <T>(request: Record<string, unknown>) => invoke<T>("inbox_action", { request });
 
 export async function nativeInbox(): Promise<InboxState> {
@@ -75,7 +88,7 @@ export async function nativeInbox(): Promise<InboxState> {
         accountId: row.account ?? "",
         targets: row.target ? [row.target] : [],
         enabled: row.enabled ?? true,
-        lastChecked: row.lastChecked ? `${row.lastChecked.replace(" ", "T")}Z` : null,
+        lastChecked: parseLastChecked(row.lastChecked),
         error: agenda.unavailable.includes(row.name) ? "캘린더 동기화를 확인해 주세요." : null,
       });
     const byId = new Map(group.sources.map((row) => [row.id, row]));
@@ -89,8 +102,11 @@ export async function nativeInbox(): Promise<InboxState> {
         org: group.org,
         title: row.title,
         body: row.body,
-        url: "",
-        timestamp: "",
+        url: typeof row.url === "string" ? row.url : "",
+        timestamp:
+          typeof row.timestamp === "number" && Number.isFinite(row.timestamp) && row.timestamp > 0
+            ? new Date(row.timestamp * 1000).toISOString()
+            : "",
         read: !row.unread,
         archived: row.archived ?? false,
         ...mapInboxNoticeMeta(src.service, row),

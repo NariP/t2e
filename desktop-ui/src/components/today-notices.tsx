@@ -116,6 +116,10 @@ export function NoticeChatCard({
       },
     );
   }
+  const parsedTimestamp = n.timestamp ? Date.parse(n.timestamp) : Number.NaN;
+  const timeTitle = Number.isFinite(parsedTimestamp)
+    ? new Date(parsedTimestamp).toLocaleString("ko-KR")
+    : undefined;
   return (
     <article
       className={`notice-chat-card${grouped ? " is-grouped" : ""}${n.read ? " is-read" : ""}`}
@@ -131,8 +135,8 @@ export function NoticeChatCard({
         </div>
         <time
           className="notice-chat-time"
-          dateTime={n.timestamp}
-          title={new Date(n.timestamp).toLocaleString("ko-KR")}
+          dateTime={Number.isFinite(parsedTimestamp) ? n.timestamp : undefined}
+          title={timeTitle}
         >
           {noticeAge(n.timestamp, now)}
         </time>
