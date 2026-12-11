@@ -4,6 +4,7 @@ mod background;
 mod bot_calls;
 mod bots;
 mod briefing;
+pub mod connector_drafts;
 mod connectors;
 mod conversations;
 mod flow_calls;
@@ -19,7 +20,7 @@ mod tests;
 mod waits;
 mod weather;
 pub(super) type Result<T> = std::result::Result<T, String>;
-pub const AVAILABLE: [&str; 38] = [
+pub const AVAILABLE: [&str; 39] = [
     "sessions",
     "conversation_history",
     "session_messages",
@@ -58,6 +59,7 @@ pub const AVAILABLE: [&str; 38] = [
     "weather",
     "weather_places",
     "briefing",
+    "connector_draft",
 ];
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -172,6 +174,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
         "weather" => weather::forecast(args),
         "weather_places" => weather::places(args),
         "briefing" => briefing::read(ctx, &scope, args),
+        "connector_draft" => connector_drafts::call(ctx, &scope, args),
         "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, thread, ctx.read_only, args),
         _ => Err(format!(
             "{action} is not connected in t2e yet. Actions that work now: {}.",

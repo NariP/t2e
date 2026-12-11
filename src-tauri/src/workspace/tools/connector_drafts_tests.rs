@@ -1,0 +1,163 @@
+use super::*;
+use crate::workspace::model::{self, database};
+
+struct Fixture {
+    profile: tempfile::TempDir,
+    _folder: tempfile::TempDir,
+    db: Connection,
+    thread: String,
+    space: String,
+}
+
+fn fixture() -> Fixture {
+    let profile = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let mut act =
+        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
+    let project = act(json!({"kind":"connectProject","path":folder.path(),"org":"personal"}));
+    let thread = act(json!({"kind":"newThread","space":project["id"],"title":"Analytics"}))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ProfileRoot(profile.path().to_path_buf())
+        .write(
+            "organizations",
+            &json!({
+                "organizations":[{"id":"personal","name":"Personal"},{"id":"company","name":"Company"}],
+                "accounts":[
+                    {"id":"key-1","label":"Reports","scope":["personal"],"service":"analytics","kind":"api-key"},
+                    {"id":"key-2","label":"Old","scope":["personal"],"service":"analytics","archived":true},
+                    {"id":"key-3","label":"Elsewhere","scope":["company"],"service":"analytics"}
+                ]
+            }),
+        )
+        .unwrap();
+    Fixture {
+        space: project["id"].as_str().unwrap().to_owned(),
+        profile,
+        _folder: folder,
+        db,
+        thread,
+    }
+}
+
+fn draft(f: &Fixture, args: Value) -> Result<Value> {
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &f.db,
+        root: f.profile.path(),
+        thread: &f.thread,
+        options: &options,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let scope = super::super::scope(&f.db, &f.thread)?;
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors/templates");
+    call_with(&ctx, &scope, &args, Some(&shipped))
+}
+
+fn installed(f: &Fixture) -> usize {
+    crate::artifacts::handle(
+        f.profile.path(),
+        json!({"op":"list","context":{"organization":"personal","project":f.space}}),
+    )
+    .unwrap()
+    .as_array()
+    .unwrap()
+    .len()
+}
+
+#[test]
+fn a_template_draft_registers_once_with_its_account_only_when_the_user_presses_register() {
+    let f = fixture();
+    let made = draft(&f, json!({"template":"mixpanel-export","region":"eu"})).unwrap();
+    let id = made["draft"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        made["show"],
+        format!("```t2e-connector-draft\n{}\n```", json!({"id": id}))
+    );
+    assert_eq!(made["draft"]["actions"][0]["operation"], "read");
+    assert_eq!(installed(&f), 0);
+    let shown = review(f.profile.path(), &id).unwrap();
+    assert_eq!(shown["state"], "draft");
+    assert_eq!(shown["requiresAuth"], true);
+    assert_eq!(shown["region"], "eu");
+    assert!(shown["authHint"]
+        .as_str()
+        .unwrap()
+        .contains("username:secret"));
+    assert_eq!(
+        shown["bundle"]["manifest"]["baseUrl"],
+        "https://data-eu.mixpanel.com"
+    );
+    assert_eq!(
+        shown["accounts"],
+        json!([{"id":"key-1","name":"Reports","service":"analytics"}])
+    );
+    let context = json!({"organization":"personal","project":f.space});
+    let elsewhere = json!({"organization":"company","project":null});
+    assert!(decide(f.profile.path(), &id, "register", Some("key-1"), &elsewhere).is_err());
+    assert!(decide(f.profile.path(), &id, "register", Some("key-3"), &context).is_err());
+    assert_eq!(installed(&f), 0);
+    let done = decide(f.profile.path(), &id, "register", Some("key-1"), &context).unwrap();
+    assert_eq!(done["state"], "registered");
+    let artifact = done["artifactId"].as_str().unwrap().to_owned();
+    let again = decide(f.profile.path(), &id, "register", Some("key-1"), &context).unwrap();
+    assert_eq!(again["artifactId"], artifact.as_str());
+    assert_eq!(installed(&f), 1);
+    assert!(decide(f.profile.path(), &id, "discard", None, &context).is_err());
+    let settings = ProfileRoot(f.profile.path().to_path_buf())
+        .read("organizations")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        settings["connectorBindings"],
+        json!([{"connectorId":artifact,"organization":"personal","origin":"https://data-eu.mixpanel.com","service":"analytics","keyId":"key-1"}])
+    );
+}
+
+#[test]
+fn a_discarded_or_invalid_draft_registers_nothing() {
+    let f = fixture();
+    let context = json!({"organization":"personal","project":f.space});
+    let made = draft(
+        &f,
+        json!({"manifest":{"schemaVersion":1,"packageId":"orders","name":"Orders","version":"1.0.0","kind":"connector",
+            "baseUrl":"https://orders.example.invalid",
+            "actions":[{"id":"add","title":"Add order","operation":"create","path":"/orders"}]}}),
+    )
+    .unwrap();
+    let id = made["draft"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(made["draft"]["actions"][0]["operation"], "create");
+    assert_eq!(
+        review(f.profile.path(), &id).unwrap()["requiresAuth"],
+        false
+    );
+    let gone = decide(f.profile.path(), &id, "discard", None, &context).unwrap();
+    assert_eq!(gone["state"], "discarded");
+    assert!(decide(f.profile.path(), &id, "register", None, &context).is_err());
+    assert_eq!(installed(&f), 0);
+    for args in [
+        json!({"manifest":{"schemaVersion":1,"packageId":"x","name":"X","version":"1.0.0","kind":"connector","baseUrl":"http://plain.example.invalid","actions":[{"id":"a","title":"A","operation":"read","path":"/a"}]}}),
+        json!({"manifest":{"schemaVersion":1,"packageId":"x","name":"X","version":"1.0.0","kind":"connector","baseUrl":"https://x.example.invalid","actions":[{"id":"a","title":"A","path":"/a"}]}}),
+        json!({"template":"mixpanel","region":"mars"}),
+        json!({"template":"missing"}),
+        json!({"template":"mixpanel","manifest":{}}),
+    ] {
+        assert!(draft(&f, args.clone()).is_err(), "{args}");
+    }
+    assert!(review(f.profile.path(), "not-a-draft").is_err());
+}
+
+#[test]
+fn without_arguments_it_lists_the_templates_the_model_can_start_from() {
+    let f = fixture();
+    let listed = draft(&f, json!({})).unwrap();
+    let templates = listed["templates"].as_array().unwrap();
+    assert_eq!(templates[0]["id"], "mixpanel");
+    assert_eq!(templates[0]["regions"], json!(["us", "eu", "in"]));
+    assert_eq!(templates[1]["actions"][0]["operation"], "read");
+    assert!(templates[0].get("manifest").is_none());
+}
