@@ -41,14 +41,6 @@
   "src-tauri/src/artifacts/mcp.rs": [
     "mcp.figma.com"
   ],
-  "src-tauri/src/artifacts/mixpanel.rs": [
-    "data-eu.mixpanel.com",
-    "data-in.mixpanel.com",
-    "data.mixpanel.com",
-    "eu.mixpanel.com",
-    "in.mixpanel.com",
-    "mixpanel.com"
-  ],
   "src-tauri/src/artifacts/polish.rs": [
     "generativelanguage.googleapis.com"
   ],

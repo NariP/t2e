@@ -12,7 +12,7 @@ pub fn use_folder(path: PathBuf) {
     let _ = FOLDER.set(path);
 }
 
-fn folder() -> Result<&'static Path, String> {
+pub fn folder() -> Result<&'static Path, String> {
     FOLDER
         .get()
         .map(PathBuf::as_path)
@@ -42,6 +42,7 @@ struct Template {
     manifest: Manifest,
     regions: Vec<(String, String)>,
     hint: Option<String>,
+    replaces: Option<String>,
 }
 
 fn template_id(id: &str) -> bool {
@@ -94,6 +95,11 @@ fn load(folder: &Path, id: &str) -> Result<Template, String> {
         Some(_) => return Err("Write the account hint as one short line".into()),
         None => None,
     };
+    let replaces = match fields.remove("replaces") {
+        Some(Value::String(p)) if template_id(&p) => Some(p),
+        Some(_) => return Err("Name the retired service adapter this template replaces".into()),
+        None => None,
+    };
     let mut manifest: Manifest =
         serde_json::from_value(Value::Object(fields)).map_err(|e| e.to_string())?;
     if manifest.package_id != id {
@@ -133,10 +139,11 @@ fn load(folder: &Path, id: &str) -> Result<Template, String> {
         manifest,
         regions: ordered,
         hint,
+        replaces,
     })
 }
 
-pub fn list(folder: &Path) -> Result<Vec<Value>, String> {
+fn ids(folder: &Path) -> Result<Vec<String>, String> {
     let mut ids = Vec::new();
     for entry in std::fs::read_dir(folder).map_err(|e| e.to_string())? {
         let name = entry.map_err(|e| e.to_string())?.file_name();
@@ -145,8 +152,12 @@ pub fn list(folder: &Path) -> Result<Vec<Value>, String> {
         }
     }
     ids.sort();
+    Ok(ids)
+}
+
+pub fn list(folder: &Path) -> Result<Vec<Value>, String> {
     let mut items = Vec::new();
-    for id in ids {
+    for id in ids(folder)? {
         let Ok(t) = load(folder, &id) else {
             continue;
         };
@@ -179,6 +190,21 @@ pub fn bundle(folder: &Path, id: &str, region: Option<&str>) -> Result<Bundle, S
     };
     bundle.validate()?;
     Ok(bundle)
+}
+
+pub fn replacement(folder: &Path, provider: &str, host: &str) -> Result<Option<Bundle>, String> {
+    for id in ids(folder)? {
+        let Ok(t) = load(folder, &id) else {
+            continue;
+        };
+        if t.replaces.as_deref() != Some(provider) {
+            continue;
+        }
+        if let Some((key, _)) = t.regions.iter().find(|(_, h)| h == host) {
+            return bundle(folder, &id, Some(key)).map(Some);
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

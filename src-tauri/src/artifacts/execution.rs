@@ -60,7 +60,6 @@ pub struct Call {
 }
 #[derive(Clone)]
 pub struct HttpAction {
-    pub mixpanel: bool,
     pub oracle_cli: bool,
     pub public_no_credentials: bool,
     pub url: Url,
@@ -194,7 +193,6 @@ pub fn execute(
         .and_then(|()| receipt.sync_all())
         .map_err(|e| e.to_string())?;
     let mut plan = HttpAction {
-        mixpanel: matches!(&provider, Some(Provider::Mixpanel)),
         oracle_cli: matches!(&provider, Some(Provider::Deployment))
             && url
                 .host_str()
@@ -223,7 +221,6 @@ pub fn execute(
         }
         Some(Provider::GeminiText) => super::polish::run(plan, &mut send),
         Some(Provider::CloudResources) => super::resources::run(plan, &action.id, &mut send),
-        Some(Provider::Mixpanel) => super::mixpanel::run(plan, &action.id, &mut send),
         Some(Provider::Generation) => super::generation::run(plan, &action.id, &mut send),
         Some(Provider::Deployment) => super::deployment::run(plan, &action.id, &mut send),
         Some(Provider::GithubPulls) => {
@@ -461,7 +458,7 @@ pub fn send_authenticated(
             && action.url.path() == "/v1beta/models/gemini-3.8-flash:generateContent"
         {
             config.push_str("header = \"x-goog-api-key: ");
-        } else if action.mixpanel || action.auth == Auth::Basic {
+        } else if action.auth == Auth::Basic {
             config.push_str("header = \"Authorization: Basic ");
         } else if let Auth::Header { header } = &action.auth {
             config.push_str("header = \"");
@@ -594,9 +591,6 @@ pub fn send_authenticated(
         if body.contains(token) || sensitive.iter().any(|s| body.contains(s)) {
             return Err("The service echoed a credential; its response was discarded".into());
         }
-    }
-    if action.mixpanel {
-        return super::mixpanel::response(body, action.url.path() == "/api/2.0/export");
     }
     parse(&action.response, body)
 }

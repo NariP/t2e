@@ -36,6 +36,13 @@ pub async fn artifact_library(
         .map_err(|e| e.to_string())?
 }
 
+pub fn replace_retired(
+    root: &std::path::Path,
+    templates: &std::path::Path,
+) -> Result<usize, String> {
+    store::replace_retired(root, templates)
+}
+
 pub fn handle(
     root: &std::path::Path,
     request: serde_json::Value,
@@ -109,11 +116,6 @@ pub fn run_local_action(
         if action.method.starts_with("CLI-") {
             let (_, bytes) = credential.ok_or("Bind the selected service account first.")?;
             return store::resources::cli(action, &bytes);
-        }
-        if action.mixpanel {
-            let (_, raw) = credential.ok_or("Connect a Mixpanel service account.")?;
-            let (encoded, user, secret) = store::mixpanel::auth(&raw)?;
-            return store::execution::send_authenticated(action, Some(&encoded), &[user, secret]);
         }
         if action.auth == store::manifest::Auth::Basic {
             let (_, raw) = credential.ok_or("Connect the service account first.")?;

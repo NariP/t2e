@@ -89,7 +89,6 @@ pub enum Provider {
     CloudResources,
     RecordLookup,
     GeminiText,
-    Mixpanel,
     Generation,
     Deployment,
     Telegram,
@@ -447,7 +446,6 @@ impl Manifest {
                             a.id == "lookup" && a.operation == Operation::Read
                         }
                         Provider::CloudResources => super::resources::allowed(base_url, a),
-                        Provider::Mixpanel => super::mixpanel::allowed(base_url, a),
                         Provider::Generation => super::generation::allowed(base_url, a),
                         Provider::Deployment => super::deployment::allowed(base_url, a),
                         Provider::Telegram => {

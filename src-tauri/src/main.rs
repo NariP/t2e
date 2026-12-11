@@ -49,9 +49,11 @@ fn main() {
                     .resource_dir()?
                     .join("agent-desktop/agent-desktop"),
             );
-            t2e::artifacts::templates::use_folder(
-                app.path().resource_dir()?.join("connector-templates"),
-            );
+            let templates = app.path().resource_dir()?.join("connector-templates");
+            if let Err(e) = t2e::artifacts::replace_retired(&root.0, &templates) {
+                eprintln!("connector templates: {e}");
+            }
+            t2e::artifacts::templates::use_folder(templates);
             let store = root.webview_id();
             if !dev::isolated() {
                 chrome::resume_if_registered(&root.0).map_err(std::io::Error::other)?;

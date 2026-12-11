@@ -12,6 +12,7 @@
     "eu": "eu.mixpanel.com",
     "in": "in.mixpanel.com"
   },
+  "replaces": "mixpanel",
   "authHint": "Service account username and secret as username:secret",
   "actions": [
     {

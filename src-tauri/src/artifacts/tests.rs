@@ -342,7 +342,6 @@ fn updating_a_managed_folder_preserves_files_the_library_did_not_write() {
 #[test]
 fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request_ids() {
     let base = super::execution::HttpAction {
-        mixpanel: false,
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,
@@ -408,7 +407,6 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
 #[test]
 fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
     let base = super::execution::HttpAction {
-        mixpanel: false,
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,
@@ -443,7 +441,6 @@ fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
 fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
     use super::manifest::Provider;
     let plan = super::execution::HttpAction {
-        mixpanel: false,
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,
@@ -571,46 +568,86 @@ fn weather_connector_enforces_public_read_endpoints_and_rejects_invalid_coordina
 }
 
 #[test]
-fn mixpanel_validates_dates_credentials_and_bounded_event_streams_before_reading() {
+fn a_connector_on_a_retired_service_adapter_becomes_its_declared_template() {
     let dir = tempfile::tempdir().unwrap();
-    let mut b = bundle("connector", "Mixpanel");
-    b["manifest"]["provider"] = json!("mixpanel");
-    b["manifest"]["baseUrl"] = json!("https://data-eu.mixpanel.com");
-    b["manifest"]["requiresAuth"] = json!(true);
-    b["manifest"]["actions"] =
-        json!([{"id":"export","title":"Export","operation":"read","path":"/api/2.0/export"}]);
+    let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors/templates");
     let context = ctx("org", "p");
-    let a = request(
-        dir.path(),
-        json!({"op":"create","requestId":Uuid::new_v4(),"context":context,"bundle":b}),
-    )
-    .unwrap();
-    for body in [
-        json!({"projectId":3,"fromDate":"2026-01-01","toDate":"2026-03-01"}),
-        json!({"projectId":0}),
-        json!({"projectId":2,"url":"https://unregistered.invalid"}),
+    let mut made = vec![];
+    for (name, host, action, path) in [
+        (
+            "Team export",
+            "data-eu.mixpanel.com",
+            "export",
+            "/api/2.0/export",
+        ),
+        (
+            "Team query",
+            "in.mixpanel.com",
+            "events",
+            "/api/query/events/names",
+        ),
+        (
+            "Unknown host",
+            "data.example.invalid",
+            "export",
+            "/api/2.0/export",
+        ),
     ] {
-        let call = json!({"id":a["id"],"revision":1,"action":"export","context":context,"requestId":Uuid::new_v4(),"mode":"ask","confirmed":true,"body":body});
-        assert!(execution::execute(
+        let a = request(
             dir.path(),
-            serde_json::from_value(call).unwrap(),
-            |_| panic!("Invalid query reached transport")
+            json!({"op":"create","requestId":Uuid::new_v4(),"context":context,"bundle":bundle("connector", name)}),
         )
-        .is_err());
-    }
-    let (encoded, _, _) = mixpanel::auth(b"robot:example").unwrap();
-    assert_eq!(encoded.as_str(), "cm9ib3Q6ZXhhbXBsZQ==");
-    assert!(mixpanel::auth(b"robot:\n").is_err());
-    assert_eq!(
-        mixpanel::response("{\"i\":1}\n{\"i\":2}", true).unwrap()["events"]
-            .as_array()
+        .unwrap();
+        let folder = fs::read_dir(dir.path().join("studio/connectors"))
             .unwrap()
-            .len(),
-        2
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                fs::read_to_string(p.join(".t2e-local.json"))
+                    .unwrap()
+                    .contains(a["id"].as_str().unwrap())
+            })
+            .unwrap();
+        let old = json!({"schemaVersion":1,"packageId":"old-id","name":name,"version":"0.1.0",
+            "kind":"connector","provider":"mixpanel","baseUrl":format!("https://{host}"),"requiresAuth":true,
+            "actions":[{"id":action,"title":"Old","operation":"read","path":path}]});
+        fs::write(folder.join("artifact.json"), old.to_string()).unwrap();
+        made.push(a["id"].clone());
+    }
+    assert_eq!(replace_retired(dir.path(), &templates).unwrap(), 2);
+    assert_eq!(replace_retired(dir.path(), &templates).unwrap(), 0);
+    let get = |id: &Value| request(dir.path(), json!({"op":"get","id":id,"context":context}));
+    let export = get(&made[0]).unwrap();
+    let m = &export["bundle"]["manifest"];
+    assert_eq!(
+        (
+            m["packageId"].clone(),
+            m["name"].clone(),
+            m["baseUrl"].clone(),
+            m["auth"].clone()
+        ),
+        (
+            json!("mixpanel-export"),
+            json!("Team export"),
+            json!("https://data-eu.mixpanel.com"),
+            json!("basic")
+        )
     );
-    assert!(mixpanel::response("{\"i\":1}\nwrong", true).is_err());
-    b["manifest"]["baseUrl"] = json!("https://data-eu.mixpanel.com.example.invalid");
-    assert!(request(dir.path(), json!({"op":"preview","bundle":b})).is_err());
+    assert!(m.get("provider").is_none());
+    assert_eq!(export["revision"], 2);
+    let query = get(&made[1]).unwrap();
+    let m = &query["bundle"]["manifest"];
+    assert_eq!(
+        (m["packageId"].clone(), m["baseUrl"].clone()),
+        (json!("mixpanel"), json!("https://in.mixpanel.com"))
+    );
+    let ids: Vec<_> = m["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!("events"), json!("segmentation")]);
+    assert!(get(&made[2]).is_err());
 }
 
 #[test]
@@ -681,7 +718,6 @@ fn script_stops_on_failure_and_rejects_stale_review_and_out_of_scope_targets() {
 #[test]
 fn gmail_reads_today_s_inbox_without_promotions_or_social() {
     let base = super::execution::HttpAction {
-        mixpanel: false,
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,

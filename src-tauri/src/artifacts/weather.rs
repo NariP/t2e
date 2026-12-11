@@ -15,7 +15,6 @@ pub fn request(
         _ => return Err("Unknown weather operation".into()),
     };
     let call = HttpAction {
-        mixpanel: false,
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,

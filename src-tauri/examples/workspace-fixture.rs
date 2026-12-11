@@ -179,20 +179,6 @@ fn connector_double(
     if root.0.join("fixture-deploy.json").is_file() {
         return deploy_fixture::handle(&root.0, action);
     }
-    if action.mixpanel {
-        let id = account.as_deref().ok_or("Missing Mixpanel account")?;
-        let raw =
-            t2e::organizations::vault::read_secret(&root.0, &organization_fixture::TestKey, id)?;
-        if &*raw != b"reports:synthetic-password" {
-            return Err("Unexpected synthetic account".into());
-        }
-        return Ok(match action.url.path() {
-            "/api/query/events/names" => json!(["Signup completed"]),
-            "/api/query/segmentation" => json!({"segment points":[1,2]}),
-            "/api/2.0/export" => json!({"events":[{"event":"Exported event"}]}),
-            _ => return Err("Unexpected analytics URL".into()),
-        });
-    }
     match action.url.host_str() {
         Some("api.github.com") => return github_fixture::pulls(&root.0, action),
         Some("geocoding-api.open-meteo.com" | "api.open-meteo.com") => return open_meteo(action),

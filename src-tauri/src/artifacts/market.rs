@@ -198,7 +198,6 @@ pub async fn artifact_market(request: Market) -> Result<Value, String> {
             |url| {
                 send_http(
                     &HttpAction {
-                        mixpanel: false,
                         auth: Default::default(),
                         response: Default::default(),
                         oracle_cli: false,

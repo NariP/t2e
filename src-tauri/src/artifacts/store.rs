@@ -18,8 +18,6 @@ mod gmail;
 pub mod manifest;
 #[path = "market.rs"]
 pub mod market;
-#[path = "mixpanel.rs"]
-pub mod mixpanel;
 #[path = "polish.rs"]
 mod polish;
 #[path = "resources.rs"]
@@ -418,6 +416,47 @@ fn origin_valid(origin: &str) -> bool {
         .or_else(|| origin.strip_prefix("market:"))
         .is_some_and(|s| git::remote(s).is_ok_and(|u| u == s))
 }
+pub fn replace_retired(root: &Path, templates: &Path) -> Result<usize, String> {
+    if !root.join("studio").exists() && !root.join("connectors").exists() {
+        return Ok(0);
+    }
+    let folder = dirs(root, Path::new("studio"), true)?;
+    let lock = fs::File::open(folder).map_err(|e| e.to_string())?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(|e| e.to_string())?;
+    let mut replaced = 0;
+    for record in entries(root)? {
+        let raw: Value = read_json(&record.path.join("artifact.json"))?;
+        let (Some("connector"), Some(provider), Some(base)) = (
+            raw["kind"].as_str(),
+            raw["provider"].as_str(),
+            raw["baseUrl"].as_str(),
+        ) else {
+            continue;
+        };
+        let Some(host) = url::Url::parse(base)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+        else {
+            continue;
+        };
+        let Some(mut bundle) =
+            crate::artifacts::templates::replacement(templates, provider, &host)?
+        else {
+            continue;
+        };
+        if let Some(name) = raw["name"].as_str() {
+            bundle.manifest.name = name.to_owned();
+        }
+        bundle.validate()?;
+        write_json(&record.path.join("artifact.json"), &bundle.manifest)?;
+        let mut meta = record.meta.clone();
+        meta.revision += 1;
+        save(&record.path, &bundle, Some(&meta), None, true)?;
+        replaced += 1;
+    }
+    Ok(replaced)
+}
+
 pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
     if let Request::Preview { bundle } = request {
         bundle.validate()?;
