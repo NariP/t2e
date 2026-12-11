@@ -27,6 +27,8 @@ test("Git action cards review then apply rebase, amend, reset, push, pull, conti
   await ui.shows("Local runner response");
   await ui.click("Git 작업");
   await ui.shows("feature");
+  const gitCalls = app.backend.calls.filter((c) => c.command === "session_git");
+  assert.ok(gitCalls.some((c) => c.args.pr === true && Array.isArray(c.args.ids)));
   const actions = () =>
     JSON.parse(
       JSON.stringify(
@@ -47,6 +49,10 @@ test("Git action cards review then apply rebase, amend, reset, push, pull, conti
   };
   const head = () => git(path, "rev-parse", "HEAD");
   const thread = actions()[0].thread;
+  const snapshot = await app.backend.invoke("session_git", { ids: [thread], pr: true });
+  assert.equal(snapshot[thread]?.branch, "feature");
+  assert.equal(snapshot[thread]?.mergeInto, "main");
+  assert.equal(snapshot[thread]?.pr, null);
   await ui.choose("기준 브랜치", "main");
   const rebase = await review("리베이스", "리베이스 완료");
   assert.deepEqual(rebase, {

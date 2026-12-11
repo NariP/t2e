@@ -1,20 +1,7 @@
 import { useEffect, useState } from "react";
+import { type SessionGit, mergeTarget, prLabel } from "./session-git-format";
 import { call, nativeWorkspace } from "./workspace";
-export type SessionGit = {
-  repo: string;
-  branch: string;
-  worktree: string | null;
-  changed: number;
-  upstream: string | null;
-  mergeInto: string | null;
-  base?: string | null;
-  ahead?: number | null;
-  behind?: number | null;
-  inProgress?: "rebase" | "merge" | "cherry-pick" | null;
-  conflicts?: string[] | null;
-  undo?: string | null;
-  pr: { number: number; url: string; state: string; base: string; draft: boolean } | null;
-};
+export { type SessionGit, mergeTarget, prLabel };
 const REFRESH_MS = 15000;
 const cache = new Map<string, { at: number; value: SessionGit | null }>();
 const stale = new Set<string>();
@@ -86,21 +73,6 @@ export function useSessionGit(ids: string[], key: string, _pr = true) {
     if (c) map[id] = c.value;
   }
   return map;
-}
-export function mergeTarget(g: SessionGit) {
-  return g.pr?.base || g.mergeInto || (g.upstream ? g.upstream.replace(/^origin\//, "") : null);
-}
-export function prLabel(g: SessionGit) {
-  if (!g.pr) return null;
-  const state =
-    g.pr.state === "MERGED"
-      ? "머지됨"
-      : g.pr.state === "CLOSED"
-        ? "닫힘"
-        : g.pr.draft
-          ? "초안"
-          : "열림";
-  return `PR #${g.pr.number} ${state}`;
 }
 export type GitOperation =
   | "rebase"
