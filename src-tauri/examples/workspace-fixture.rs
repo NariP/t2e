@@ -46,6 +46,9 @@ fn runner_tools(
                 .ok_or("Fixture tool action required")?,
             &item["args"],
         );
+        if let Some(request) = result.get("approvalRequired") {
+            hold_for_approval(root, &db, thread, options, item, request)?;
+        }
         if let Some(show) = result["show"].as_str() {
             shown.push_str(&format!("\n{show}"));
         }
@@ -55,6 +58,67 @@ fn runner_tools(
         results.push(result);
     }
     Ok((results, shown))
+}
+fn hold_for_approval(
+    root: &std::path::Path,
+    db: &rusqlite::Connection,
+    thread: &str,
+    options: &t2e::workspace::Options,
+    item: &Value,
+    request: &Value,
+) -> Result<(), String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let prompt = format!(
+        "{}\n{}",
+        request["title"].as_str().unwrap_or(""),
+        request["details"].as_str().unwrap_or("")
+    );
+    let operation = request["operation"]
+        .as_str()
+        .map(|op| json!({"operation": op}))
+        .unwrap_or_else(|| json!({}));
+    db.execute(
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval',?,?,?)",
+        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, prompt.trim(), json!(["approve","deny"]).to_string(), operation.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    let file = root.join("fixture-tool-approvals.json");
+    let mut held: Value = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({}));
+    let mut args = item["args"].clone();
+    args["confirmToken"] = request["token"].clone();
+    held[&id] =
+        json!({"thread": thread, "options": options, "action": item["action"], "args": args});
+    std::fs::write(&file, held.to_string()).map_err(|e| e.to_string())
+}
+fn release_approval(root: &std::path::Path, mutation: &Value) -> Result<(), String> {
+    if mutation["kind"] != "answerDecision" {
+        return Ok(());
+    }
+    let file = root.join("fixture-tool-approvals.json");
+    let Ok(bytes) = std::fs::read(&file) else {
+        return Ok(());
+    };
+    let mut held: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let id = mutation["id"].as_str().unwrap_or("");
+    let Some(entry) = held.as_object_mut().and_then(|m| m.remove(id)) else {
+        return Ok(());
+    };
+    std::fs::write(&file, held.to_string()).map_err(|e| e.to_string())?;
+    if mutation["answer"] != "approve" {
+        return Ok(());
+    }
+    let options: t2e::workspace::Options =
+        serde_json::from_value(entry["options"].clone()).map_err(|e| e.to_string())?;
+    runner_tools(
+        root,
+        entry["thread"].as_str().unwrap_or(""),
+        &options,
+        &json!([{"action": entry["action"], "args": entry["args"]}]),
+    )
+    .map(|_| ())
 }
 #[derive(Deserialize)]
 struct Request {
@@ -849,10 +913,14 @@ fn main() -> Result<(), String> {
                     args["known"].as_str(),
                 ),
                 "journal_fixture_tick"=>t2e::workspace::model::reminders::tick(&mut db,args["now"].as_i64().ok_or("Missing fixture time")?).map(|next|json!(next)),
-                "workspace_mutate" => processes.mutate(
-                    &mut db,
-                    serde_json::from_value(component).map_err(|e| e.to_string())?,
-                ),
+                "workspace_mutate" => {
+                    let done = processes.mutate(
+                        &mut db,
+                        serde_json::from_value(component.clone()).map_err(|e| e.to_string())?,
+                    )?;
+                    release_approval(&root.0, &component)?;
+                    Ok(done)
+                }
                 "workspace_drain" if held.holds(args["id"].as_str().unwrap_or("")) => Ok(Value::Null),
                 "workspace_drain" => {
                     let id = args["id"].as_str().ok_or("Missing thread")?;
