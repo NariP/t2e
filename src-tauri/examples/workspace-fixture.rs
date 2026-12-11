@@ -776,7 +776,7 @@ fn main() -> Result<(), String> {
                 "mcp_connections" => mcp.invoke(&root.0,args),
                 "mcp_login" => {
                     mcp.sign_in(args["server"].as_str().ok_or("Server required")?)?;
-                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey).map(Value::String)
+                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &[]).map(Value::String)
                 }
                 "google_import_client" => Ok(json!(true)),
                 "google_receipts" => Ok(json!([])),
@@ -808,7 +808,7 @@ fn main() -> Result<(), String> {
                     if args["provider"] != "shell" || !args["sessionId"].is_null() || args["permission"] != "ask" || args["remoteControl"] == true {
                         return Err("Unexpected fixture terminal request".into());
                     }
-                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey).map(Value::String)
+                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &serde_json::from_value::<Vec<t2e::organizations::terminal_keys::Selection>>(if args["envSecrets"].is_null() { json!([]) } else { args["envSecrets"].clone() }).map_err(|e| e.to_string())?).map(Value::String)
                 }
                 "terminal_list" => terminals.list(args["projectId"].as_str().ok_or("Project required")?),
                 "terminal_read" => terminals.read(args["id"].as_str().ok_or("Terminal required")?, args["since"].as_u64().ok_or("Offset required")?),

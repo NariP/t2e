@@ -111,3 +111,21 @@ test("status reads are offered as read-only tools with the app's own help", () =
   assert.match(toolHelp("usage").instructions, /tokens.*balances.*limits/);
   assert.match(toolHelp("notices").instructions, /does not mark, archive or reply/);
 });
+
+test("terminal reads need no approval while opening, typing and closing do", () => {
+  offerAsApp(["terminal", "open_panel"]);
+  for (const action of ["list", "keys", "read", "show"])
+    assert.equal(needsAppToolApproval("terminal", { action }), false, action);
+  for (const action of ["open", "write", "close"])
+    assert.equal(needsAppToolApproval("terminal", { action }), true, action);
+  assert.equal(needsAppToolApproval("open_panel", { panel: "vault-add" }), false);
+  assert.match(toolHelp("terminal").instructions, /envSecrets/);
+  assert.match(toolHelp("terminal").instructions, /REDACTED/);
+});
+
+test("the key-entry form is one open_panel call, not a second tool", () => {
+  offerAsApp(undefined);
+  assert.equal(isAction("request_secret"), false);
+  assert.match(toolHelp("open_panel").instructions, /vault-add/);
+  assert.doesNotMatch(description(), /request_secret/);
+});

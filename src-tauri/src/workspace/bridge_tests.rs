@@ -350,6 +350,40 @@ printf '%s\n' '{"type":"done","status":"failed","error":"limit","code":"usage_li
     );
 }
 #[test]
+fn a_tool_result_that_opens_a_panel_is_recorded_for_the_screen() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"app_tool","id":"call-1","action":"open_panel","args":{"panel":"vault-add"}}'
+IFS= read -r opened
+printf '%s\n' '{"type":"app_tool","id":"call-2","action":"sessions","args":{}}'
+IFS= read -r listed
+printf '%s\n' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let agent = agent("allow");
+    run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    let db = database(fixture.profile.path()).unwrap();
+    let details: Vec<String> = db
+        .prepare("SELECT detail FROM run_activities WHERE thread=? ORDER BY id")
+        .unwrap()
+        .query_map([&fixture.thread], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(details.len(), 1, "{details:?}");
+    let event: Value = serde_json::from_str(&details[0]).unwrap();
+    assert_eq!(event["event"], "t2e-tool");
+    assert_eq!(event["action"], "open_panel");
+    assert!(event["id"].as_str().unwrap().ends_with("call-1"));
+    assert_eq!(
+        event["result"],
+        json!({"panel":"vault-add","targetOrg":"personal","ui":null})
+    );
+}
+#[test]
 fn a_tool_call_from_the_agent_is_answered_within_the_run() {
     let fixture = fixture();
     let out = tempdir().unwrap();
@@ -360,7 +394,7 @@ printf '%s' "$start" > "$OUT/start"
 printf '%s\n' '{"type":"app_tool","id":"call-1","action":"sessions","args":{}}'
 IFS= read -r listed
 printf '%s' "$listed" > "$OUT/listed"
-printf '%s\n' '{"type":"app_tool","id":"call-2","action":"terminal","args":{"action":"open"}}'
+printf '%s\n' '{"type":"app_tool","id":"call-2","action":"playwright_browser","args":{"action":"open"}}'
 IFS= read -r refused
 printf '%s' "$refused" > "$OUT/refused"
 printf '%s\n' '{"type":"message","id":"a","text":"Done"}'
@@ -384,9 +418,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     ] {
         assert!(offered.iter().any(|a| a == action), "{action}");
     }
-    assert!(!offered
-        .iter()
-        .any(|a| a == "terminal" || a == "playwright_browser"));
+    assert!(!offered.iter().any(|a| a == "playwright_browser"));
     assert_eq!(read("start")["context"], "Follow the workspace rules.");
     let listed = read("listed");
     assert_eq!(listed["type"], "tool_result");

@@ -29,7 +29,6 @@ fn main() {
     tauri::Builder::default()
         .manage(organizations::git_actions::Cards::default())
         .manage(t2e::renderer::replies::Replies::default())
-        .manage(t2e::renderer::terminals::Terminals::default())
         .manage(organizations::process::Processes::default())
         .manage(storage::Maintenance::default())
         .manage(t2e::simulator::Simulator::default())
@@ -314,8 +313,7 @@ fn main() {
         .expect("Could not start t2e")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                app.state::<t2e::renderer::terminals::Terminals>()
-                    .shutdown();
+                t2e::renderer::terminals::Terminals::shared().shutdown();
                 app.state::<organizations::process::Processes>().shutdown();
             }
         });

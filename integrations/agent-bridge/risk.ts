@@ -34,7 +34,6 @@ const low: Risk={risk:'low',reason:''};
 const alwaysHigh: Record<string, [reason: string, destroy?: boolean]>={
  generate:['유료 생성이에요'],
  settings:['앱 설정을 바꿔요'],
- request_secret:['키 입력창을 열어요'],
  journal_delete:['기록을 지워요',true],
  script_save:['자동 실행 스크립트를 저장해요'],
  execution_policy:['실행 정책을 바꿔요',true],

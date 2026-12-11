@@ -198,11 +198,33 @@ fn memory_is_saved_and_read_back_within_the_project() {
 #[test]
 fn an_unconnected_action_says_which_actions_work() {
     let f = fixture();
-    let reply = call(&f.db, &f.thread, "terminal", &json!({"action":"open"}));
+    let reply = call(
+        &f.db,
+        &f.thread,
+        "playwright_browser",
+        &json!({"action":"open"}),
+    );
     let message = reply["error"].as_str().unwrap();
     for name in AVAILABLE {
         assert!(message.contains(name));
     }
+}
+#[test]
+fn the_key_entry_form_opens_as_a_panel_and_terminals_answer_in_the_conversation() {
+    let f = fixture();
+    let reply = call(
+        &f.db,
+        &f.thread,
+        "open_panel",
+        &json!({"panel":"vault-add"}),
+    );
+    assert_eq!(
+        reply,
+        json!({"panel":"vault-add","targetOrg":"personal","ui":null})
+    );
+    let listed = call(&f.db, &f.thread, "terminal", &json!({"action":"list"}));
+    assert!(listed["terminals"].is_array(), "{listed}");
+    assert!(call(&f.db, &f.thread, "request_secret", &json!({}))["error"].is_string());
 }
 #[test]
 fn wait_for_parks_the_conversation_until_the_other_one_finishes() {

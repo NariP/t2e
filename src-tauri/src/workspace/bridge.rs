@@ -685,6 +685,19 @@ pub fn run(
                     event["action"].as_str().unwrap_or(""),
                     &event["args"],
                 );
+                if result["panel"].is_string() {
+                    let detail = json!({
+                        "event": "t2e-tool",
+                        "id": format!("{}:{}", request.request, event["id"].as_str().unwrap_or("")),
+                        "action": event["action"],
+                        "result": result,
+                    });
+                    note(
+                        &db,
+                        request,
+                        &json!({"text": format!("t2e · {}", event["action"].as_str().unwrap_or("")), "detail": detail.to_string()}),
+                    )?;
+                }
                 match result.get("error").and_then(Value::as_str) {
                     Some(message) => reply["error"] = json!(message),
                     None => reply["result"] = result,

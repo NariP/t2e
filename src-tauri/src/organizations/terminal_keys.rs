@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
+    #[serde(alias = "accountId")]
     pub id: String,
     pub name: String,
 }

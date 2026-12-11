@@ -1,5 +1,6 @@
 use crate::organizations::{
     git_routing::{self, Routing},
+    terminal_keys::{self, Mask, Selection},
     vault::{self, WrappingKey},
 };
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -34,13 +35,18 @@ struct Terminal {
 pub struct Terminals {
     items: Mutex<HashMap<String, Arc<Terminal>>>,
 }
+static SHARED: std::sync::LazyLock<Terminals> = std::sync::LazyLock::new(Terminals::default);
 impl Terminals {
+    pub fn shared() -> &'static Terminals {
+        &SHARED
+    }
     fn spawn(
         &self,
         cmd: CommandBuilder,
         project: String,
         provider: String,
         routing: Option<Routing>,
+        mut mask: Mask,
     ) -> Result<String, String> {
         let mut items = self.items.lock().map_err(|_| "터미널 상태 오류")?;
         if items.len() >= 20 {
@@ -84,7 +90,8 @@ impl Terminals {
                     Ok(0) | Err(_) => (0, true),
                     Ok(n) => (n, false),
                 };
-                let safe = &buf[..n];
+                let mut safe = Vec::with_capacity(n);
+                mask.append(&buf[..n], &mut |bytes| safe.extend_from_slice(bytes));
                 if let Ok(mut out) = output.output.lock() {
                     out.bytes.extend(safe);
                     while out.bytes.len() > MAX_BUFFER {
@@ -113,6 +120,9 @@ impl Terminals {
             .get(id)
             .cloned()
             .ok_or("터미널이 종료되었습니다.".into())
+    }
+    pub fn project(&self, id: &str) -> Result<String, String> {
+        Ok(self.get(id)?.project.clone())
     }
     pub fn list(&self, project: &str) -> Result<Value, String> {
         let items = self.items.lock().map_err(|_| "터미널 오류")?;
@@ -199,9 +209,25 @@ impl Terminals {
         shell: &std::path::Path,
         args: &[&str],
         provider: &impl WrappingKey,
+        keys: &[Selection],
     ) -> Result<String, String> {
         let mut cmd = command(root, project, shell)?;
         cmd.args(args);
+        let org: String = crate::workspace::model::database(root)?
+            .query_row(
+                "SELECT org FROM spaces WHERE id=? AND kind='project' AND connected=1",
+                [project],
+                |r| r.get(0),
+            )
+            .map_err(|_| "Project is not connected")?;
+        let mut masks = Vec::new();
+        for (name, value) in terminal_keys::resolve(root, &org, keys, provider)? {
+            cmd.env(
+                name,
+                std::os::unix::ffi::OsStrExt::from_bytes(value.as_slice()) as &std::ffi::OsStr,
+            );
+            masks.push(value);
+        }
         let routing = git_routing::prepare_project(
             root,
             project,
@@ -214,7 +240,44 @@ impl Terminals {
                 None => cmd.env_remove(name),
             }
         }
-        self.spawn(cmd, project.into(), "shell".into(), routing)
+        masks.extend(routing.iter().flat_map(Routing::masks));
+        self.spawn(
+            cmd,
+            project.into(),
+            "shell".into(),
+            routing,
+            Mask::new(masks),
+        )
+    }
+    pub fn open_project_shell(
+        &self,
+        root: &std::path::Path,
+        project: &str,
+        keys: &[Selection],
+    ) -> Result<String, String> {
+        personal()?;
+        self.open_shell(
+            root,
+            project,
+            std::path::Path::new("/bin/zsh"),
+            &["-l"],
+            &vault::Keychain,
+            keys,
+        )
+    }
+    #[cfg(test)]
+    pub(crate) fn start_program(
+        &self,
+        program: &std::path::Path,
+        project: &str,
+    ) -> Result<String, String> {
+        self.spawn(
+            CommandBuilder::new(program),
+            project.into(),
+            "shell".into(),
+            None,
+            Mask::new(vec![]),
+        )
     }
     pub fn shutdown(&self) {
         let ids = self
@@ -256,12 +319,12 @@ fn command(
 #[tauri::command(async)]
 pub fn terminal_start(
     root: tauri::State<crate::profile::ProfileRoot>,
-    terminals: tauri::State<Terminals>,
     project_id: String,
     provider: String,
     session_id: Option<String>,
     permission: String,
     remote_control: Option<bool>,
+    env_secrets: Option<Vec<Selection>>,
 ) -> Result<String, String> {
     if provider != "shell"
         || session_id.is_some()
@@ -270,19 +333,11 @@ pub fn terminal_start(
     {
         return Err("이 화면에서는 프로젝트 작업용 셸을 열 수 있어요.".into());
     }
-    personal()?;
-    terminals.open_shell(
-        &root.0,
-        &project_id,
-        std::path::Path::new("/bin/zsh"),
-        &["-l"],
-        &vault::Keychain,
-    )
+    Terminals::shared().open_project_shell(&root.0, &project_id, &env_secrets.unwrap_or_default())
 }
 #[tauri::command(async)]
 pub fn mcp_login(
     root: tauri::State<crate::profile::ProfileRoot>,
-    terminals: tauri::State<Terminals>,
     project_id: String,
     server: String,
 ) -> Result<String, String> {
@@ -300,41 +355,35 @@ pub fn mcp_login(
         &crate::onboarding::find_program("claude", &[])?,
     )?;
     cmd.args(["mcp", "login", &server]);
-    terminals.spawn(cmd, project_id, format!("claude-mcp:{server}"), None)
+    Terminals::shared().spawn(
+        cmd,
+        project_id,
+        format!("claude-mcp:{server}"),
+        None,
+        Mask::new(vec![]),
+    )
 }
 #[tauri::command(async)]
-pub fn terminal_list(
-    terminals: tauri::State<Terminals>,
-    project_id: String,
-) -> Result<Value, String> {
-    terminals.list(&project_id)
+pub fn terminal_list(project_id: String) -> Result<Value, String> {
+    Terminals::shared().list(&project_id)
 }
 #[tauri::command(async)]
-pub fn terminal_read(
-    terminals: tauri::State<Terminals>,
-    id: String,
-    since: u64,
-) -> Result<Value, String> {
-    terminals.read(&id, since)
+pub fn terminal_read(id: String, since: u64) -> Result<Value, String> {
+    Terminals::shared().read(&id, since)
 }
 #[tauri::command(async)]
-pub fn terminal_write(
-    terminals: tauri::State<Terminals>,
-    id: String,
-    text: String,
-) -> Result<(), String> {
-    terminals.write(&id, &text)
+pub fn terminal_write(id: String, text: String) -> Result<(), String> {
+    Terminals::shared().write(&id, &text)
 }
 #[tauri::command(async)]
-pub fn terminal_resize(
-    terminals: tauri::State<Terminals>,
-    id: String,
-    cols: u16,
-    rows: u16,
-) -> Result<(), String> {
-    terminals.resize(&id, cols, rows)
+pub fn terminal_resize(id: String, cols: u16, rows: u16) -> Result<(), String> {
+    Terminals::shared().resize(&id, cols, rows)
 }
 #[tauri::command(async)]
-pub fn terminal_close(terminals: tauri::State<Terminals>, id: String) -> Result<(), String> {
-    terminals.close(&id)
+pub fn terminal_close(id: String) -> Result<(), String> {
+    Terminals::shared().close(&id)
 }
+
+#[cfg(test)]
+#[path = "terminals_tests.rs"]
+mod tests;
