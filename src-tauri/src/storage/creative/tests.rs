@@ -122,3 +122,64 @@ fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {
         "uncertain"
     );
 }
+
+#[test]
+fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_queued() {
+    let (_dir, root, db) = fresh();
+    let manifest: Value = serde_json::from_str(include_str!(
+        "../../../../integrations/mureka-music/artifact.json"
+    ))
+    .unwrap();
+    let source=crate::artifacts::handle(&root.0,json!({"op":"install","origin":"local:mureka","context":{"organization":"personal"},"bundle":{"manifest":manifest,"files":{}}})).unwrap();
+    let id = source["id"].as_str().unwrap();
+    root.write("organizations",&json!({"organizations":[{"id":"personal"}],"connectorBindings":[{"organization":"personal","connectorId":id,"service":"mureka","origin":"https://api.mureka.ai","keyId":"account"}],"accounts":[{"id":"account","scope":["personal"],"service":"mureka"}]})).unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let call = |action: &str, args: Value| {
+        crate::workspace::tools::call(
+            &crate::workspace::tools::Context {
+                db: &db,
+                root: &root.0,
+                thread: "a1",
+                options: &options,
+                notify: &|_| {},
+                read_only: false,
+            },
+            action,
+            &args,
+        )
+    };
+    let made = call(
+        "generate",
+        json!({"connector":id,"account":"account","kind":"audio","model":"auto","prompt":"River at dawn","ratio":"1:1","duration":6,"resolution":"720p"}),
+    );
+    let ticket = made["ticket"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{made}"))
+        .to_owned();
+    let card = crate::tickets::review(&root.0, &ticket).unwrap();
+    assert_eq!(card["kind"], "creative.generate");
+    assert_eq!(card["confirmLabel"], "생성");
+    assert!(card["rows"].to_string().contains("River at dawn"));
+    assert!(card["warnings"][0].as_str().unwrap().contains("유료"));
+    assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
+    assert_eq!(call("generation_status", json!({}))["jobs"], json!([]));
+    let done = crate::tickets::commit(
+        &root.0,
+        &crate::organizations::process::Processes::default(),
+        &ticket,
+    )
+    .unwrap();
+    assert_eq!(done["state"], "done");
+    assert_eq!(queue::due(&db, i64::MAX / 2).unwrap().len(), 1);
+    let history = call("generation_status", json!({}));
+    assert_eq!(history["jobs"][0]["prompt"], "River at dawn", "{history}");
+    assert_eq!(history["jobs"][0]["state"], "queued");
+    let other = call(
+        "generate",
+        json!({"connector":id,"account":"account","kind":"audio","model":"auto","prompt":"Second","ratio":"1:1","duration":6,"resolution":"720p","org":"work"}),
+    );
+    let second = other["ticket"].as_str().unwrap().to_owned();
+    crate::tickets::cancel(&root.0, &second).unwrap();
+    assert_eq!(queue::due(&db, i64::MAX / 2).unwrap().len(), 1);
+}

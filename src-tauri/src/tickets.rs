@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::{path::Path, sync::OnceLock, time::Duration};
 use tauri::State;
+mod generate;
 mod sessions;
 mod share;
 #[cfg(test)]
@@ -48,11 +49,12 @@ pub(crate) struct Kind {
     pub commit: fn(&Env, &mut Connection, &Value) -> Result<(String, Value)>,
 }
 
-const KINDS: [Kind; 4] = [
+const KINDS: [Kind; 5] = [
     sessions::ARCHIVE,
     sessions::RESTORE,
     sessions::DELETE,
     share::SHARE,
+    generate::GENERATE,
 ];
 
 fn kind(name: &str) -> Result<&'static Kind> {

@@ -162,6 +162,25 @@ pub enum Action {
     Retry { organization: String, id: String },
     History { organization: String },
 }
+pub(crate) fn draft(root: &ProfileRoot, input: Value) -> Result<Value> {
+    queue::review(root, input, chrono::Utc::now().timestamp())
+}
+pub(crate) fn enqueue(root: &ProfileRoot, org: &str, id: &str) -> Result<()> {
+    queue::confirm(root, org, id, chrono::Utc::now().timestamp())
+}
+pub(crate) fn pending(root: &ProfileRoot, org: &str, id: &str) -> Result<bool> {
+    let db = media_host::db(&root.0)?;
+    prepare(&db)?;
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM creative_jobs WHERE id=? AND org=? AND state='draft')",
+        params![id, org],
+        |r| r.get(0),
+    )
+    .map_err(err)
+}
+pub(crate) fn history(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
+    queue::list(root, org)
+}
 #[tauri::command(async)]
 pub fn creative_action(root: State<ProfileRoot>, request: Action) -> Result<Value> {
     let now = chrono::Utc::now().timestamp();

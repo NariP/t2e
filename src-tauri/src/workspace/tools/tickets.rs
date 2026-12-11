@@ -32,3 +32,20 @@ pub(super) fn share(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value>
     };
     tickets::prepare(ctx.root, ctx.db, &origin, "artifact.share", args)
 }
+pub(super) fn generate(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let origin = Origin {
+        thread: ctx.thread.to_owned(),
+        org: scope.org.clone(),
+        space: scope.space.clone(),
+        project: scope.project,
+    };
+    tickets::prepare(ctx.root, ctx.db, &origin, "creative.generate", args)
+}
+pub(super) fn generations(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let org = super::organization(ctx.root, scope, args)?;
+    let jobs = crate::storage::creative::history(
+        &crate::profile::ProfileRoot(ctx.root.to_path_buf()),
+        &org,
+    )?;
+    Ok(serde_json::json!({"org": org, "jobs": jobs}))
+}
