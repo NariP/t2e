@@ -900,3 +900,49 @@ fn a_read_only_run_can_look_at_an_app_but_not_press() {
     assert_eq!(look(json!({"action":"snapshot","app":"Notes"}))["ok"], true);
     assert!(look(json!({"action":"click","ref":"@s1:e1"}))["error"].is_string());
 }
+
+#[test]
+fn briefing_reads_the_today_overview_only_within_the_conversations_organization() {
+    let profile = tempdir().unwrap();
+    let folders = [tempdir().unwrap(), tempdir().unwrap()];
+    let mut db = database(profile.path()).unwrap();
+    let mine = act(
+        &mut db,
+        json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}),
+    );
+    let theirs = act(
+        &mut db,
+        json!({"kind":"connectProject","path":folders[1].path(),"org":"company"}),
+    );
+    let new = |db: &mut Connection, space: &Value, title: &str| {
+        text(&act(db, json!({"kind":"newThread","space":space,"title":title}))["id"])
+    };
+    let here = new(&mut db, &mine["id"], "Release plan");
+    let elsewhere = new(&mut db, &theirs["id"], "Quarterly budget");
+    let today = new(&mut db, &json!("today"), "Morning");
+    for (thread, id) in [(&here, "ask1"), (&elsewhere, "ask2")] {
+        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?1,'approval','Review','[]','{}')",rusqlite::params![id,thread]).unwrap();
+    }
+    let titles = |v: &Value| -> Vec<String> {
+        v["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| text(&c["title"]))
+            .collect()
+    };
+    let project = call(&db, &here, "briefing", &json!({}));
+    assert_eq!(project["projects"], 1, "{project}");
+    assert_eq!(project["waiting"], 1);
+    assert!(!titles(&project).contains(&"Quarterly budget".to_owned()));
+    let escape = call(&db, &here, "briefing", &json!({"org":"company"}));
+    assert!(escape["error"].is_string(), "{escape}");
+    let all = call(&db, &today, "briefing", &json!({}));
+    assert_eq!(
+        (all["projects"].as_i64(), all["waiting"].as_i64()),
+        (Some(2), Some(2))
+    );
+    let company = call(&db, &today, "briefing", &json!({"org":"company"}));
+    assert_eq!(company["projects"], 1);
+    assert_eq!(titles(&company), ["Quarterly budget"]);
+}
