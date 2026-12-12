@@ -1,4 +1,4 @@
-import identity from "./identity.json" with { type: "json" };
+import identity from "./identity.mjs";
 import { documentFor, readDocument, record } from "./procedure.mjs";
 import { PROTOCOL } from "./protocol.mjs";
 import { applyTab, inspectTab } from "./selected-tab.mjs";
