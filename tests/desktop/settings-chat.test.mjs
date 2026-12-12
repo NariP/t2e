@@ -156,7 +156,7 @@ test("chat reports every user setting, changes each one, and the settings screen
     const tab = await v.find(
       () =>
         [...v.doc.querySelectorAll('[role="tab"]')].find(
-          (b) => b.textContent.trim() === "AI 기본값",
+          (b) => b.textContent.trim() === "AI · 프로필",
         ),
       "AI defaults tab",
     );

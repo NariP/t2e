@@ -1,6 +1,9 @@
 import { attempt } from "@/lib/attempt";
-import { errorMessage } from "@/lib/error-text";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
+import { useHostEvent } from "@/lib/host-events";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
+import { useRunnerProfiles } from "@/lib/runner-profiles";
+import { signals } from "@/lib/signals";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -18,12 +21,24 @@ type Snapshot = {
   primary?: LimitWindow | null;
   secondary?: LimitWindow | null;
 };
-type Limits = { rateLimits?: Snapshot; rateLimitsByLimitId?: Record<string, Snapshot> };
+type Limits = {
+  profileId?: string;
+  profileLabel?: string;
+  accountHint?: string;
+  rateLimits?: Snapshot;
+  rateLimitsByLimitId?: Record<string, Snapshot>;
+};
 
 function LimitCard({ provider }: { provider: Provider }) {
   const [data, setData] = useState<Limits | null>(null);
   const [busy, setBusy] = useState<boolean>(nativeWorkspace);
   const [error, setError] = useState("");
+  const { status: profilesStatus } = useRunnerProfiles();
+  const providerProfiles = profilesStatus?.providers?.[provider] ?? null;
+  const activeProfile =
+    providerProfiles?.profiles?.find(
+      (item) => item.id === providerProfiles.activeProfileId || item.isActive,
+    ) ?? null;
   const name = providerName(provider, true);
   const load = useCallback(
     () =>
@@ -56,6 +71,17 @@ function LimitCard({ provider }: { provider: Provider }) {
   useEffect(() => {
     if (nativeWorkspace) void load();
   }, [load]);
+  signals.runnerProfilesChange.useOn(() => {
+    if (nativeWorkspace) ignoreOptional(load());
+  });
+  useHostEvent("t2e:runner-profiles-changed", () => {
+    if (nativeWorkspace) ignoreOptional(load());
+  });
+  const profileLabel = data?.profileLabel || activeProfile?.label || "";
+  const accountHint = data?.accountHint || activeProfile?.accountHint || "";
+  const accountText = profileLabel
+    ? `프로필: ${profileLabel}${accountHint ? ` (${accountHint})` : ""}`
+    : "티투이 전용 구독 프로필";
   const buckets = data?.rateLimitsByLimitId
     ? Object.entries(data.rateLimitsByLimitId)
     : data?.rateLimits
@@ -78,7 +104,7 @@ function LimitCard({ provider }: { provider: Provider }) {
           <RefreshCw size={15} className={busy ? "quota-refreshing" : undefined} />
         </Button>
       </header>
-      <p className="subscription-account-note">이 Mac에 로그인한 구독 계정</p>
+      <p className="subscription-account-note">{accountText}</p>
       {error && (
         <p className="subscription-error" role="alert">
           {error}

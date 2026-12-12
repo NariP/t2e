@@ -10,7 +10,7 @@ use crate::{
 };
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::{process::Command, time::Duration};
+use std::{path::Path, process::Command, time::Duration};
 
 pub(super) struct Codex;
 
@@ -132,8 +132,14 @@ impl RunnerAdapter for Codex {
         let mut c = Client::codex(cmd, Duration::from_secs(20))?;
         c.request("account/rateLimits/read", json!({}), |_| Ok(()))
     }
-    fn save_quota(&self, db: &Connection, output: &Value, at: i64) -> Result<usize> {
-        crate::usage::quota::codex(db, output, at)
+    fn save_quota(
+        &self,
+        db: &Connection,
+        profile_id: &str,
+        output: &Value,
+        at: i64,
+    ) -> Result<usize> {
+        crate::usage::quota::codex(db, profile_id, output, at)
     }
     fn quota_window<'a>(&self, name: &'a str, output: &'a Value) -> Result<QuotaWindow<'a>> {
         let (group, slot) = name.rsplit_once('/').unwrap_or((self.name(), name));
@@ -141,8 +147,8 @@ impl RunnerAdapter for Codex {
         let snapshot = snapshots.get(group).unwrap_or(&output["rateLimits"]);
         Ok((group, slot, snapshot[slot]["windowDurationMins"].as_i64()))
     }
-    fn mcp_servers(&self) -> Result<Value> {
-        crate::artifacts::mcp::listed(crate::artifacts::mcp::Runner::Codex)
+    fn mcp_servers(&self, profile_dir: Option<&Path>) -> Result<Value> {
+        crate::artifacts::mcp::listed(crate::artifacts::mcp::Runner::Codex, profile_dir)
     }
     fn bridge_path_key(&self) -> &'static str {
         "codexPath"

@@ -2,6 +2,8 @@ use super::{find_program, RunnerId};
 use crate::runner_rpc::status_text;
 use serde_json::Value;
 use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -13,7 +15,69 @@ pub enum Subscription {
     Inactive,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthCheck {
+    pub subscription: Subscription,
+    pub account_hint: Option<String>,
+}
+
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn link_if_missing(source: &Path, target: &Path) -> Result<(), String> {
+    if !source.exists() {
+        return Ok(());
+    }
+    if fs::symlink_metadata(target).is_ok() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        match std::os::unix::fs::symlink(source, target) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+fn ensure_dir_private(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    Ok(())
+}
+
+fn claude_hint_from_dir(profile_dir: &Path, raw_status: &Value) -> Option<String> {
+    for key in ["email", "accountEmail", "userEmail"] {
+        if let Some(s) = raw_status[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(s.to_owned());
+        }
+    }
+    let bytes = fs::read(profile_dir.join(".claude.json")).ok()?;
+    let cfg: Value = serde_json::from_slice(&bytes).ok()?;
+    cfg["oauthAccount"]["emailAddress"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn codex_hint_from_line(line: &str) -> Option<String> {
+    line.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | ',' | ';'))
+        .find(|tok| tok.contains('@') && tok.contains('.'))
+        .map(str::to_owned)
+}
+
+fn gemini_hint_from_output(output: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("Signed in as ")?;
+        let token = rest.split_whitespace().next()?.trim_end_matches('.');
+        (!token.is_empty()).then(|| token.to_owned())
+    })
+}
 
 pub trait RunnerAuthAdapter: Sync {
     fn runner(&self) -> RunnerId;
@@ -24,7 +88,28 @@ pub trait RunnerAuthAdapter: Sync {
     fn locate(&self) -> Result<PathBuf, String> {
         find_program(self.program(), self.bundles())
     }
+    fn prepare_profile_dir(
+        &self,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> Result<(), String> {
+        let _ = real_home;
+        ensure_dir_private(profile_dir)
+    }
+    fn apply_profile_env(&self, cmd: &mut Command, profile_dir: &Path, real_home: Option<&Path>);
     fn check_subscription(&self, executable: &Path) -> Subscription;
+    fn check_subscription_in(
+        &self,
+        executable: &Path,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> AuthCheck;
+    fn clear_auth_in(
+        &self,
+        executable: Option<&Path>,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> Result<(), String>;
     fn login_arguments(&self) -> &'static [&'static str];
     fn code_prompts(&self) -> &'static [&'static str] {
         &[]
@@ -65,6 +150,49 @@ fn subscription(active: bool) -> Subscription {
     }
 }
 
+fn check_claude(mut cmd: Command, profile_dir: Option<&Path>) -> AuthCheck {
+    let raw = status_text(&mut cmd, false, STATUS_TIMEOUT)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let active = raw.as_ref().is_some_and(|v| {
+        v["loggedIn"] == true && v["authMethod"] == "claude.ai" && v["apiProvider"] == "firstParty"
+    });
+    let account_hint = if active {
+        profile_dir.and_then(|dir| claude_hint_from_dir(dir, raw.as_ref().unwrap_or(&Value::Null)))
+    } else {
+        None
+    };
+    AuthCheck {
+        subscription: subscription(active),
+        account_hint,
+    }
+}
+
+fn check_codex(mut cmd: Command) -> AuthCheck {
+    let text = status_text(&mut cmd, true, STATUS_TIMEOUT).ok();
+    let matched_line = text.as_deref().and_then(|raw| {
+        raw.lines().find(|line| {
+            let trimmed = line.trim();
+            trimmed.eq_ignore_ascii_case("Logged in using ChatGPT")
+                || trimmed
+                    .to_ascii_lowercase()
+                    .starts_with("logged in using chatgpt ")
+        })
+    });
+    AuthCheck {
+        subscription: subscription(matched_line.is_some()),
+        account_hint: matched_line.and_then(codex_hint_from_line),
+    }
+}
+
+fn check_gemini(mut cmd: Command) -> AuthCheck {
+    let out = status_text(&mut cmd, false, STATUS_TIMEOUT).ok();
+    AuthCheck {
+        subscription: subscription(out.is_some()),
+        account_hint: out.as_deref().and_then(gemini_hint_from_output),
+    }
+}
+
 impl RunnerAuthAdapter for ClaudeAuthAdapter {
     fn runner(&self) -> RunnerId {
         RunnerId::Claude
@@ -72,21 +200,58 @@ impl RunnerAuthAdapter for ClaudeAuthAdapter {
     fn program(&self) -> &'static str {
         "claude"
     }
+    fn prepare_profile_dir(
+        &self,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> Result<(), String> {
+        ensure_dir_private(profile_dir)?;
+        if let Some(home) = real_home {
+            let source_root = home.join(".claude");
+            for item in ["skills", "plugins", "commands"] {
+                link_if_missing(&source_root.join(item), &profile_dir.join(item))?;
+            }
+        }
+        Ok(())
+    }
+    fn apply_profile_env(&self, cmd: &mut Command, profile_dir: &Path, _real_home: Option<&Path>) {
+        cmd.env("CLAUDE_CONFIG_DIR", profile_dir);
+    }
     fn check_subscription(&self, executable: &Path) -> Subscription {
-        subscription(
-            status_text(
-                Command::new(executable).args(["auth", "status", "--json"]),
-                false,
-                STATUS_TIMEOUT,
-            )
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .is_some_and(|v| {
-                v["loggedIn"] == true
-                    && v["authMethod"] == "claude.ai"
-                    && v["apiProvider"] == "firstParty"
-            }),
-        )
+        let mut cmd = Command::new(executable);
+        cmd.args(["auth", "status", "--json"]);
+        check_claude(cmd, None).subscription
+    }
+    fn check_subscription_in(
+        &self,
+        executable: &Path,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> AuthCheck {
+        let mut cmd = Command::new(executable);
+        cmd.args(["auth", "status", "--json"]);
+        self.apply_profile_env(&mut cmd, profile_dir, real_home);
+        check_claude(cmd, Some(profile_dir))
+    }
+    fn clear_auth_in(
+        &self,
+        executable: Option<&Path>,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> Result<(), String> {
+        if let Some(exe) = executable {
+            let mut cmd = Command::new(exe);
+            cmd.args(["auth", "logout"]);
+            self.apply_profile_env(&mut cmd, profile_dir, real_home);
+            let _ = status_text(&mut cmd, true, STATUS_TIMEOUT);
+        }
+        for name in [".claude.json", ".credentials.json"] {
+            let path = profile_dir.join(name);
+            if path.exists() || fs::symlink_metadata(&path).is_ok() {
+                let _ = fs::remove_file(path);
+            }
+        }
+        Ok(())
     }
     fn login_arguments(&self) -> &'static [&'static str] {
         &["auth", "login"]
@@ -109,18 +274,64 @@ impl RunnerAuthAdapter for CodexAuthAdapter {
             "/Applications/Codex.app/Contents/Resources/codex",
         ]
     }
+    fn prepare_profile_dir(
+        &self,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> Result<(), String> {
+        ensure_dir_private(profile_dir)?;
+        if let Some(home) = real_home {
+            let source_root = home.join(".codex");
+            for item in [
+                "AGENTS.md",
+                "AGENTS.override.md",
+                "skills",
+                "rules",
+                "plugins",
+            ] {
+                link_if_missing(&source_root.join(item), &profile_dir.join(item))?;
+            }
+        }
+        Ok(())
+    }
+    fn apply_profile_env(&self, cmd: &mut Command, profile_dir: &Path, _real_home: Option<&Path>) {
+        cmd.env("CODEX_HOME", profile_dir);
+    }
     fn check_subscription(&self, executable: &Path) -> Subscription {
-        subscription(
-            status_text(
-                Command::new(executable).args(["login", "status"]),
-                true,
-                STATUS_TIMEOUT,
-            )
-            .is_ok_and(|raw| {
-                raw.lines()
-                    .any(|line| line.trim().eq_ignore_ascii_case("Logged in using ChatGPT"))
-            }),
-        )
+        let mut cmd = Command::new(executable);
+        cmd.args(["login", "status"]);
+        check_codex(cmd).subscription
+    }
+    fn check_subscription_in(
+        &self,
+        executable: &Path,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> AuthCheck {
+        let mut cmd = Command::new(executable);
+        cmd.args(["login", "status"]);
+        self.apply_profile_env(&mut cmd, profile_dir, real_home);
+        check_codex(cmd)
+    }
+    fn clear_auth_in(
+        &self,
+        executable: Option<&Path>,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> Result<(), String> {
+        if let Some(exe) = executable {
+            let mut cmd = Command::new(exe);
+            cmd.args(["logout"]);
+            self.apply_profile_env(&mut cmd, profile_dir, real_home);
+            let _ = status_text(&mut cmd, true, STATUS_TIMEOUT);
+        }
+        for name in ["auth.json", "auth.json.lock", "auth.lock"] {
+            let path = profile_dir.join(name);
+            if path.exists() || fs::symlink_metadata(&path).is_ok() {
+                let _ = fs::remove_file(path);
+            }
+        }
+        Ok(())
     }
     fn login_arguments(&self) -> &'static [&'static str] {
         &["login"]
@@ -134,15 +345,77 @@ impl RunnerAuthAdapter for GeminiAuthAdapter {
     fn program(&self) -> &'static str {
         "agy"
     }
+    fn prepare_profile_dir(
+        &self,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> Result<(), String> {
+        ensure_dir_private(profile_dir)?;
+        let gem_dir = profile_dir.join(".gemini");
+        if fs::symlink_metadata(&gem_dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            fs::remove_file(&gem_dir).map_err(|e| e.to_string())?;
+        }
+        ensure_dir_private(&gem_dir)?;
+        if let Some(home) = real_home {
+            link_if_missing(&home.join(".gemini/skills"), &gem_dir.join("skills"))?;
+            for item in [".agents", ".ssh", ".nvm", ".gitconfig"] {
+                link_if_missing(&home.join(item), &profile_dir.join(item))?;
+            }
+        }
+        Ok(())
+    }
+    fn apply_profile_env(&self, cmd: &mut Command, profile_dir: &Path, real_home: Option<&Path>) {
+        if let Some(home) = real_home {
+            for (var, suffix) in [
+                ("CARGO_HOME", ".cargo"),
+                ("RUSTUP_HOME", ".rustup"),
+                ("GOPATH", "go"),
+                ("PNPM_HOME", "Library/pnpm"),
+                ("NPM_CONFIG_CACHE", ".npm"),
+            ] {
+                if std::env::var_os(var).is_none() {
+                    cmd.env(var, home.join(suffix));
+                }
+            }
+        }
+        cmd.env("HOME", profile_dir);
+        cmd.env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+    }
     fn check_subscription(&self, executable: &Path) -> Subscription {
-        subscription(
-            status_text(
-                Command::new(executable).args(["login", "--status"]),
-                false,
-                STATUS_TIMEOUT,
-            )
-            .is_ok(),
-        )
+        let mut cmd = Command::new(executable);
+        cmd.args(["login", "--status"]);
+        check_gemini(cmd).subscription
+    }
+    fn check_subscription_in(
+        &self,
+        executable: &Path,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> AuthCheck {
+        let mut cmd = Command::new(executable);
+        cmd.args(["login", "--status"]);
+        self.apply_profile_env(&mut cmd, profile_dir, real_home);
+        check_gemini(cmd)
+    }
+    fn clear_auth_in(
+        &self,
+        executable: Option<&Path>,
+        profile_dir: &Path,
+        real_home: Option<&Path>,
+    ) -> Result<(), String> {
+        if let Some(exe) = executable {
+            let mut cmd = Command::new(exe);
+            cmd.args(["logout"]);
+            self.apply_profile_env(&mut cmd, profile_dir, real_home);
+            let _ = status_text(&mut cmd, true, STATUS_TIMEOUT);
+        }
+        let agy_cli = profile_dir.join(".gemini/antigravity-cli");
+        if agy_cli.is_dir()
+            && !fs::symlink_metadata(&agy_cli).is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            let _ = fs::remove_dir_all(agy_cli);
+        }
+        Ok(())
     }
     fn login_arguments(&self) -> &'static [&'static str] {
         &["login"]

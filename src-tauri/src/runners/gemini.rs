@@ -9,7 +9,7 @@ use crate::{
 };
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::{process::Command, time::Duration};
+use std::{path::Path, process::Command, time::Duration};
 
 pub(super) struct Gemini;
 
@@ -120,8 +120,14 @@ impl RunnerAdapter for Gemini {
             Duration::from_secs(20),
         )?))
     }
-    fn save_quota(&self, db: &Connection, output: &Value, at: i64) -> Result<usize> {
-        crate::usage::quota::gemini(db, output.as_str().unwrap_or(""), at)
+    fn save_quota(
+        &self,
+        db: &Connection,
+        profile_id: &str,
+        output: &Value,
+        at: i64,
+    ) -> Result<usize> {
+        crate::usage::quota::gemini(db, profile_id, output.as_str().unwrap_or(""), at)
     }
     fn quota_window<'a>(&self, name: &'a str, _: &'a Value) -> Result<QuotaWindow<'a>> {
         let (group, frequency) = name
@@ -137,7 +143,7 @@ impl RunnerAdapter for Gemini {
             Some(if frequency == "weekly" { 10080 } else { 300 }),
         ))
     }
-    fn mcp_servers(&self) -> Result<Value> {
+    fn mcp_servers(&self, _profile_dir: Option<&Path>) -> Result<Value> {
         Ok(json!([]))
     }
     fn bridge_path_key(&self) -> &'static str {

@@ -34,24 +34,26 @@ export async function startGeminiTools(call: AppToolCall): Promise<GeminiTools> 
   };
 }
 
-function defaultConfigFile(): string {
+function defaultConfigFile(profileDir?: string): string {
+  if (profileDir?.trim()) return join(profileDir, '.gemini', 'config', 'mcp_config.json');
   const root = process.env.T2E_PROFILE_ROOT?.trim();
   return root
     ? join(root, 'gemini', 'mcp_config.json')
     : join(homedir(), '.gemini/config/mcp_config.json');
 }
-export function ensureGeminiProxy({nodePath = process.execPath, proxyPath = defaultProxyPath(), file = defaultConfigFile()}: {nodePath?: string; proxyPath?: string; file?: string} = {}): boolean {
+export function ensureGeminiProxy({nodePath = process.execPath, proxyPath = defaultProxyPath(), profileDir, file}: {nodePath?: string; proxyPath?: string; profileDir?: string; file?: string} = {}): boolean {
+  const targetFile = file ?? defaultConfigFile(profileDir);
   if (!existsSync(proxyPath)) return false;
   let config: {mcpServers?: Record<string, {command?: string; args?: string[]; disabled?: boolean}>} = {};
-  try { config = JSON.parse(readFileSync(file, 'utf8')); } catch {}
+  try { config = JSON.parse(readFileSync(targetFile, 'utf8')); } catch {}
   const servers = config.mcpServers && typeof config.mcpServers === 'object' ? config.mcpServers : {};
   const want = {command: nodePath, args: [proxyPath], disabled: false};
   const have = servers.t2e;
   if (have && have.command === want.command && have.args?.[0] === proxyPath && !have.disabled) return true;
   config.mcpServers = {...servers, t2e: want};
-  mkdirSync(dirname(file), {recursive: true});
-  writeFileSync(file + '.tmp', JSON.stringify(config, null, 2));
-  renameSync(file + '.tmp', file);
+  mkdirSync(dirname(targetFile), {recursive: true});
+  writeFileSync(targetFile + '.tmp', JSON.stringify(config, null, 2));
+  renameSync(targetFile + '.tmp', targetFile);
   return true;
 }
 function defaultProxyPath(): string {

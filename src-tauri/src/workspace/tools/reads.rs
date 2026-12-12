@@ -19,7 +19,7 @@ pub(super) trait Host {
     fn system(&self, root: &Path) -> Result<Value>;
     fn engines(&self, root: &ProfileRoot) -> Result<Value>;
     fn skills(&self, root: &ProfileRoot, project: Option<String>, runner: &str) -> Result<Value>;
-    fn servers(&self, runner: RunnerId) -> Result<Value>;
+    fn servers(&self, root: &ProfileRoot, runner: RunnerId) -> Result<Value>;
 }
 
 struct Mac;
@@ -62,14 +62,15 @@ impl Host for Mac {
     fn system(&self, root: &Path) -> Result<Value> {
         serde_json::to_value(crate::storage::system(root)?).map_err(error)
     }
-    fn engines(&self, _: &ProfileRoot) -> Result<Value> {
-        crate::onboarding::engines::read()
+    fn engines(&self, root: &ProfileRoot) -> Result<Value> {
+        crate::onboarding::engines::read(&root.0)
     }
     fn skills(&self, root: &ProfileRoot, project: Option<String>, runner: &str) -> Result<Value> {
         crate::external_logs::skills::list_for(root, project, runner.to_owned()).map(Value::from)
     }
-    fn servers(&self, runner: RunnerId) -> Result<Value> {
-        runner.adapter().mcp_servers()
+    fn servers(&self, root: &ProfileRoot, runner: RunnerId) -> Result<Value> {
+        let profile = crate::onboarding::profiles::active_profile(&root.0, runner)?;
+        runner.adapter().mcp_servers(Some(&profile.dir))
     }
 }
 
@@ -144,7 +145,7 @@ fn system(root: &ProfileRoot, scope: &Scope, args: &Value, host: &dyn Host) -> R
         out["capabilities"] = json!({
             "runner": name,
             "skills": host.skills(root, project, &name)?,
-            "servers": host.servers(id)?,
+            "servers": host.servers(root, id)?,
         });
     }
     Ok(out)

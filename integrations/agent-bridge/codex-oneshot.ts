@@ -42,8 +42,11 @@ export async function askCodexOnce(o: OneShot): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), 't2e-codex-once-'));
   const home = join(root, 'home');
   mkdirSync(home, {mode: 0o700});
-  const auth = join(o.env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json');
-  if (existsSync(auth)) symlinkSync(auth, join(home, 'auth.json'));
+  const codexDir = o.env.CODEX_HOME?.trim();
+  if (codexDir) {
+    const auth = join(codexDir, 'auth.json');
+    if (existsSync(auth)) symlinkSync(auth, join(home, 'auth.json'));
+  }
   let child: ChildProcessByStdio<Writable, Readable, null> | undefined, timer: NodeJS.Timeout | undefined, lines: Interface | undefined;
   try {
     const server = child = spawn(o.codexPath, ['app-server', '--listen', 'stdio://'], {cwd: o.cwd, env: {...o.env, CODEX_HOME: home}, stdio: ['pipe', 'pipe', 'ignore']});

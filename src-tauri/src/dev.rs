@@ -67,6 +67,7 @@ pub fn permits(command: &str) -> bool {
             | "workspace_query"
             | "workspace_mutate"
             | "engines_status"
+            | "runner_profiles_status"
             | "onboarding_candidates"
             | "chrome_pair_status"
             | "storage_report"

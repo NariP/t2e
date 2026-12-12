@@ -55,6 +55,7 @@ export const signals = {
   guideChange: signal("t2e:guide"),
   language: signal<"en" | "ko">("t2e:language"),
   profileSync: signal("t2e:profile-sync"),
+  runnerProfilesChange: signal("t2e:runner-profiles-change"),
 };
 export const publishOnSuccess = afterCommand((topic, detail) =>
   (signals[topic] as Signal<unknown>).send(detail),

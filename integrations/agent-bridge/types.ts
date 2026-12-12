@@ -24,6 +24,9 @@ export interface RunConfig {
   codexPath?: string;
   packet?: unknown;
   codexStorageRoot?: string;
+  runnerProfileId?: string;
+  runnerProfileDir?: string;
+  runnerProfileDirs?: Partial<Record<'claude' | 'codex' | 'gemini', string>>;
   allowActions?: string[];
   catalog?: boolean;
   limits?: boolean;

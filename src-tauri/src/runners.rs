@@ -5,7 +5,7 @@ use crate::{
 };
 use rusqlite::Connection;
 use serde_json::Value;
-use std::{process::Command, str::FromStr};
+use std::{path::Path, process::Command, str::FromStr};
 
 mod claude;
 mod codex;
@@ -58,9 +58,15 @@ pub(crate) trait RunnerAdapter: Sync {
     ) -> Result<()>;
     fn record_receipt(&self, db: &Connection, model: &str, raw: &str, at: i64) -> Result<()>;
     fn read_quota(&self, cmd: Command) -> Result<Value>;
-    fn save_quota(&self, db: &Connection, output: &Value, at: i64) -> Result<usize>;
+    fn save_quota(
+        &self,
+        db: &Connection,
+        profile_id: &str,
+        output: &Value,
+        at: i64,
+    ) -> Result<usize>;
     fn quota_window<'a>(&self, bucket: &'a str, output: &'a Value) -> Result<QuotaWindow<'a>>;
-    fn mcp_servers(&self) -> Result<Value>;
+    fn mcp_servers(&self, profile_dir: Option<&Path>) -> Result<Value>;
     fn bridge_path_key(&self) -> &'static str;
     fn job_seats(&self) -> JobSeats;
 }

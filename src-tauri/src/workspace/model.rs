@@ -71,6 +71,8 @@ pub fn database(root: &Path) -> Result<Connection> {
     db.execute_batch(history::SCHEMA).map_err(error)?;
     db.execute_batch(crate::workspace::bridge::SCHEMA)
         .map_err(error)?;
+    add_thread_session_profile(&db)?;
+    crate::onboarding::profiles::ensure_schema(&db)?;
     feed::migrate(&db)?;
     add_message_request(&db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL,row_id INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
@@ -107,6 +109,24 @@ fn add_message_request(db: &Connection) -> Result<()> {
     if !present {
         tx.execute_batch("ALTER TABLE messages ADD COLUMN request TEXT")
             .map_err(error)?;
+    }
+    tx.commit().map_err(error)
+}
+fn add_thread_session_profile(db: &Connection) -> Result<()> {
+    let sql =
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('thread_sessions') WHERE name='profile_id')";
+    let present: bool = db.query_row(sql, [], |r| r.get(0)).map_err(error)?;
+    if present {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let present: bool = tx.query_row(sql, [], |r| r.get(0)).map_err(error)?;
+    if !present {
+        tx.execute_batch(
+            "ALTER TABLE thread_sessions ADD COLUMN profile_id TEXT NOT NULL DEFAULT ''",
+        )
+        .map_err(error)?;
     }
     tx.commit().map_err(error)
 }

@@ -12,7 +12,8 @@ export async function runGemini(host: RunHost) {
   const config = host.config;
   const env = cleanEnv();
   if (config.catalog || config.limits || config.capabilities) return geminiInfo({config, emit, finish, env});
-  const tools = config.appTools && !config.readOnly && ensureGeminiProxy() ? await startGeminiTools(appTool) : null;
+  const profileDir = config.runnerProfileDirs?.gemini ?? config.runnerProfileDir;
+  const tools = config.appTools && !config.readOnly && ensureGeminiProxy({profileDir}) ? await startGeminiTools(appTool) : null;
   const context = fullContext();
   const prompt = attachmentText((config.resume || !context ? '' : context + '\n\n') + contextPrompt(config), config.attachments);
   if (!config.agyPath) throw new Error('Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.');

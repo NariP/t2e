@@ -5,7 +5,8 @@ export type DataTopic =
   | "vaultChange"
   | "settingsChange"
   | "connectorsChange"
-  | "addonsChange";
+  | "addonsChange"
+  | "runnerProfilesChange";
 type Args = Record<string, unknown>;
 type Publish = {
   topic: DataTopic;
@@ -49,6 +50,11 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
   mutate_app_record: [{ topic: "recordsChange", detail: (args) => args.key }],
   desktop_pet_set: on("settingsChange"),
   artifact_library: [{ topic: "addonsChange", when: (args) => request(args).op === "install" }],
+  runner_profile_create: on("runnerProfilesChange"),
+  runner_profile_activate: on("runnerProfilesChange"),
+  runner_profile_update: on("runnerProfilesChange"),
+  runner_profile_logout: on("runnerProfilesChange"),
+  runner_profile_delete: on("runnerProfilesChange"),
 };
 
 export function commandTopics(command: string, args: Args = {}) {

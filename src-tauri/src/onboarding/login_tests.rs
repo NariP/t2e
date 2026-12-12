@@ -122,9 +122,11 @@ fn n01_login_runs_the_adapter_command_and_reports_browser_then_success() {
             LoginEvent {
                 id: id.clone(),
                 runner,
+                profile_id: None,
                 state: LoginState::WaitingBrowser,
                 url: Some("https://auth.example.test/authorize?client=t2e&state=a1".into()),
                 message: None,
+                account_hint: None,
             }
         );
         assert_eq!(logins.submit_code(&id, "123456"), Err(NOT_WAITING.into()));

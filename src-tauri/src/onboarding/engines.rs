@@ -1,35 +1,64 @@
 use super::{
     auth::{auth_adapter, Subscription},
-    find_program, RunnerId,
+    find_program, profiles, RunnerId,
 };
+use crate::profile::ProfileRoot;
 use serde_json::{json, Value};
 use std::path::Path;
 
-fn status(id: RunnerId, executable: Option<&Path>) -> Value {
+fn status(id: RunnerId, executable: Option<&Path>, profile: &profiles::RunnerProfile) -> Value {
     let Some(path) = executable else {
-        return json!({"installed":false,"subscription":false});
+        return json!({
+            "installed": false,
+            "subscription": false,
+            "activeProfileId": profile.id,
+            "activeProfileLabel": profile.label,
+            "accountHint": profile.account_hint
+        });
     };
-    let connected = auth_adapter(id).check_subscription(path) == Subscription::Active;
-    json!({"installed":true,"subscription":connected})
+    let adapter = auth_adapter(id);
+    let real_home = profiles::personal_home();
+    let _ = adapter.prepare_profile_dir(&profile.dir, real_home.as_deref());
+    let check = adapter.check_subscription_in(path, &profile.dir, real_home.as_deref());
+    let connected = check.subscription == Subscription::Active;
+    let hint = check
+        .account_hint
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            connected
+                .then(|| profile.account_hint.clone())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_default();
+    json!({
+        "installed": true,
+        "subscription": connected,
+        "activeProfileId": profile.id,
+        "activeProfileLabel": profile.label,
+        "accountHint": hint
+    })
 }
 
 #[tauri::command]
-pub async fn engines_status() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(read)
+pub async fn engines_status(root: tauri::State<'_, ProfileRoot>) -> Result<Value, String> {
+    let path = root.0.clone();
+    tauri::async_runtime::spawn_blocking(move || read(&path))
         .await
         .map_err(|e| e.to_string())?
 }
-pub fn read() -> Result<Value, String> {
-    let personal = !crate::dev::isolated() && std::env::var_os("T2E_PROFILE_ROOT").is_none();
-    let runner = |id: RunnerId| {
+
+pub fn read(root: &Path) -> Result<Value, String> {
+    let personal = profiles::personal_home().is_some();
+    let runner = |id: RunnerId| -> Result<Value, String> {
+        let profile = profiles::active_profile(root, id)?;
         let path = personal.then(|| id.executable().ok()).flatten();
-        status(id, path.as_deref())
+        Ok(status(id, path.as_deref(), &profile))
     };
     Ok(json!({
         "nodeFound": personal && find_program("node", &[]).is_ok(),
-        "claude":runner(RunnerId::Claude),
-        "codex":runner(RunnerId::Codex),
-        "gemini":runner(RunnerId::Gemini)
+        "claude": runner(RunnerId::Claude)?,
+        "codex": runner(RunnerId::Codex)?,
+        "gemini": runner(RunnerId::Gemini)?
     }))
 }
 
@@ -39,6 +68,7 @@ mod tests {
     use std::{fs, os::unix::fs::PermissionsExt};
     #[test]
     fn engine_status_distinguishes_installation_from_subscription_using_local_cli_fixtures() {
+        let root = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fixture");
         for (id, args, output, expected) in [
@@ -70,25 +100,29 @@ mod tests {
             let dest = if id == RunnerId::Codex { ">&2" } else { "" };
             fs::write(&path,format!("#!/bin/sh\n[ \"$*\" = '{args}' ] || exit 1\nprintf '%s\\n' '{output}' {dest}\n")).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-            assert_eq!(
-                status(id, Some(&path)),
-                json!({"installed":true,"subscription":expected})
-            );
+            let prof = profiles::active_profile(root.path(), id).unwrap();
+            let got = status(id, Some(&path), &prof);
+            assert_eq!(got["installed"], true);
+            assert_eq!(got["subscription"], expected);
+            assert_eq!(got["activeProfileId"], prof.id);
         }
-        assert_eq!(
-            status(RunnerId::Codex, None),
-            json!({"installed":false,"subscription":false})
-        );
+        let codex_prof = profiles::active_profile(root.path(), RunnerId::Codex).unwrap();
+        let missing = status(RunnerId::Codex, None, &codex_prof);
+        assert_eq!(missing["installed"], false);
+        assert_eq!(missing["subscription"], false);
         fs::write(
             &path,
             "#!/bin/sh\n[ \"$*\" = 'login --status' ] || exit 1\n",
         )
         .unwrap();
-        assert_eq!(
-            status(RunnerId::Gemini, Some(&path)),
-            json!({"installed":true,"subscription":true})
-        );
+        let gem_prof = profiles::active_profile(root.path(), RunnerId::Gemini).unwrap();
+        let gem = status(RunnerId::Gemini, Some(&path), &gem_prof);
+        assert_eq!(gem["installed"], true);
+        assert_eq!(gem["subscription"], true);
         fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
-        assert_eq!(status(RunnerId::Gemini, Some(&path))["subscription"], false);
+        assert_eq!(
+            status(RunnerId::Gemini, Some(&path), &gem_prof)["subscription"],
+            false
+        );
     }
 }

@@ -136,13 +136,22 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(start["effort"], "high");
     assert_eq!(start["sessionId"], fixture.thread);
     let db = database(fixture.profile.path()).unwrap();
+    let claude_profile =
+        crate::onboarding::profiles::active_profile(fixture.profile.path(), RunnerId::Claude)
+            .unwrap();
+    let codex_profile =
+        crate::onboarding::profiles::active_profile(fixture.profile.path(), RunnerId::Codex)
+            .unwrap();
     assert_eq!(
-        resume(&db, &fixture.thread, RunnerId::Claude)
+        resume(&db, &fixture.thread, RunnerId::Claude, &claude_profile.id)
             .unwrap()
             .as_deref(),
         Some("remote-1")
     );
-    assert_eq!(resume(&db, &fixture.thread, RunnerId::Codex).unwrap(), None);
+    assert_eq!(
+        resume(&db, &fixture.thread, RunnerId::Codex, &codex_profile.id).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -965,5 +974,42 @@ fn start_message_names_the_runner_and_carries_every_runner_path() {
         ] {
             assert_eq!(start[key], serde_json::json!(runner.executable().ok()));
         }
+        assert!(start["runnerProfileId"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()));
+        assert!(start["runnerProfileDir"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()));
+        assert!(start["runnerProfileDirs"][id.name()].is_string());
     }
+}
+
+#[test]
+fn manual_profile_switch_on_same_runner_drops_remote_resume_so_history_transfers() {
+    let fixture = fixture();
+    let db = super::super::database(fixture.profile.path()).unwrap();
+    let first =
+        crate::onboarding::profiles::active_profile(fixture.profile.path(), RunnerId::Claude)
+            .unwrap();
+    let second = crate::onboarding::profiles::create_profile(
+        fixture.profile.path(),
+        RunnerId::Claude,
+        "회사",
+        None,
+        false,
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,'claude','remote-p1',?)",
+        rusqlite::params![fixture.thread, first.id],
+    )
+    .unwrap();
+    assert_eq!(
+        resume(&db, &fixture.thread, RunnerId::Claude, &first.id).unwrap(),
+        Some("remote-p1".into())
+    );
+    assert_eq!(
+        resume(&db, &fixture.thread, RunnerId::Claude, &second.id).unwrap(),
+        None
+    );
 }

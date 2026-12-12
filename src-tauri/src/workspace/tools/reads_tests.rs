@@ -106,7 +106,7 @@ impl Host for Fake {
             .push(format!("skills {runner} {}", project.unwrap_or_default()));
         Ok(json!([{"name":"review","enabled":true}]))
     }
-    fn servers(&self, runner: RunnerId) -> Result<Value> {
+    fn servers(&self, _: &ProfileRoot, runner: RunnerId) -> Result<Value> {
         self.calls.borrow_mut().push(format!("servers {runner:?}"));
         Ok(json!([{"name":"docs","status":"connected"}]))
     }

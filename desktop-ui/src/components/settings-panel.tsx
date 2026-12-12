@@ -16,6 +16,7 @@ import { ModelSettings, savedModelSelection } from "./model-settings";
 import { ModelTierSettings } from "./model-tier-settings";
 import { OrganizationManager } from "./organization-manager";
 import { RemoteSettings } from "./remote-settings";
+import { RunnerProfilesSection } from "./runner-profiles-section";
 import { ServerSettings } from "./server-settings";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -135,8 +136,8 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
     }
   }, [initialTab]);
   useEffect(() => {
-    const apply = () => {
-      const t = takeRequestedTab();
+    const apply = (next?: string) => {
+      const t = takeRequestedTab() || next;
       if (t) setTab(t);
     };
     apply();
@@ -173,7 +174,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
         items={[
           { id: "general", label: "일반" },
           ...(!remoteWorkspace ? [{ id: "organizations", label: "조직" }] : []),
-          { id: "agents", label: "AI 기본값" },
+          { id: "agents", label: "AI · 프로필" },
           { id: "remote", label: "원격 연결" },
           ...(!remoteWorkspace ? [{ id: "servers", label: "클라우드 서버" }] : []),
           ...(!remoteWorkspace ? [{ id: "addons", label: "애드온" }] : []),
@@ -296,6 +297,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
           {PROVIDERS.map((provider) => (
             <section className="settings-section" key={provider}>
               <h3>{providerName(provider, true)}</h3>
+              <RunnerProfilesSection provider={provider} />
               <div className="settings-model-labels">
                 <span>모델</span>
                 <span>에포트</span>

@@ -239,6 +239,7 @@ pub(crate) fn execute(
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
     let _run = cancel::Run::begin(&turn.id)?;
+    let _profile_run = crate::onboarding::profiles::begin_run(options.runner);
     let executable = options.runner.executable()?;
     let send = |reset: bool, text: &str| {
         crate::renderer::replies::update(app, &turn.id, &turn.request, reset, text, false);
@@ -257,14 +258,13 @@ pub(crate) fn execute(
             }
         }
         cancel::check()?;
-        execute_stream(
-            root,
-            ctx,
-            options,
-            Command::new(&executable),
-            Some(&turn.id),
-            send,
-        )
+        let mut cmd = Command::new(&executable);
+        let profile = crate::onboarding::profiles::active_profile(root, options.runner)?;
+        let real_home = crate::onboarding::profiles::personal_home();
+        let auth = options.runner.adapter().auth();
+        auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
+        auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
+        execute_stream(root, ctx, options, cmd, Some(&turn.id), send)
     })();
     crate::renderer::replies::update(app, &turn.id, &turn.request, false, "", true);
     let _=app.emit_to("main","t2e:reply",serde_json::json!({"thread":turn.id,"request":turn.request,"reset":false,"text":"","done":true}));
@@ -405,16 +405,16 @@ pub(crate) fn run_one_shot(
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
     cancel::check()?;
+    let _profile_run = crate::onboarding::profiles::begin_run(options.runner);
     let executable = options.runner.executable()?;
     validate_model(&options.model)?;
-    execute_stream(
-        root,
-        ctx,
-        options,
-        Command::new(&executable),
-        None,
-        |_, _| {},
-    )
+    let mut cmd = Command::new(&executable);
+    let profile = crate::onboarding::profiles::active_profile(root, options.runner)?;
+    let real_home = crate::onboarding::profiles::personal_home();
+    let auth = options.runner.adapter().auth();
+    auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
+    auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
+    execute_stream(root, ctx, options, cmd, None, |_, _| {})
 }
 fn execute_stream(
     root: &Path,

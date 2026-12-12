@@ -18,15 +18,6 @@ pub struct Reply {
     pub meter: Meter,
     pub receipt: String,
 }
-pub fn uses_default_configuration(cwd: &Path) -> bool {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return false;
-    };
-    let config = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
-    isolated_configs(&config, cwd)
-}
 fn isolated_configs(config: &Path, cwd: &Path) -> bool {
     let absent = |p: &Path| {
         std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -49,7 +40,12 @@ pub(super) fn try_private(
 ) -> Result<Option<String>, String> {
     let stage = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
     let cwd = ctx.cwd.as_deref().map(Path::new).unwrap_or(stage.path());
-    if !uses_default_configuration(cwd) {
+    let profile =
+        crate::onboarding::profiles::active_profile(root, crate::onboarding::RunnerId::Codex)?;
+    let real_home = crate::onboarding::profiles::personal_home();
+    let auth = crate::onboarding::RunnerId::Codex.adapter().auth();
+    auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
+    if !isolated_configs(&profile.dir, cwd) {
         return Ok(None);
     }
     let input = crate::storage::runner_files::prepare(
@@ -60,8 +56,10 @@ pub(super) fn try_private(
         options.runner,
         &ctx.prompt,
     )?;
+    let mut cmd = Command::new(executable);
+    auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
     match chat(
-        Command::new(executable),
+        cmd,
         cwd,
         &input.input,
         &input.images,

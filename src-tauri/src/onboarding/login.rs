@@ -14,6 +14,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub struct ProfileScope<'a> {
+    pub id: &'a str,
+    pub dir: &'a Path,
+    pub real_home: Option<&'a Path>,
+}
+
 pub const EVENT: &str = "t2e:onboarding-login";
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -52,11 +58,15 @@ impl LoginState {
 pub struct LoginEvent {
     pub id: String,
     pub runner: RunnerId,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "profileId")]
+    pub profile_id: Option<String>,
     pub state: LoginState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "accountHint")]
+    pub account_hint: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -79,6 +89,7 @@ struct Progress {
 struct Session {
     id: String,
     runner: RunnerId,
+    profile_id: Option<String>,
     progress: Mutex<Progress>,
     finished: Condvar,
     publish: Publish,
@@ -88,13 +99,15 @@ impl Session {
     fn lock(&self) -> Result<MutexGuard<'_, Progress>, String> {
         self.progress.lock().map_err(|_| STATE_ERROR.to_owned())
     }
-    fn announce(&self, progress: &Progress) {
+    fn announce(&self, progress: &Progress, account_hint: Option<String>) {
         (self.publish)(&LoginEvent {
             id: self.id.clone(),
             runner: self.runner,
+            profile_id: self.profile_id.clone(),
             state: progress.state,
             url: progress.url.clone(),
             message: progress.message.clone(),
+            account_hint,
         });
     }
     fn browser(&self, url: String) {
@@ -107,7 +120,7 @@ impl Session {
         progress.url = Some(url);
         if progress.state == LoginState::Starting || progress.state == LoginState::WaitingBrowser {
             progress.state = LoginState::WaitingBrowser;
-            self.announce(&progress);
+            self.announce(&progress, None);
         }
     }
     fn code_prompt(&self) {
@@ -118,9 +131,14 @@ impl Session {
             return;
         }
         progress.state = LoginState::NeedsCode;
-        self.announce(&progress);
+        self.announce(&progress, None);
     }
-    fn finish(&self, state: LoginState, message: Option<&str>) {
+    fn finish_with_hint(
+        &self,
+        state: LoginState,
+        message: Option<&str>,
+        account_hint: Option<String>,
+    ) {
         let Ok(mut progress) = self.lock() else {
             return;
         };
@@ -131,8 +149,11 @@ impl Session {
         progress.message = message.map(str::to_owned);
         progress.stdin = None;
         progress.group = None;
-        self.announce(&progress);
+        self.announce(&progress, account_hint);
         self.finished.notify_all();
+    }
+    fn finish(&self, state: LoginState, message: Option<&str>) {
+        self.finish_with_hint(state, message, None);
     }
     fn outcome(&self, limit: Option<Duration>) -> Result<LoginState, String> {
         let progress = self.lock()?;
@@ -211,7 +232,19 @@ impl Logins {
         publish: Publish,
         timeout: Duration,
     ) -> Result<LoginStart, String> {
-        self.begin(adapter, executable, publish, timeout)
+        self.begin(adapter, executable, None, publish, timeout)
+            .map(|(reply, _)| reply)
+    }
+
+    pub fn start_in(
+        &'static self,
+        adapter: &'static dyn RunnerAuthAdapter,
+        executable: &Path,
+        scope: ProfileScope<'_>,
+        publish: Publish,
+        timeout: Duration,
+    ) -> Result<LoginStart, String> {
+        self.begin(adapter, executable, Some(scope), publish, timeout)
             .map(|(reply, _)| reply)
     }
 
@@ -222,7 +255,21 @@ impl Logins {
         publish: Publish,
         timeout: Duration,
     ) -> Result<(), String> {
-        match self.begin(adapter, executable, publish, timeout)? {
+        match self.begin(adapter, executable, None, publish, timeout)? {
+            (_, Some(session)) => session.outcome(None).map(|_| ()),
+            (_, None) => Ok(()),
+        }
+    }
+
+    pub fn connect_in(
+        &'static self,
+        adapter: &'static dyn RunnerAuthAdapter,
+        executable: &Path,
+        scope: ProfileScope<'_>,
+        publish: Publish,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        match self.begin(adapter, executable, Some(scope), publish, timeout)? {
             (_, Some(session)) => session.outcome(None).map(|_| ()),
             (_, None) => Ok(()),
         }
@@ -232,9 +279,13 @@ impl Logins {
         &'static self,
         adapter: &'static dyn RunnerAuthAdapter,
         executable: &Path,
+        scope: Option<ProfileScope<'_>>,
         publish: Publish,
         timeout: Duration,
     ) -> Result<(LoginStart, Option<Arc<Session>>), String> {
+        let profile_id = scope.as_ref().map(|s| s.id);
+        let profile_dir = scope.as_ref().map(|s| s.dir);
+        let real_home = scope.as_ref().and_then(|s| s.real_home);
         let runner = adapter.runner();
         let session = {
             let mut table = self.table()?;
@@ -244,6 +295,7 @@ impl Logins {
             let session = Arc::new(Session {
                 id: uuid::Uuid::new_v4().to_string(),
                 runner,
+                profile_id: profile_id.map(str::to_owned),
                 progress: Mutex::new(Progress {
                     state: LoginState::Starting,
                     url: None,
@@ -258,7 +310,14 @@ impl Logins {
             table.insert(session.id.clone(), session.clone());
             session
         };
-        if adapter.check_subscription(executable) == Subscription::Active {
+        let active_check = match profile_dir {
+            Some(dir) => adapter.check_subscription_in(executable, dir, real_home),
+            None => super::auth::AuthCheck {
+                subscription: adapter.check_subscription(executable),
+                account_hint: None,
+            },
+        };
+        if active_check.subscription == Subscription::Active {
             self.release(&session.id);
             return Ok((
                 LoginStart {
@@ -268,18 +327,19 @@ impl Logins {
                 None,
             ));
         }
-        let launched = launch(adapter, executable).and_then(|(child, stdin)| {
-            let mut progress = session.lock()?;
-            if progress.cancelled {
-                drop(progress);
-                drop(child);
-                return Err(CANCELLED.to_owned());
-            }
-            progress.stdin = Some(stdin);
-            progress.group = child.group();
-            session.announce(&progress);
-            Ok(child)
-        });
+        let launched =
+            launch(adapter, executable, profile_dir, real_home).and_then(|(child, stdin)| {
+                let mut progress = session.lock()?;
+                if progress.cancelled {
+                    drop(progress);
+                    drop(child);
+                    return Err(CANCELLED.to_owned());
+                }
+                progress.stdin = Some(stdin);
+                progress.group = child.group();
+                session.announce(&progress, None);
+                Ok(child)
+            });
         let child = match launched {
             Ok(child) => child,
             Err(message) => {
@@ -295,8 +355,18 @@ impl Logins {
         };
         let supervised = session.clone();
         let executable = executable.to_path_buf();
+        let owned_profile_dir = profile_dir.map(Path::to_path_buf);
+        let owned_real_home = real_home.map(Path::to_path_buf);
         std::thread::spawn(move || {
-            supervise(&supervised, adapter, child, timeout, &executable);
+            supervise(
+                &supervised,
+                adapter,
+                child,
+                timeout,
+                &executable,
+                owned_profile_dir.as_deref(),
+                owned_real_home.as_deref(),
+            );
             self.release(&supervised.id);
         });
         Ok((
@@ -346,7 +416,7 @@ impl Logins {
             .and_then(|()| stdin.flush())
             .map_err(|_| NOT_RUNNING.to_owned())?;
         progress.state = LoginState::WaitingBrowser;
-        session.announce(&progress);
+        session.announce(&progress, None);
         Ok(())
     }
 
@@ -368,6 +438,8 @@ impl Logins {
 fn launch(
     adapter: &dyn RunnerAuthAdapter,
     executable: &Path,
+    profile_dir: Option<&Path>,
+    real_home: Option<&Path>,
 ) -> Result<(ChildGuard, ChildStdin), String> {
     let mut cmd = Command::new(executable);
     cmd.args(adapter.login_arguments())
@@ -376,6 +448,9 @@ fn launch(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     crate::runner_rpc::subscription_only(&mut cmd);
+    if let Some(dir) = profile_dir {
+        adapter.apply_profile_env(&mut cmd, dir, real_home);
+    }
     if let Some(dir) = executable.parent() {
         let inherited = std::env::var_os("PATH").unwrap_or_default();
         let paths = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&inherited));
@@ -506,6 +581,8 @@ fn supervise(
     mut child: ChildGuard,
     timeout: Duration,
     executable: &Path,
+    profile_dir: Option<&Path>,
+    real_home: Option<&Path>,
 ) {
     let (tx, rx) = mpsc::channel();
     if let Some(out) = child.0.stdout.take() {
@@ -560,8 +637,15 @@ fn supervise(
         session.finish(LoginState::Failed, Some(CLI_FAILED));
         return;
     }
-    if adapter.check_subscription(executable) == Subscription::Active {
-        session.finish(LoginState::Succeeded, None);
+    let check = match profile_dir {
+        Some(dir) => adapter.check_subscription_in(executable, dir, real_home),
+        None => super::auth::AuthCheck {
+            subscription: adapter.check_subscription(executable),
+            account_hint: None,
+        },
+    };
+    if check.subscription == Subscription::Active {
+        session.finish_with_hint(LoginState::Succeeded, None, check.account_hint);
     } else {
         session.finish(LoginState::Failed, Some(NOT_CONNECTED));
     }

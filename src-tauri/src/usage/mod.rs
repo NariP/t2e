@@ -19,7 +19,23 @@ fn err(e: impl ToString) -> String {
 }
 fn open(root: &Path) -> Result<Connection> {
     let db = crate::workspace::model::database(root)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event));CREATE INDEX IF NOT EXISTS usage_period ON usage_events(at);CREATE INDEX IF NOT EXISTS usage_session ON usage_events(provider,session,source);CREATE TABLE IF NOT EXISTS usage_limits(provider TEXT NOT NULL,bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,bucket));DROP TABLE IF EXISTS usage_files;CREATE TABLE IF NOT EXISTS usage_cursors(digest TEXT PRIMARY KEY,stamp TEXT NOT NULL,cursor TEXT NOT NULL);").map_err(err)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event));CREATE INDEX IF NOT EXISTS usage_period ON usage_events(at);CREATE INDEX IF NOT EXISTS usage_session ON usage_events(provider,session,source);CREATE TABLE IF NOT EXISTS usage_limits(provider TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '',bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,profile_id,bucket));DROP TABLE IF EXISTS usage_files;CREATE TABLE IF NOT EXISTS usage_cursors(digest TEXT PRIMARY KEY,stamp TEXT NOT NULL,cursor TEXT NOT NULL);").map_err(err)?;
+    let has_profile: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('usage_limits') WHERE name='profile_id')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !has_profile {
+        db.execute_batch(
+            "ALTER TABLE usage_limits RENAME TO usage_limits_legacy;
+             CREATE TABLE usage_limits(provider TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '',bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,profile_id,bucket));
+             INSERT INTO usage_limits(provider,profile_id,bucket,used,reset,seen) SELECT provider,'',bucket,used,reset,seen FROM usage_limits_legacy;
+             DROP TABLE usage_limits_legacy;",
+        )
+        .map_err(err)?;
+    }
     Ok(db)
 }
 #[derive(Default, Clone, Copy)]
@@ -130,8 +146,23 @@ fn limit(
     reset: i64,
     seen: i64,
 ) -> Result<()> {
+    limit_profile(db, provider, "", bucket, used, reset, seen)
+}
+fn limit_profile(
+    db: &Connection,
+    provider: &str,
+    profile_id: &str,
+    bucket: &str,
+    used: f64,
+    reset: i64,
+    seen: i64,
+) -> Result<()> {
     if (0.0..=100.0).contains(&used) && reset > 0 && bucket.len() <= 64 {
-        db.execute("INSERT INTO usage_limits VALUES(?,?,?,?,?) ON CONFLICT(provider,bucket) DO UPDATE SET used=excluded.used,reset=excluded.reset,seen=excluded.seen WHERE excluded.seen>=usage_limits.seen",params![provider,bucket,used,reset,seen]).map_err(err)?;
+        db.execute(
+            "INSERT INTO usage_limits(provider,profile_id,bucket,used,reset,seen) VALUES(?,?,?,?,?,?) ON CONFLICT(provider,profile_id,bucket) DO UPDATE SET used=excluded.used,reset=excluded.reset,seen=excluded.seen WHERE excluded.seen>=usage_limits.seen",
+            params![provider, profile_id, bucket, used, reset, seen],
+        )
+        .map_err(err)?;
     }
     Ok(())
 }
@@ -265,10 +296,10 @@ fn report(db: &Connection, now: i64) -> Result<Value> {
     let rows=q.query_map(params![since,now],|r|Ok(json!({"provider":r.get::<_,String>(0)?,"model":r.get::<_,String>(1)?,"source":r.get::<_,String>(2)?,"tokens":r.get::<_,i64>(3)?,"usd":r.get::<_,Option<f64>>(4)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     let mut q = db
         .prepare(
-            "SELECT provider,bucket,used,reset,seen FROM usage_limits ORDER BY provider,bucket",
+            "SELECT provider,profile_id,bucket,used,reset,seen FROM usage_limits ORDER BY provider,profile_id,bucket",
         )
         .map_err(err)?;
-    let limits=q.query_map([],|r|Ok(json!({"provider":r.get::<_,String>(0)?,"bucket":r.get::<_,String>(1)?,"used":r.get::<_,f64>(2)?,"resetsAt":r.get::<_,i64>(3)?,"seen":r.get::<_,i64>(4)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    let limits=q.query_map([],|r|Ok(json!({"provider":r.get::<_,String>(0)?,"profileId":r.get::<_,String>(1)?,"bucket":r.get::<_,String>(2)?,"used":r.get::<_,f64>(3)?,"resetsAt":r.get::<_,i64>(4)?,"seen":r.get::<_,i64>(5)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     Ok(json!({"since":since,"through":now,"rows":rows,"limits":limits}))
 }
 pub fn read(root: &Path, logs: Option<&Path>, now: i64) -> Result<Value> {

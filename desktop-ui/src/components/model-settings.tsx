@@ -1,5 +1,11 @@
 import { Select } from "@/components/ui/select";
+import { appToast, notifyFailure } from "@/components/ui/toast";
+import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { useHostEvent } from "@/lib/host-events";
+import { type Provider, providerName } from "@/lib/providers";
+import { activateRunnerProfile, useRunnerProfiles } from "@/lib/runner-profiles";
+import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
 import { type ModelChoice, call, nativeWorkspace } from "@/lib/workspace";
 import { ChevronDown } from "lucide-react";
@@ -7,7 +13,6 @@ import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
-import type { Provider } from "@/lib/providers";
 export type ModelSelection = { model: string; effort: string };
 export const defaultModelSelection: Record<Provider, ModelSelection> = {
   claude: { model: "opus", effort: "" },
@@ -27,15 +32,16 @@ export function savedModelSelection(provider: Provider): ModelSelection {
     effort: readStored(`my-agent.effort.${provider}`) ?? defaultModelSelection[provider].effort,
   };
 }
-const catalogs = new Map<Provider, Promise<ModelChoice[]>>();
-function catalog(provider: Provider) {
-  const cached = catalogs.get(provider);
+const catalogs = new Map<string, Promise<ModelChoice[]>>();
+function catalog(provider: Provider, profileKey = "") {
+  const cacheKey = `${provider}:${profileKey}`;
+  const cached = catalogs.get(cacheKey);
   if (cached) return cached;
   const request = call<ModelChoice[]>("model_catalog", { provider }).catch((error) => {
-    catalogs.delete(provider);
+    catalogs.delete(cacheKey);
     throw error;
   });
-  catalogs.set(provider, request);
+  catalogs.set(cacheKey, request);
   return request;
 }
 
@@ -64,10 +70,24 @@ export function ModelSettings({
     setSeenRequest(openRequest);
     if (openRequest) setExpanded(true);
   }
+  const { status: profilesStatus } = useRunnerProfiles();
+  const providerProfiles = profilesStatus?.providers?.[provider] ?? null;
+  const activeProfile =
+    providerProfiles?.profiles?.find(
+      (item) => item.id === providerProfiles.activeProfileId || item.isActive,
+    ) ?? null;
+  const activeProfileKey = activeProfile?.id ?? "";
+  const [switchingProfile, setSwitchingProfile] = useState(false);
   const [models, setModels] = useState<ModelChoice[] | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const loadKey = `${provider}\n${retry}`;
+  const invalidateCatalog = () => {
+    catalogs.clear();
+    setRetry((v) => v + 1);
+  };
+  signals.runnerProfilesChange.useOn(invalidateCatalog);
+  useHostEvent("t2e:runner-profiles-changed", invalidateCatalog);
+  const loadKey = `${provider}\n${activeProfileKey}\n${retry}`;
   const [shownKey, setShownKey] = useState(loadKey);
   if (shownKey !== loadKey) {
     setShownKey(loadKey);
@@ -78,7 +98,7 @@ export function ModelSettings({
   useEffect(() => {
     let live = true;
     if (nativeWorkspace) {
-      void catalog(provider)
+      void catalog(provider, activeProfileKey)
         .then((list) => {
           if (live) setModels(list);
         })
@@ -89,7 +109,7 @@ export function ModelSettings({
     return () => {
       live = false;
     };
-  }, [provider, retry]);
+  }, [provider, activeProfileKey, retry]);
   const efforts = models?.find((item) => item.id === model)?.efforts || [];
   function change(selection: ModelSelection) {
     if (remember) {
@@ -97,6 +117,24 @@ export function ModelSettings({
       writeStored(`my-agent.effort.${provider}`, selection.effort);
     }
     onChange(selection);
+  }
+  async function handleProfileSwitch(profileId: string) {
+    if (switchingProfile || !profileId || profileId === activeProfileKey) return;
+    setSwitchingProfile(true);
+    await attempt(
+      async () => {
+        const next = await activateRunnerProfile({ runner: provider, profileId });
+        catalogs.clear();
+        setRetry((v) => v + 1);
+        appToast.success(`${providerName(provider, true)} 프로필을 '${next.label}'로 전환했어요.`);
+      },
+      async (cause) => {
+        notifyFailure("runner-profile-switch", cause, "프로필을 전환하지 못했어요.");
+      },
+      async () => {
+        setSwitchingProfile(false);
+      },
+    );
   }
   const controls = (
     <div className="model-settings">
@@ -188,8 +226,14 @@ export function ModelSettings({
           type="button"
           className="composer-model-trigger"
           disabled={disabled}
-          aria-label={`모델 및 에포트: ${modelName}, ${effortName}`}
+          aria-label={`모델 및 에포트: ${modelName}, ${effortName}${activeProfile ? `, 프로필 ${activeProfile.label}` : ""}`}
         >
+          {activeProfile && (
+            <span className="composer-profile-name">
+              {activeProfile.label}
+              {!activeProfile.connected ? " (!)" : ""}
+            </span>
+          )}
           <span className="composer-model-name">{modelName}</span>
           <span className="composer-effort-name">{effortName}</span>
           <ChevronDown size={12} />
@@ -203,6 +247,34 @@ export function ModelSettings({
         collisionPadding={12}
         aria-label="모델 및 에포트 설정"
       >
+        {providerProfiles && (
+          <div className="composer-profile-row">
+            <div className="composer-profile-head">
+              <span>프로필</span>
+              <Button
+                variant="link"
+                size="xs"
+                type="button"
+                onClick={() => {
+                  setExpanded(false);
+                  signals.settingsTab.send("agents");
+                }}
+              >
+                프로필 추가 · 로그인 관리…
+              </Button>
+            </div>
+            <Select
+              label={`${providerName(provider, true)} 프로필`}
+              value={activeProfile?.id ?? providerProfiles.activeProfileId}
+              disabled={disabled || switchingProfile}
+              onValueChange={(value) => void handleProfileSwitch(value)}
+              options={providerProfiles.profiles.map((item) => ({
+                value: item.id,
+                label: `${item.label}${item.accountHint ? ` (${item.accountHint})` : item.connected ? "" : " · 로그인 필요"}`,
+              }))}
+            />
+          </div>
+        )}
         <div className="composer-settings-labels">
           <span>모델</span>
           <span>에포트</span>

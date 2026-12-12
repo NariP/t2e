@@ -1,9 +1,16 @@
-use super::{err, limit, open, report, Result};
+use super::{err, limit_profile, open, report, Result};
 use crate::{onboarding::RunnerId, profile::ProfileRoot, runner_rpc::Client};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::{path::Path, process::Command, time::Duration};
-fn save(db: &Connection, provider: &str, name: &str, window: &Value, at: i64) -> Result<usize> {
+fn save(
+    db: &Connection,
+    provider: &str,
+    profile_id: &str,
+    name: &str,
+    window: &Value,
+    at: i64,
+) -> Result<usize> {
     let (Some(used), Some(reset)) = (window["usedPercent"].as_f64(), window["resetsAt"].as_i64())
     else {
         return Ok(0);
@@ -11,10 +18,10 @@ fn save(db: &Connection, provider: &str, name: &str, window: &Value, at: i64) ->
     if !(0.0..=100.).contains(&used) || reset <= 0 || name.len() > 64 {
         return Ok(0);
     }
-    limit(db, provider, name, used, reset, at)?;
+    limit_profile(db, provider, profile_id, name, used, reset, at)?;
     Ok(1)
 }
-pub(crate) fn codex(db: &Connection, data: &Value, at: i64) -> Result<usize> {
+pub(crate) fn codex(db: &Connection, profile_id: &str, data: &Value, at: i64) -> Result<usize> {
     let mut total = 0;
     let groups = data["rateLimitsByLimitId"].as_object();
     if let Some(items) = groups.filter(|items| !items.is_empty()) {
@@ -30,6 +37,7 @@ pub(crate) fn codex(db: &Connection, data: &Value, at: i64) -> Result<usize> {
                 total += save(
                     db,
                     "codex",
+                    profile_id,
                     &format!("{id}/{window}"),
                     &snapshot[window],
                     at,
@@ -38,12 +46,24 @@ pub(crate) fn codex(db: &Connection, data: &Value, at: i64) -> Result<usize> {
         }
     } else {
         for window in ["primary", "secondary"] {
-            total += save(db, "codex", window, &data["rateLimits"][window], at)?;
+            total += save(
+                db,
+                "codex",
+                profile_id,
+                window,
+                &data["rateLimits"][window],
+                at,
+            )?;
         }
     }
     Ok(total)
 }
-pub(crate) fn claude_quota(db: &Connection, raw: &Value, at: i64) -> Result<usize> {
+pub(crate) fn claude_quota(
+    db: &Connection,
+    profile_id: &str,
+    raw: &Value,
+    at: i64,
+) -> Result<usize> {
     if raw["rate_limits_available"] != true {
         return Ok(0);
     }
@@ -57,6 +77,7 @@ pub(crate) fn claude_quota(db: &Connection, raw: &Value, at: i64) -> Result<usiz
         save(
             db,
             "claude",
+            profile_id,
             label,
             &json!({"usedPercent":w["utilization"],"resetsAt":at_reset.timestamp()}),
             at,
@@ -131,7 +152,7 @@ pub(crate) fn claude_control(mut cmd: Command, initialize_only: bool) -> Result<
     }
     request(json!({"subtype":"get_usage","skip_behaviors":true}))
 }
-pub(crate) fn gemini(db: &Connection, raw: &str, at: i64) -> Result<usize> {
+pub(crate) fn gemini(db: &Connection, profile_id: &str, raw: &str, at: i64) -> Result<usize> {
     let mut total = 0;
     for row in raw.lines() {
         let cells: Vec<_> = row.split('\t').map(str::trim).collect();
@@ -167,6 +188,7 @@ pub(crate) fn gemini(db: &Connection, raw: &str, at: i64) -> Result<usize> {
         total += save(
             db,
             "gemini",
+            profile_id,
             &format!("{group}/{window}"),
             &json!({"usedPercent":100.-remaining,"resetsAt":reset.timestamp()}),
             at,
@@ -174,20 +196,25 @@ pub(crate) fn gemini(db: &Connection, raw: &str, at: i64) -> Result<usize> {
     }
     Ok(total)
 }
-pub fn refresh(root: &Path, runner: RunnerId, cmd: Command, at: i64) -> Result<Value> {
+pub fn refresh(root: &Path, runner: RunnerId, mut cmd: Command, at: i64) -> Result<Value> {
     let adapter = runner.adapter();
     let provider = adapter.name();
+    let profile = crate::onboarding::profiles::active_profile(root, runner)?;
+    let real_home = crate::onboarding::profiles::personal_home();
+    let auth = adapter.auth();
+    auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
+    auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
     let output = adapter.read_quota(cmd)?;
     let mut db = open(root)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
     tx.execute(
-        "DELETE FROM usage_limits WHERE provider=? AND seen<=?",
-        rusqlite::params![provider, at],
+        "DELETE FROM usage_limits WHERE provider=? AND profile_id=? AND seen<=?",
+        rusqlite::params![provider, profile.id, at],
     )
     .map_err(err)?;
-    let count = adapter.save_quota(&tx, &output, at)?;
+    let count = adapter.save_quota(&tx, &profile.id, &output, at)?;
     if count == 0 {
         return Err("No subscription window and reset time were returned.".into());
     }
@@ -198,7 +225,7 @@ pub fn refresh(root: &Path, runner: RunnerId, cmd: Command, at: i64) -> Result<V
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|r| r["provider"] == provider)
+        .filter(|r| r["provider"] == provider && r["profileId"] == profile.id)
     {
         let name = row["bucket"].as_str().ok_or("Missing usage window")?;
         let (group, slot, duration) = adapter.quota_window(name, &output)?;
@@ -206,7 +233,12 @@ pub fn refresh(root: &Path, runner: RunnerId, cmd: Command, at: i64) -> Result<V
             .entry(group)
             .or_insert_with(|| json!({"limitName":group}))[slot] = json!({"usedPercent":row["used"],"resetsAt":row["resetsAt"],"windowDurationMins":duration});
     }
-    result["subscription"] = json!({"rateLimitsByLimitId":groups});
+    result["subscription"] = json!({
+        "profileId": profile.id,
+        "profileLabel": profile.label,
+        "accountHint": profile.account_hint,
+        "rateLimitsByLimitId": groups
+    });
     Ok(result)
 }
 #[tauri::command]

@@ -53,8 +53,10 @@ fn endpoint(value: &Value) -> Option<String> {
     }
 }
 type Result<T> = std::result::Result<T, String>;
-fn claude_file() -> Result<PathBuf> {
-    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+fn claude_file(profile_dir: Option<&Path>) -> Result<PathBuf> {
+    let dir = profile_dir
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from));
     dir.map(|p| p.join(".claude.json"))
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".claude.json")))
         .ok_or_else(|| "Claude configuration is unavailable".into())
@@ -220,12 +222,12 @@ pub fn dispatch(
     }
     Ok(json!(rows))
 }
-fn run(runner: Runner, args: &[&str]) -> Result<String> {
-    let program = match runner {
+fn run(runner: Runner, profile_dir: Option<&Path>, args: &[&str]) -> Result<String> {
+    let id = match runner {
         Runner::Codex => crate::onboarding::RunnerId::Codex,
         Runner::Claude => crate::onboarding::RunnerId::Claude,
-    }
-    .executable()?;
+    };
+    let program = id.executable()?;
     let dir = tempfile::tempdir().map_err(|_| "Cannot prepare the local runner")?;
     let mut cmd = Command::new(program);
     cmd.current_dir(dir.path())
@@ -234,6 +236,12 @@ fn run(runner: Runner, args: &[&str]) -> Result<String> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped());
+    if let Some(profile) = profile_dir {
+        let auth = id.adapter().auth();
+        let real_home = crate::onboarding::profiles::personal_home();
+        let _ = auth.prepare_profile_dir(profile, real_home.as_deref());
+        auth.apply_profile_env(&mut cmd, profile, real_home.as_deref());
+    }
     cmd.env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
     let mut child = cmd
         .spawn()
@@ -278,14 +286,32 @@ fn run(runner: Runner, args: &[&str]) -> Result<String> {
         .map(str::to_owned)
         .map_err(|_| "Expected UTF-8 MCP output.".into())
 }
-pub fn listed(runner: Runner) -> Result<Value> {
-    dispatch(&claude_file()?, runner, Operation::List, run)
+pub fn listed(runner: Runner, profile_dir: Option<&Path>) -> Result<Value> {
+    let claude_path = claude_file(profile_dir)?;
+    dispatch(&claude_path, runner, Operation::List, |r, args| {
+        run(r, profile_dir, args)
+    })
 }
 #[tauri::command]
-pub async fn mcp_connections(runner: Runner, operation: Operation) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || dispatch(&claude_file()?, runner, operation, run))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn mcp_connections(
+    root: tauri::State<'_, crate::profile::ProfileRoot>,
+    runner: Runner,
+    operation: Operation,
+) -> Result<Value> {
+    let root_path = root.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let id = match runner {
+            Runner::Codex => crate::onboarding::RunnerId::Codex,
+            Runner::Claude => crate::onboarding::RunnerId::Claude,
+        };
+        let profile = crate::onboarding::profiles::active_profile(&root_path, id)?;
+        let claude_path = claude_file(Some(&profile.dir))?;
+        dispatch(&claude_path, runner, operation, |r, args| {
+            run(r, Some(&profile.dir), args)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[cfg(test)]
 #[path = "mcp/tests.rs"]

@@ -95,12 +95,22 @@ pub(crate) fn gemini(mut cmd: Command) -> Result<Vec<Value>> {
         .collect())
 }
 #[tauri::command]
-pub async fn model_catalog(provider: RunnerId) -> Result<Vec<Value>> {
+pub async fn model_catalog(
+    root: tauri::State<'_, crate::profile::ProfileRoot>,
+    provider: RunnerId,
+) -> Result<Vec<Value>> {
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("개발 프로필에서는 개인 실행기 조회가 비활성화돼요.".into());
     }
+    let root_path = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        models(provider, Command::new(provider.executable()?))
+        let profile = crate::onboarding::profiles::active_profile(&root_path, provider)?;
+        let real_home = crate::onboarding::profiles::personal_home();
+        let auth = provider.adapter().auth();
+        auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
+        let mut cmd = Command::new(provider.executable()?);
+        auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
+        models(provider, cmd)
     })
     .await
     .map_err(|e| e.to_string())?

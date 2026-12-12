@@ -168,3 +168,64 @@ fn repeated_usage_scans_parse_no_unchanged_log_and_only_the_bytes_appended_since
     assert_eq!(tokens("codex"), 150);
     assert_eq!(tokens("claude"), 5);
 }
+
+#[test]
+fn quota_snapshots_stay_isolated_per_active_profile() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+    let root = tempfile::tempdir().unwrap();
+    let fake = root.path().join("fake-claude");
+    fs::write(
+        &fake,
+        r#"#!/usr/bin/python3
+import json, os, sys
+cfg = os.environ.get('CLAUDE_CONFIG_DIR', '')
+util = 18.0 if cfg.endswith('prof_claude_default') else 77.0
+for command in ['initialize', 'get_usage']:
+    r = json.loads(input())
+    data = {'rate_limits_available': True, 'rate_limits': {'five_hour': {'utilization': util, 'resets_at': '2031-01-01T00:00:00Z'}}} if command == 'get_usage' else {}
+    print(json.dumps({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': r['request_id'], 'response': data}}), flush=True)
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let first = crate::onboarding::profiles::active_profile(root.path(), RunnerId::Claude).unwrap();
+    let second = crate::onboarding::profiles::create_profile(
+        root.path(),
+        RunnerId::Claude,
+        "회사",
+        None,
+        false,
+    )
+    .unwrap();
+
+    let mut cmd1 = Command::new(&fake);
+    cmd1.env_clear().env("PATH", "/usr/bin:/bin");
+    let res1 = quota::refresh(root.path(), RunnerId::Claude, cmd1, 1_900_000_000).unwrap();
+    assert_eq!(res1["subscription"]["profileId"], first.id);
+    assert_eq!(res1["subscription"]["profileLabel"], "기본");
+    assert_eq!(
+        res1["subscription"]["rateLimitsByLimitId"]["claude"]["primary"]["usedPercent"],
+        18.0
+    );
+
+    crate::onboarding::profiles::activate_profile(root.path(), RunnerId::Claude, &second.id)
+        .unwrap();
+    let mut cmd2 = Command::new(&fake);
+    cmd2.env_clear().env("PATH", "/usr/bin:/bin");
+    let res2 = quota::refresh(root.path(), RunnerId::Claude, cmd2, 1_900_000_010).unwrap();
+    assert_eq!(res2["subscription"]["profileId"], second.id);
+    assert_eq!(res2["subscription"]["profileLabel"], "회사");
+    assert_eq!(
+        res2["subscription"]["rateLimitsByLimitId"]["claude"]["primary"]["usedPercent"],
+        77.0
+    );
+
+    let limits = res2["limits"].as_array().unwrap();
+    assert!(limits
+        .iter()
+        .any(|r| r["profileId"] == first.id && r["used"] == 18.0));
+    assert!(limits
+        .iter()
+        .any(|r| r["profileId"] == second.id && r["used"] == 77.0));
+}

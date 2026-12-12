@@ -570,6 +570,11 @@ export function Onboarding({
               ? "이 Mac에서 사용할 AI 구독을 선택하세요."
               : "Which AI subscription would you like to connect on this Mac?"}
           </p>
+          <p className="text-[12px] leading-relaxed text-muted-foreground">
+            {ko
+              ? "로그인은 터미널과 분리해 티투이 전용 프로필에만 저장돼요."
+              : "Sign-in is saved only inside T2E's isolated profile, separate from your terminal."}
+          </p>
           <div className="guide-providers">
             {runnerChoices.map((choice) => {
               const signedIn = engines?.[choice.id]?.subscription === true;

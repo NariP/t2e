@@ -9,7 +9,7 @@ use crate::{
 };
 use rusqlite::Connection;
 use serde_json::Value;
-use std::process::Command;
+use std::{path::Path, process::Command};
 
 pub(super) struct Claude;
 
@@ -148,8 +148,14 @@ impl RunnerAdapter for Claude {
     fn read_quota(&self, cmd: Command) -> Result<Value> {
         crate::usage::quota::claude_control(cmd, false)
     }
-    fn save_quota(&self, db: &Connection, output: &Value, at: i64) -> Result<usize> {
-        crate::usage::quota::claude_quota(db, output, at)
+    fn save_quota(
+        &self,
+        db: &Connection,
+        profile_id: &str,
+        output: &Value,
+        at: i64,
+    ) -> Result<usize> {
+        crate::usage::quota::claude_quota(db, profile_id, output, at)
     }
     fn quota_window<'a>(&self, name: &'a str, _: &'a Value) -> Result<QuotaWindow<'a>> {
         Ok((
@@ -172,8 +178,8 @@ impl RunnerAdapter for Claude {
             },
         ))
     }
-    fn mcp_servers(&self) -> Result<Value> {
-        crate::artifacts::mcp::listed(crate::artifacts::mcp::Runner::Claude)
+    fn mcp_servers(&self, profile_dir: Option<&Path>) -> Result<Value> {
+        crate::artifacts::mcp::listed(crate::artifacts::mcp::Runner::Claude, profile_dir)
     }
     fn bridge_path_key(&self) -> &'static str {
         "claudePath"

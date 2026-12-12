@@ -18,6 +18,7 @@ pub enum RunnerId {
 pub mod auth;
 pub mod engines;
 pub mod login;
+pub mod profiles;
 
 pub(crate) fn find_program(executable: &str, bundles: &[&str]) -> Result<PathBuf, String> {
     let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
@@ -75,9 +76,15 @@ fn personal() -> Result<(), String> {
     Ok(())
 }
 
-fn publisher(app: tauri::AppHandle) -> login::Publish {
+fn publisher(app: tauri::AppHandle, root: PathBuf) -> login::Publish {
     use tauri::Emitter;
     Arc::new(move |event: &login::LoginEvent| {
+        if event.state == login::LoginState::Succeeded {
+            if let (Some(profile_id), Some(hint)) = (&event.profile_id, &event.account_hint) {
+                let _ = profiles::set_account_hint(&root, profile_id, hint);
+            }
+            let _ = app.emit(profiles::EVENT, ());
+        }
         let _ = app.emit(login::EVENT, event);
     })
 }
@@ -91,16 +98,38 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn onboarding_connect(app: tauri::AppHandle, runner: RunnerId) -> Result<(), String> {
+pub async fn onboarding_connect(
+    app: tauri::AppHandle,
+    root: tauri::State<'_, crate::profile::ProfileRoot>,
+    runner: RunnerId,
+    profile_id: Option<String>,
+) -> Result<(), String> {
     personal()?;
+    let root_path = root.0.clone();
     blocking(move || {
         let adapter = auth::auth_adapter(runner);
-        login::Logins::shared().connect(
+        let profile = profiles::resolve_profile(&root_path, runner, profile_id.as_deref())?;
+        let real_home = profiles::personal_home();
+        adapter.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
+        login::Logins::shared().connect_in(
             adapter,
             &adapter.locate()?,
-            publisher(app),
+            login::ProfileScope {
+                id: &profile.id,
+                dir: &profile.dir,
+                real_home: real_home.as_deref(),
+            },
+            publisher(app.clone(), root_path.clone()),
             login::LOGIN_TIMEOUT,
-        )
+        )?;
+        let check =
+            adapter.check_subscription_in(&adapter.locate()?, &profile.dir, real_home.as_deref());
+        if let Some(hint) = check.account_hint {
+            let _ = profiles::set_account_hint(&root_path, &profile.id, &hint);
+        }
+        use tauri::Emitter;
+        let _ = app.emit(profiles::EVENT, ());
+        Ok(())
     })
     .await
 }
@@ -108,17 +137,41 @@ pub async fn onboarding_connect(app: tauri::AppHandle, runner: RunnerId) -> Resu
 #[tauri::command]
 pub async fn onboarding_login_start(
     app: tauri::AppHandle,
+    root: tauri::State<'_, crate::profile::ProfileRoot>,
     runner: RunnerId,
+    profile_id: Option<String>,
 ) -> Result<login::LoginStart, String> {
     personal()?;
+    let root_path = root.0.clone();
     blocking(move || {
         let adapter = auth::auth_adapter(runner);
-        login::Logins::shared().start(
+        let profile = profiles::resolve_profile(&root_path, runner, profile_id.as_deref())?;
+        let real_home = profiles::personal_home();
+        adapter.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
+        let started = login::Logins::shared().start_in(
             adapter,
             &adapter.locate()?,
-            publisher(app),
+            login::ProfileScope {
+                id: &profile.id,
+                dir: &profile.dir,
+                real_home: real_home.as_deref(),
+            },
+            publisher(app.clone(), root_path.clone()),
             login::LOGIN_TIMEOUT,
-        )
+        )?;
+        if started.state == login::LoginState::Succeeded {
+            let check = adapter.check_subscription_in(
+                &adapter.locate()?,
+                &profile.dir,
+                real_home.as_deref(),
+            );
+            if let Some(hint) = check.account_hint {
+                let _ = profiles::set_account_hint(&root_path, &profile.id, &hint);
+            }
+            use tauri::Emitter;
+            let _ = app.emit(profiles::EVENT, ());
+        }
+        Ok(started)
     })
     .await
 }

@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,digest TEXT NOT NULL);CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL);
+pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,digest TEXT NOT NULL);CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);";
 const LINE_CAP: u64 = 8 * 1024 * 1024;
 const REPLY_CAP: usize = 100_000;
@@ -125,10 +125,15 @@ fn mode(permission: &str) -> &'static str {
     }
 }
 
-pub fn resume(db: &Connection, thread: &str, runner: RunnerId) -> Result<Option<String>, String> {
+pub fn resume(
+    db: &Connection,
+    thread: &str,
+    runner: RunnerId,
+    profile_id: &str,
+) -> Result<Option<String>, String> {
     db.query_row(
-        "SELECT remote FROM thread_sessions WHERE thread=? AND runner=?",
-        params![thread, name(runner)],
+        "SELECT remote FROM thread_sessions WHERE thread=? AND runner=? AND profile_id=?",
+        params![thread, name(runner), profile_id],
         |r| r.get(0),
     )
     .optional()
@@ -180,9 +185,38 @@ fn fresh_memory(
 }
 fn start(request: &Request, resume: Option<&str>, memory: Option<&str>) -> Value {
     let agent = request.agent;
+    let mut profile_dirs = serde_json::Map::new();
+    let mut active_profile_id = crate::onboarding::profiles::default_id(request.runner);
+    let mut active_profile_dir =
+        crate::onboarding::profiles::profile_dir(request.root, request.runner, &active_profile_id)
+            .unwrap_or_else(|_| {
+                request
+                    .root
+                    .join("runner-profiles")
+                    .join(name(request.runner))
+            });
+    let real_home = crate::onboarding::profiles::personal_home();
+    for id in RunnerId::ALL {
+        if let Ok(profile) = crate::onboarding::profiles::active_profile(request.root, id) {
+            let _ = crate::onboarding::auth::auth_adapter(id)
+                .prepare_profile_dir(&profile.dir, real_home.as_deref());
+            profile_dirs.insert(id.name().to_owned(), json!(profile.dir));
+            if id == request.runner {
+                active_profile_id = profile.id;
+                active_profile_dir = profile.dir;
+            }
+        }
+    }
+    let codex_root = profile_dirs
+        .get("codex")
+        .cloned()
+        .unwrap_or_else(|| json!(request.root.join("codex")));
     let mut start = json!({
         "type":"start",
         "provider":name(request.runner),
+        "runnerProfileId":active_profile_id,
+        "runnerProfileDir":active_profile_dir,
+        "runnerProfileDirs":Value::Object(profile_dirs),
         "sessionId":request.thread,
         "org":agent.org,
         "cwd":request.cwd,
@@ -202,7 +236,7 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>) -> Value
         "allowActions":agent.allow,
         "attachments":request.attachments,
         "devServerRoot":request.root.join("dev-servers"),
-        "codexStorageRoot":request.root.join("codex"),
+        "codexStorageRoot":codex_root,
     });
     for id in RunnerId::ALL {
         start[id.adapter().bridge_path_key()] = json!(id.executable().ok());
@@ -699,7 +733,10 @@ pub(crate) fn run_with_tool(
 ) -> Result<Finished, String> {
     let db = super::database(request.root)?;
     expire(&db, request.thread)?;
-    let resume = resume(&db, request.thread, request.runner)?;
+    let profile_id = crate::onboarding::profiles::active_profile(request.root, request.runner)
+        .map(|p| p.id)
+        .unwrap_or_else(|_| crate::onboarding::profiles::default_id(request.runner));
+    let resume = resume(&db, request.thread, request.runner, &profile_id)?;
     crate::runner_rpc::subscription_only(&mut cmd);
     let mut child = Process(
         cmd.current_dir(request.cwd)
@@ -781,7 +818,7 @@ pub(crate) fn run_with_tool(
         match event["type"].as_str().unwrap_or("") {
             "session" => {
                 if let Some(remote) = event["id"].as_str().filter(|id| !id.is_empty()) {
-                    db.execute("INSERT INTO thread_sessions(thread,runner,remote) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET runner=excluded.runner,remote=excluded.remote",params![request.thread,name(request.runner),remote]).map_err(|e| e.to_string())?;
+                    db.execute("INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,?,?,?) ON CONFLICT(thread) DO UPDATE SET runner=excluded.runner,remote=excluded.remote,profile_id=excluded.profile_id",params![request.thread,name(request.runner),remote,&profile_id]).map_err(|e| e.to_string())?;
                 }
             }
             "message" => {

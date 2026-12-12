@@ -10,13 +10,13 @@ interface ThreadRecord { id: string; sourceId: string | null }
 export type CodexStorage = ReturnType<typeof codexStorage>;
 
 export function codexStorage(config: RunConfig={},env: NodeJS.ProcessEnv=process.env){
- const source=resolve(env.CODEX_HOME||join(homedir(),'.codex'));
- const home=resolve(config.codexStorageRoot||join(homedir(),'Library/Application Support/app.t2e.desktop/codex'));
- if(home===source)throw new Error('티투이의 Codex 저장 공간이 기본 저장 공간과 같아요.');
+ const defaultSource=resolve(join(homedir(),'.codex'));
+ const home=resolve(config.codexStorageRoot||config.runnerProfileDir||join(homedir(),'Library/Application Support/app.t2e.desktop/codex'));
+ if(home===defaultSource)throw new Error('티투이의 Codex 저장 공간이 기본 저장 공간과 같아요.');
  mkdirSync(home,{recursive:true,mode:0o700});
- if(lstatSync(home).isSymbolicLink()||realpathSync(home)===realpathSync(source))throw new Error('티투이의 Codex 저장 공간은 독립된 폴더여야 해요.');
- for(const name of ['auth.json','config.toml','AGENTS.md','AGENTS.override.md','skills','rules','plugins']){
-  const target=join(home,name),original=join(source,name);
+ if(lstatSync(home).isSymbolicLink()||(existsSync(defaultSource)&&realpathSync(home)===realpathSync(defaultSource)))throw new Error('티투이의 Codex 저장 공간은 독립된 폴더여야 해요.');
+ for(const name of ['AGENTS.md','AGENTS.override.md','skills','rules','plugins']){
+  const target=join(home,name),original=join(defaultSource,name);
   if(existsSync(original)&&!existsSync(target)){
    try{symlinkSync(original,target)}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
   }
@@ -28,7 +28,7 @@ export function codexStorage(config: RunConfig={},env: NodeJS.ProcessEnv=process
   const value: ThreadRecord={id,sourceId};
   for(const key of new Set([id,sourceId].filter((k): k is string=>!!k))){const path=file(key),tmp=path+'.'+randomUUID()+'.tmp';writeFileSync(tmp,JSON.stringify(value),{mode:0o600});renameSync(tmp,path);}
  }
- return {home,source,env:{...env,CODEX_HOME:home},lookup,remember};
+ return {home,source:defaultSource,env:{...env,CODEX_HOME:home},lookup,remember};
 }
 
 export async function openPrivateThread({storage,request,resume,params}: {storage: CodexStorage; request: (method: string, params: Record<string, unknown>) => Promise<{thread: {id: string}; model?: string; reasoningEffort?: string}>; resume?: string | null; params: Record<string, unknown>}){

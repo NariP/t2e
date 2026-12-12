@@ -1,0 +1,446 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import test from "node:test";
+import { build } from "esbuild";
+import { registeredCommands } from "../../scripts/desktop-commands.mjs";
+import { argumentContracts } from "../../scripts/tauri-arguments.mjs";
+import { ui } from "./addon-helpers.mjs";
+import { mountDesktop } from "./dom-fixture.mjs";
+
+const contracts = await argumentContracts();
+const nativeCommands = registeredCommands(
+  readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8"),
+);
+
+const bundlePromise = build({
+  stdin: {
+    contents: `
+      import React from "react";
+      import { createRoot } from "react-dom/client";
+      import { Toaster } from "./desktop-ui/src/components/ui/toast";
+      import { ModelSettings } from "./desktop-ui/src/components/model-settings";
+      import { SettingsPanel } from "./desktop-ui/src/components/settings-panel";
+      import { SubscriptionLimits } from "./desktop-ui/src/components/subscription-limits";
+      import { signals } from "./desktop-ui/src/lib/signals";
+
+      function Harness() {
+        const [selection, setSelection] = React.useState({ model: "opus", effort: "" });
+        const [settingsTab, setSettingsTab] = React.useState("agents");
+        const [navigatedTab, setNavigatedTab] = React.useState("");
+        signals.settingsTab.useOn((tab) => {
+          setNavigatedTab(tab);
+          setSettingsTab(tab);
+        });
+        return (
+          <div>
+            <output data-navigated-tab="">{navigatedTab}</output>
+            <div data-composer-area="">
+              <ModelSettings
+                compact
+                provider="claude"
+                model={selection.model}
+                effort={selection.effort}
+                onChange={setSelection}
+              />
+            </div>
+            <SettingsPanel initialTab={settingsTab} />
+            <SubscriptionLimits />
+            <Toaster />
+          </div>
+        );
+      }
+
+      createRoot(document.getElementById("root")).render(<Harness />);
+    `,
+    loader: "tsx",
+    resolveDir: process.cwd(),
+  },
+  alias: { "@": resolve("desktop-ui/src") },
+  bundle: true,
+  write: false,
+  format: "iife",
+  jsx: "automatic",
+  loader: { ".css": "empty" },
+  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
+}).then((result) => result.outputFiles[0].text);
+
+function checkedInvoke(handler) {
+  return async (command, args) => {
+    assert.ok(nativeCommands.has(command), `Unregistered command: ${command}`);
+    const missing = (contracts.get(command) ?? []).filter(
+      (k) => args?.[k] === undefined || args[k] === null,
+    );
+    assert.deepEqual(missing, [], `${command} missing args: ${missing.join(", ")}`);
+    return handler(command, args);
+  };
+}
+
+async function chooseOption(view, h, label, optionText, scope = view.doc) {
+  const trigger = await view.find(
+    () => scope.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
+    `${label} combobox`,
+  );
+  h.key(trigger, "Enter");
+  const item = await view.find(
+    () =>
+      [...view.doc.querySelectorAll('[role="option"]')].find((el) =>
+        el.textContent.includes(optionText),
+      ),
+    `${optionText} option`,
+  );
+  item.click();
+}
+
+test("input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens AI · 프로필 settings", async () => {
+  const code = await bundlePromise;
+  const profiles = {
+    claude: [
+      {
+        id: "prof_claude_default",
+        runner: "claude",
+        label: "기본",
+        accountHint: "home@example.test",
+        orgId: null,
+        isActive: true,
+        connected: true,
+      },
+      {
+        id: "prof_claude_work",
+        runner: "claude",
+        label: "회사",
+        accountHint: "work@example.test",
+        orgId: "work",
+        isActive: false,
+        connected: true,
+      },
+    ],
+  };
+  let claudeCatalogCalls = 0;
+  const activateCalls = [];
+  const baseProviders = (override = {}) => ({
+    claude: {
+      installed: true,
+      activeProfileId: profiles.claude.find((p) => p.isActive).id,
+      profiles: profiles.claude.map((p) => ({ ...p })),
+    },
+    codex: { installed: false, activeProfileId: "prof_codex_default", profiles: [] },
+    gemini: { installed: false, activeProfileId: "prof_gemini_default", profiles: [] },
+    ...override,
+  });
+
+  const view = mountDesktop(
+    code,
+    {
+      invoke: checkedInvoke((command, args) => {
+        if (command === "runner_profiles_status") {
+          return { nodeFound: true, providers: baseProviders() };
+        }
+        if (command === "model_catalog") {
+          if (args.provider === "claude") claudeCatalogCalls += 1;
+          const active = profiles.claude.find((p) => p.isActive);
+          return [
+            {
+              id: active.id === "prof_claude_work" ? "opus-work" : "opus",
+              name: active.id === "prof_claude_work" ? "Work Opus" : "Opus",
+              description: "",
+              efforts: ["high"],
+            },
+          ];
+        }
+        if (command === "runner_profile_activate") {
+          activateCalls.push(args);
+          for (const p of profiles.claude) p.isActive = p.id === args.profileId;
+          return { ...profiles.claude.find((p) => p.id === args.profileId) };
+        }
+        if (command === "usage_refresh_quota") {
+          const active = profiles[args.runner]?.find((p) => p.isActive);
+          return {
+            subscription: {
+              profileId: active?.id ?? "",
+              profileLabel: active?.label ?? "기본",
+              accountHint: active?.accountHint ?? "",
+              rateLimitsByLimitId: {},
+            },
+          };
+        }
+        if (command === "desktop_pet_state") return { enabled: false };
+        if (command === "read_app_data") return {};
+        return null;
+      }),
+    },
+    { events: true },
+  );
+
+  try {
+    const h = ui(view);
+    const trigger = await view.find(
+      () =>
+        view.doc.querySelector(
+          '[data-composer-area] .composer-model-trigger[aria-label*="프로필 기본"]',
+        ),
+      "compact trigger shows active profile label",
+    );
+    assert.ok(trigger.textContent.includes("기본"));
+    assert.ok(trigger.textContent.includes("Opus"));
+    const beforeSwitchCalls = claudeCatalogCalls;
+    assert.ok(beforeSwitchCalls >= 1);
+
+    await view.find(
+      () =>
+        view.doc
+          .querySelector('section[aria-label="Claude Code 구독 사용량"]')
+          ?.textContent.includes("프로필: 기본 (home@example.test)"),
+      "subscription limits displays active profile",
+    );
+
+    trigger.click();
+    const popover = await view.find(
+      () => view.doc.querySelector('[aria-label="모델 및 에포트 설정"]'),
+      "composer popover opens",
+    );
+    await chooseOption(view, h, "Claude Code 프로필", "회사 (work@example.test)", popover);
+
+    await view.find(
+      () =>
+        view.doc
+          .querySelector("[data-composer-area] .composer-model-trigger")
+          ?.textContent.includes("회사"),
+      "trigger updated to 회사",
+    );
+    assert.equal(activateCalls.length, 1);
+    assert.equal(activateCalls[0].profileId, "prof_claude_work");
+    await view.find(
+      () => claudeCatalogCalls > beforeSwitchCalls,
+      "model catalog invalidated and refetched after profile switch",
+    );
+    await chooseOption(view, h, "모델 선택", "Work Opus", popover);
+    await view.find(
+      () =>
+        view.doc
+          .querySelector("[data-composer-area] .composer-model-trigger")
+          ?.textContent.includes("Work Opus"),
+      "model list updated for switched profile",
+    );
+    await view.find(
+      () =>
+        view.doc
+          .querySelector('section[aria-label="Claude Code 구독 사용량"]')
+          ?.textContent.includes("프로필: 회사 (work@example.test)"),
+      "subscription limits reloaded on profile switch",
+    );
+
+    const manageBtn = await view.find(
+      () =>
+        [...popover.querySelectorAll("button")].find((b) =>
+          b.textContent.includes("프로필 추가 · 로그인 관리"),
+        ),
+      "manage link button in popover",
+    );
+    manageBtn.click();
+    await view.find(
+      () => view.doc.querySelector("output[data-navigated-tab]")?.textContent === "agents",
+      "navigates to agents settings tab",
+    );
+  } finally {
+    view.close();
+  }
+});
+
+test("Settings AI · 프로필 tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection", async () => {
+  const code = await bundlePromise;
+  let profiles = [
+    {
+      id: "prof_claude_default",
+      runner: "claude",
+      label: "기본",
+      accountHint: "",
+      orgId: null,
+      isActive: true,
+      connected: false,
+    },
+  ];
+  let failActivateBusy = false;
+  const submittedCodes = [];
+
+  const view = mountDesktop(
+    code,
+    {
+      invoke: checkedInvoke((command, args) => {
+        if (command === "runner_profiles_status") {
+          return {
+            nodeFound: true,
+            providers: {
+              claude: {
+                installed: true,
+                activeProfileId: profiles.find((p) => p.isActive)?.id ?? "prof_claude_default",
+                profiles: profiles.map((p) => ({ ...p })),
+              },
+              codex: { installed: true, activeProfileId: "prof_codex_default", profiles: [] },
+              gemini: { installed: true, activeProfileId: "prof_gemini_default", profiles: [] },
+            },
+          };
+        }
+        if (command === "runner_profile_create") {
+          const created = {
+            id: "prof_claude_extra",
+            runner: args.runner,
+            label: args.label,
+            accountHint: "",
+            orgId: args.orgId,
+            isActive: Boolean(args.activate),
+            connected: false,
+          };
+          profiles.push(created);
+          return { ...created };
+        }
+        if (command === "runner_profile_activate") {
+          if (failActivateBusy) {
+            throw new Error("현재 실행 중인 작업이 끝난 뒤 프로필을 변경해 주세요.");
+          }
+          for (const p of profiles) p.isActive = p.id === args.profileId;
+          return { ...profiles.find((p) => p.id === args.profileId) };
+        }
+        if (command === "runner_profile_update") {
+          const target = profiles.find((p) => p.id === args.profileId);
+          target.label = args.label;
+          target.orgId = args.orgId;
+          return { ...target };
+        }
+        if (command === "onboarding_login_start") {
+          return { id: "login-1", state: "starting" };
+        }
+        if (command === "onboarding_login_submit_code") {
+          submittedCodes.push(args);
+          const target = profiles.find((p) => p.id === "prof_claude_extra");
+          if (target) {
+            target.connected = true;
+            target.accountHint = "extra@example.test";
+          }
+          return null;
+        }
+        if (command === "runner_profile_logout") {
+          const target = profiles.find((p) => p.id === args.profileId);
+          if (target) {
+            target.connected = false;
+            target.accountHint = "";
+          }
+          return null;
+        }
+        if (command === "runner_profile_delete") {
+          profiles = profiles.filter((p) => p.id !== args.profileId);
+          if (profiles.length && !profiles.some((p) => p.isActive)) profiles[0].isActive = true;
+          return { ...profiles[0] };
+        }
+        if (command === "model_catalog") return [];
+        if (command === "usage_refresh_quota") return { subscription: { rateLimitsByLimitId: {} } };
+        if (command === "desktop_pet_state") return { enabled: false };
+        if (command === "read_app_data") return {};
+        return null;
+      }),
+    },
+    { events: true },
+  );
+
+  try {
+    const h = ui(view);
+    const claudeSection = await view.find(
+      () =>
+        [...view.doc.querySelectorAll(".settings-section")].find((s) =>
+          s.querySelector("h3")?.textContent?.includes("Claude Code"),
+        ),
+      "Claude section in Settings",
+    );
+
+    const addBtn = [...claudeSection.querySelectorAll("button")].find((b) =>
+      b.textContent.includes("+ 프로필 추가"),
+    );
+    addBtn.click();
+    const nameInput = await view.find(
+      () => claudeSection.querySelector('input[aria-label="새 프로필 이름"]'),
+      "new profile name input",
+    );
+    h.type(nameInput, "보조");
+    const submitAdd = [...claudeSection.querySelectorAll(".runner-profile-add-form button")].find(
+      (b) => b.textContent.trim() === "추가",
+    );
+    submitAdd.click();
+
+    const extraRow = await view.find(
+      () =>
+        [...claudeSection.querySelectorAll(".runner-profile-row")].find((r) =>
+          r.textContent.includes("보조"),
+        ),
+      "new profile row rendered",
+    );
+
+    failActivateBusy = true;
+    const switchBtn = [...extraRow.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === "전환",
+    );
+    switchBtn.click();
+    await view.find(
+      () =>
+        view.doc.body.textContent.includes("현재 실행 중인 작업이 끝난 뒤 프로필을 변경해 주세요."),
+      "busy error toast rendered",
+    );
+    failActivateBusy = false;
+
+    const loginBtn = [...extraRow.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === "로그인",
+    );
+    loginBtn.click();
+    await view.find(
+      () => claudeSection.querySelector(".runner-profile-login"),
+      "inline login progress shown",
+    );
+    view.emit("t2e:onboarding-login", {
+      id: "login-1",
+      runner: "claude",
+      profileId: "prof_claude_extra",
+      state: "needs_code",
+      url: "https://auth.example.test/authorize",
+    });
+    const codeInput = await view.find(
+      () => claudeSection.querySelector('input[aria-label="인증 코드"]'),
+      "code input appears on needs_code",
+    );
+    h.type(codeInput, "code-999");
+    const submitCodeBtn = [
+      ...claudeSection.querySelectorAll(".runner-profile-code-form button"),
+    ].find((b) => b.textContent.trim() === "확인");
+    submitCodeBtn.click();
+    await view.find(() => submittedCodes.length === 1, "code submitted");
+    view.emit("t2e:onboarding-login", {
+      id: "login-1",
+      runner: "claude",
+      profileId: "prof_claude_extra",
+      state: "succeeded",
+      accountHint: "extra@example.test",
+    });
+    await view.find(
+      () => extraRow.textContent.includes("extra@example.test"),
+      "connected account hint shown after login",
+    );
+
+    const logoutBtn = [...extraRow.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === "로그아웃",
+    );
+    logoutBtn.click();
+    await view.find(
+      () => !extraRow.textContent.includes("extra@example.test"),
+      "account hint cleared on logout",
+    );
+
+    const deleteBtn = [...extraRow.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === "삭제",
+    );
+    deleteBtn.click();
+    await view.find(
+      () => !claudeSection.textContent.includes("보조"),
+      "deleted profile removed from list",
+    );
+  } finally {
+    view.close();
+  }
+});

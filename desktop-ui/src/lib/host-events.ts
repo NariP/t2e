@@ -15,6 +15,7 @@ export type HostEvents = {
   "t2e:inbox-changed": null;
   "t2e:records-changed": { keys?: string[] } | null;
   "t2e:onboarding-login": LoginEvent;
+  "t2e:runner-profiles-changed": null;
   "external-log-changed": unknown;
 };
 export type HostEventName = keyof HostEvents;
