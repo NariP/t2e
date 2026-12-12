@@ -10,6 +10,7 @@ pub mod migration;
 pub mod native_controls;
 pub mod onboarding;
 pub mod organizations;
+pub mod p2_commands;
 mod process_guard;
 pub mod profile;
 pub mod remote;
