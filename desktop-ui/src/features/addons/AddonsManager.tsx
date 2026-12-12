@@ -1,7 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { type PanelId, useWorkbench } from "@/components/workbench";
 import { attempt } from "@/lib/attempt";
+import { ORGS, PERSONAL } from "@/lib/orgs";
 import { useEffect, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import {
@@ -11,6 +13,7 @@ import {
   recommendedList,
   reviewedPackage,
 } from "../artifacts/client";
+import { useDirectory } from "../organizations/store";
 import { AddonSettingsSection } from "./AddonSettingsSection";
 import { addonPanelId, builtinOf, useInstalledAddons } from "./model";
 
@@ -41,16 +44,22 @@ function Preview({
 }: {
   preview: SourcePreview;
   busy: boolean;
-  onInstall: () => void;
+  onInstall: (targetOrg: string) => void;
   onCancel: () => void;
 }) {
   const m = preview.bundle.manifest;
+  const { directory } = useDirectory();
+  const [selected, setSelected] = useState("");
+  const organizations = directory?.organizations ?? ORGS;
+  const targetOrg = selected || directory?.current || PERSONAL;
+  const validTarget = organizations.some((org) => org.id === targetOrg);
   const actions = (m.scripts ?? []).map((entry) => {
     const doc = preview.bundle.files[entry];
     const steps = doc?.type === "steps" ? doc.steps.join(" → ") : entry;
     const calls = doc?.type === "steps" ? (doc.calls ?? []) : [];
     return `${steps}${calls.length ? ` · 커넥터 동작 ${calls.map((c) => c.action).join(", ")}` : ""}`;
   });
+  for (const action of m.actions ?? []) actions.push(action.title);
   return (
     <section
       className="addon-preview flex flex-col items-start gap-3 rounded-lg border border-border p-4"
@@ -86,15 +95,24 @@ function Preview({
         </div>
       </dl>
       <div className="flex flex-wrap items-center gap-2">
-        {m.kind !== "addon" ? (
-          <p role="alert" className="text-[13px] text-destructive">
-            애드온 패키지가 아니에요.
-          </p>
-        ) : (
-          <Button disabled={busy} onClick={onInstall}>
-            설치
-          </Button>
+        {m.kind !== "addon" && (
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium">
+            설치할 조직
+            <Select
+              label="설치할 조직"
+              value={targetOrg}
+              disabled={busy}
+              options={organizations.map(({ id, name }) => ({ value: id, label: name }))}
+              onValueChange={setSelected}
+            />
+          </label>
         )}
+        <Button
+          disabled={busy || (m.kind !== "addon" && !validTarget)}
+          onClick={() => onInstall(targetOrg)}
+        >
+          설치
+        </Button>
         <Button variant="ghost" onClick={onCancel}>
           취소
         </Button>
@@ -158,14 +176,17 @@ export function AddonsManager() {
         </ul>
       </section>
       <AddonSettingsSection />
-      <section className="settings-section items-start" aria-label="추천 애드온">
+      <section className="settings-section items-start" aria-label="추천 애드온 및 커넥터">
         <h3>추천 목록</h3>
-        <p className="muted">운영자가 저장소·커밋·등록 동작을 확인한 버전만 올라와요.</p>
+        <p className="muted">
+          운영자가 저장소와 커밋, 동작을 검토한 애드온과 커넥터예요. 커넥터는 설치할 조직을
+          선택하세요.
+        </p>
         <Button variant="ghost" disabled={busy} onClick={loadCatalog}>
           추천 목록 새로고침
         </Button>
         {catalog && catalog.packages.length === 0 && (
-          <p className="muted">아직 등재된 애드온이 없어요.</p>
+          <p className="muted">아직 등재된 애드온이나 커넥터가 없어요.</p>
         )}
         <ul className="flex w-full flex-col divide-y divide-border empty:hidden">
           {catalog?.packages.map((p) => (
@@ -174,7 +195,8 @@ export function AddonsManager() {
               className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 text-sm"
             >
               <span className="min-w-0 flex-1">
-                {p.name} · {p.repository} · {p.commit.slice(0, 12)}
+                {p.name} · {p.repository}
+                {p.path && `/${p.path}`} · {p.commit.slice(0, 12)}
               </span>
               <Button
                 variant="outline"
@@ -225,12 +247,15 @@ export function AddonsManager() {
       </section>
       {preview && (
         <Preview
+          key={preview.bundle.manifest.packageId}
           preview={preview}
           busy={busy}
           onCancel={() => setPreview(null)}
-          onInstall={() =>
+          onInstall={(targetOrg) =>
             run(async () => {
-              const installed = await library.install(preview, null);
+              const context =
+                preview.bundle.manifest.kind === "addon" ? null : { organization: targetOrg };
+              const installed = await library.install(preview, context);
               setPreview(null);
               setDone(`${installed.bundle.manifest.name}을 설치했어요.`);
             })

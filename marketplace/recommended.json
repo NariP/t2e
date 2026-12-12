@@ -1,5 +1,48 @@
 {
   "schemaVersion": 1,
-  "name": "Recommended add-ons",
-  "packages": []
+  "name": "Recommended packages",
+  "packages": [
+    {
+      "packageId": "1cdf423b-5ff3-5006-92e7-fd1871cc814c",
+      "name": "BytePlus video",
+      "repository": "https://github.com/NariP/t2e-registry",
+      "commit": "80fff4c4892685cb80c75b75694864e1909ce325",
+      "path": "packages/byteplus-video"
+    },
+    {
+      "packageId": "331538c9-2bb7-5a5f-9ed3-2451ed702b82",
+      "name": "MiniMax image and video",
+      "repository": "https://github.com/NariP/t2e-registry",
+      "commit": "80fff4c4892685cb80c75b75694864e1909ce325",
+      "path": "packages/minimax-creative"
+    },
+    {
+      "packageId": "490aa469-bd82-4dfa-9ec8-7942e6c208d5",
+      "name": "Gemini text editing",
+      "repository": "https://github.com/NariP/t2e-registry",
+      "commit": "80fff4c4892685cb80c75b75694864e1909ce325",
+      "path": "packages/gemini-polish"
+    },
+    {
+      "packageId": "adf954f0-d67e-55db-b81c-e6b3b78ea021",
+      "name": "Mureka music",
+      "repository": "https://github.com/NariP/t2e-registry",
+      "commit": "80fff4c4892685cb80c75b75694864e1909ce325",
+      "path": "packages/mureka-music"
+    },
+    {
+      "packageId": "dff52e9d-7c8a-572b-9217-c4beb8cea3cf",
+      "name": "Seedance video",
+      "repository": "https://github.com/NariP/t2e-registry",
+      "commit": "80fff4c4892685cb80c75b75694864e1909ce325",
+      "path": "packages/seedance-video"
+    },
+    {
+      "packageId": "eea2a960-887d-4cb2-91ad-15ca7d6b887f",
+      "name": "Open-Meteo forecast",
+      "repository": "https://github.com/NariP/t2e-registry",
+      "commit": "80fff4c4892685cb80c75b75694864e1909ce325",
+      "path": "packages/weather-forecast"
+    }
+  ]
 }

@@ -46,7 +46,7 @@ async function openPolish(view) {
 test("the polish panel sends the original with the chosen Gemini account and the humanizer option, shows only the edited text", async (t) => {
   const app = await openApp(t, { language: "ko", sections: { organizations } });
   await app.backend.invoke("store_key", { id: gemini.secretRef, value: "synthetic-gemini" });
-  const view = await app.restart();
+  const { view } = app;
   const h = await openPolish(view);
   await view.find(
     () =>
@@ -66,6 +66,42 @@ test("the polish panel sends the original with the chosen Gemini account and the
     "humanizer on",
   );
   assert.deepEqual(await ledger(app), [], "nothing is sent before the button");
+  await view.click("Flash로 윤문");
+  await view.find(
+    () =>
+      view.doc.body.textContent.includes(
+        "이 조직에 Gemini 글 다듬기 커넥터를 추천 목록에서 설치해 주세요.",
+      ),
+    "missing connector guidance",
+  );
+  assert.deepEqual(await ledger(app), []);
+  const manifest = {
+    schemaVersion: 1,
+    packageId: "fixture-polish",
+    name: "Review text",
+    version: "1.0.0",
+    kind: "connector",
+    provider: "geminiText",
+    baseUrl: "https://generativelanguage.googleapis.com",
+    requiresAuth: true,
+    auth: { header: "x-goog-api-key" },
+    actions: [
+      {
+        id: "polish",
+        title: "Edit",
+        operation: "create",
+        path: "/v1beta/models/gemini-3.8-flash:generateContent",
+      },
+    ],
+  };
+  await app.backend.invoke("artifact_library", {
+    request: {
+      op: "install",
+      origin: "git:https://example.invalid/registry",
+      context: { organization: "personal" },
+      bundle: { manifest, files: {} },
+    },
+  });
   await view.click("Flash로 윤문");
   const result = await view.find(
     () => view.doc.querySelector('textarea[aria-label="윤문 결과"]'),

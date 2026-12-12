@@ -47,7 +47,60 @@ async function ledger(app) {
 }
 
 async function studio(t) {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const generation = (packageId, name, baseUrl, paths) => ({
+    schemaVersion: 1,
+    packageId,
+    name,
+    version: "1.0.0",
+    kind: "connector",
+    provider: "generation",
+    baseUrl,
+    requiresAuth: true,
+    actions: Object.entries(paths).map(([id, path]) => ({
+      id,
+      path,
+      title: id,
+      operation: ["health", "status"].includes(id) ? "read" : "create",
+    })),
+  });
+  const packages = [
+    generation(
+      "331538c9-2bb7-5a5f-9ed3-2451ed702b82",
+      "MiniMax image and video",
+      "https://api.minimax.io",
+      {
+        image: "/v1/image_generation",
+        video: "/v2/video_generation",
+        status: "/v2/query/video_generation",
+        health: "/v1/models",
+      },
+    ),
+    generation("adf954f0-d67e-55db-b81c-e6b3b78ea021", "Mureka music", "https://api.mureka.ai", {
+      music: "/v1/song/easy-generate",
+      status: "/v1/song/query",
+      health: "/v1/account/billing",
+    }),
+  ];
+  const reviewed = [];
+  const commands = {
+    artifact_market: ({ request }, forward) => {
+      if (request.op === "recommended")
+        return {
+          name: "Test packages",
+          packages: [...packages, { packageId: "other", name: "Unrelated" }],
+        };
+      if (request.op !== "reviewed") return forward();
+      const manifest = packages.find((m) => m.packageId === request.packageId);
+      assert.ok(manifest);
+      reviewed.push(manifest.packageId);
+      return {
+        origin: "git:https://example.invalid/registry",
+        commit: "a".repeat(40),
+        bundle: { manifest, files: {} },
+      };
+    },
+  };
+  const app = await openApp(t, { language: "ko", sections: { organizations }, commands });
   for (const a of organizations.accounts)
     await app.backend.invoke("store_key", { id: a.secretRef, value: `synthetic-${a.service}` });
   const { id: thread } = await seedConversation(app, {
@@ -103,7 +156,16 @@ async function studio(t) {
   h.type(composer, "/create");
   await view.click("요청 보내기");
   await view.find(() => h.tabs().includes("생성 요청"), "creative panel");
-  await view.click("생성 커넥터 추가");
+  for (const pkg of packages) await view.click(`${pkg.name} 추가`);
+  await view.find(
+    () => reviewed.length === packages.length && !h.byText("button", "Mureka music 추가"),
+    "recommendations installed",
+  );
+  assert.deepEqual(
+    reviewed,
+    packages.map((pkg) => pkg.packageId),
+  );
+  assert.equal(h.byText("button", "Unrelated 추가"), undefined);
   await view.find(() => all('[role="combobox"][aria-label="생성 서비스"]').length, "services");
   return { app, view, h, thread, reference, choose, typeInto, all };
 }
