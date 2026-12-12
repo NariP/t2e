@@ -106,10 +106,13 @@ function CustomProfiles({
   }, [provider.id, orgId]);
   const active = profiles?.find((profile) => profile.isActive);
   const pinned = profiles?.find((profile) => profile.id === selection.customProfileId);
+  const shouldShowProfiles =
+    profiles && (profiles.length > 1 || !active || selection.customProfileId);
+  const selectedProfile = selection.customProfileId ? pinned : active;
   return (
     <div className="composer-profile-row">
       {failure && <span role="alert">{failure}</span>}
-      {profiles && (profiles.length > 1 || !active || selection.customProfileId) && (
+      {shouldShowProfiles && (
         <Select
           label="커스텀 프로필"
           value={selection.customProfileId ?? ""}
@@ -125,7 +128,7 @@ function CustomProfiles({
           ]}
         />
       )}
-      {profiles && !(selection.customProfileId ? pinned : active) && (
+      {profiles && !selectedProfile && (
         <span role="alert">이 조직에서 사용할 수 있는 프로필을 선택해 주세요.</span>
       )}
       {pinned && <StatusBadge tone="info">고정 프로필 적용 중</StatusBadge>}
@@ -171,6 +174,22 @@ function catalog(provider: Provider, profileKey = "") {
   });
   catalogs.set(cacheKey, request);
   return request;
+}
+
+const fallbackModelLabels: Record<string, string> = { opus: "Opus", "gpt-6-astra": "Astra" };
+
+function getModelOptions(models: ModelChoice[] | null, model: string, autoLabel?: string) {
+  const options = [{ value: "", label: autoLabel ? `자동 (${autoLabel})` : "자동" }];
+  if (model && !models?.some((m) => m.id === model)) {
+    const label = fallbackModelLabels[model];
+    options.push({ value: model, label: typeof label === "string" ? label : model });
+  }
+  return [...options, ...(models || []).map((m) => ({ value: m.id, label: m.name }))];
+}
+
+function getEffortName(effort: string, autoLabel?: string) {
+  if (effort) return effort.charAt(0).toUpperCase() + effort.slice(1);
+  return autoLabel ? "" : "자동";
 }
 
 export function ModelSettings({
@@ -313,42 +332,9 @@ export function ModelSettings({
       },
     );
   }
-  const controls = (
-    <div className="model-settings">
-      <div className="model-setting">
-        <Select
-          label="모델 선택"
-          value={model}
-          disabled={disabled || !models}
-          onValueChange={(value) => change({ model: value, effort: "" })}
-          options={[
-            { value: "", label: autoLabel ? `자동 (${autoLabel})` : "자동" },
-            ...(model && !models?.some((m) => m.id === model)
-              ? [
-                  {
-                    value: model,
-                    label: model === "opus" ? "Opus" : model === "gpt-6-astra" ? "Astra" : model,
-                  },
-                ]
-              : []),
-            ...(models || []).map((m) => ({ value: m.id, label: m.name })),
-          ]}
-        />
-      </div>
-      <div className="model-setting">
-        <Select
-          label="에포트 선택"
-          value={effort}
-          disabled={disabled || !efforts.length}
-          onValueChange={(value) => change({ model, effort: value })}
-          options={[
-            { value: "", label: "자동" },
-            ...(effort && !efforts.includes(effort) ? [{ value: effort, label: effort }] : []),
-            ...efforts.map((value) => ({ value, label: value })),
-          ]}
-        />
-      </div>
-      {!nativeWorkspace ? (
+  function renderCatalogStatus() {
+    if (!nativeWorkspace)
+      return (
         <span
           className="model-status"
           title="모델 선택은 Mac 앱에서 이용할 수 있어요."
@@ -356,7 +342,9 @@ export function ModelSettings({
         >
           ⓘ
         </span>
-      ) : error ? (
+      );
+    if (error)
+      return (
         <span role="alert">
           목록을 불러오지 못했어요.{" "}
           <Button
@@ -369,18 +357,46 @@ export function ModelSettings({
             다시 시도
           </Button>
         </span>
-      ) : (
-        !models && (
-          <output
-            className="model-status"
-            data-inline="span"
-            aria-label="모델 목록 확인 중"
-            title="모델 목록 확인 중"
-          >
-            …
-          </output>
-        )
-      )}
+      );
+    if (models) return null;
+    return (
+      <output
+        className="model-status"
+        data-inline="span"
+        aria-label="모델 목록 확인 중"
+        title="모델 목록 확인 중"
+      >
+        …
+      </output>
+    );
+  }
+
+  const effortOptions = [
+    { value: "", label: "자동" },
+    ...(effort && !efforts.includes(effort) ? [{ value: effort, label: effort }] : []),
+    ...efforts.map((value) => ({ value, label: value })),
+  ];
+  const controls = (
+    <div className="model-settings">
+      <div className="model-setting">
+        <Select
+          label="모델 선택"
+          value={model}
+          disabled={disabled || !models}
+          onValueChange={(value) => change({ model: value, effort: "" })}
+          options={getModelOptions(models, model, autoLabel)}
+        />
+      </div>
+      <div className="model-setting">
+        <Select
+          label="에포트 선택"
+          value={effort}
+          disabled={disabled || !efforts.length}
+          onValueChange={(value) => change({ model, effort: value })}
+          options={effortOptions}
+        />
+      </div>
+      {renderCatalogStatus()}
     </div>
   );
   if (!compact) return controls;
@@ -390,11 +406,8 @@ export function ModelSettings({
     ({ opus: "Opus", "gpt-6-astra": "GPT-6 Astra" }[model] ?? model) ||
     autoLabel ||
     "자동";
-  const effortName = effort
-    ? effort.charAt(0).toUpperCase() + effort.slice(1)
-    : autoLabel
-      ? ""
-      : "자동";
+  const effortName = getEffortName(effort, autoLabel);
+  const shouldShowCodeMode = provider === "claude" && (newChat || enableCodeMode);
   return (
     <Popover open={expanded} onOpenChange={setExpanded}>
       <PopoverTrigger asChild>
@@ -515,7 +528,7 @@ export function ModelSettings({
               <span>에포트</span>
             </div>
             {controls}
-            {provider === "claude" && (newChat || enableCodeMode) && (
+            {shouldShowCodeMode && (
               <Checkbox
                 className="composer-profile-hint"
                 checked={!!enableCodeMode}

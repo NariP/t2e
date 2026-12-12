@@ -30,6 +30,11 @@ const timed: { label: string; mode: Mode; hour: boolean }[] = [
   { label: "Mac만 1시간", mode: "mac", hour: true },
   { label: "화면도 1시간", mode: "display", hour: true },
 ];
+function getPowerLabel(state: PowerView | null) {
+  if (state) return names[state.active];
+  return nativeWorkspace ? "상태 확인 중…" : "Mac 앱에서 제어할 수 있어요";
+}
+
 export function EnergyControl() {
   const [state, setState] = useState<PowerView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,13 +69,7 @@ export function EnergyControl() {
   return (
     <section className="energy-control">
       <h3>잠자기 방지</h3>
-      <output>
-        {state
-          ? names[state.active]
-          : nativeWorkspace
-            ? "상태 확인 중…"
-            : "Mac 앱에서 제어할 수 있어요"}
-      </output>
+      <output>{getPowerLabel(state)}</output>
       {state && state.localJobs > 0 && (
         <p className="energy-detail">실행 중인 작업 {state.localJobs}개 · 끝날 때까지 깨워 둬요</p>
       )}

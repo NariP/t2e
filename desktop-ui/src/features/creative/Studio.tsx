@@ -16,6 +16,10 @@ export type Library = {
   threads: { id: string; title: string; space: string }[];
   unavailable: string[];
 };
+function canShowThumbnail(item: Item) {
+  return item.bytes <= 4 * 1024 * 1024 && /\.(jpe?g|png|webp|avif|gif)$/iu.test(item.name);
+}
+
 const key = (v: Asset) => JSON.stringify([v.digest, v.thread ?? v.source?.project, v.name]);
 function Thumbnail({ item, ko }: { item: Item; ko: boolean }) {
   const target = useRef<HTMLSpanElement>(null);
@@ -51,6 +55,11 @@ export function Studio({ org, ko }: { org: string; ko: boolean }) {
   const [pinned, pin] = useState<Asset | null>(null);
   const [error, fail] = useState("");
   const t = (en: string, kr: string) => (ko ? kr : en);
+  const categoryLabels: Record<Item["category"], string> = {
+    project: t("Project", "프로젝트"),
+    generated: t("Generated", "생성 결과"),
+    attachment: t("Attachment", "대화 첨부"),
+  };
   const reload = useCallback(async () => {
     const id = ++run.current;
     fail("");
@@ -113,19 +122,10 @@ export function Studio({ org, ko }: { org: string; ko: boolean }) {
             {data.items.map((item) => (
               <li key={key(item)}>
                 <Button variant="ghost" onClick={() => show(item)}>
-                  {item.bytes <= 4 * 1024 * 1024 &&
-                    /\.(jpe?g|png|webp|avif|gif)$/iu.test(item.name) && (
-                      <Thumbnail item={item} ko={ko} />
-                    )}
+                  {canShowThumbnail(item) && <Thumbnail item={item} ko={ko} />}
                   {item.name}
                 </Button>{" "}
-                <span>
-                  {item.category === "project"
-                    ? t("Project", "프로젝트")
-                    : item.category === "generated"
-                      ? t("Generated", "생성 결과")
-                      : t("Attachment", "대화 첨부")}
-                </span>
+                <span>{categoryLabels[item.category] ?? categoryLabels.attachment}</span>
               </li>
             ))}
           </ul>

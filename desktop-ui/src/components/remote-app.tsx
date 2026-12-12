@@ -598,9 +598,10 @@ export default function RemoteApp() {
       send(active || session?.followUps?.length ? "queue" : undefined);
   }
   const botChat = session?.kind === "bot-chat";
-  const viewportRef = useChatViewport(
-    ready && !!identity && page === "work" && !missingLink && !(sessionId && !session && !outgoing),
-  );
+  const isMissingSession = sessionId && !session && !outgoing;
+  const canTrackViewport =
+    ready && !!identity && page === "work" && !missingLink && !isMissingSession;
+  const viewportRef = useChatViewport(canTrackViewport);
   useExternalSessionSync(identity ? session : undefined, refresh);
   if (!ready)
     return (
@@ -647,7 +648,7 @@ export default function RemoteApp() {
         <p>Mac과 휴대폰 모두 Tailscale에 연결되어 있어야 해요.</p>
       </main>
     );
-  if (missingLink || (sessionId && !session && !outgoing))
+  if (missingLink || isMissingSession)
     return (
       <main className="remote-login">
         <h1>이 대화를 열 수 없어요</h1>
@@ -655,6 +656,541 @@ export default function RemoteApp() {
         <Button onClick={() => changeProject(data.projects[0]?.id || "")}>내 대화 목록</Button>
       </main>
     );
+  const getTranscriptName = () => {
+    if (botChat) return session?.title ?? "";
+    return project?.assistant ? "티투이" : providerName(currentProvider, true);
+  };
+  const getPromptPlaceholder = () => {
+    if (!identity.execute) return "조회 전용으로 연결되어 있어요";
+    return project?.assistant ? "T2E에게 할 일을 알려주세요" : "이어서 요청하세요";
+  };
+
+  const renderHandoff = () => {
+    if (!session || !manage) return null;
+    const canHandoff = !busy && identity.execute && !!target && !!handoff.trim();
+    const targets = [
+      { value: "", label: "결과를 전달할 대화" },
+      ...data.sessions
+        .filter(
+          (s) =>
+            s.id !== session.id &&
+            !s.archived &&
+            data.projects.find((p) => p.id === s.projectId)?.org === org,
+        )
+        .map((s) => ({ value: s.id, label: s.title })),
+    ];
+    return (
+      <section className="remote-session-tools" aria-label="결과 전달">
+        <Button variant="ghost" size="xs" type="button" onClick={() => setManage(false)}>
+          닫기
+        </Button>
+        <Select label="전달할 세션" value={target} onValueChange={setTarget} options={targets} />
+        <Input
+          aria-label="전달 요청"
+          value={handoff}
+          onChange={(e) => setHandoff(e.target.value)}
+          placeholder="이 결과를 검토하고 이어서 진행해 줘"
+        />
+        <Button
+          disabled={!canHandoff}
+          onClick={() =>
+            void act(() =>
+              call("session_handoff", {
+                sourceId: session.id,
+                targetId: target,
+                instruction: handoff,
+              }),
+            )
+          }
+        >
+          결과 전달
+        </Button>
+      </section>
+    );
+  };
+
+  const renderComposerAction = () => {
+    const hasFollowup = text || attachment.files.length;
+    const isRunningSession = session && active && !isCommand;
+    if (isRunningSession && hasFollowup) {
+      const isFollowupDisabled =
+        voiceActive || busy || !!outgoing || !identity.execute || attachment.loading;
+      return <FollowupControls disabled={isFollowupDisabled} />;
+    }
+    if (isRunningSession)
+      return (
+        <Button
+          type="button"
+          disabled={busy || !identity.execute}
+          onClick={() => void act(() => call("stop_work", { sessionId: session.id }))}
+          aria-label="작업 중단"
+        >
+          <Square size={12} />
+        </Button>
+      );
+    const isSendDisabled =
+      voiceActive ||
+      busy ||
+      (!!outgoing && !isCommand) ||
+      !identity.execute ||
+      !projectId ||
+      attachment.loading ||
+      (!prompt.trim() && !attachment.files.length) ||
+      session?.archived;
+    return (
+      <Button aria-label="전송" disabled={isSendDisabled}>
+        <ArrowUp size={17} />
+      </Button>
+    );
+  };
+
+  const renderSlashMenu = () => {
+    if (queueEdit.editing || !identity.execute) return null;
+    const matches = commands.filter(([id]) => id.startsWith(text));
+    const shouldShowCommands =
+      session && text.startsWith("/") && !text.includes(" ") && matches.length > 0;
+    if (shouldShowCommands)
+      return (
+        <div className="slash-menu" aria-label="대화 명령">
+          {matches.map(([id, label]) => (
+            <Item
+              size="sm"
+              type="button"
+              key={id}
+              onClick={() => {
+                if (id === "/resume") {
+                  setResumeOpen(true);
+                  setPrompt("");
+                } else if (id === "/rename") editTitle();
+                else {
+                  setPrompt(id);
+                  input.current?.focus();
+                }
+              }}
+            >
+              <span>
+                <strong>{id}</strong>
+                <small>{label}</small>
+              </span>
+            </Item>
+          ))}
+        </div>
+      );
+    const shouldShowSkills =
+      /^[/\$]/.test(text) && !matches.length && !isCommand && !skillInvocation?.args;
+    if (!shouldShowSkills) return null;
+    const hasNoSkills = !skillMatches.length && !skillCatalog.loading && !skillCatalog.error;
+    return (
+      <div className="slash-menu" aria-label="스킬 선택">
+        {skillMatches.map((c) => (
+          <Item
+            size="sm"
+            type="button"
+            key={c.insert}
+            onClick={() => {
+              setPrompt(c.insert);
+              input.current?.focus();
+            }}
+          >
+            <span>
+              <strong>{c.insert.trim()}</strong>
+              <small>스킬</small>
+            </span>
+            <span>
+              {c.description.slice(0, 180)}
+              {c.description.length > 180 ? "…" : ""}
+            </span>
+          </Item>
+        ))}
+        {skillCatalog.loading && <output>설치된 스킬 확인 중…</output>}
+        {skillCatalog.error && (
+          <p role="alert">
+            {skillCatalog.error}{" "}
+            <Button variant="outline" size="xs" type="button" onClick={skillCatalog.retry}>
+              다시 불러오기
+            </Button>
+          </p>
+        )}
+        {hasNoSkills && <p>일치하는 스킬이 없어요.</p>}
+      </div>
+    );
+  };
+
+  const renderComposer = () => {
+    const canChangeSettings = identity.execute && !active && !busy;
+    const canChangeProvider = canChangeSettings && !outgoing && !session?.followUps?.length;
+    const isVoiceDisabled = !identity.execute || busy || !!outgoing || !!session?.archived;
+    const isInputDisabled = !identity.execute || queueEdit.busy || voiceActive;
+    const canPickAttachment = identity.execute && (!outgoing || !!sessionId);
+    const shouldIgnoreDrop = queueEdit.editing || (outgoing && !sessionId);
+    return (
+      <div className="remote-compose-dock">
+        <CompactionNotice session={session} />
+        <form
+          ref={editForm}
+          className={`today-composer ${attachment.dragging ? "attachment-dragging" : ""}`}
+          {...(shouldIgnoreDrop ? {} : attachment.events)}
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          {renderSlashMenu()}
+          {queueEdit.editing ? (
+            queueEdit.header
+          ) : (
+            <>
+              {attachment.picker}
+              {attachment.preview}
+            </>
+          )}
+          <Textarea
+            bare
+            ref={input}
+            aria-label="원격 작업 요청"
+            placeholder={getPromptPlaceholder()}
+            value={queueEdit.value ?? prompt}
+            disabled={isInputDisabled}
+            maxLength={queueEdit.editing ? 50000 : undefined}
+            onChange={(e) =>
+              queueEdit.editing ? queueEdit.change(e.target.value) : setPrompt(e.target.value)
+            }
+            enterKeyHint="enter"
+            onKeyDown={(e) => {
+              if (queueEdit.editing && e.key === "Escape") {
+                e.preventDefault();
+                queueEdit.cancel();
+                return;
+              }
+              const shouldSubmit =
+                e.key === "Enter" &&
+                (e.metaKey || e.ctrlKey) &&
+                !e.nativeEvent.isComposing &&
+                e.keyCode !== 229;
+              if (shouldSubmit) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          {queueEdit.editing ? (
+            queueEdit.actions
+          ) : (
+            <div className="today-composebar compact-composebar">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                type="button"
+                className="composer-tools-trigger"
+                aria-label="파일 첨부"
+                disabled={!canPickAttachment}
+                onClick={attachment.pick}
+              >
+                <Plus size={18} />
+              </Button>
+              <PermissionControl
+                value={permission}
+                onChange={setPermission}
+                disabled={!canChangeSettings}
+              />
+              <Select
+                label="실행기"
+                iconOnly
+                disabled={!canChangeProvider}
+                value={currentProvider}
+                onValueChange={(v) => setProvider(v as typeof provider)}
+                options={PROVIDERS.map((v) => ({
+                  value: v,
+                  label: providerName(v, true),
+                  icon: <AgentMark provider={v} />,
+                }))}
+              />
+              <fieldset
+                data-block="div"
+                className="composer-model-group"
+                aria-label="컨텍스트와 모델"
+              >
+                <ContextIndicator
+                  session={session?.provider === currentProvider ? session : undefined}
+                />
+                {botChat ? (
+                  <ModelSettings
+                    compact
+                    provider={currentProvider}
+                    {...botPick}
+                    autoLabel={leadLabel}
+                    remember={false}
+                    onChange={setBotPick}
+                  />
+                ) : (
+                  <ModelSettings
+                    compact
+                    provider={currentProvider}
+                    {...settings[currentProvider]}
+                    onChange={(s) => setSettings((v) => ({ ...v, [currentProvider]: s }))}
+                  />
+                )}
+              </fieldset>
+              <VoiceInput
+                scope={`remote:${projectId}:${sessionId}`}
+                value={prompt}
+                onChange={setPrompt}
+                onActiveChange={setVoiceActive}
+                disabled={isVoiceDisabled}
+              />
+              {renderComposerAction()}
+            </div>
+          )}
+        </form>
+      </div>
+    );
+  };
+
+  const renderWorkPage = () => {
+    const canEditOutgoing = !busy && !prompt && !attachment.files.length && !attachment.loading;
+    const isEmptyBotChat = botChat && !session?.messages.length && !outgoing;
+    return (
+      <>
+        {renderHandoff()}
+        <RemoteTranscript
+          today={!!project?.assistant && !botChat}
+          beforeReply={
+            <div className="transcript-meta work-activities">
+              {withKeys(session?.activities.slice(-4) ?? [], (a) => `${a.text}:${a.detail}`).map(
+                ({ key, item: a }) => (
+                  <details key={key}>
+                    <summary>{a.text}</summary>
+                    <pre>{a.detail}</pre>
+                  </details>
+                ),
+              )}
+            </div>
+          }
+          canExecute={identity.execute}
+          key={`${projectId}:${sessionId}`}
+          outgoingId={outgoing?.clientMessageId}
+          session={session}
+          projectId={projectId}
+          name={getTranscriptName()}
+        >
+          {outgoing && !acknowledged && (
+            <RemoteOutgoingMessage
+              item={outgoing}
+              canRetry={identity.execute && !busy}
+              canEdit={canEditOutgoing}
+              onRetry={() => void transmit(outgoing)}
+              onEdit={() => editOutgoing(outgoing)}
+            />
+          )}
+          {isEmptyBotChat && (
+            <p className="bot-board-empty">아직 나눈 대화가 없어요. 아래에 할 말을 적어 보세요.</p>
+          )}
+          {!session && !outgoing && (
+            <div className="remote-empty">
+              <img src="/brand/paro-icon-128.png" alt="파로" width={64} height={64} />
+              <h2>{project ? "새 대화를 시작해요" : "공유된 프로젝트가 없어요"}</h2>
+              <p>
+                {project
+                  ? "오른쪽 위 메뉴에서 Mac에서 쓰던 대화를 열 수 있어요."
+                  : "Mac의 원격 연결 설정에서 이 기기에 공유한 조직을 확인해 주세요."}
+              </p>
+            </div>
+          )}
+          {session && identity.organizations?.includes(org) && (
+            <DeploymentChatCard
+              session={session}
+              canExecute={identity.execute}
+              onOpen={() => {
+                setDeploymentOrg(org);
+                setPage("deployments");
+              }}
+            />
+          )}
+          {session?.error && (
+            <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
+          )}
+          {session?.approvals.map((a) => {
+            const hasMissingAnswer = a.questions?.some(
+              (q) => !approvalAnswers[a.id]?.[q.id || q.question]?.trim(),
+            );
+            const canApprove = !busy && identity.execute && !hasMissingAnswer;
+            return (
+              <article className="tool-card" key={a.id}>
+                <h3>{a.title}</h3>
+                <pre>{a.details}</pre>
+                {a.questions?.map((q) => {
+                  const key = q.id || q.question;
+                  return (
+                    <label key={key}>
+                      {q.question}
+                      <Input
+                        value={approvalAnswers[a.id]?.[key] || ""}
+                        onChange={(e) =>
+                          setApprovalAnswers((v) => ({
+                            ...v,
+                            [a.id]: { ...v[a.id], [key]: e.target.value },
+                          }))
+                        }
+                      />
+                      {q.options?.map((o) => (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          key={o.label}
+                          onClick={() =>
+                            setApprovalAnswers((v) => ({
+                              ...v,
+                              [a.id]: { ...v[a.id], [key]: o.label },
+                            }))
+                          }
+                        >
+                          {o.label}
+                        </Button>
+                      ))}
+                    </label>
+                  );
+                })}
+                <Button
+                  disabled={!canApprove}
+                  onClick={() =>
+                    session &&
+                    void act(() =>
+                      call("answer_work", {
+                        sessionId: session.id,
+                        approvalId: a.id,
+                        allow: true,
+                        answers: approvalAnswers[a.id] || {},
+                      }),
+                    )
+                  }
+                >
+                  승인·답변
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy || !identity.execute}
+                  onClick={() =>
+                    session &&
+                    void act(() =>
+                      call("answer_work", {
+                        sessionId: session.id,
+                        approvalId: a.id,
+                        allow: false,
+                        answers: {},
+                      }),
+                    )
+                  }
+                >
+                  거절
+                </Button>
+              </article>
+            );
+          })}
+        </RemoteTranscript>
+        <Dialog open={resumeOpen} onOpenChange={setResumeOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>대화 이어하기</DialogTitle>
+            </DialogHeader>
+            <ResumeSessionPicker
+              sessions={data.sessions}
+              projects={data.projects}
+              onOpen={async (s) => {
+                await refresh();
+                choose(s);
+                setResumeOpen(false);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+        {renderComposer()}
+      </>
+    );
+  };
+
+  const renderPage = () => {
+    switch (page) {
+      case "deployments":
+        return (
+          <section className="remote-deployments">
+            {identity.organizations?.length ? (
+              <>
+                <Select
+                  label="배포 조직"
+                  value={deploymentOrg}
+                  onValueChange={setDeploymentOrg}
+                  options={identity.organizations.map((o) => ({ value: o, label: o }))}
+                />
+                {deploymentOrg && (
+                  <DeploymentDashboard
+                    key={deploymentOrg}
+                    org={deploymentOrg}
+                    context={{ project, session }}
+                    canExecute={identity.execute}
+                  />
+                )}
+              </>
+            ) : (
+              <p>
+                배포 상황판은 조직 단위로 연결한 기기에서 사용할 수 있어요. Mac의 원격 연결 설정에서
+                조직을 선택해 다시 연결해 주세요.
+              </p>
+            )}
+          </section>
+        );
+      case "bots":
+        return (
+          <section className="remote-bots-page">
+            {pendingBotChat && <output className="bot-board-empty">봇 대화를 여는 중…</output>}
+            <BotsPanel
+              botId={botId.startsWith("edit:") ? botId : ""}
+              onBot={(id) => {
+                if (id && !id.startsWith("edit:")) {
+                  void openBotChat(id);
+                  return;
+                }
+                setBotId(id);
+                if (!id) botChatId.current = "";
+              }}
+              canExecute={identity.execute}
+              onProject={(seed) => {
+                const s = data.sessions.find((x) => x.id === seed.sessionId);
+                if (s) {
+                  setPage("work");
+                  choose(s);
+                }
+              }}
+              onChatSession={(sid) => {
+                if (botChatId.current !== sid) {
+                  botChatId.current = sid;
+                  void refresh();
+                }
+              }}
+            />
+          </section>
+        );
+      case "artifacts":
+        return <RemoteArtifacts projectId={projectId} canEdit={identity.execute} />;
+      case "inbox":
+        return <NotificationInbox org={org} remote readOnly={!identity.execute} />;
+      case "memory":
+        return (
+          <section className="remote-memories">
+            <h2>프로젝트 메모리</h2>
+            {memories.map((m) => (
+              <article className="tool-card" key={m.id}>
+                <h3>{m.title}</h3>
+                <ReactMarkdown>{m.content}</ReactMarkdown>
+              </article>
+            ))}
+            {!memories.length && <p>저장된 프로젝트 메모리가 없어요.</p>}
+          </section>
+        );
+      default:
+        return renderWorkPage();
+    }
+  };
+
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <main ref={viewportRef} className="remote-app" data-page={page}>
@@ -700,527 +1236,7 @@ export default function RemoteApp() {
             {error}
           </p>
         )}
-        {page === "deployments" ? (
-          <section className="remote-deployments">
-            {identity.organizations?.length ? (
-              <>
-                <Select
-                  label="배포 조직"
-                  value={deploymentOrg}
-                  onValueChange={setDeploymentOrg}
-                  options={identity.organizations.map((o) => ({ value: o, label: o }))}
-                />
-                {deploymentOrg && (
-                  <DeploymentDashboard
-                    key={deploymentOrg}
-                    org={deploymentOrg}
-                    context={{ project, session }}
-                    canExecute={identity.execute}
-                  />
-                )}
-              </>
-            ) : (
-              <p>
-                배포 상황판은 조직 단위로 연결한 기기에서 사용할 수 있어요. Mac의 원격 연결 설정에서
-                조직을 선택해 다시 연결해 주세요.
-              </p>
-            )}
-          </section>
-        ) : page === "bots" ? (
-          <section className="remote-bots-page">
-            {pendingBotChat && <output className="bot-board-empty">봇 대화를 여는 중…</output>}
-            <BotsPanel
-              botId={botId.startsWith("edit:") ? botId : ""}
-              onBot={(id) => {
-                if (id && !id.startsWith("edit:")) {
-                  void openBotChat(id);
-                  return;
-                }
-                setBotId(id);
-                if (!id) botChatId.current = "";
-              }}
-              canExecute={identity.execute}
-              onProject={(seed) => {
-                const s = data.sessions.find((x) => x.id === seed.sessionId);
-                if (s) {
-                  setPage("work");
-                  choose(s);
-                }
-              }}
-              onChatSession={(sid) => {
-                if (botChatId.current !== sid) {
-                  botChatId.current = sid;
-                  void refresh();
-                }
-              }}
-            />
-          </section>
-        ) : page === "artifacts" ? (
-          <RemoteArtifacts projectId={projectId} canEdit={identity.execute} />
-        ) : page === "inbox" ? (
-          <NotificationInbox org={org} remote readOnly={!identity.execute} />
-        ) : page === "memory" ? (
-          <section className="remote-memories">
-            <h2>프로젝트 메모리</h2>
-            {memories.map((m) => (
-              <article className="tool-card" key={m.id}>
-                <h3>{m.title}</h3>
-                <ReactMarkdown>{m.content}</ReactMarkdown>
-              </article>
-            ))}
-            {!memories.length && <p>저장된 프로젝트 메모리가 없어요.</p>}
-          </section>
-        ) : (
-          <>
-            {session && manage && (
-              <section className="remote-session-tools" aria-label="결과 전달">
-                <Button variant="ghost" size="xs" type="button" onClick={() => setManage(false)}>
-                  닫기
-                </Button>
-                <Select
-                  label="전달할 세션"
-                  value={target}
-                  onValueChange={setTarget}
-                  options={[
-                    { value: "", label: "결과를 전달할 대화" },
-                    ...data.sessions
-                      .filter(
-                        (s) =>
-                          s.id !== session.id &&
-                          !s.archived &&
-                          data.projects.find((p) => p.id === s.projectId)?.org === org,
-                      )
-                      .map((s) => ({ value: s.id, label: s.title })),
-                  ]}
-                />
-                <Input
-                  aria-label="전달 요청"
-                  value={handoff}
-                  onChange={(e) => setHandoff(e.target.value)}
-                  placeholder="이 결과를 검토하고 이어서 진행해 줘"
-                />
-                <Button
-                  disabled={busy || !identity.execute || !target || !handoff.trim()}
-                  onClick={() =>
-                    void act(() =>
-                      call("session_handoff", {
-                        sourceId: session.id,
-                        targetId: target,
-                        instruction: handoff,
-                      }),
-                    )
-                  }
-                >
-                  결과 전달
-                </Button>
-              </section>
-            )}
-            <RemoteTranscript
-              today={!!project?.assistant && !botChat}
-              beforeReply={
-                <div className="transcript-meta work-activities">
-                  {withKeys(
-                    session?.activities.slice(-4) ?? [],
-                    (a) => `${a.text}:${a.detail}`,
-                  ).map(({ key, item: a }) => (
-                    <details key={key}>
-                      <summary>{a.text}</summary>
-                      <pre>{a.detail}</pre>
-                    </details>
-                  ))}
-                </div>
-              }
-              canExecute={identity.execute}
-              key={`${projectId}:${sessionId}`}
-              outgoingId={outgoing?.clientMessageId}
-              session={session}
-              projectId={projectId}
-              name={
-                botChat
-                  ? (session?.title ?? "")
-                  : project?.assistant
-                    ? "티투이"
-                    : providerName(currentProvider, true)
-              }
-            >
-              {outgoing && !acknowledged && (
-                <RemoteOutgoingMessage
-                  item={outgoing}
-                  canRetry={identity.execute && !busy}
-                  canEdit={!busy && !prompt && !attachment.files.length && !attachment.loading}
-                  onRetry={() => void transmit(outgoing)}
-                  onEdit={() => editOutgoing(outgoing)}
-                />
-              )}
-              {botChat && !session?.messages.length && !outgoing && (
-                <p className="bot-board-empty">
-                  아직 나눈 대화가 없어요. 아래에 할 말을 적어 보세요.
-                </p>
-              )}
-              {!session && !outgoing && (
-                <div className="remote-empty">
-                  <img src="/brand/paro-icon-128.png" alt="파로" width={64} height={64} />
-                  <h2>{project ? "새 대화를 시작해요" : "공유된 프로젝트가 없어요"}</h2>
-                  <p>
-                    {project
-                      ? "오른쪽 위 메뉴에서 Mac에서 쓰던 대화를 열 수 있어요."
-                      : "Mac의 원격 연결 설정에서 이 기기에 공유한 조직을 확인해 주세요."}
-                  </p>
-                </div>
-              )}
-              {session && identity.organizations?.includes(org) && (
-                <DeploymentChatCard
-                  session={session}
-                  canExecute={identity.execute}
-                  onOpen={() => {
-                    setDeploymentOrg(org);
-                    setPage("deployments");
-                  }}
-                />
-              )}
-              {session?.error && (
-                <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
-              )}
-              {session?.approvals.map((a) => (
-                <article className="tool-card" key={a.id}>
-                  <h3>{a.title}</h3>
-                  <pre>{a.details}</pre>
-                  {a.questions?.map((q) => {
-                    const key = q.id || q.question;
-                    return (
-                      <label key={key}>
-                        {q.question}
-                        <Input
-                          value={approvalAnswers[a.id]?.[key] || ""}
-                          onChange={(e) =>
-                            setApprovalAnswers((v) => ({
-                              ...v,
-                              [a.id]: { ...v[a.id], [key]: e.target.value },
-                            }))
-                          }
-                        />
-                        {q.options?.map((o) => (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            key={o.label}
-                            onClick={() =>
-                              setApprovalAnswers((v) => ({
-                                ...v,
-                                [a.id]: { ...v[a.id], [key]: o.label },
-                              }))
-                            }
-                          >
-                            {o.label}
-                          </Button>
-                        ))}
-                      </label>
-                    );
-                  })}
-                  <Button
-                    disabled={
-                      busy ||
-                      !identity.execute ||
-                      a.questions?.some((q) => !approvalAnswers[a.id]?.[q.id || q.question]?.trim())
-                    }
-                    onClick={() =>
-                      session &&
-                      void act(() =>
-                        call("answer_work", {
-                          sessionId: session.id,
-                          approvalId: a.id,
-                          allow: true,
-                          answers: approvalAnswers[a.id] || {},
-                        }),
-                      )
-                    }
-                  >
-                    승인·답변
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={busy || !identity.execute}
-                    onClick={() =>
-                      session &&
-                      void act(() =>
-                        call("answer_work", {
-                          sessionId: session.id,
-                          approvalId: a.id,
-                          allow: false,
-                          answers: {},
-                        }),
-                      )
-                    }
-                  >
-                    거절
-                  </Button>
-                </article>
-              ))}
-            </RemoteTranscript>
-            <Dialog open={resumeOpen} onOpenChange={setResumeOpen}>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>대화 이어하기</DialogTitle>
-                </DialogHeader>
-                <ResumeSessionPicker
-                  sessions={data.sessions}
-                  projects={data.projects}
-                  onOpen={async (s) => {
-                    await refresh();
-                    choose(s);
-                    setResumeOpen(false);
-                  }}
-                />
-              </DialogContent>
-            </Dialog>
-            <div className="remote-compose-dock">
-              <CompactionNotice session={session} />
-              <form
-                ref={editForm}
-                className={`today-composer ${attachment.dragging ? "attachment-dragging" : ""}`}
-                {...(queueEdit.editing || (outgoing && !sessionId) ? {} : attachment.events)}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  submit();
-                }}
-              >
-                {!queueEdit.editing &&
-                  identity.execute &&
-                  session &&
-                  text.startsWith("/") &&
-                  !text.includes(" ") &&
-                  commands.some(([id]) => id.startsWith(text)) && (
-                    <div className="slash-menu" aria-label="대화 명령">
-                      {commands
-                        .filter(([id]) => id.startsWith(text))
-                        .map(([id, label]) => (
-                          <Item
-                            size="sm"
-                            type="button"
-                            key={id}
-                            onClick={() => {
-                              if (id === "/resume") {
-                                setResumeOpen(true);
-                                setPrompt("");
-                              } else if (id === "/rename") editTitle();
-                              else {
-                                setPrompt(id);
-                                input.current?.focus();
-                              }
-                            }}
-                          >
-                            <span>
-                              <strong>{id}</strong>
-                              <small>{label}</small>
-                            </span>
-                          </Item>
-                        ))}
-                    </div>
-                  )}
-                {!queueEdit.editing &&
-                  identity.execute &&
-                  /^[/\$]/.test(text) &&
-                  !commands.some(([id]) => id.startsWith(text) || command === id) &&
-                  !skillInvocation?.args && (
-                    <div className="slash-menu" aria-label="스킬 선택">
-                      {skillMatches.map((c) => (
-                        <Item
-                          size="sm"
-                          type="button"
-                          key={c.insert}
-                          onClick={() => {
-                            setPrompt(c.insert);
-                            input.current?.focus();
-                          }}
-                        >
-                          <span>
-                            <strong>{c.insert.trim()}</strong>
-                            <small>스킬</small>
-                          </span>
-                          <span>
-                            {c.description.slice(0, 180)}
-                            {c.description.length > 180 ? "…" : ""}
-                          </span>
-                        </Item>
-                      ))}
-                      {skillCatalog.loading && <output>설치된 스킬 확인 중…</output>}
-                      {skillCatalog.error && (
-                        <p role="alert">
-                          {skillCatalog.error}{" "}
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            type="button"
-                            onClick={skillCatalog.retry}
-                          >
-                            다시 불러오기
-                          </Button>
-                        </p>
-                      )}
-                      {!skillMatches.length &&
-                        !skillCatalog.loading &&
-                        !skillCatalog.error &&
-                        !commands.some(([id]) => id.startsWith(text)) && (
-                          <p>일치하는 스킬이 없어요.</p>
-                        )}
-                    </div>
-                  )}
-                {queueEdit.editing ? (
-                  queueEdit.header
-                ) : (
-                  <>
-                    {attachment.picker}
-                    {attachment.preview}
-                  </>
-                )}
-                <Textarea
-                  bare
-                  ref={input}
-                  aria-label="원격 작업 요청"
-                  placeholder={
-                    identity.execute
-                      ? project?.assistant
-                        ? "T2E에게 할 일을 알려주세요"
-                        : "이어서 요청하세요"
-                      : "조회 전용으로 연결되어 있어요"
-                  }
-                  value={queueEdit.value ?? prompt}
-                  disabled={!identity.execute || queueEdit.busy || voiceActive}
-                  maxLength={queueEdit.editing ? 50000 : undefined}
-                  onChange={(e) =>
-                    queueEdit.editing ? queueEdit.change(e.target.value) : setPrompt(e.target.value)
-                  }
-                  enterKeyHint="enter"
-                  onKeyDown={(e) => {
-                    if (queueEdit.editing && e.key === "Escape") {
-                      e.preventDefault();
-                      queueEdit.cancel();
-                      return;
-                    }
-                    if (
-                      e.key === "Enter" &&
-                      (e.metaKey || e.ctrlKey) &&
-                      !e.nativeEvent.isComposing &&
-                      e.keyCode !== 229
-                    ) {
-                      e.preventDefault();
-                      e.currentTarget.form?.requestSubmit();
-                    }
-                  }}
-                />
-                {queueEdit.editing ? (
-                  queueEdit.actions
-                ) : (
-                  <div className="today-composebar compact-composebar">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      type="button"
-                      className="composer-tools-trigger"
-                      aria-label="파일 첨부"
-                      disabled={!identity.execute || (!!outgoing && !sessionId)}
-                      onClick={attachment.pick}
-                    >
-                      <Plus size={18} />
-                    </Button>
-                    <PermissionControl
-                      value={permission}
-                      onChange={setPermission}
-                      disabled={!identity.execute || active || busy}
-                    />
-                    <Select
-                      label="실행기"
-                      iconOnly
-                      disabled={
-                        !identity.execute ||
-                        active ||
-                        busy ||
-                        !!outgoing ||
-                        !!session?.followUps?.length
-                      }
-                      value={currentProvider}
-                      onValueChange={(v) => setProvider(v as typeof provider)}
-                      options={PROVIDERS.map((v) => ({
-                        value: v,
-                        label: providerName(v, true),
-                        icon: <AgentMark provider={v} />,
-                      }))}
-                    />
-                    <fieldset
-                      data-block="div"
-                      className="composer-model-group"
-                      aria-label="컨텍스트와 모델"
-                    >
-                      <ContextIndicator
-                        session={session?.provider === currentProvider ? session : undefined}
-                      />
-                      {botChat ? (
-                        <ModelSettings
-                          compact
-                          provider={currentProvider}
-                          {...botPick}
-                          autoLabel={leadLabel}
-                          remember={false}
-                          onChange={setBotPick}
-                        />
-                      ) : (
-                        <ModelSettings
-                          compact
-                          provider={currentProvider}
-                          {...settings[currentProvider]}
-                          onChange={(s) => setSettings((v) => ({ ...v, [currentProvider]: s }))}
-                        />
-                      )}
-                    </fieldset>
-                    <VoiceInput
-                      scope={`remote:${projectId}:${sessionId}`}
-                      value={prompt}
-                      onChange={setPrompt}
-                      onActiveChange={setVoiceActive}
-                      disabled={!identity.execute || busy || !!outgoing || !!session?.archived}
-                    />
-                    {session && active && !isCommand && (text || attachment.files.length) ? (
-                      <FollowupControls
-                        disabled={
-                          voiceActive ||
-                          busy ||
-                          !!outgoing ||
-                          !identity.execute ||
-                          attachment.loading
-                        }
-                      />
-                    ) : session && active && !isCommand ? (
-                      <Button
-                        type="button"
-                        disabled={busy || !identity.execute}
-                        onClick={() => void act(() => call("stop_work", { sessionId: session.id }))}
-                        aria-label="작업 중단"
-                      >
-                        <Square size={12} />
-                      </Button>
-                    ) : (
-                      <Button
-                        aria-label="전송"
-                        disabled={
-                          voiceActive ||
-                          busy ||
-                          (!!outgoing && !isCommand) ||
-                          !identity.execute ||
-                          !projectId ||
-                          attachment.loading ||
-                          (!prompt.trim() && !attachment.files.length) ||
-                          session?.archived
-                        }
-                      >
-                        <ArrowUp size={17} />
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </form>
-            </div>
-          </>
-        )}
+        {renderPage()}
       </main>
     </FollowupComposerContext.Provider>
   );

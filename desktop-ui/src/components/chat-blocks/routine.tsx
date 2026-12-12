@@ -4,7 +4,7 @@ import { call } from "@/lib/workspace";
 import { Clock3, Pause, Play, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
-import { StatusBadge } from "../ui/status-badge";
+import { StatusBadge, type StatusTone } from "../ui/status-badge";
 
 type RoutineCard = {
   targetSession?: string | null;
@@ -44,6 +44,37 @@ const date = (value: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+const busyLabels: Record<NonNullable<RoutineCard["whenBusy"]>, string> = {
+  skip: "바쁘면 건너뛰기",
+  reject: "바쁘면 거절",
+  queue: "바쁘면 대기열",
+};
+const statusTones: Record<string, StatusTone> = {
+  success: "success",
+  succeeded: "success",
+  completed: "success",
+  failed: "error",
+  failure: "error",
+};
+const repeat: Record<string, string> = {
+  once: "한 번",
+  daily: "매일",
+  weekdays: "평일",
+  weekly: "매주",
+};
+function getSchedule(item: RoutineCard) {
+  if (item.schedule) return item.schedule;
+  if (item.afterRoutine) return "선행 루틴 완료 후";
+  return `${repeat[item.repeat || ""] || ""} · ${item.nextRun ? date(item.nextRun) : "—"}`;
+}
+
+function RoutineResult({ status }: { status?: string }) {
+  if (!status) return "아직 실행하지 않았어요";
+  return (
+    <StatusBadge tone={statusTones[status] ?? "neutral"}>{labels[status] || status}</StatusBadge>
+  );
+}
+
 export function ChatRoutine({
   id,
   projectId,
@@ -126,19 +157,6 @@ export function ChatRoutine({
       },
     );
   }
-  const repeat: Record<string, string> = {
-    once: "한 번",
-    daily: "매일",
-    weekdays: "평일",
-    weekly: "매주",
-  };
-  const status = item?.lastStatus;
-  const whenBusyLabel =
-    item?.whenBusy === "skip"
-      ? "바쁘면 건너뛰기"
-      : item?.whenBusy === "reject"
-        ? "바쁘면 거절"
-        : "바쁘면 대기열";
   return (
     <section className="chat-block chat-routine" aria-label="루틴" aria-busy={busy}>
       <header>
@@ -148,7 +166,11 @@ export function ChatRoutine({
         </div>
         {item && (
           <div>
-            {item.whenBusy && <StatusBadge tone="neutral">{whenBusyLabel}</StatusBadge>}
+            {item.whenBusy && (
+              <StatusBadge tone="neutral">
+                {busyLabels[item.whenBusy] ?? busyLabels.queue}
+              </StatusBadge>
+            )}
             {(item.agentSettled || item.settledState === "settled") && (
               <StatusBadge tone="success">agent_settled</StatusBadge>
             )}
@@ -167,31 +189,12 @@ export function ChatRoutine({
             </div>
             <div>
               <dt>예약</dt>
-              <dd>
-                {item.schedule ||
-                  (item.afterRoutine
-                    ? "선행 루틴 완료 후"
-                    : `${repeat[item.repeat || ""] || ""} · ${item.nextRun ? date(item.nextRun) : "—"}`)}
-              </dd>
+              <dd>{getSchedule(item)}</dd>
             </div>
             <div>
               <dt>최근 결과</dt>
               <dd>
-                {status ? (
-                  <StatusBadge
-                    tone={
-                      ["success", "succeeded", "completed"].includes(status)
-                        ? "success"
-                        : ["failed", "failure"].includes(status)
-                          ? "error"
-                          : "neutral"
-                    }
-                  >
-                    {labels[status] || status}
-                  </StatusBadge>
-                ) : (
-                  "아직 실행하지 않았어요"
-                )}
+                <RoutineResult status={item.lastStatus} />
                 {item.lastSuccess && <small>최근 성공 {date(item.lastSuccess)}</small>}
               </dd>
             </div>

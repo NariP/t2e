@@ -92,16 +92,19 @@ export function WorktreeLockChip({ lock }: { lock: WorktreeBuildLockInfo }) {
   );
 }
 
-const tone = (s: string): StatusTone =>
-  s === "running" || s === "queued" || s === "sleeping"
-    ? "info"
-    : s === "waiting"
-      ? "warning"
-      : s === "failed"
-        ? "error"
-        : s === "completed"
-          ? "success"
-          : "neutral";
+const taskTones: Record<string, StatusTone> = {
+  running: "info",
+  queued: "info",
+  sleeping: "info",
+  waiting: "warning",
+  failed: "error",
+  completed: "success",
+};
+
+function tone(status: string): StatusTone {
+  const result = taskTones[status];
+  return typeof result === "string" ? result : "neutral";
+}
 
 export function BotTaskBoard({
   bot,
@@ -167,6 +170,10 @@ export function BotTaskBoard({
           const runtime = s as SessionRuntimeMeta;
           const subagents = resolveSubagentCount(runtime, bot, sessions);
           const buildLock = resolveWorktreeBuildLock(runtime);
+          const approvalTitle = s.approvals?.[0]?.title;
+          const lastActivity = s.activities?.at(-1)?.text;
+          const hasDetail = approvalTitle || lastActivity || s.error;
+          const canShowApprovals = nativeWorkspace && !s.archived;
           return (
             <li key={s.id}>
               <Item type="button" onClick={() => onOpen(s)}>
@@ -191,17 +198,16 @@ export function BotTaskBoard({
                   <span>{duration(elapsed)}</span>
                   <span>{relativeTime(s.updatedAt)}</span>
                 </span>
-                {(s.approvals?.[0]?.title || s.activities?.at(-1)?.text || s.error) && (
+                {hasDetail && (
                   <span className="bot-board-line">
-                    {s.approvals?.[0]?.title ||
+                    {approvalTitle ||
                       (s.status === "failed" && s.error
                         ? errorMessage(s.error, "맡긴 일을 마치지 못했어요.")
-                        : s.activities.at(-1)?.text)}
+                        : lastActivity)}
                   </span>
                 )}
               </Item>
-              {nativeWorkspace &&
-                !s.archived &&
+              {canShowApprovals &&
                 s.approvals?.map((a) => (
                   <ApprovalCard
                     key={a.id}
@@ -242,10 +248,8 @@ export function BotTaskBoard({
 export function TaskModelChip({ session }: { session: Session }) {
   const m = taskModel(session);
   if (!m.tier && !m.model) return null;
-  const text = [
-    tierLabel(m.tier),
-    m.model ? `${modelLabel(m.model)}${m.effort ? ` · ${m.effort}` : ""}` : "",
-  ]
+  const effort = m.effort ? ` · ${m.effort}` : "";
+  const text = [tierLabel(m.tier), m.model ? `${modelLabel(m.model)}${effort}` : ""]
     .filter(Boolean)
     .join(" · ");
   return (

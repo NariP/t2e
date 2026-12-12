@@ -16,6 +16,36 @@ import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
+function matchesAdapter(adapter: Connector["adapter"], type: string) {
+  switch (type) {
+    case "all":
+      return true;
+    case "api":
+      return ["api-key", "password"].includes(adapter);
+    case "agent":
+      return ["cli", "subscription"].includes(adapter);
+    default:
+      return adapter === type;
+  }
+}
+
+const apiLabels: Partial<Record<NonNullable<Connector["api"]>["kind"], string>> = {
+  audio: "음악",
+  comfyui: "워크플로",
+};
+
+function getConnectionLabel(item: Connector) {
+  if (item.api?.resources) return "API·CLI 조회";
+  if (item.api) return `${apiLabels[item.api.kind] ?? "API"} 실행 연결`;
+  if (item.adapter === "browser") return "브라우저 연결";
+  return item.capabilities.join(" · ");
+}
+
+function getOrgPrefix(org: Connector["org"]) {
+  if (!org || !ORGS.some((o) => o.id === org && !o.personal)) return "";
+  return `${org.charAt(0).toUpperCase()}${org.slice(1)} · `;
+}
+
 export function ConnectorPanel({
   org,
   onOpenBrowser,
@@ -77,22 +107,20 @@ export function ConnectorPanel({
     void loadMade();
   }, [loadMade]);
   signals.connectorsChange.useOn(() => void loadMade());
+  const query = search.toLowerCase();
   const shownMade = made.filter(
     (item) =>
-      ["all", "api"].includes(type) &&
-      item.bundle.manifest.name.toLowerCase().includes(search.toLowerCase()),
+      ["all", "api"].includes(type) && item.bundle.manifest.name.toLowerCase().includes(query),
   );
-  const visible = items.filter(
-    (c) =>
-      (type === "all" ||
-        (type === "api"
-          ? ["api-key", "password"].includes(c.adapter)
-          : type === "agent"
-            ? ["cli", "subscription"].includes(c.adapter)
-            : c.adapter === type)) &&
+  function matchesFilters(c: Connector) {
+    return (
+      matchesAdapter(c.adapter, type) &&
       connectorVisible(c, org) &&
-      `${c.name} ${c.org || ""}`.toLowerCase().includes(search.toLowerCase()),
-  );
+      `${c.name} ${c.org || ""}`.toLowerCase().includes(query)
+    );
+  }
+  const visible = items.filter(matchesFilters);
+  const canConfigureTelegram = nativeWorkspace && org !== "all";
   return (
     <section className="tool-pane">
       <div className="tool-controls">
@@ -140,16 +168,8 @@ export function ConnectorPanel({
             <div>
               <strong>{item.name}</strong>
               <small>
-                {item.org && ORGS.some((o) => o.id === item.org && !o.personal)
-                  ? `${item.org.charAt(0).toUpperCase()}${item.org.slice(1)} · `
-                  : ""}
-                {item.api?.resources
-                  ? "API·CLI 조회"
-                  : item.api
-                    ? `${item.api.kind === "audio" ? "음악" : item.api.kind === "comfyui" ? "워크플로" : "API"} 실행 연결`
-                    : item.adapter === "browser"
-                      ? "브라우저 연결"
-                      : item.capabilities.join(" · ")}
+                {getOrgPrefix(item.org)}
+                {getConnectionLabel(item)}
               </small>
             </div>
             {item.adapter === "browser" ? (
@@ -164,7 +184,7 @@ export function ConnectorPanel({
             ) : (
               <Button
                 variant="ghost"
-                disabled={item.id === "telegram" && (!nativeWorkspace || org === "all")}
+                disabled={item.id === "telegram" && !canConfigureTelegram}
                 onClick={() =>
                   item.id === "telegram"
                     ? setTelegramOpen(true)

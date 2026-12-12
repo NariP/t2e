@@ -7,6 +7,22 @@ import { TaskLine } from "../bot-flows-live";
 import { Input } from "../ui/input";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 type Filter = "open" | "done" | "all";
+function getEmptyMessage(query: string, filter: Filter) {
+  if (query) return "찾는 task가 없어요.";
+  return filter === "open" ? "진행 중인 task가 없어요." : "task가 없어요.";
+}
+
+function groupByDay(shownDone: TaskRow[]) {
+  const days: [string, TaskRow[]][] = [];
+  for (const r of shownDone) {
+    const d = dayBucket(r.endedAt);
+    const last = days.at(-1);
+    if (last?.[0] === d) last[1].push(r);
+    else days.push([d, [r]]);
+  }
+  return days;
+}
+
 export function TaskPanel() {
   const target = useTaskPanelTarget();
   const data = useBotView(target.botId || "");
@@ -45,13 +61,7 @@ export function TaskPanel() {
       onToggle={() => setPicked((p) => (p === r.id ? "" : r.id))}
     />
   );
-  const days: [string, TaskRow[]][] = [];
-  for (const r of shownDone) {
-    const d = dayBucket(r.endedAt);
-    const last = days.at(-1);
-    if (last?.[0] === d) last[1].push(r);
-    else days.push([d, [r]]);
-  }
+  const days = groupByDay(shownDone);
   return (
     <div className="task-panel">
       <p className="task-panel-title">
@@ -86,13 +96,7 @@ export function TaskPanel() {
           </div>
         ))}
         {!shownOpen.length && !days.length && (
-          <p className="task-panel-empty">
-            {q
-              ? "찾는 task가 없어요."
-              : filter === "open"
-                ? "진행 중인 task가 없어요."
-                : "task가 없어요."}
-          </p>
+          <p className="task-panel-empty">{getEmptyMessage(q, filter)}</p>
         )}
       </div>
     </div>

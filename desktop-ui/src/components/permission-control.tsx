@@ -9,12 +9,18 @@ const modes: [Mode, ...Mode[]] = [
   ["guarded", "위험한 것만", "삭제·배포·결제처럼 영향이 큰 작업만 먼저 물어봐요."],
   ["ask", "승인 요청", "승인이 필요한 작업은 실행 전에 확인해요."],
 ];
+const modeIcons: Record<PermissionMode, typeof Shield> = {
+  bypass: Shield,
+  guarded: ShieldAlert,
+  ask: ShieldCheck,
+};
 export function PermissionControl({
   value,
   onChange,
   disabled = false,
 }: { value: PermissionMode; onChange: (v: PermissionMode) => void; disabled?: boolean }) {
   const current = modes.find((m) => m[0] === value) ?? modes[0];
+  const Icon = modeIcons[value] ?? ShieldCheck;
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -26,13 +32,7 @@ export function PermissionControl({
           disabled={disabled}
           aria-label={`실행 권한: ${current[1]}`}
         >
-          {value === "bypass" ? (
-            <Shield size={16} />
-          ) : value === "guarded" ? (
-            <ShieldAlert size={16} />
-          ) : (
-            <ShieldCheck size={16} />
-          )}
+          <Icon size={16} />
         </Button>
       </PopoverTrigger>
       <PopoverContent
