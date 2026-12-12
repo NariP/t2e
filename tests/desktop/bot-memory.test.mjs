@@ -38,10 +38,20 @@ test("a bot edits its memory line by line through bot_remember up to 8,000 chara
   );
   assert.equal(await memory(), `Reply in three lines\n${long}`);
   await s.click("봇 설정");
+  const factsTab = await until(
+    () =>
+      s.all('.bot-settings [role="tab"]').find((el) => el.textContent.trim() === "Curated Facts"),
+    "Curated Facts tab",
+  );
+  factsTab.dispatchEvent(
+    new app.view.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }),
+  );
+  factsTab.click();
   const field = await until(
     () =>
-      s.all(".bot-settings label").find((el) => el.firstChild?.textContent.trim() === "기억")
-        ?.control,
+      s
+        .all(".bot-settings textarea")
+        .find((el) => el.getAttribute("aria-label") === "Curated Facts 기억"),
     "memory field",
   );
   assert.equal(field.value, `Reply in three lines\n${long}`);

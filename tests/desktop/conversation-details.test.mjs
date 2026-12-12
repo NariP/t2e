@@ -82,8 +82,11 @@ test("project memory opened from the conversation is added, edited and deleted t
     async () => (await runs(app)).find((row) => row.text === "Check the release"),
     "run",
   );
-  assert.match(call.memory, /Release rule\\nShip on Fridays|Ship on Fridays/);
-  assert.doesNotMatch(call.memory, /staging database/);
+  const memoryText = Array.isArray(call.memory)
+    ? call.memory.map(([, text]) => text).join("\n")
+    : String(call.memory ?? "");
+  assert.match(memoryText, /Release rule[\s\n]+Ship on Fridays|Ship on Fridays/);
+  assert.doesNotMatch(memoryText, /staging database/);
   assert.deepEqual(problems(app), []);
 });
 
@@ -95,8 +98,9 @@ test("the composer shows the remaining context and cache hit rate the runner rep
   await ui.send("Fixture context report");
   const indicator = await ui.buttonStarting("컨텍스트 75% 남음 · 캐시 적중 90%");
   indicator.click();
-  await ui.shows("50,000 / 200,000 토큰 사용");
-  await ui.shows("캐시 적중률 90%");
+  await ui.shows("Context X-Ray");
+  await ui.shows("50,000 / 200,000 토큰");
+  await ui.shows("캐시 90%");
   assert.deepEqual(problems(app), []);
 });
 
