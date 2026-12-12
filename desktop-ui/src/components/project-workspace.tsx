@@ -22,6 +22,7 @@ import { LatestMessageButton } from "./latest-message-button";
 import { ProjectDiffTab, ProjectMemoryDialog, ProjectMemoryTab } from "./project-tabs";
 import { ReplyChip } from "./reply-quote";
 import {
+  BuildLockBanner,
   InterruptedWorkBanner,
   SkillPromotionBanner,
   type SkillPromotionSuggestion,
@@ -315,17 +316,9 @@ export function ProjectWorkspace({
   const [tab, setTab] = useState<"chat" | "diff" | "memory" | "artifacts">("chat");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [ackedInterrupted, setAckedInterrupted] = useState<string[]>(() =>
-    readStoredJson<string[]>("t2e.interrupted-work-acked", []),
-  );
   const [dismissedPromos, setDismissedPromos] = useState<string[]>(() =>
     readStoredJson<string[]>("t2e.skill-promo-dismissed", []),
   );
-  const acknowledgeInterrupted = (ids: string[]) => {
-    const next = [...new Set([...ackedInterrupted, ...ids])];
-    setAckedInterrupted(next);
-    writeStoredJson("t2e.interrupted-work-acked", next);
-  };
   const dismissSkillPromo = (promoId: string) => {
     const next = dismissedPromos.includes(promoId)
       ? dismissedPromos
@@ -962,9 +955,6 @@ export function ProjectWorkspace({
                 {tab === "chat" && (
                   <>
                     {(() => {
-                      const interruptedItems = extractInterruptedWorkForThread(session).filter(
-                        (item) => !ackedInterrupted.includes(item.id),
-                      );
                       const sessionExtras = session as
                         | (typeof session & {
                             skillPromotion?: SkillPromotionSuggestion | null;
@@ -977,14 +967,16 @@ export function ProjectWorkspace({
                         skillPromo && !dismissedPromos.includes(skillPromo.id) ? skillPromo : null;
                       return (
                         <>
-                          {interruptedItems.length > 0 && (
-                            <InterruptedWorkBanner
-                              items={interruptedItems}
-                              onDismiss={(item) => acknowledgeInterrupted([item.id])}
-                              onAcknowledgeAll={() =>
-                                acknowledgeInterrupted(interruptedItems.map((item) => item.id))
-                              }
-                            />
+                          {session && (
+                            <>
+                              <InterruptedWorkBanner
+                                thread={session.id}
+                                items={extractInterruptedWorkForThread(session)}
+                              />
+                              {!project.assistant && (
+                                <BuildLockBanner key={session.id} thread={session.id} />
+                              )}
+                            </>
                           )}
                           {visibleSkillPromo && (
                             <SkillPromotionBanner
