@@ -52,13 +52,7 @@ import {
   useWorkspaceError,
   useWorkspaceProjects,
 } from "@/lib/use-workspace";
-import {
-  type PermissionMode,
-  type Session,
-  call,
-  nativeWorkspace,
-  remoteWorkspace,
-} from "@/lib/workspace";
+import { type PermissionMode, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { workspaceStore } from "@/lib/workspace-store";
 import { ArrowRight, ArrowUp, FolderOpen, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -72,6 +66,7 @@ import { PermissionControl } from "./permission-control";
 import type { WorkSeed } from "./project-workspace";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
+import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
 import { Button } from "./ui/button";
@@ -301,8 +296,7 @@ function welcomeTitle(waiting: number, running: number) {
   if (running) return "맡겨 둔 작업을 진행하고 있어요.";
   return "오늘 할 일을 같이 정리해요.";
 }
-function TodayWelcome() {
-  const { projects, waiting, running } = useBriefing();
+function TodayWelcome({ projects, waiting, running }: Briefing) {
   return (
     <>
       <div className="today-welcome">
@@ -335,11 +329,19 @@ function TodayWelcome() {
   );
 }
 function TodayBriefing({
+  summary,
+  close,
   onOpen,
   onAgents,
   onRoutines,
-}: { onOpen: Launch; onAgents: () => void; onRoutines: () => void }) {
-  const { projects, waiting, running, cards, openThreads, refresh } = useBriefing();
+}: {
+  summary: ReturnType<typeof useBriefing>;
+  close?: () => void;
+  onOpen: Launch;
+  onAgents: () => void;
+  onRoutines: () => void;
+}) {
+  const { projects, waiting, running, cards, openThreads, refresh } = summary;
   const [threadBusy, setThreadBusy] = useState("");
   const [threadError, setThreadError] = useState("");
 
@@ -349,21 +351,27 @@ function TodayBriefing({
       return;
     }
     if (/^https?:\/\//i.test(item.sourceRef)) {
+      close?.();
       signals.openChatLink.send({ url: item.sourceRef, org: item.org });
       return;
     }
     if (item.sourceKind === "notice") {
       setThreadError("");
       void attempt(
-        () => call("inbox_open", { org: item.org, id: item.sourceId }),
+        async () => {
+          await call("inbox_open", { org: item.org, id: item.sourceId });
+          close?.();
+        },
         (e) => setThreadError(errorMessage(e, "원문 알림을 열지 못했어요.")),
       );
       return;
     }
+    close?.();
     openCapture({ view: "todo", id: item.sourceId });
   }
 
-  async function completeThread(item: OpenThreadItem) {
+  async function updateThread(item: OpenThreadItem, action: "complete" | "archive") {
+    const archive = action === "archive";
     setThreadBusy(item.id);
     setThreadError("");
     await attempt(
@@ -372,15 +380,12 @@ function TodayBriefing({
           const rows = await readRecords<JournalEntry[]>("journal", []);
           const row = rows.find((r) => r.id === item.sourceId);
           if (row) {
-            await mutateRecord(
-              "journal",
-              row.id,
-              setTodoStatus(row, "done", undefined, "오늘에서 완료"),
-              row,
-            );
+            const next = archive ? null : setTodoStatus(row, "done", undefined, "오늘에서 완료");
+            await mutateRecord("journal", row.id, next, row);
           }
         } else if (item.sourceKind === "notice") {
-          await call("inbox_mark", { org: item.org, id: item.sourceId, read: true });
+          const change = archive ? { archived: true } : { read: true };
+          await call("inbox_mark", { org: item.org, id: item.sourceId, ...change });
         } else if (item.sourceKind === "routine") {
           await call("chat_routine_toggle", {
             id: item.routineId ?? item.sourceId,
@@ -389,35 +394,14 @@ function TodayBriefing({
           });
         }
         refresh();
+        close?.();
       },
-      (e) => setThreadError(errorMessage(e, "미결 과제를 완료하지 못했어요.")),
-      () => setThreadBusy(""),
-    );
-  }
-
-  async function archiveThread(item: OpenThreadItem) {
-    setThreadBusy(item.id);
-    setThreadError("");
-    await attempt(
-      async () => {
-        if (item.sourceKind === "notice") {
-          await call("inbox_mark", { org: item.org, id: item.sourceId, archived: true });
-        } else if (item.sourceKind === "journal") {
-          const rows = await readRecords<JournalEntry[]>("journal", []);
-          const row = rows.find((r) => r.id === item.sourceId);
-          if (row) {
-            await mutateRecord("journal", row.id, null, row);
-          }
-        } else if (item.sourceKind === "routine") {
-          await call("chat_routine_toggle", {
-            id: item.routineId ?? item.sourceId,
-            enabled: false,
-            expected: true,
-          });
-        }
-        refresh();
+      (e) => {
+        const message = archive
+          ? "미결 과제를 보관하지 못했어요."
+          : "미결 과제를 완료하지 못했어요.";
+        setThreadError(errorMessage(e, message));
       },
-      (e) => setThreadError(errorMessage(e, "미결 과제를 보관하지 못했어요.")),
       () => setThreadBusy(""),
     );
   }
@@ -433,7 +417,10 @@ function TodayBriefing({
             </div>
             <h3>{s.title}</h3>
             <p>{s.last || "대화와 작업 기록을 확인할 수 있어요."}</p>
-            <ResumeButton session={s} onOpen={onOpen} />
+            <Button variant="outline" onClick={() => onOpen("", s.projectId, s.id, s.provider)}>
+              {s.status === "waiting" ? "요청 확인하기" : "대화 이어가기"}
+              <ArrowRight size={14} />
+            </Button>
           </article>
         ))}
         {!cards.length && (
@@ -452,8 +439,8 @@ function TodayBriefing({
         busyId={threadBusy}
         error={threadError}
         onOpenSource={openSource}
-        onComplete={(item) => void completeThread(item)}
-        onArchive={(item) => void archiveThread(item)}
+        onComplete={(item) => void updateThread(item, "complete")}
+        onArchive={(item) => void updateThread(item, "archive")}
       />
       <JournalPanel org="all" compact />
       <Button variant="ghost" size="xs" className="today-status" onClick={onAgents}>
@@ -461,20 +448,6 @@ function TodayBriefing({
         <ArrowRight size={15} />
       </Button>
     </>
-  );
-}
-function ResumeButton({
-  session: s,
-  onOpen,
-}: {
-  session: Pick<Session, "id" | "projectId" | "provider" | "status">;
-  onOpen: (text: string, projectId?: string, sessionId?: string, provider?: Provider) => void;
-}) {
-  return (
-    <Button variant="outline" onClick={() => onOpen("", s.projectId, s.id, s.provider)}>
-      {s.status === "waiting" ? "요청 확인하기" : "대화 이어가기"}
-      <ArrowRight size={14} />
-    </Button>
   );
 }
 export function TodayWorkspace({
@@ -743,17 +716,46 @@ export function TodayWorkspace({
       else setError("이 화면은 미리보기예요. 대화를 보내려면 Mac의 T2E 앱을 열어 주세요.");
       return;
     }
+    openProject(text, projectId, sessionId, p, attachment.files);
+    attachment.clear();
+  };
+  const openProject = (
+    text: string,
+    projectId?: string,
+    sessionId?: string,
+    p = provider,
+    attachments?: WorkSeed["attachments"],
+  ) => {
     onProject({
       prompt: text,
       provider: p,
       ...settings[p],
       projectId,
       sessionId,
-      attachments: attachment.files,
+      attachments,
       nonce: Date.now(),
     });
-    attachment.clear();
   };
+  const summary = useBriefing();
+  const renderBriefing = (close?: () => void) => (
+    <TodayBriefing
+      summary={summary}
+      close={close}
+      onOpen={(...args) => {
+        if (!close) return launch(...args);
+        close();
+        openProject(...args);
+      }}
+      onAgents={() => {
+        close?.();
+        open("agents");
+      }}
+      onRoutines={() => {
+        close?.();
+        signals.navigate.send("routines");
+      }}
+    />
+  );
   const transcriptMeta = (
     <div className="transcript-meta">
       {assistant && !submission.isPreviousFailure(assistant) && (
@@ -798,7 +800,7 @@ export function TodayWorkspace({
       <section className={`today-workspace ${conversation ? "is-conversation" : ""}`}>
         <div className="today-scroll" ref={scroll} onScroll={follow.onScroll}>
           <div className="today-content">
-            {!conversation && <TodayWelcome />}
+            {!conversation && <TodayWelcome {...summary} />}
             {data.error && <p role="alert">{data.error}</p>}
             <StorageNotice
               onCleanup={(request) => {
@@ -904,18 +906,21 @@ export function TodayWorkspace({
                 <p role="alert">{errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}</p>
               )}
             </div>
-            {!conversation && (
-              <TodayBriefing
-                onOpen={launch}
-                onAgents={() => open("agents")}
-                onRoutines={() => signals.navigate.send("routines")}
-              />
-            )}
+            {!conversation && renderBriefing()}
           </div>
         </div>
         <div className="today-composer-dock">
           {conversation && follow.away && (
             <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
+          )}
+          {conversation && (
+            <TodayBriefingPopover
+              waiting={summary.waiting}
+              running={summary.running}
+              openCount={summary.openThreads.length}
+            >
+              {renderBriefing}
+            </TodayBriefingPopover>
           )}
           <form
             ref={editForm}
