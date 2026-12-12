@@ -1,3 +1,4 @@
+use super::open_threads;
 use crate::{profile::ProfileRoot, workspace::model::database};
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -26,7 +27,7 @@ pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
         return Err("Choose a visible organization.".into());
     }
     let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
     let projects:i64=tx.query_row("SELECT count(*) FROM spaces WHERE connected=1 AND kind='project' AND (?1 IS NULL OR org=?1) AND org NOT IN (SELECT value FROM json_each(?2))",params![org,orgs.to_string()],|r|r.get(0)).map_err(err)?;
     let mut st=tx.prepare("WITH active AS (
@@ -49,18 +50,37 @@ pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
     }
     drop(rows);
     drop(st);
-    let hidden_orgs: Vec<String> = orgs
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-    let open_threads = crate::today::open_threads::list(&tx, org.unwrap_or("all"), &hidden_orgs)?;
+    let hidden_ids = |values: &Value| {
+        values
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let hidden_orgs: Vec<String> = hidden_ids(&orgs);
+    let hidden_bots: Vec<String> = hidden_ids(&bots);
+    let now = chrono::Local::now();
+    let items = open_threads::refresh(
+        &tx,
+        org.unwrap_or_default(),
+        &hidden_orgs,
+        &hidden_bots,
+        now.timestamp(),
+    )?;
+    tx.commit().map_err(err)?;
+    let groups = open_threads::group_by_due_bucket(&items, now);
+    let snapshot = open_threads::render_groups(&groups, 1500);
+    let ids: std::collections::BTreeMap<_, _> = groups
+        .iter()
+        .map(|(key, items)| (key, items.iter().map(|i| &i.id).collect::<Vec<_>>()))
+        .collect();
     Ok(
-        json!({"projects":projects,"waiting":waiting,"running":running,"cards":cards,"openThreads":open_threads}),
+        json!({"projects":projects,"waiting":waiting,"running":running,"cards":cards,
+        "openThreads":items,"openThreadBuckets":ids,"openThreadsSnapshot":snapshot}),
     )
 }
 #[tauri::command(async)]

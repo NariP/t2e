@@ -21,6 +21,14 @@ fn err(e: impl ToString) -> String {
 }
 pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS today_dialogues(request TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS today_balances(org TEXT NOT NULL,service TEXT NOT NULL,value TEXT NOT NULL,unit TEXT NOT NULL,PRIMARY KEY(org,service)); CREATE TABLE IF NOT EXISTS today_proposals(id INTEGER PRIMARY KEY,org TEXT NOT NULL,title TEXT NOT NULL,state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS saved_requests(id INTEGER PRIMARY KEY,org TEXT NOT NULL,text TEXT NOT NULL,runner TEXT NOT NULL,done INTEGER NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch())); CREATE INDEX IF NOT EXISTS saved_requests_org ON saved_requests(org,id); CREATE TABLE IF NOT EXISTS bot_report(bot TEXT PRIMARY KEY REFERENCES spaces(id),hm TEXT NOT NULL,enabled INTEGER NOT NULL,language TEXT NOT NULL,last_day TEXT); CREATE TABLE IF NOT EXISTS bot_daily_received(bot TEXT NOT NULL REFERENCES spaces(id),day TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id),PRIMARY KEY(bot,day));").map_err(err)?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS today_message_times(
+        message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL DEFAULT(unixepoch()));
+        CREATE INDEX IF NOT EXISTS today_messages_at ON today_message_times(at);",
+    )
+    .map_err(err)?;
+    db.execute_batch(open_threads::SCHEMA).map_err(err)?;
     db.execute_batch(proposals::SCHEMA).map_err(err)?;
     db.execute_batch(bots::renderer::SCHEMA).map_err(err)?;
     db.execute_batch(bots::SCHEMA).map_err(err)?;
@@ -68,6 +76,17 @@ pub enum Action {
         language: String,
     },
     OpenThreads,
+    ContinueInProject {
+        thread: String,
+        project: String,
+        #[serde(default, rename = "messageIds")]
+        message_ids: Vec<i64>,
+    },
+    SnoozeOpenThread {
+        id: String,
+        #[serde(rename = "snoozeUntil")]
+        snooze_until: Option<i64>,
+    },
 }
 fn drafts(db: &Connection, org: &str) -> Result<Value> {
     let mut q=db.prepare("SELECT json_object('id',id,'text',text,'runner',runner,'done',json(CASE WHEN done THEN 'true' ELSE 'false' END),'created',created) FROM saved_requests WHERE org=? ORDER BY id DESC").map_err(err)?;
@@ -166,7 +185,35 @@ fn dispatch_visible(
             set_report(db, org, &bot, &time, enabled, &language)?;
             report(db, org, &bot)
         }
-        Action::OpenThreads => serde_json::to_value(open_threads::list(db, org, &[])?).map_err(err),
+        Action::ContinueInProject {
+            thread,
+            project,
+            message_ids,
+        } => serde_json::to_value(dialogue::build_continue_in_project_handoff(
+            db,
+            org,
+            &thread,
+            &project,
+            &message_ids,
+            hidden,
+        )?)
+        .map_err(err),
+        Action::OpenThreads => {
+            if org.trim() != org || org.eq_ignore_ascii_case("all") {
+                return Err("Choose a single organization.".into());
+            }
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(err)?;
+            let items =
+                open_threads::refresh(&tx, org, &[], hidden, chrono::Utc::now().timestamp())?;
+            tx.commit().map_err(err)?;
+            serde_json::to_value(items).map_err(err)
+        }
+        Action::SnoozeOpenThread { id, snooze_until } => {
+            open_threads::snooze_open_thread(db, org, &id, snooze_until, hidden)?;
+            Ok(json!({"id":id,"snoozeUntil":snooze_until}))
+        }
     }
 }
 #[tauri::command(async)]
@@ -197,3 +244,6 @@ pub fn today_control(
 pub mod dialogue;
 
 pub mod balance;
+
+#[cfg(test)]
+mod proactive_tests;
