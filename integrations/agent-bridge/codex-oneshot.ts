@@ -4,7 +4,7 @@ import {createInterface} from 'node:readline';
 import type {Interface} from 'node:readline';
 import type {Readable, Writable} from 'node:stream';
 import {mkdtempSync, mkdirSync, symlinkSync, existsSync, rmSync} from 'node:fs';
-import {tmpdir, homedir} from 'node:os';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 export interface OneShotParams { model?: string; config: {model_reasoning_effort: string; [key: string]: unknown}; [key: string]: unknown }
