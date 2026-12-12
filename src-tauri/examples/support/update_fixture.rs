@@ -1,91 +1,105 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
-use t2e::{
-    profile::ProfileRoot,
-    storage::release::{self, Delivery, Release},
-};
-struct Fixture<'a>(&'a Path);
+use rustix::fs::{renameat_with, RenameFlags, CWD};
+use semver::Version;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path, process::Command};
+use t2e::profile::ProfileRoot;
+use tauri_plugin_updater::{target, RemoteRelease, RemoteReleaseInner};
+
+const APP: &str = "UpdateFixture.app";
+const ARCHIVE: &str = "UpdateFixture.app.tar.gz";
+
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-fn version(dir: &Path) -> Result<String, String> {
-    let plist = dir.join("UpdateFixture.app/Contents/Info.plist");
-    let result = Command::new("/usr/libexec/PlistBuddy")
-        .args(["-c", "Print :CFBundleShortVersionString"])
-        .arg(plist)
-        .output()
-        .map_err(error)?;
-    if !result.status.success() {
-        return Err("Missing test app version".into());
-    }
-    Ok(String::from_utf8_lossy(&result.stdout).trim().into())
+
+#[derive(Deserialize)]
+struct BundleInfo {
+    #[serde(rename = "CFBundleIdentifier")]
+    identifier: String,
+    #[serde(rename = "CFBundleShortVersionString")]
+    version: Version,
 }
-fn command(bin: &str, args: &[&Path]) -> Result<(), String> {
-    let status = Command::new(bin).args(args).output().map_err(error)?;
-    if !status.status.success() {
-        return Err(format!("Fixture command failed: {bin}"));
+
+fn bundle_version(bundle: &Path) -> Result<Version, String> {
+    let info: BundleInfo = plist::from_file(bundle.join("Contents/Info.plist")).map_err(error)?;
+    if info.identifier != "invalid.test.t2e-update" {
+        return Err("Unexpected fixture app".into());
+    }
+    Ok(info.version)
+}
+
+struct Offer {
+    version: Version,
+    digest: String,
+}
+
+fn available(root: &Path) -> Result<Option<Offer>, String> {
+    if !root.join("update-fixture").is_file() {
+        return Ok(None);
+    }
+    let bytes = fs::read(root.join("feed/latest.json")).map_err(error)?;
+    let release: RemoteRelease = serde_json::from_slice(&bytes).map_err(error)?;
+    let RemoteReleaseInner::Static { mut platforms } = release.data else {
+        return Err("Expected a static Tauri update feed".into());
+    };
+    let platform = target().ok_or("Unsupported fixture platform")?;
+    let artifact = platforms
+        .remove(&platform)
+        .ok_or("Missing fixture platform")?;
+    if artifact.url.as_str() != format!("https://updates.example.invalid/{ARCHIVE}") {
+        return Err("Unexpected fixture URL".into());
+    }
+    let current = bundle_version(&root.join("installed").join(APP))?;
+    Ok(release
+        .version
+        .cmp_precedence(&current)
+        .is_gt()
+        .then_some(Offer {
+            version: release.version,
+            digest: artifact.signature,
+        }))
+}
+
+fn run(command: &mut Command) -> Result<(), String> {
+    let output = command.output().map_err(error)?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
     Ok(())
 }
-impl Delivery for Fixture<'_> {
-    type Package = PathBuf;
-    fn verified_manifest(&mut self) -> Result<Release, String> {
-        t2e::storage::verify_manifest(
-            &self.0.join("test-public.pem"),
-            &self.0.join("feed/release.json.sig"),
-            &self.0.join("feed/release.json"),
-        )
-    }
-    fn verify_package(&mut self, offer: &Release) -> Result<PathBuf, String> {
-        if offer.url != "https://updates.example.invalid/t2e.pkg" {
-            return Err("Unexpected fixture host".into());
-        }
-        let pkg = self.0.join("t2e.pkg");
-        t2e::storage::verify_digest(&pkg, &offer.sha256)?;
-        Ok(pkg)
-    }
-    fn start(&mut self, pkg: PathBuf) -> Result<(), String> {
-        let staging = tempfile::tempdir_in(self.0).map_err(error)?;
-        let expanded = staging.path().join("extracted");
-        command(
-            "/usr/sbin/pkgutil",
-            &[Path::new("--expand-full"), &pkg, &expanded],
-        )?;
-        let payload = expanded.join("Payload");
-        let bundle = payload.join("UpdateFixture.app");
-        command(
-            "/usr/bin/codesign",
-            &[Path::new("--verify"), Path::new("--strict"), &bundle],
-        )?;
-        let next = version(&payload)?;
-        if next != "0.2.0" {
-            return Err("Unexpected fixture version".into());
-        }
-        let current = self.0.join("installed/UpdateFixture.app");
-        let previous = staging.path().join("previous.app");
-        fs::rename(&current, &previous).map_err(error)?;
-        if let Err(e) = fs::rename(bundle, &current) {
-            fs::rename(previous, current).map_err(error)?;
-            return Err(error(e));
-        }
-        fs::write(self.0.join("apply-receipt"), next).map_err(error)
-    }
-}
+
 #[tauri::command(async)]
 pub fn release_status(root: tauri::State<ProfileRoot>) -> Result<Option<String>, String> {
-    if !root.0.join("update-fixture").is_file() {
-        return Ok(None);
-    }
-    release::available(&mut Fixture(&root.0), &version(&root.0.join("installed"))?)
+    Ok(available(&root.0)?.map(|offer| offer.version.to_string()))
 }
+
 #[tauri::command(async)]
 pub fn release_install(root: tauri::State<ProfileRoot>, version: String) -> Result<(), String> {
-    if !root.0.join("update-fixture").is_file() {
-        return Err("No synthetic update fixture".into());
+    let root = &root.0;
+    let offer = available(root)?
+        .filter(|offer| offer.version.to_string() == version)
+        .ok_or("The available version changed. Check again.")?;
+    let bytes = fs::read(root.join(ARCHIVE)).map_err(error)?;
+    if format!("{:x}", Sha256::digest(&bytes)) != offer.digest {
+        return Err("Update archive digest mismatch".into());
     }
-    let current = self::version(&root.0.join("installed"))?;
-    release::install(&mut Fixture(&root.0), &current, &version)
+    let staging = tempfile::tempdir_in(root).map_err(error)?;
+    let verified = staging.path().join(ARCHIVE);
+    fs::write(&verified, bytes).map_err(error)?;
+    run(Command::new("/usr/bin/tar")
+        .arg("-xzf")
+        .arg(verified)
+        .arg("-C")
+        .arg(staging.path()))?;
+    let bundle = staging.path().join(APP);
+    run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict"])
+        .arg(&bundle))?;
+    if bundle_version(&bundle)? != offer.version {
+        return Err("Unexpected fixture version".into());
+    }
+    let current = root.join("installed").join(APP);
+    renameat_with(CWD, &bundle, CWD, &current, RenameFlags::EXCHANGE).map_err(error)?;
+    fs::write(root.join("apply-receipt"), version).map_err(error)
 }

@@ -28,7 +28,6 @@
     "smoke:screen": "node --import ./tests/fixtures/network-guard.mjs --test tests/desktop/onboarding-guide.test.mjs tests/desktop/workbench-panels.test.mjs",
     "smoke:browser": "node --import ./tests/fixtures/network-guard.mjs --test tests/desktop/browser-chrome.test.mjs",
     "smoke:voice": "node --import ./tests/fixtures/network-guard.mjs --test tests/voice/*.test.mjs",
-    "package:installer": "node scripts/package-installer.mjs",
     "test:explore": "node scripts/explore.mjs",
     "audit:commands": "node scripts/desktop-commands.mjs",
     "test:renderer": "node --import ./tests/fixtures/network-guard.mjs --test tests/desktop/command-contract.test.mjs tests/desktop/renderer-actions.test.mjs && pnpm --filter @t2e/desktop-ui test",

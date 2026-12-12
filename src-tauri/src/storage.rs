@@ -1,6 +1,5 @@
 pub mod creative;
 mod disk;
-mod macos_update;
 pub(crate) mod media;
 pub mod media_host;
 #[cfg(test)]
@@ -10,18 +9,16 @@ mod output_tests;
 pub(crate) mod outputs;
 mod power;
 pub mod project_host;
-pub mod release;
+mod release;
 pub mod renderer_files;
 pub mod runner_files;
 mod tauri_update;
-pub use macos_update::{verify_digest, verify_manifest};
 #[cfg(test)]
 mod tests;
 
 use crate::profile::ProfileRoot;
 use chrono::{Local, Timelike};
 use disk::{Plan, Report, Result};
-use macos_update::MacDistribution;
 use power::{Mode, SleepSettings};
 use serde::Serialize;
 use std::{
@@ -30,7 +27,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, State};
-use tauri_update::UpdateChannel;
 
 #[derive(Default)]
 pub struct Maintenance {
@@ -50,7 +46,6 @@ struct DiskState {
 #[derive(Default)]
 struct DistributionState {
     installing: bool,
-    launched: Option<MacDistribution>,
 }
 
 #[derive(Default)]
@@ -409,8 +404,8 @@ struct InstallPermit<'a>(&'a Mutex<DistributionState>);
 impl<'a> InstallPermit<'a> {
     fn acquire(distribution: &'a Mutex<DistributionState>) -> Result<Self> {
         let mut state = lock(distribution)?;
-        if state.installing || state.launched.is_some() {
-            return Err("The installer is already open".into());
+        if state.installing {
+            return Err("An update is already in progress".into());
         }
         state.installing = true;
         Ok(Self(distribution))
@@ -425,10 +420,6 @@ impl Drop for InstallPermit<'_> {
     }
 }
 
-fn package_feed() -> Result<MacDistribution> {
-    MacDistribution::configured()?.ok_or_else(|| "No release channel configured".into())
-}
-
 #[tauri::command]
 pub async fn release_status(app: AppHandle) -> Result<Option<String>> {
     if updates_disabled() {
@@ -436,12 +427,7 @@ pub async fn release_status(app: AppHandle) -> Result<Option<String>> {
     }
     match tauri_update::configured()? {
         None => Ok(None),
-        Some(UpdateChannel::MacDistribution) => tauri::async_runtime::spawn_blocking(|| {
-            release::available(&mut package_feed()?, env!("CARGO_PKG_VERSION"))
-        })
-        .await
-        .map_err(|e| e.to_string())?,
-        Some(UpdateChannel::TauriUpdater(cfg)) => tauri_update::check(&app, &cfg).await,
+        Some(cfg) => tauri_update::check(&app, &cfg).await,
     }
 }
 
@@ -455,20 +441,8 @@ pub async fn release_install(
         return Err("Updates are disabled for isolated profiles".into());
     }
     let _permit = InstallPermit::acquire(&state.distribution)?;
-    match tauri_update::configured()?.ok_or("No release channel configured")? {
-        UpdateChannel::MacDistribution => {
-            let feed = tauri::async_runtime::spawn_blocking(move || -> Result<MacDistribution> {
-                let mut feed = package_feed()?;
-                release::install(&mut feed, env!("CARGO_PKG_VERSION"), &version)?;
-                Ok(feed)
-            })
-            .await
-            .map_err(|e| e.to_string())??;
-            lock(&state.distribution)?.launched = Some(feed);
-            Ok(())
-        }
-        UpdateChannel::TauriUpdater(cfg) => tauri_update::install(&app, &cfg, &version).await,
-    }
+    let cfg = tauri_update::configured()?.ok_or("No release channel configured")?;
+    tauri_update::install(&app, &cfg, &version).await
 }
 
 pub(crate) fn release_status_for_tool() -> Result<Option<String>> {
