@@ -26,6 +26,7 @@ fn main() {
         return;
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(t2e::renderer::replies::Replies::default())
         .manage(organizations::process::Processes::default())
         .manage(storage::Maintenance::default())
@@ -34,6 +35,7 @@ fn main() {
         .manage(t2e::desktop_pet::Pet::default())
         .manage(remote::Remote::shared().clone())
         .setup(|app| {
+            storage::attach_updater(app.handle().clone());
             let path = dev::profile_path(
                 &app.path().app_data_dir()?,
                 std::env::var_os("T2E_PROFILE_ROOT").map(PathBuf::from),

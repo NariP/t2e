@@ -10,7 +10,7 @@ pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
         ctx,
         args,
         isolated,
-        &crate::storage::release_status,
+        &crate::storage::release_status_for_tool,
         &crate::storage::install_release,
     )
 }

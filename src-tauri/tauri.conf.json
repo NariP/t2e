@@ -9,6 +9,9 @@
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"
   },
+  "plugins": {
+    "updater": { "pubkey": "", "requireSignedVersion": true }
+  },
   "app": {
     "windows": [],
     "security": {
