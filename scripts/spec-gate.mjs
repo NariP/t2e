@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 
-const PRIVATE_DOC_RE = /^(?:plans\/|\.agents\/|(?:AGENTS|GOAL|SPEC|CLAUDE|GEMINI)\.md$)/iu;
+const PRIVATE_DOC_RE =
+  /^(?:plans\/|\.agents\/|docs\/spec\/|(?:AGENTS|GOAL|SPEC|CLAUDE|GEMINI)\.md$)/iu;
 const PRODUCT_SRC_RE =
   /^(?:src-tauri\/src|desktop-ui\/src|integrations\/[^/]+\/src|addons\/[^/]+\/src)\//u;
 const TEST_FILE_RE =
@@ -38,6 +39,115 @@ function extractSpecActiveFeatureIds(specText) {
   return ids;
 }
 
+export function markdownLines(text) {
+  let fence = null;
+  return (text.match(/[^\n]*\n|[^\n]+$/gu) ?? []).map((line) => {
+    const [, marks, rest] = line.match(/^ {0,3}(`{3,}|~{3,})(.*)/u) ?? [];
+    if (fence) {
+      if (marks?.startsWith(fence) && !rest.trim()) fence = null;
+      return { line, code: true };
+    }
+    if (marks && !(marks[0] === "`" && rest.includes("`"))) {
+      fence = marks;
+      return { line, code: true };
+    }
+    return { line, code: false };
+  });
+}
+
+export function shardIds(text) {
+  const rows = [];
+  const acceptance = new Set();
+  let excluded = false;
+  for (const { line, code } of markdownLines(text)) {
+    if (code) continue;
+    if (/^#{1,2}\s/u.test(line)) excluded = false;
+    if (/^###\s+5\.x\b/u.test(line)) excluded = true;
+    if (excluded) continue;
+    const row = line.match(/^\|\s*`?(N-\d+|F\d+-\d+|AC-\d+)`?\s*\|/u);
+    if (row) rows.push(row[1]);
+    for (const [id] of line.matchAll(/(?<![\w-])AC-\d+(?![\w-])/gu)) acceptance.add(id);
+  }
+  return { rows, features: rows.filter((id) => !id.startsWith("AC-")), acceptance };
+}
+
+export function inspectShardIds(shards, { features = [], acceptance = [] }, label = "docs/spec") {
+  const errors = [];
+  const scoped = new Set(features);
+  const holders = new Map();
+  const mentioned = new Set();
+  for (const { file, text } of shards) {
+    const ids = shardIds(text);
+    for (const id of ids.rows) holders.set(id, [...(holders.get(id) ?? []), file]);
+    for (const id of ids.acceptance) mentioned.add(id);
+  }
+  for (const id of holders.keys())
+    if (!id.startsWith("AC-") && !scoped.has(id))
+      errors.push(`${label} active feature "${id}" is missing from release-scope.json`);
+  for (const id of features)
+    if (!holders.has(id))
+      errors.push(`release-scope.json feature "${id}" is missing from ${label} active tables`);
+  for (const id of acceptance)
+    if (!mentioned.has(id))
+      errors.push(`release-scope.json acceptance "${id}" is missing from ${label}`);
+  for (const [id, files] of holders)
+    if (files.length > 1)
+      errors.push(`${label} defines "${id}" more than once: ${files.join(", ")}`);
+  return errors;
+}
+
+async function shardNames(root) {
+  const dir = resolve(root, "docs/spec");
+  if (!existsSync(dir)) return [];
+  return (await readdir(dir)).filter((name) => name.endsWith(".md")).sort();
+}
+
+function linkPath(link) {
+  try {
+    return decodeURIComponent(link);
+  } catch {
+    return link;
+  }
+}
+
+async function inspectLinks(root, name, hasSpec) {
+  const docPath = resolve(root, name);
+  const errors = [];
+  const targets = new Set();
+  for (const link of collectMarkdownLinks(await readFile(docPath, "utf8"))) {
+    const path = linkPath(link);
+    const target = path.startsWith("/")
+      ? resolve(root, path.slice(1))
+      : resolve(dirname(docPath), path);
+    const relTarget = relative(root, target).replaceAll("\\", "/");
+    targets.add(relTarget.normalize("NFC"));
+    if (!hasSpec && PRIVATE_DOC_RE.test(relTarget)) continue;
+    if (!existsSync(target)) errors.push(`${name} has broken link target: ${link}`);
+  }
+  return { errors, targets };
+}
+
+async function inspectShardDocs(root, names, scope) {
+  const errors = [];
+  const files = names.filter((name) => name !== "README.md");
+  if (files.length === names.length) {
+    errors.push("docs/spec/README.md index is missing");
+  } else {
+    const index = await inspectLinks(root, "docs/spec/README.md", true);
+    errors.push(...index.errors);
+    for (const file of files)
+      if (!index.targets.has(`docs/spec/${file}`.normalize("NFC")))
+        errors.push(`docs/spec/README.md does not link shard: ${file}`);
+  }
+  const shards = await Promise.all(
+    files.map(async (file) => ({
+      file,
+      text: await readFile(resolve(root, "docs/spec", file), "utf8"),
+    })),
+  );
+  return [...errors, ...inspectShardIds(shards, scope)];
+}
+
 export function extractSpecRefs(message) {
   const refs = [];
   for (const match of message.matchAll(/^Spec-Ref:\s*(.+)$/gimu)) {
@@ -51,12 +161,15 @@ export function extractSpecRefs(message) {
 
 export async function inspectSpecIntegrity(root = process.cwd()) {
   const errors = [];
+  const shards = await shardNames(root);
+  const hasMonolith = existsSync(resolve(root, "SPEC.md"));
+  const hasSpec = hasMonolith || shards.length > 0;
   const scopePath = resolve(root, "quality/release-scope.json");
   if (!existsSync(scopePath)) {
     return {
       errors: ["Missing quality/release-scope.json"],
       scopeIds: new Set(),
-      hasSpec: existsSync(resolve(root, "SPEC.md")),
+      hasSpec,
     };
   }
 
@@ -67,7 +180,7 @@ export async function inspectSpecIntegrity(root = process.cwd()) {
     return {
       errors: [`Invalid quality/release-scope.json: ${err.message}`],
       scopeIds: new Set(),
-      hasSpec: existsSync(resolve(root, "SPEC.md")),
+      hasSpec,
     };
   }
 
@@ -133,27 +246,14 @@ export async function inspectSpecIntegrity(root = process.cwd()) {
     }
   }
 
-  const hasSpec = existsSync(resolve(root, "SPEC.md"));
   const docsDir = resolve(root, "docs");
   if (existsSync(docsDir)) {
     const docEntries = (await readdir(docsDir)).filter((name) => name.endsWith(".md"));
-    for (const docName of docEntries) {
-      const docPath = resolve(docsDir, docName);
-      const docText = await readFile(docPath, "utf8");
-      for (const link of collectMarkdownLinks(docText)) {
-        const targetAbs = link.startsWith("/")
-          ? resolve(root, link.slice(1))
-          : resolve(dirname(docPath), link);
-        const relTarget = relative(root, targetAbs).replaceAll("\\", "/");
-        if (!hasSpec && PRIVATE_DOC_RE.test(relTarget)) continue;
-        if (!existsSync(targetAbs)) {
-          errors.push(`docs/${docName} has broken link target: ${link}`);
-        }
-      }
-    }
+    for (const docName of docEntries)
+      errors.push(...(await inspectLinks(root, `docs/${docName}`, hasSpec)).errors);
   }
 
-  if (hasSpec) {
+  if (hasMonolith) {
     const specText = await readFile(resolve(root, "SPEC.md"), "utf8");
     const specFeatures = extractSpecActiveFeatureIds(specText);
     const specSet = new Set(specFeatures);
@@ -170,7 +270,16 @@ export async function inspectSpecIntegrity(root = process.cwd()) {
     }
   }
 
-  return { errors, scopeIds, hasSpec };
+  if (shards.length > 0) {
+    errors.push(
+      ...(await inspectShardDocs(root, shards, {
+        features: featureIds,
+        acceptance: acceptanceIds,
+      })),
+    );
+  }
+
+  return { errors, scopeIds, hasSpec, isSplit: !hasMonolith && hasSpec };
 }
 
 export function inspectCommitGovernance({ stagedFiles, message, scopeIds, hasSpec }) {
@@ -195,7 +304,9 @@ export function inspectCommitGovernance({ stagedFiles, message, scopeIds, hasSpe
   }
 
   const hasValidRef = refs.length > 0 && errors.length === 0;
-  const hasStagedSpec = stagedFiles.includes("SPEC.md");
+  const hasStagedSpec = stagedFiles.some(
+    (file) => file === "SPEC.md" || file.startsWith("docs/spec/"),
+  );
   const hasStagedTest = stagedFiles.some((file) => TEST_FILE_RE.test(file));
 
   if (isFeat) {
@@ -257,8 +368,9 @@ async function runCli() {
     return;
   }
 
+  const present = integrity.isSplit ? "split" : "present";
   process.stdout.write(
-    `Spec integrity gate passed (${integrity.scopeIds.size} scope IDs, spec=${integrity.hasSpec ? "present" : "open-source"}).\n`,
+    `Spec integrity gate passed (${integrity.scopeIds.size} scope IDs, spec=${integrity.hasSpec ? present : "open-source"}).\n`,
   );
 }
 
