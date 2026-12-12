@@ -5,7 +5,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
 export type Operation = "record" | "browserSite" | "githubAccount";
+export type DiscoveredHost = { alias: string; label?: string };
 export type Location = {
+  connectorId?: string | null;
+  accountId?: string | null;
   id: string;
   name: string;
   capabilities: { journal: boolean; browser: boolean; github: boolean };
@@ -54,12 +57,12 @@ export async function requestToken(payload: unknown) {
   };
 }
 
-export const worker = <T>(request: Record<string, unknown>) =>
-  publishOnSuccess(
-    "jobs_control",
-    { action: { kind: "worker", request } },
-    invoke<T>("jobs_control", { action: { kind: "worker", request } }),
-  );
+export function worker<T>(request: Record<string, unknown>) {
+  const args = { action: { kind: "worker", request } };
+  const result = invoke<T>("jobs_control", args);
+  if (request.kind === "discoverHosts") return result;
+  return publishOnSuccess("jobs_control", args, result);
+}
 
 export const workerLocations = (organization: string) =>
   worker<Location[]>({ kind: "locations", organization });
@@ -123,3 +126,11 @@ const none: Location[] = [];
 const loadLocations = ([organization = ""]: string[]) => workerLocations(organization);
 export const useWorkerLocations = (organization: string | undefined) =>
   useWorker("locations", organization ? [organization] : null, loadLocations, none);
+
+const noHosts: DiscoveredHost[] = [];
+async function loadHosts([organization = ""]: string[]) {
+  const result = await worker<{ hosts: DiscoveredHost[] }>({ kind: "discoverHosts", organization });
+  return Array.isArray(result?.hosts) ? result.hosts : noHosts;
+}
+export const useDiscoveredHosts = (organization: string | undefined) =>
+  useWorker("discoverHosts", organization ? [organization] : null, loadHosts, noHosts);

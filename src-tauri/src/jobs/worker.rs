@@ -1,5 +1,5 @@
 use crate::{profile::ProfileRoot, workspace::model::database};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -23,6 +23,67 @@ fn known_alias(alias: &str) -> Result<()> {
     }
     Ok(())
 }
+fn source_id(value: Option<&str>) -> Result<Option<&str>> {
+    let Some(id) = value.filter(|s| !s.trim_matches(' ').is_empty()) else {
+        return Ok(None);
+    };
+    if id.len() > 128
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+    {
+        return Err("Invalid worker source identifier".into());
+    }
+    Ok(Some(id))
+}
+
+fn parse_ssh_config_hosts(contents: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut hosts = Vec::new();
+    for line in contents.lines() {
+        let Some((key, values)) = line.trim_start().split_once([' ', '\t', '=']) else {
+            continue;
+        };
+        if !key.eq_ignore_ascii_case("host") {
+            continue;
+        }
+        let values = values.trim_start();
+        let values = values.strip_prefix('=').unwrap_or(values);
+        let mut quoted = false;
+        let tokens = values.split(|ch: char| {
+            if ch == '"' {
+                quoted = !quoted;
+            }
+            !quoted && ch.is_ascii_whitespace()
+        });
+        for token in tokens.take_while(|s| !s.starts_with('#')) {
+            let alias = token
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(token);
+            if known_alias(alias).is_ok() && seen.insert(alias.to_ascii_lowercase()) {
+                hosts.push(alias.to_owned());
+            }
+        }
+    }
+    hosts
+}
+
+fn discover_hosts() -> Value {
+    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        return json!({"hosts":[]});
+    }
+    let contents = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .and_then(|home| std::fs::read_to_string(Path::new(&home).join(".ssh/config")).ok())
+        .unwrap_or_default();
+    let hosts: Vec<_> = parse_ssh_config_hosts(&contents)
+        .into_iter()
+        .map(|alias| json!({"alias":alias,"label":alias}))
+        .collect();
+    json!({"hosts":hosts})
+}
+
 pub(super) struct LocalService<'a>(&'a Path);
 impl<'a> LocalService<'a> {
     pub(super) fn new(root: &'a Path) -> Self {
@@ -46,9 +107,29 @@ impl Service for LocalService<'_> {
     }
 }
 fn config(root: &Path) -> Result<Connection> {
-    let db = database(root)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias))").map_err(err)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS disabled_workers(id TEXT PRIMARY KEY REFERENCES worker_hosts(id) ON DELETE CASCADE);").map_err(err)?;
+    let mut db = database(root)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias))").map_err(err)?;
+    let columns = tx
+        .prepare("PRAGMA table_info(worker_hosts)")
+        .map_err(err)?
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    for column in ["connector_id", "account_id"] {
+        if !columns.iter().any(|name| name == column) {
+            tx.execute(
+                &format!("ALTER TABLE worker_hosts ADD COLUMN {column} TEXT"),
+                [],
+            )
+            .map_err(err)?;
+        }
+    }
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS disabled_workers(id TEXT PRIMARY KEY REFERENCES worker_hosts(id) ON DELETE CASCADE);").map_err(err)?;
+    tx.commit().map_err(err)?;
     Ok(db)
 }
 fn ssh(alias: &str, input: Input) -> Result<Value> {
@@ -139,6 +220,7 @@ fn exchange(mut command: Command, input: &Input, limit: Duration) -> Result<Valu
     }
     Ok(response["value"].clone())
 }
+#[cfg(test)]
 pub(super) fn connect_with(
     root: &Path,
     org: &str,
@@ -146,7 +228,21 @@ pub(super) fn connect_with(
     alias: &str,
     transport: &Transport<'_>,
 ) -> Result<String> {
+    connect_with_source(root, org, name, alias, None, None, transport)
+}
+
+fn connect_with_source(
+    root: &Path,
+    org: &str,
+    name: &str,
+    alias: &str,
+    connector_id: Option<&str>,
+    account_id: Option<&str>,
+    transport: &Transport<'_>,
+) -> Result<String> {
     t2e_worker::validate_id(org)?;
+    let connector_id = source_id(connector_id)?;
+    let account_id = source_id(account_id)?;
     known_alias(alias)?;
     if name.trim().is_empty() || name.chars().count() > 80 {
         return Err("Enter a worker name".into());
@@ -164,9 +260,28 @@ pub(super) fn connect_with(
         .map_err(|_| "Invalid worker capabilities")?;
     let mut db = config(root)?;
     let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let id:String=tx.query_row("INSERT INTO worker_hosts VALUES(?,?,?,?,?) ON CONFLICT(org,alias) DO UPDATE SET name=excluded.name,capabilities=excluded.capabilities RETURNING id",params![Uuid::new_v4().to_string(),org,name.trim(),alias,serde_json::to_string(&caps).map_err(err)?],|r|r.get(0)).map_err(err)?;
+    let sql = "INSERT INTO worker_hosts(id,org,name,alias,capabilities,connector_id,account_id)
+               VALUES(?,?,?,?,?,?,?)
+               ON CONFLICT(org,alias) DO UPDATE SET name=excluded.name,
+               capabilities=excluded.capabilities, connector_id=excluded.connector_id,
+               account_id=excluded.account_id RETURNING id";
+    let id: String = tx
+        .query_row(
+            sql,
+            params![
+                Uuid::new_v4().to_string(),
+                org,
+                name.trim(),
+                alias,
+                serde_json::to_string(&caps).map_err(err)?,
+                connector_id,
+                account_id
+            ],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
     tx.execute("DELETE FROM disabled_workers WHERE id=?", [&id])
         .map_err(err)?;
     tx.commit().map_err(err)?;
@@ -176,14 +291,20 @@ pub fn locations(root: &Path, org: &str) -> Result<Value> {
     t2e_worker::validate_id(org)?;
     let db = config(root)?;
     let mut st = db
-        .prepare("SELECT id,name,capabilities FROM worker_hosts WHERE org=? AND id NOT IN(SELECT id FROM disabled_workers) ORDER BY name,id")
+        .prepare("SELECT id,name,capabilities,connector_id,account_id FROM worker_hosts WHERE org=? AND id NOT IN(SELECT id FROM disabled_workers) ORDER BY name,id")
         .map_err(err)?;
     let mut result = vec![
         json!({"id":"mac","name":"This Mac","capabilities":LocalService::new(root).capabilities(org)}),
     ];
     let mut rows = st.query([org]).map_err(err)?;
     while let Some(r) = rows.next().map_err(err)? {
-        result.push(json!({"id":r.get::<_,String>(0).map_err(err)?,"name":r.get::<_,String>(1).map_err(err)?,"capabilities":serde_json::from_str::<Value>(&r.get::<_,String>(2).map_err(err)?).map_err(err)?}));
+        result.push(json!({
+            "id": r.get::<_,String>(0).map_err(err)?,
+            "name": r.get::<_,String>(1).map_err(err)?,
+            "capabilities": serde_json::from_str::<Value>(&r.get::<_,String>(2).map_err(err)?).map_err(err)?,
+            "connectorId": r.get::<_,Option<String>>(3).map_err(err)?,
+            "accountId": r.get::<_,Option<String>>(4).map_err(err)?
+        }));
     }
     Ok(Value::Array(result))
 }
@@ -282,10 +403,17 @@ pub enum Action {
     Locations {
         organization: String,
     },
+    DiscoverHosts {
+        organization: String,
+    },
     Connect {
         organization: String,
         name: String,
         alias: String,
+        #[serde(default, rename = "connectorId")]
+        connector_id: Option<String>,
+        #[serde(default, rename = "accountId")]
+        account_id: Option<String>,
     },
     Disconnect {
         organization: String,
@@ -309,6 +437,7 @@ pub fn run_with(
         Action::Chat { organization, .. }
         | Action::BindAddon { organization, .. }
         | Action::Locations { organization }
+        | Action::DiscoverHosts { organization }
         | Action::Connect { organization, .. }
         | Action::Disconnect { organization, .. }
         | Action::Run { organization, .. } => organization,
@@ -407,11 +536,25 @@ pub fn run_with(
             )
         }
         Action::Locations { organization } => locations(root, &organization),
+        Action::DiscoverHosts { .. } => Ok(discover_hosts()),
         Action::Connect {
             organization,
             name,
             alias,
-        } => Ok(json!({"id":connect_with(root,&organization,&name,&alias,transport)?})),
+            connector_id,
+            account_id,
+        } => {
+            let id = connect_with_source(
+                root,
+                &organization,
+                &name,
+                &alias,
+                connector_id.as_deref(),
+                account_id.as_deref(),
+                transport,
+            )?;
+            Ok(json!({"id":id}))
+        }
         Action::Disconnect {
             organization,
             location,
@@ -467,5 +610,177 @@ mod guard_tests {
         let grandchild = read_pid(&temp.path().join("grandchild"));
         assert!(!alive(child));
         assert!(gone_soon(grandchild));
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    fn connect(root: &Path, extra: Value) -> Value {
+        let mut request =
+            json!({"kind":"connect","organization":"personal","name":"Server","alias":"work"});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let transport = |alias: &str, input: Input| {
+            assert_eq!(alias, "work");
+            assert!(
+                matches!(input, Input::Describe { organization } if organization == "personal")
+            );
+            Ok(json!({
+                "version": 1,
+                "serviceRunning": true,
+                "capabilities": {"journal":true, "browser":false, "github":false}
+            }))
+        };
+        let action = serde_json::from_value(request).unwrap();
+        run_with(root, action, &transport).unwrap()["id"].clone()
+    }
+
+    #[test]
+    fn migrates_legacy_hosts_once_without_losing_worker_data() {
+        let root = tempfile::tempdir().unwrap();
+        database(root.path()).unwrap().execute_batch(
+            "CREATE TABLE worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias));
+             INSERT INTO worker_hosts VALUES('old','personal','Old','work','{\"journal\":true}');"
+        ).unwrap();
+        for _ in 0..2 {
+            let db = config(root.path()).unwrap();
+            let row: (String, Option<String>, Option<String>) = db
+                .query_row(
+                    "SELECT alias,connector_id,account_id FROM worker_hosts WHERE id='old'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(row, ("work".into(), None, None));
+            assert_eq!(
+                locations(root.path(), "personal").unwrap()[1],
+                json!({
+                    "id":"old","name":"Old","capabilities":{"journal":true},"connectorId":null,"accountId":null
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn connector_and_account_round_trip_and_replace_by_organization_and_alias() {
+        let root = tempfile::tempdir().unwrap();
+        let id = connect(
+            root.path(),
+            json!({"connectorId":"gcp","accountId":"team:dev-1"}),
+        );
+        let rows = locations(root.path(), "personal").unwrap();
+        assert_eq!(rows[1]["id"], id);
+        assert_eq!(rows[1]["connectorId"], "gcp");
+        assert_eq!(rows[1]["accountId"], "team:dev-1");
+        assert_eq!(
+            locations(root.path(), "other")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            connect(root.path(), json!({"connectorId":"oci","accountId":"  "})),
+            id
+        );
+        let rows = locations(root.path(), "personal").unwrap();
+        assert_eq!(rows[1]["connectorId"], "oci");
+        assert_eq!(rows[1]["accountId"], Value::Null);
+        assert_eq!(connect(root.path(), json!({})), id);
+        assert_eq!(
+            locations(root.path(), "personal").unwrap()[1]["connectorId"],
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn direct_ssh_accepts_missing_or_blank_source_ids() {
+        let root = tempfile::tempdir().unwrap();
+        for extra in [json!({}), json!({"connectorId":"  ","accountId":" "})] {
+            let id = connect(root.path(), extra);
+            let rows = locations(root.path(), "personal").unwrap();
+            assert_eq!(rows[1]["id"], id);
+            assert_eq!(rows[1].get("connectorId"), Some(&Value::Null));
+            assert_eq!(rows[1].get("accountId"), Some(&Value::Null));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_source_ids_before_transport() {
+        let root = tempfile::tempdir().unwrap();
+        for key in ["connectorId", "accountId"] {
+            for bad in [
+                "../other",
+                "a\\b",
+                "bad\n",
+                "\n",
+                "a\0b",
+                "bad id",
+                &"x".repeat(129),
+            ] {
+                let mut request = json!({"kind":"connect","organization":"personal","name":"Server","alias":"work","connectorId":"aws"});
+                request[key] = json!(bad);
+                let action = serde_json::from_value(request).unwrap();
+                assert!(
+                    run_with(root.path(), action, &|_, _| panic!("unexpected transport")).is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ssh_config_preserves_concrete_aliases_in_first_seen_order() {
+        let input = "  Host dev prod *.net ?db !excluded # local comment\n\
+                     HostName ignore\nHost *\nHOST=dev\nhost = \"backup\" prod\n\
+                     Match host ignore\nHost -option bad/path ok_2\n";
+        assert_eq!(
+            parse_ssh_config_hosts(input),
+            ["dev", "prod", "backup", "ok_2"]
+        );
+        assert!(parse_ssh_config_hosts("# Host ignored\nHost !x * ?").is_empty());
+        assert_eq!(
+            parse_ssh_config_hosts("Host \"invalid alias\" dev DEV"),
+            ["dev"]
+        );
+    }
+
+    #[test]
+    fn discovery_uses_only_the_test_home_and_skips_it_for_isolated_profiles() {
+        if let Some(dir) = std::env::var_os("T2E_WORKER_DISCOVERY_TEST_DIR") {
+            let action =
+                serde_json::from_value(json!({"kind":"discoverHosts","organization":"personal"}))
+                    .unwrap();
+            let hosts = run_with(Path::new(&dir), action, &|_, _| {
+                panic!("unexpected transport")
+            })
+            .unwrap();
+            if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+                assert_eq!(hosts, json!({"hosts":[]}));
+            } else {
+                assert_eq!(hosts, json!({"hosts":[{"alias":"dev","label":"dev"}]}));
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".ssh")).unwrap();
+        std::fs::write(dir.path().join(".ssh/config"), "Host dev\n").unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .arg(std::thread::current().name().unwrap())
+            .arg("--exact")
+            .env("T2E_WORKER_DISCOVERY_TEST_DIR", dir.path())
+            .env("HOME", dir.path())
+            .env_remove("T2E_PROFILE_ROOT");
+        assert!(child.status().unwrap().success());
+        assert!(child
+            .env("T2E_PROFILE_ROOT", dir.path())
+            .status()
+            .unwrap()
+            .success());
     }
 }

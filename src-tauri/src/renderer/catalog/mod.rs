@@ -12,6 +12,8 @@ pub struct Connector {
     #[serde(default = "spec::version")]
     pub schema_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_source: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<spec::ApiSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub org: Option<String>,
@@ -122,6 +124,7 @@ pub fn add_connector(
     }
     let c = Connector {
         schema_version: 1,
+        worker_source: None,
         id: format!("custom-{}", Uuid::new_v4()),
         name: name.trim().into(),
         adapter: "browser".into(),

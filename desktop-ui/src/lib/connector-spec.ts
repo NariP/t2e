@@ -27,6 +27,7 @@ export type ApiSpec = {
 };
 export type Connector = {
   schemaVersion?: number;
+  workerSource?: boolean;
   id: string;
   name: string;
   org?: string;
