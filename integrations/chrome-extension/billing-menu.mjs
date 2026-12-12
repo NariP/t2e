@@ -1,6 +1,6 @@
 import { pages } from "./billing-pages.mjs";
 import { selectedBalance } from "./billing-selection.mjs";
-import identity from "./identity.json" with { type: "json" };
+import identity from "./identity.mjs";
 import { PROTOCOL } from "./protocol.mjs";
 const id = "t2e-selected-billing-amount";
 export function attachBillingMenu(api) {

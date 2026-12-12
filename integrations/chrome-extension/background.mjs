@@ -1,5 +1,5 @@
 import { attachBillingMenu } from "./billing-menu.mjs";
-import identity from "./identity.json" with { type: "json" };
+import identity from "./identity.mjs";
 import { openRequestedTab } from "./open-tab.mjs";
 import { PROTOCOL } from "./protocol.mjs";
 const alarm = "t2e-browser-reconnect";
