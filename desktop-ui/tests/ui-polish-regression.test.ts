@@ -91,3 +91,12 @@ test("a rejected update install shows an alert only after clicking the button", 
   ]);
   assert.ok(doc.querySelector('[role="alert"]')?.textContent.trim());
 });
+
+test("sidebar overflow menu has no trailing separator at the bottom", async () => {
+  const app = await readFile(resolve(src, "App.tsx"), "utf8");
+  const menu = app.match(
+    /<DropdownMenuContent[^>]*className="shell-overflow-menu"[\s\S]*?<\/DropdownMenuContent>/u,
+  )?.[0];
+  assert.ok(menu);
+  assert.doesNotMatch(menu, /<DropdownMenuSeparator\s*\/>\s*<\/DropdownMenuContent>/u);
+});

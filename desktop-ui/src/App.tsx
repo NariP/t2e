@@ -52,7 +52,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SidebarTooltip } from "@/components/ui/sidebar-tooltip";
@@ -579,7 +578,6 @@ export default function App() {
                         <span>{n.label}</span>
                       </DropdownMenuItem>
                     ))}
-                  <DropdownMenuSeparator />
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
