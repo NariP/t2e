@@ -39,10 +39,64 @@ export function RemoteSessionCard({
     10000,
     { on: !!session && nativeWorkspace },
   );
-  const url =
-    session && status?.enabled && status.listening && status.url
-      ? sessionLink(status.url, session.projectId, session.id)
-      : null;
+  function renderConnection() {
+    const baseUrl = status?.enabled && status.listening && status.url;
+    const url = session && baseUrl ? sessionLink(baseUrl, session.projectId, session.id) : null;
+    if (url)
+      return (
+        <>
+          <div className="remote-session-actions">
+            <Button
+              type="button"
+              size="sm"
+              onClick={async () => {
+                await attempt(
+                  async () => {
+                    await navigator.clipboard.writeText(url);
+                    setCopied(true);
+                  },
+                  () => {
+                    setError("아래 링크를 길게 눌러 복사해 주세요.");
+                  },
+                );
+              }}
+            >
+              {copied ? "복사했어요" : "대화 링크 복사"}
+            </Button>
+            <details>
+              <summary>QR 코드</summary>
+              <QRCodeSVG value={url} size={144} marginSize={4} title="이 대화를 여는 QR 코드" />
+            </details>
+          </div>
+          <a href={url} target="_blank" rel="noreferrer">
+            티투이 원격에서 열기
+          </a>
+          <small>연결된 휴대폰에서 이 대화가 열려요. 처음 쓰는 기기는 연결 코드가 필요해요.</small>
+        </>
+      );
+    const isChecking = !status && nativeWorkspace && !error;
+    if (isChecking) return <small>원격 연결 확인 중…</small>;
+    return (
+      <>
+        <small>
+          {nativeWorkspace
+            ? "휴대폰용 원격 주소를 연결해 주세요."
+            : "티투이 Mac 앱에서 원격 주소를 확인해 주세요."}
+        </small>
+        {nativeWorkspace && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => signals.remoteSettings.send(undefined)}
+          >
+            원격 연결 설정
+          </Button>
+        )}
+      </>
+    );
+  }
+
   return (
     <section className="remote-session-card" aria-label="휴대폰에서 이어가기">
       <header>
@@ -64,59 +118,7 @@ export function RemoteSessionCard({
       {session ? (
         <>
           <strong>{session.title}</strong>
-          {url ? (
-            <>
-              <div className="remote-session-actions">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={async () => {
-                    await attempt(
-                      async () => {
-                        await navigator.clipboard.writeText(url);
-                        setCopied(true);
-                      },
-                      () => {
-                        setError("아래 링크를 길게 눌러 복사해 주세요.");
-                      },
-                    );
-                  }}
-                >
-                  {copied ? "복사했어요" : "대화 링크 복사"}
-                </Button>
-                <details>
-                  <summary>QR 코드</summary>
-                  <QRCodeSVG value={url} size={144} marginSize={4} title="이 대화를 여는 QR 코드" />
-                </details>
-              </div>
-              <a href={url} target="_blank" rel="noreferrer">
-                티투이 원격에서 열기
-              </a>
-              <small>
-                연결된 휴대폰에서 이 대화가 열려요. 처음 쓰는 기기는 연결 코드가 필요해요.
-              </small>
-            </>
-          ) : !status && nativeWorkspace && !error ? (
-            <small>원격 연결 확인 중…</small>
-          ) : (
-            <>
-              <small>
-                {nativeWorkspace
-                  ? "휴대폰용 원격 주소를 연결해 주세요."
-                  : "티투이 Mac 앱에서 원격 주소를 확인해 주세요."}
-              </small>
-              {nativeWorkspace && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => signals.remoteSettings.send(undefined)}
-                >
-                  원격 연결 설정
-                </Button>
-              )}
-            </>
-          )}
+          {renderConnection()}
           {error && <output data-inline="small">{error}</output>}
         </>
       ) : (

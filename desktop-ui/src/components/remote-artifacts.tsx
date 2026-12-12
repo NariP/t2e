@@ -27,6 +27,31 @@ function PreviewImage({ url, name }: { url: string; name: string }) {
     <img src={url} alt={name} onError={() => setFailed(true)} />
   );
 }
+function renderPreview(opened: OpenPreview, text: string) {
+  switch (opened.preview.kind) {
+    case "image":
+      return <PreviewImage key={opened.url} url={opened.url} name={opened.preview.name} />;
+    case "video":
+      return (
+        // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
+        <video src={opened.url} controls playsInline preload="metadata" />
+      );
+    case "audio":
+      return (
+        // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
+        <audio src={opened.url} controls preload="metadata" />
+      );
+    case "html":
+      return <iframe src={opened.url} title={opened.preview.name} sandbox="allow-scripts" />;
+    case "pdf":
+      return <iframe src={opened.url} title={opened.preview.name} />;
+    case "text":
+      return <pre>{text}</pre>;
+    default:
+      return <p>이 파일은 다운로드해서 열어 주세요.</p>;
+  }
+}
+
 export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
   const [date, setDate] = useState(() => new Date().toLocaleDateString("en-CA"));
   const [items, setItems] = useState<Artifact[]>([]);
@@ -176,25 +201,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
               ×
             </Button>
           </header>
-          <div className="remote-preview-stage">
-            {opened.preview.kind === "image" ? (
-              <PreviewImage key={opened.url} url={opened.url} name={opened.preview.name} />
-            ) : opened.preview.kind === "video" ? (
-              // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
-              <video src={opened.url} controls playsInline preload="metadata" />
-            ) : opened.preview.kind === "audio" ? (
-              // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
-              <audio src={opened.url} controls preload="metadata" />
-            ) : opened.preview.kind === "html" ? (
-              <iframe src={opened.url} title={opened.preview.name} sandbox="allow-scripts" />
-            ) : opened.preview.kind === "pdf" ? (
-              <iframe src={opened.url} title={opened.preview.name} />
-            ) : opened.preview.kind === "text" ? (
-              <pre>{text}</pre>
-            ) : (
-              <p>이 파일은 다운로드해서 열어 주세요.</p>
-            )}
-          </div>
+          <div className="remote-preview-stage">{renderPreview(opened, text)}</div>
           <div className="tool-controls">
             <a href={`${opened.url}?download=1`} download={opened.preview.name}>
               다운로드

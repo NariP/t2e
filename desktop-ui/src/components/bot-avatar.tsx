@@ -207,13 +207,9 @@ function stateOf(p: Props): SpiritState {
     case "paused":
       return "sleep";
     default:
-      return (p.alerts ?? 0) > 0
-        ? "mail"
-        : p.suggestion
-          ? "question"
-          : (p.idleMinutes ?? 0) >= 30
-            ? "sleep"
-            : "idle";
+      if ((p.alerts ?? 0) > 0) return "mail";
+      if (p.suggestion) return "question";
+      return (p.idleMinutes ?? 0) >= 30 ? "sleep" : "idle";
   }
 }
 const MORPH = 0.6;

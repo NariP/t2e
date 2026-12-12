@@ -40,6 +40,15 @@ type Rule = {
 type RuleRow = Rule & { id: number };
 const action = <T,>(request: Record<string, unknown>) =>
   publishOnSuccess("inbox_action", { request }, invoke<T>("inbox_action", { request }));
+const providerServices: Record<string, string> = {
+  googleCalendar: "calendar",
+  googleGmail: "gmail",
+  slack: "slack",
+  notion: "notion",
+  figma: "figma",
+  telegram: "telegram",
+};
+
 export function Sources({
   org,
   language,
@@ -80,15 +89,8 @@ export function Sources({
     if (!found) return;
     const m = found.bundle.manifest;
     const known = String(m.provider ?? "generic");
-    setService(
-      known === "googleCalendar"
-        ? "calendar"
-        : known === "googleGmail"
-          ? "gmail"
-          : ["slack", "notion", "figma", "telegram"].includes(known)
-            ? known
-            : "generic",
-    );
+    const serviceName = providerServices[known];
+    setService(typeof serviceName === "string" ? serviceName : "generic");
     setRead(
       known === "googleCalendar"
         ? "today"
@@ -147,6 +149,7 @@ export function Sources({
       },
     );
   }
+  const canRegister = !!read && !!name.trim() && !busy;
   return (
     <Card className="gap-4 rounded-[14px] py-5 shadow-none">
       <CardHeader className="px-5">
@@ -249,7 +252,7 @@ export function Sources({
               {t("Channel or location name", "채널 또는 위치 이름")}
               <Input value={place} onChange={(e) => setPlace(e.currentTarget.value)} />
             </Label>
-            <Button disabled={!read || !name.trim() || busy} onClick={() => void save()}>
+            <Button disabled={!canRegister} onClick={() => void save()}>
               {t("Register source", "소스 등록")}
             </Button>
           </>

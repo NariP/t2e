@@ -18,6 +18,24 @@ import {
 import { Button } from "./ui/button";
 import { Item } from "./ui/rows";
 import "./capture.css";
+function getReceiptLabel(entry: JournalEntry, running: boolean) {
+  if (entry.captureState === "pending")
+    return running ? "원문 저장됨 · 정리 중…" : "원문 저장됨 · 분류 확인 필요";
+  switch (entry.kind) {
+    case "todo":
+      return "할 일에 추가됨";
+    case "journal":
+      return "일지에 저장";
+    default:
+      return `${entry.topic || "메모"}에 저장`;
+  }
+}
+
+function getReminderLabel(routine: SavedRoutine) {
+  if (!routine.enabled) return "예약 꺼짐";
+  return routine.purpose === "reminder" ? "알림 예약됨" : "작업 예약됨";
+}
+
 export function CaptureReceipts({
   entries,
   routines,
@@ -51,7 +69,8 @@ export function CaptureReceipts({
     });
   }
   const failed = [...latest.values()].some(Boolean);
-  if (!notes.length && !reminders.length && !failed) return null;
+  const hasReceipts = notes.length || reminders.length || failed;
+  if (!hasReceipts) return null;
   return (
     <div className="capture-receipts" aria-label="이 메시지의 저장 결과">
       {failed && (
@@ -60,23 +79,14 @@ export function CaptureReceipts({
         </p>
       )}
       {notes.map((e) => {
-        const pending = e.captureState === "pending";
-        const detailed = e.kind === "todo" || !!e.reminderId || !!e.hasDate;
-        const label = pending
-          ? running
-            ? "원문 저장됨 · 정리 중…"
-            : "원문 저장됨 · 분류 확인 필요"
-          : e.kind === "todo"
-            ? "할 일에 추가됨"
-            : e.kind === "journal"
-              ? "일지에 저장"
-              : `${e.topic || "메모"}에 저장`;
+        const isDetailed = e.kind === "todo" || !!e.reminderId || !!e.hasDate;
+        const label = getReceiptLabel(e, running);
         return (
           <Item
             variant="outline"
             key={e.id}
             type="button"
-            className={`capture-receipt ${detailed ? "capture-receipt-card" : ""}`}
+            className={`capture-receipt ${isDetailed ? "capture-receipt-card" : ""}`}
             onClick={() =>
               openCapture({ view: e.kind === "todo" ? "todo" : "memo", id: e.id, readOnly })
             }
@@ -86,7 +96,7 @@ export function CaptureReceipts({
               {label}
               {e.tentative && <span className="capture-badge">미정</span>}
             </span>
-            {detailed && (
+            {isDetailed && (
               <>
                 <strong>{e.title}</strong>
                 <span className="capture-line">
@@ -113,7 +123,7 @@ export function CaptureReceipts({
         >
           <span className="capture-line">
             <Clock3 size={15} />
-            {r.enabled ? (r.purpose === "reminder" ? "알림 예약됨" : "작업 예약됨") : "예약 꺼짐"}
+            {getReminderLabel(r)}
           </span>
           <strong>{r.name}</strong>
           <span>

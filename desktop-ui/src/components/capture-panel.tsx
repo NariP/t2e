@@ -11,6 +11,7 @@ import { errorMessage } from "@/lib/error-text";
 import {
   type JournalEntry,
   type JournalPeriod,
+  type TodoStatus,
   dateKey,
   inPeriod,
   periodRange,
@@ -66,6 +67,60 @@ export function CapturePanelHost() {
     </Dialog>
   );
 }
+const todoLabels: Record<TodoStatus, string> = {
+  todo: "할 일",
+  "in-progress": "진행 중",
+  waiting: "대기",
+  done: "완료",
+};
+
+function getTopicOptions(entries: JournalEntry[]) {
+  return [
+    { value: "all", label: "모든 주제" },
+    ...Array.from(
+      new Set(
+        entries
+          .filter((e) => e.kind === "memo")
+          .map((e) => e.topic)
+          .filter((v): v is string => !!v),
+      ),
+    ).map((value) => ({ value, label: value })),
+  ];
+}
+
+function ReminderList({
+  routines,
+  onSelect,
+}: { routines: SavedRoutine[]; onSelect: (id: string) => void }) {
+  const sorted = routines.slice().sort((a, b) => a.nextRun.localeCompare(b.nextRun));
+  return (
+    <>
+      <p className="capture-muted">
+        알림과 작업 예약을 모았어요. Mac과 티투이가 켜져 있어야 실행돼요. 외부 캘린더 일정과는
+        별개예요.
+      </p>
+      {routines.length ? (
+        sorted.map((r) => (
+          <Item
+            variant="outline"
+            className="capture-list-card"
+            key={r.id}
+            onClick={() => onSelect(r.id)}
+          >
+            <strong>{r.name}</strong>
+            <span>
+              {r.purpose === "reminder" ? "알림" : "작업"} · {r.enabled ? "예약 켜짐" : "예약 꺼짐"}{" "}
+              · {r.afterRoutine ? "선행 작업 완료 후" : new Date(r.nextRun).toLocaleString("ko-KR")}
+            </span>
+          </Item>
+        ))
+      ) : (
+        <p>등록된 알림이 없어요.</p>
+      )}
+    </>
+  );
+}
+
 function CapturePanel({ request, close }: { request: CaptureRequest; close: () => void }) {
   const { entries, routines, ready, error } = useCaptureRecords();
   const [view, setView] = useState(request.view);
@@ -77,15 +132,58 @@ function CapturePanel({ request, close }: { request: CaptureRequest; close: () =
   const range = periodRange(date, period === "all" ? "day" : period);
   const item = entries.find((e) => e.id === selected);
   const routine = routines.find((e) => e.id === selected);
-  const notes = entries
-    .filter(
-      (e) =>
-        (tag === "all" || e.org === tag) &&
-        (view === "recent" || e.kind === view) &&
-        (view === "recent" || period === "all" || inPeriod(e, range)) &&
-        (topic === "all" || e.topic === topic),
-    )
-    .sort((a, b) => (b.updatedAt || b.date).localeCompare(a.updatedAt || a.date));
+  function renderSelection() {
+    if (item)
+      return <EntryEditor key={item.id} item={item} readOnly={!!request.readOnly} close={close} />;
+    if (routine)
+      return (
+        <ReminderEditor
+          key={routine.id}
+          item={routine}
+          readOnly={!!request.readOnly}
+          close={close}
+        />
+      );
+    return ready ? <p>항목이 삭제되었거나 조회 권한이 없어요.</p> : <p>불러오는 중…</p>;
+  }
+
+  function renderRecords() {
+    if (!ready) return <output>기록을 불러오는 중…</output>;
+    if (view === "reminders") return <ReminderList routines={routines} onSelect={setSelected} />;
+    const isRecent = view === "recent";
+    const matchesFilters = (e: JournalEntry) => {
+      const matchesTag = tag === "all" || e.org === tag;
+      const matchesKind = isRecent || e.kind === view;
+      const matchesPeriod = isRecent || period === "all" || inPeriod(e, range);
+      const matchesTopic = topic === "all" || e.topic === topic;
+      return matchesTag && matchesKind && matchesPeriod && matchesTopic;
+    };
+    const notes = entries
+      .filter(matchesFilters)
+      .sort((a, b) => (b.updatedAt || b.date).localeCompare(a.updatedAt || a.date));
+    if (!notes.length) return <p>이 기간에 저장된 항목이 없어요.</p>;
+    return notes.map((e) => (
+      <Item
+        variant="outline"
+        className="capture-list-card"
+        key={e.id}
+        onClick={() => setSelected(e.id)}
+      >
+        <span className="capture-line">
+          <span className="capture-badge">{tagLabel(e.org)}</span>
+          {e.topic && <span>{e.topic}</span>}
+          {e.tentative && <span>미정</span>}
+        </span>
+        <strong>{e.title}</strong>
+        <span>
+          {e.date}
+          {e.kind === "todo" ? ` · ${todoLabels[todoStatus(e)]}` : ""}
+          {e.captureState === "pending" ? " · 원문 보관됨 · 분류 확인 필요" : ""}
+        </span>
+      </Item>
+    ));
+  }
+
   return (
     <div className="capture-panel">
       <Tabs
@@ -117,20 +215,7 @@ function CapturePanel({ request, close }: { request: CaptureRequest; close: () =
             <ArrowLeft size={16} />
             목록으로
           </Button>
-          {item ? (
-            <EntryEditor key={item.id} item={item} readOnly={!!request.readOnly} close={close} />
-          ) : routine ? (
-            <ReminderEditor
-              key={routine.id}
-              item={routine}
-              readOnly={!!request.readOnly}
-              close={close}
-            />
-          ) : ready ? (
-            <p>항목이 삭제되었거나 조회 권한이 없어요.</p>
-          ) : (
-            <p>불러오는 중…</p>
-          )}
+          {renderSelection()}
         </>
       ) : (
         <>
@@ -160,80 +245,12 @@ function CapturePanel({ request, close }: { request: CaptureRequest; close: () =
                   label="메모 주제"
                   value={topic}
                   onValueChange={setTopic}
-                  options={[
-                    { value: "all", label: "모든 주제" },
-                    ...Array.from(
-                      new Set(
-                        entries
-                          .filter((e) => e.kind === "memo")
-                          .map((e) => e.topic)
-                          .filter((v): v is string => !!v),
-                      ),
-                    ).map((value) => ({ value, label: value })),
-                  ]}
+                  options={getTopicOptions(entries)}
                 />
               )}
             </div>
           )}
-          {!ready ? (
-            <output>기록을 불러오는 중…</output>
-          ) : view === "reminders" ? (
-            <>
-              <p className="capture-muted">
-                알림과 작업 예약을 모았어요. Mac과 티투이가 켜져 있어야 실행돼요. 외부 캘린더
-                일정과는 별개예요.
-              </p>
-              {routines.length ? (
-                routines
-                  .slice()
-                  .sort((a, b) => a.nextRun.localeCompare(b.nextRun))
-                  .map((r) => (
-                    <Item
-                      variant="outline"
-                      className="capture-list-card"
-                      key={r.id}
-                      onClick={() => setSelected(r.id)}
-                    >
-                      <strong>{r.name}</strong>
-                      <span>
-                        {r.purpose === "reminder" ? "알림" : "작업"} ·{" "}
-                        {r.enabled ? "예약 켜짐" : "예약 꺼짐"} ·{" "}
-                        {r.afterRoutine
-                          ? "선행 작업 완료 후"
-                          : new Date(r.nextRun).toLocaleString("ko-KR")}
-                      </span>
-                    </Item>
-                  ))
-              ) : (
-                <p>등록된 알림이 없어요.</p>
-              )}
-            </>
-          ) : notes.length ? (
-            notes.map((e) => (
-              <Item
-                variant="outline"
-                className="capture-list-card"
-                key={e.id}
-                onClick={() => setSelected(e.id)}
-              >
-                <span className="capture-line">
-                  <span className="capture-badge">{tagLabel(e.org)}</span>
-                  {e.topic && <span>{e.topic}</span>}
-                  {e.tentative && <span>미정</span>}
-                </span>
-                <strong>{e.title}</strong>
-                <span>
-                  {e.date}
-                  {e.kind === "todo"
-                    ? ` · ${{ todo: "할 일", "in-progress": "진행 중", waiting: "대기", done: "완료" }[todoStatus(e)]}`
-                    : ""}
-                  {e.captureState === "pending" ? " · 원문 보관됨 · 분류 확인 필요" : ""}
-                </span>
-              </Item>
-            ))
-          ) : (
-            <p>이 기간에 저장된 항목이 없어요.</p>
-          )}
+          {renderRecords()}
         </>
       )}
     </div>

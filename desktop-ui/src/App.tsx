@@ -98,6 +98,12 @@ import {
   VaultPanel,
   WorkerLocations,
 } from "@/app/panels";
+function getInitialPage(target: string): Page {
+  if (target === "today" || target === "browser") return "home";
+  if (target === "connections") return "connections";
+  return nav.find((item) => item.id === target)?.id ?? "home";
+}
+
 export default function App() {
   const ORGS = useOrganizations();
   usePersistentPreferences();
@@ -114,16 +120,7 @@ export default function App() {
   } | null>(() => (location.hash === "#browser" ? { id: "browser", nonce: Date.now() } : null));
   const openPanel = (id: PanelId) => setPanelRequest({ id, nonce: Date.now() });
   const [browserSeed, setBrowserSeed] = useState<BrowserSeed | null>(null);
-  const [page, setPage] = useState<Page>(() => {
-    const target = location.hash.slice(1);
-    return (
-      (target === "today" || target === "browser"
-        ? "home"
-        : target === "connections"
-          ? "connections"
-          : nav.find((item) => item.id === target)?.id) ?? "home"
-    );
-  });
+  const [page, setPage] = useState<Page>(() => getInitialPage(location.hash.slice(1)));
   const [workSeed, setWorkSeed] = useState<WorkSeed | null>(null);
   const [botId, setBotId] = useState("");
   const [composeBot, setComposeBot] = useState(false);
@@ -332,11 +329,9 @@ export default function App() {
     setBrowserSeed({ org: space, url, nonce: Date.now() });
     setPanelRequest({ id: "browser", org: space, nonce: Date.now() });
   };
+  const getDefaultOrg = () => (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL));
   const openBrowser = (url: string) => {
-    const space =
-      org === ALL
-        ? (panelTags.browser ?? (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL)))
-        : org;
+    const space = org === ALL ? (panelTags.browser ?? getDefaultOrg()) : org;
     openBillingConsole(url, space);
   };
   signals.openBrowser.useOn((detail) => {
@@ -357,6 +352,8 @@ export default function App() {
     navigate("projects");
   };
   const title = nav.find((n) => n.id === page)?.label ?? "연결 및 설정";
+  const isPanelSuspended =
+    sidebarOpen || searchOpen || !!selectedTask || !!selectedIntegration || !!overflowMenu;
 
   return (
     <Workbench
@@ -368,9 +365,7 @@ export default function App() {
         const entry = isAddonPanel(id) ? null : panelRegistry[id];
         const chooseAccount =
           scopedOrg === "all" && (!!addonTab?.native?.chooseAccount || !!entry?.accountTag);
-        const panelOrg = chooseAccount
-          ? (panelTags[id] ?? (currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? ALL)))
-          : scopedOrg;
+        const panelOrg = chooseAccount ? (panelTags[id] ?? getDefaultOrg()) : scopedOrg;
         const tagSelect = (
           <OrganizationTagSelect
             onOpenChange={setAccountTagOpen}
@@ -382,6 +377,8 @@ export default function App() {
           />
         );
         if (!entry) {
+          const isNativePanelActive =
+            active && !isPanelSuspended && !accountTagOpen && !addonHeaderOpen;
           if (addonTab?.native)
             return (
               <NativeAddonPanel
@@ -389,16 +386,7 @@ export default function App() {
                 addon={addonTab.addon.id}
                 org={panelOrg}
                 accountTag={chooseAccount ? tagSelect : undefined}
-                active={
-                  active &&
-                  !accountTagOpen &&
-                  !sidebarOpen &&
-                  !searchOpen &&
-                  !selectedTask &&
-                  !selectedIntegration &&
-                  !addonHeaderOpen &&
-                  !overflowMenu
-                }
+                active={isNativePanelActive}
               />
             );
           return addonTab ? (
@@ -413,8 +401,7 @@ export default function App() {
           org: panelOrg,
           botId,
           browserSeed,
-          suspended:
-            sidebarOpen || searchOpen || !!selectedTask || !!selectedIntegration || !!overflowMenu,
+          suspended: isPanelSuspended,
           usage: { report, loading, error, refresh: () => void refresh() },
           navigate,
           openProject: (seed) => {
@@ -936,9 +923,10 @@ export default function App() {
           }}
           onToggle={(task) => {
             setTasks((old) =>
-              old.map((t) =>
-                t.id === task.id ? { ...t, state: t.state === "done" ? "draft" : "done" } : t,
-              ),
+              old.map((t) => {
+                if (t.id !== task.id) return t;
+                return { ...t, state: t.state === "done" ? "draft" : "done" };
+              }),
             );
             setSelectedTask(null);
           }}

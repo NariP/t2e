@@ -31,6 +31,50 @@ export function MediaLightbox({
     }
   };
   if (!current) return null;
+  const canZoom = current.kind === "image" && src && !error;
+  const renderMedia = () => {
+    if (!src || error) return null;
+    switch (current.kind) {
+      case "image":
+        return (
+          <ZoomableImage
+            ref={zoomer}
+            key={current.id}
+            src={src}
+            alt={current.name}
+            zoom={zoom}
+            onZoom={setZoom}
+            onError={() => setError("파일 또는 주소를 확인해 주세요.")}
+          />
+        );
+      case "audio":
+        return (
+          // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
+          <audio
+            key={current.id}
+            src={src}
+            controls
+            autoPlay
+            preload="metadata"
+            onError={() => setError("재생할 수 없는 파일이에요.")}
+          />
+        );
+      default:
+        return (
+          // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
+          <video
+            key={current.id}
+            src={src}
+            controls
+            autoPlay
+            playsInline
+            preload="metadata"
+            onError={() => setError("재생할 수 없는 파일이에요.")}
+          />
+        );
+    }
+  };
+
   return (
     <Dialog
       open
@@ -80,40 +124,7 @@ export function MediaLightbox({
               {current.path && <small>{current.path}</small>}
             </p>
           )}
-          {src &&
-            !error &&
-            (current.kind === "image" ? (
-              <ZoomableImage
-                ref={zoomer}
-                key={current.id}
-                src={src}
-                alt={current.name}
-                zoom={zoom}
-                onZoom={setZoom}
-                onError={() => setError("파일 또는 주소를 확인해 주세요.")}
-              />
-            ) : current.kind === "audio" ? (
-              // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
-              <audio
-                key={current.id}
-                src={src}
-                controls
-                autoPlay
-                preload="metadata"
-                onError={() => setError("재생할 수 없는 파일이에요.")}
-              />
-            ) : (
-              // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
-              <video
-                key={current.id}
-                src={src}
-                controls
-                autoPlay
-                playsInline
-                preload="metadata"
-                onError={() => setError("재생할 수 없는 파일이에요.")}
-              />
-            ))}
+          {renderMedia()}
           {items.length > 1 && (
             <>
               <Button
@@ -147,7 +158,7 @@ export function MediaLightbox({
               {index + 1} / {items.length}
             </span>
           )}
-          {current.kind === "image" && src && !error && (
+          {canZoom && (
             <>
               <span>확대</span>
               <Slider

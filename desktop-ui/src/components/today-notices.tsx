@@ -2,7 +2,7 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, isTodayUnread, useInbox } from "@/lib/inbox-store";
 import { type NoticeGroup, groupNotices, noticeCardDisplay } from "@/lib/notice-display";
-import { talkBucket } from "@/lib/notice-policy";
+import { type TalkBucket, talkBucket } from "@/lib/notice-policy";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useMemo, useState } from "react";
@@ -12,7 +12,7 @@ import { NoticeReply } from "./notice-reply";
 import { NoticeAccount, NoticeService } from "./notice-service";
 import { NoticeTodo } from "./notice-todo";
 import { Button } from "./ui/button";
-import { StatusBadge } from "./ui/status-badge";
+import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./today-notices.css";
 import { calendarAgenda } from "@/lib/calendar-agenda";
 
@@ -58,6 +58,36 @@ export function noticeAge(timestamp: string, now = Date.now()) {
   if (elapsed < 86400) return `${Math.floor(elapsed / 3600)}시간 전`;
   return `${Math.floor(elapsed / 86400)}일 전`;
 }
+const talkBadges: Record<Exclude<TalkBucket, "low">, { tone: StatusTone; label: string }> = {
+  reply_important: { tone: "warning", label: "답 필요 · 중요" },
+  reply: { tone: "info", label: "답 필요" },
+  fyi: { tone: "neutral", label: "알아 둘 것" },
+};
+
+function getRelation(n: Notice, context: Notice["context"]) {
+  if (context?.mentionedYou) return "나를 멘션";
+  switch (context?.kind) {
+    case "dm":
+      return "다이렉트 메시지";
+    case "thread":
+      return "내 스레드 답글";
+    case "channel":
+      return "내 채널 논의";
+    case "name":
+      return "이름 부름";
+    case "comment":
+      return "새 댓글";
+    case "mail": {
+      if (n.classification?.label === "service_impact") return "운영 영향";
+      const isImportant =
+        n.classification?.label === "important" || (!n.classification && n.important);
+      return isImportant ? "중요 메일" : "새 메일";
+    }
+    default:
+      return n.service === "google-calendar" ? "일정" : "새 알림";
+  }
+}
+
 export function NoticeChatCard({
   notice: n,
   readOnly = false,
@@ -70,27 +100,8 @@ export function NoticeChatCard({
   const now = useNow(60000);
   const { context, title, body, action, summaryState } = noticeCardDisplay(n);
   const bucket = talkBucket(n);
-  const relation = context?.mentionedYou
-    ? "나를 멘션"
-    : context?.kind === "dm"
-      ? "다이렉트 메시지"
-      : context?.kind === "thread"
-        ? "내 스레드 답글"
-        : context?.kind === "channel"
-          ? "내 채널 논의"
-          : context?.kind === "name"
-            ? "이름 부름"
-            : context?.kind === "comment"
-              ? "새 댓글"
-              : context?.kind === "mail"
-                ? n.classification?.label === "service_impact"
-                  ? "운영 영향"
-                  : n.classification?.label === "important" || (!n.classification && n.important)
-                    ? "중요 메일"
-                    : "새 메일"
-                : n.service === "google-calendar"
-                  ? "일정"
-                  : "새 알림";
+  const badge = bucket && bucket !== "low" ? talkBadges[bucket] : undefined;
+  const relation = getRelation(n, context);
   async function mark(change: { read?: boolean; archived?: boolean }) {
     setBusy(true);
     await attempt(
@@ -158,18 +169,9 @@ export function NoticeChatCard({
         <div className="notice-chat-context">
           <strong>{context?.sender || "보낸 사람 확인 안 됨"}</strong>
           <span className="notice-relation">{relation}</span>
-          {bucket && bucket !== "low" && (
-            <StatusBadge
-              tone={
-                bucket === "reply_important" ? "warning" : bucket === "reply" ? "info" : "neutral"
-              }
-            >
-              {bucket === "reply_important"
-                ? "답 필요 · 중요"
-                : bucket === "reply"
-                  ? "답 필요"
-                  : "알아 둘 것"}{" "}
-              {n.classification?.score}
+          {badge && (
+            <StatusBadge tone={badge.tone}>
+              {badge.label} {n.classification?.score}
             </StatusBadge>
           )}
           {n.classification?.learned && (
@@ -205,6 +207,15 @@ export function NoticeChatCard({
   );
 }
 
+function getVisibleNotices(
+  notices: NoticeGroup["notices"],
+  expanded: boolean,
+  chronological: boolean,
+) {
+  if (expanded) return notices;
+  return chronological ? notices.slice(-5) : notices.slice(0, 5);
+}
+
 export function NoticePlatformGroup({
   group,
   readOnly = false,
@@ -217,11 +228,7 @@ export function NoticePlatformGroup({
   showOriginalLabel?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const rows = expanded
-    ? group.notices
-    : chronological
-      ? group.notices.slice(-5)
-      : group.notices.slice(0, 5);
+  const rows = getVisibleNotices(group.notices, expanded, chronological);
   return (
     <section
       className="notice-platform-group"

@@ -113,6 +113,25 @@ export function BotLiveAvatar({ bot, size, label }: { bot: BotRow; size: number;
     />
   );
 }
+function getRosterLine(
+  alerts: ReturnType<typeof botAlerts>,
+  state: BotState,
+  suggestions: number,
+  waiting?: boolean,
+) {
+  const first = alerts[0];
+  if (first) return `새 알림 ${alerts.length} · ${first.title}`;
+  const shouldShowSuggestion = waiting && !state.waiting && suggestions;
+  return shouldShowSuggestion ? `제안 ${suggestions}개가 있어요` : state.line;
+}
+
+function getRailLabel({ bot, state }: Row, alerts: number) {
+  if (alerts) return `${bot.name} · 새 알림 ${alerts}`;
+  const mood = bot.status === "paused" ? "일시정지" : moodText[state.mood];
+  const time = state.at ? ` · ${relativeTime(state.at)}` : "";
+  return `${bot.name} · ${mood}${time}`;
+}
+
 function RosterRow({
   row: { bot, state, suggestions },
   waiting,
@@ -128,18 +147,14 @@ function RosterRow({
 }) {
   const { state: inbox } = useInbox("all");
   const alerts = botAlerts(bot, inbox.items);
-  const first = alerts[0];
-  const line = first
-    ? `새 알림 ${alerts.length} · ${first.title}`
-    : waiting && !state.waiting && suggestions
-      ? `제안 ${suggestions}개가 있어요`
-      : state.line;
+  const line = getRosterLine(alerts, state, suggestions, waiting);
+  const rowClass = `bot-roster-row ${selected ? "selected" : ""} ${waiting ? "is-waiting" : ""} ${bot.status === "paused" ? "paused" : ""} ${drag ? "draggable" : ""}`;
   return (
     <MenuButton
       size="lg"
       type="button"
       {...drag}
-      className={`bot-roster-row ${selected ? "selected" : ""} ${waiting ? "is-waiting" : ""} ${bot.status === "paused" ? "paused" : ""} ${drag ? "draggable" : ""}`}
+      className={rowClass}
       aria-current={selected ? "page" : undefined}
       onClick={() => onOpen(bot.id)}
     >
@@ -276,7 +291,7 @@ export function RailBots({
       {shown.map((row) => {
         const { bot, state } = row;
         const alerts = alertsOf(bot);
-        const label = `${bot.name} · ${alerts ? `새 알림 ${alerts}` : bot.status === "paused" ? "일시정지" : moodText[state.mood]}${state.at && !alerts ? ` · ${relativeTime(state.at)}` : ""}`;
+        const label = getRailLabel(row, alerts);
         return (
           <SidebarTooltip key={bot.id} label={label}>
             <Pressable
