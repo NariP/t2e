@@ -1,7 +1,17 @@
-import { attemptSync } from "@/lib/attempt";
+import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
+import {
+  type ProviderKind,
+  type RegisteredProvider,
+  p2,
+  p2Available,
+  requireP2,
+  validVaultAlias,
+} from "@/lib/p2-commands";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { MultiProfileSwitcher } from "./multi-profile-switcher";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
@@ -9,7 +19,11 @@ import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./custom-provider-registry.css";
 
-export type ProviderProtocol = "openai-compatible" | "anthropic-api" | "ollama-lmstudio";
+export type ProviderProtocol =
+  | "openai-compatible"
+  | "anthropic-api"
+  | "ollama-lmstudio"
+  | "lm-studio";
 
 export type ProviderCapability = "tools" | "vision" | "codeMode" | "local";
 
@@ -29,12 +43,14 @@ export const PROTOCOL_DEFAULT_CAPABILITIES: Record<ProviderProtocol, ProviderCap
   "openai-compatible": ["tools", "vision"],
   "anthropic-api": ["tools", "vision", "codeMode"],
   "ollama-lmstudio": ["local"],
+  "lm-studio": ["local"],
 };
 
 const PROTOCOL_LABELS: Record<ProviderProtocol, string> = {
   "openai-compatible": "OpenAI-Compatible",
   "anthropic-api": "Anthropic API",
-  "ollama-lmstudio": "Ollama / LM Studio",
+  "ollama-lmstudio": "Ollama",
+  "lm-studio": "LM Studio",
 };
 
 const CAPABILITY_META: Record<ProviderCapability, { label: string; tone: StatusTone }> = {
@@ -55,14 +71,73 @@ export function validateCustomProvider(draft: Omit<CustomLlmProvider, "id">): st
   if (!draft.modelId.trim()) return "모델 ID를 입력해 주세요.";
   const rawUrl = draft.baseUrl.trim();
   if (!rawUrl) return "Base URL을 입력해 주세요.";
-  const parsed = attemptSync(
-    () => new URL(rawUrl),
-    () => null,
-  );
-  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
+  if (!URL.canParse(rawUrl) || !["http:", "https:"].includes(new URL(rawUrl).protocol)) {
     return "Base URL은 http:// 또는 https:// 주소여야 해요.";
   }
+  if (draft.apiKeyVaultAlias && !validVaultAlias(draft.apiKeyVaultAlias)) {
+    return "API 키 대신 영문, 숫자, 점, 밑줄, 하이픈으로 된 64자 이내의 Vault 별칭을 입력해 주세요.";
+  }
   return null;
+}
+
+const kinds: Record<ProviderProtocol, ProviderKind> = {
+  "openai-compatible": "open_ai_compatible",
+  "anthropic-api": "anthropic_api",
+  "ollama-lmstudio": "local_ollama",
+  "lm-studio": "local_lm_studio",
+};
+
+function fromNative(item: RegisteredProvider): CustomLlmProvider {
+  const caps = item.capabilities;
+  const protocols: Record<ProviderKind, ProviderProtocol> = {
+    open_ai_compatible: "openai-compatible",
+    anthropic_api: "anthropic-api",
+    local_ollama: "ollama-lmstudio",
+    local_lm_studio: "lm-studio",
+  };
+  const capabilities: ProviderCapability[] = [];
+  if (caps.supportsTools) capabilities.push("tools");
+  if (caps.supportsVision) capabilities.push("vision");
+  if (caps.supportsCodeMode) capabilities.push("codeMode");
+  if (caps.isLocal) capabilities.push("local");
+  return {
+    id: item.id,
+    name: item.label,
+    protocol: protocols[item.kind],
+    baseUrl: item.baseUrl,
+    modelId: item.defaultModel,
+    apiKeyVaultAlias: "",
+    capabilities,
+  };
+}
+
+function CapabilityWarnings({ providerId }: { providerId: string }) {
+  const [warnings, setWarnings] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    void p2
+      .customProviderCheckCapabilities(providerId, { tools: true, vision: true, codeMode: true })
+      .then(
+        (result) => {
+          if (live) setWarnings(result ?? []);
+        },
+        (cause) => {
+          if (live) setWarnings([errorMessage(cause, "지원 기능을 확인하지 못했어요.")]);
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [providerId]);
+  return (
+    <>
+      {warnings.map((warning) => (
+        <output className="custom-provider-desc" key={warning}>
+          {warning}
+        </output>
+      ))}
+    </>
+  );
 }
 
 export function CustomProviderRegistry({
@@ -75,7 +150,13 @@ export function CustomProviderRegistry({
   const [storedProviders, setStoredProviders] = useState<CustomLlmProvider[]>(() =>
     readStoredJson<CustomLlmProvider[]>(STORAGE_KEY, []),
   );
-  const providers = controlledProviders ?? storedProviders;
+  const native = controlledProviders === undefined && !onChange && p2Available();
+  const [backend, setBackend] = useState(native);
+  const [loading, setLoading] = useState(native);
+  const [busy, setBusy] = useState(false);
+  const [registered, setRegistered] = useState<CustomLlmProvider[]>([]);
+  const live = native && backend;
+  const providers = controlledProviders ?? (live ? registered : storedProviders);
 
   const updateList = (next: CustomLlmProvider[]) => {
     if (controlledProviders === undefined) {
@@ -95,10 +176,35 @@ export function CustomProviderRegistry({
   );
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    if (!native) return;
+    let current = true;
+    setLoading(true);
+    void p2
+      .customProvidersList()
+      .then((list) => {
+        if (!current) return;
+        setBackend(list !== undefined);
+        if (list) setRegistered(list.map(fromNative));
+      })
+      .catch((cause) => {
+        if (current) setError(errorMessage(cause, "제공자 목록을 가져오지 못했어요."));
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [native]);
+
   const handleProtocolChange = (nextProtocol: ProviderProtocol) => {
     setProtocol(nextProtocol);
     setCapabilities(resolveCapabilitiesForProtocol(nextProtocol));
-    if (nextProtocol === "ollama-lmstudio" && !baseUrl.includes("127.0.0.1")) {
+    if (nextProtocol === "lm-studio") {
+      setBaseUrl("http://127.0.0.1:1234/v1");
+    }
+    if (nextProtocol === "ollama-lmstudio") {
       setBaseUrl("http://127.0.0.1:11434/v1");
     }
   };
@@ -126,15 +232,86 @@ export function CustomProviderRegistry({
       return;
     }
     setError("");
-    const id = `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    updateList([...providers, { id, ...draft }]);
-    setName("");
-    setModelId("");
-    setApiKeyVaultAlias("");
+    if (busy || (native && loading)) return;
+    const id = `cp-${crypto.randomUUID()}`;
+    const clear = () => {
+      setName("");
+      setModelId("");
+      setApiKeyVaultAlias("");
+    };
+    if (!live) {
+      updateList([...providers, { id, ...draft }]);
+      clear();
+      return;
+    }
+    const local = protocol === "ollama-lmstudio" || protocol === "lm-studio";
+    if (!local && !draft.apiKeyVaultAlias) {
+      setError("외부 제공자는 Vault 키 별칭이 필요해요.");
+      return;
+    }
+    setBusy(true);
+    let created: RegisteredProvider | undefined;
+    void attempt(
+      async () => {
+        const saved = requireP2(
+          await p2.customProviderRegister({
+            id,
+            label: draft.name,
+            kind: kinds[protocol],
+            baseUrl: draft.baseUrl,
+            defaultModel: draft.modelId,
+            capabilities: {
+              supportsTools: capabilities.includes("tools"),
+              supportsVision: capabilities.includes("vision"),
+              supportsCodeMode: capabilities.includes("codeMode"),
+              isLocal: local || capabilities.includes("local"),
+            },
+          }),
+        );
+        created = saved;
+        clear();
+        requireP2(
+          await p2.customProviderProfileAdd({
+            id: crypto.randomUUID(),
+            providerId: saved.id,
+            label: "기본",
+            orgId: null,
+            vaultKeyAlias: draft.apiKeyVaultAlias,
+          }),
+        );
+      },
+      (cause) => {
+        setError(
+          created
+            ? "제공자를 등록했지만 기본 프로필을 저장하지 못했어요. 프로필 관리에서 별칭을 확인하고 다시 추가해 주세요."
+            : errorMessage(cause, "제공자를 등록하지 못했어요."),
+        );
+      },
+      () => {
+        if (created) {
+          const item = fromNative(created);
+          setRegistered((list) => [...list, item]);
+        }
+        setBusy(false);
+      },
+    );
   };
 
   const handleRemove = (id: string) => {
-    updateList(providers.filter((item) => item.id !== id));
+    if (!live) {
+      updateList(providers.filter((item) => item.id !== id));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    void attempt(
+      async () => {
+        requireP2(await p2.customProviderDelete(id));
+        setRegistered((list) => list.filter((item) => item.id !== id));
+      },
+      (cause) => setError(errorMessage(cause, "제공자를 삭제하지 못했어요.")),
+      () => setBusy(false),
+    );
   };
 
   return (
@@ -169,6 +346,7 @@ export function CustomProviderRegistry({
                     variant="ghost"
                     size="icon-xs"
                     aria-label={`${item.name} 삭제`}
+                    disabled={busy}
                     onClick={() => handleRemove(item.id)}
                   >
                     <Trash2 size={14} />
@@ -191,12 +369,20 @@ export function CustomProviderRegistry({
                     <StatusBadge tone="warning">Code Mode 미지원 · 채팅/도구 제한 모드</StatusBadge>
                   )}
                 </div>
+                {live && (
+                  <>
+                    <CapabilityWarnings providerId={item.id} />
+                    <MultiProfileSwitcher runner={item.name} providerId={item.id} disabled={busy} />
+                  </>
+                )}
               </li>
             );
           })}
         </ul>
       ) : (
-        <p className="custom-provider-empty">등록된 커스텀 제공자가 없어요.</p>
+        <p className="custom-provider-empty">
+          {native && loading ? "제공자를 불러오는 중…" : "등록된 커스텀 제공자가 없어요."}
+        </p>
       )}
 
       <form className="custom-provider-form" onSubmit={handleAdd}>
@@ -218,7 +404,8 @@ export function CustomProviderRegistry({
               options={[
                 { value: "openai-compatible", label: "OpenAI-Compatible" },
                 { value: "anthropic-api", label: "Anthropic API" },
-                { value: "ollama-lmstudio", label: "Ollama / LM Studio" },
+                { value: "ollama-lmstudio", label: "Ollama" },
+                { value: "lm-studio", label: "LM Studio" },
               ]}
             />
           </div>
@@ -239,10 +426,10 @@ export function CustomProviderRegistry({
             />
           </label>
           <label className="custom-provider-field">
-            <span>Vault 키 별칭 (선택)</span>
+            <span>Vault 키 별칭 (로컬은 선택)</span>
             <Input
               value={apiKeyVaultAlias}
-              placeholder="예: vault:custom-openai-key"
+              placeholder="예: team.model"
               onChange={(e) => setApiKeyVaultAlias(e.target.value)}
             />
           </label>
@@ -270,7 +457,7 @@ export function CustomProviderRegistry({
         )}
 
         <div className="custom-provider-submit">
-          <Button type="submit" size="sm" variant="outline">
+          <Button type="submit" size="sm" variant="outline" disabled={busy || (native && loading)}>
             커스텀 제공자 추가
           </Button>
         </div>

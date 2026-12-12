@@ -1,8 +1,13 @@
+import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
 import { tagLabel } from "@/lib/orgs";
+import { type BuildLock, p2, p2Available, requireP2 } from "@/lib/p2-commands";
 import type { Provider } from "@/lib/providers";
+import { readStoredJson, writeStoredJson } from "@/lib/stored";
+import { useVisibleInterval } from "@/lib/use-event";
 import type { Project, Session } from "@/lib/workspace";
 import { ArrowRight } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
@@ -55,7 +60,10 @@ export function extractInterruptedWorkForThread(
       const row = raw as Record<string, unknown>;
       if (row.acknowledged === true) continue;
       const id = String(row.id ?? row.jobId ?? row.job_id ?? row.label ?? row.job_label ?? "");
-      const label = String(row.label ?? row.jobLabel ?? row.job_label ?? row.title ?? "").trim();
+      const label =
+        String(
+          row.label ?? row.jobLabel ?? row.job_label ?? row.title ?? row.prompt ?? "",
+        ).trim() || String(row.kind ?? "").trim();
       const interruptedAt = String(row.interruptedAt ?? row.interrupted_at ?? row.at ?? "").trim();
       if (!id || !label || seen.has(id)) continue;
       seen.add(id);
@@ -67,7 +75,8 @@ export function extractInterruptedWorkForThread(
             : session?.id,
         label,
         interruptedAt,
-        reason: typeof row.reason === "string" ? row.reason : undefined,
+        reason:
+          typeof row.reason === "string" && row.reason !== "app_restarted" ? row.reason : undefined,
       });
     }
   }
@@ -91,7 +100,131 @@ export function extractInterruptedWorkForThread(
   return items;
 }
 
-export function InterruptedWorkBanner({
+type BannerProps = {
+  thread?: string;
+  items?: InterruptedWorkItem[];
+  busy?: boolean;
+  onDismiss?: (item: InterruptedWorkItem) => void;
+  onAcknowledgeAll?: () => void;
+};
+
+export function InterruptedWorkBanner(props: BannerProps) {
+  if (props.onDismiss || props.onAcknowledgeAll) {
+    return (
+      <InterruptedRows
+        {...props}
+        items={props.items ?? []}
+        onDismiss={props.onDismiss ?? (() => props.onAcknowledgeAll?.())}
+      />
+    );
+  }
+  return <ThreadNotices key={props.thread} {...props} />;
+}
+
+const ackedKey = "t2e.interrupted-work-acked";
+function ThreadNotices({ thread, items = [], busy }: BannerProps) {
+  const [rows, setRows] = useState<InterruptedWorkItem[]>();
+  const [acknowledged, setAcknowledged] = useState(() => readStoredJson<string[]>(ackedKey, []));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(Boolean(thread && p2Available()));
+  useEffect(() => {
+    if (!thread || !p2Available()) return;
+    let live = true;
+    void p2
+      .jobsInterruptedWorkList(thread)
+      .then((result) => {
+        if (live && result) setRows(extractInterruptedWorkForThread({ id: thread }, result));
+      })
+      .catch((cause) => {
+        if (live) setError(errorMessage(cause, "중단된 작업을 불러오지 못했어요."));
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [thread]);
+  const visible = rows ?? items.filter((item) => !acknowledged.includes(item.id));
+  function acknowledge(ids: string[]) {
+    if (!thread || !rows) {
+      const next = [...new Set([...acknowledged, ...ids])];
+      writeStoredJson(ackedKey, next);
+      setAcknowledged(next);
+      return;
+    }
+    setSaving(true);
+    setError("");
+    void attempt(
+      async () => {
+        requireP2(await p2.jobsInterruptedWorkAck(thread, ids));
+        setRows(rows.filter((item) => !ids.includes(item.id)));
+        const next = await p2.jobsInterruptedWorkList(thread);
+        if (next) setRows(extractInterruptedWorkForThread({ id: thread }, next));
+      },
+      (cause) => setError(errorMessage(cause, "중단된 작업을 확인하지 못했어요.")),
+      () => setSaving(false),
+    );
+  }
+  return (
+    <>
+      {error && <p role="alert">{error}</p>}
+      {!loading && (
+        <InterruptedRows
+          items={visible}
+          busy={busy || saving}
+          onDismiss={(item) => acknowledge([item.id])}
+          onAcknowledgeAll={() => acknowledge(visible.map((item) => item.id))}
+        />
+      )}
+    </>
+  );
+}
+
+export function BuildLockBanner({ thread }: { thread: string }) {
+  const [lock, setLock] = useState<BuildLock | null>(null);
+  const [error, setError] = useState("");
+  const [supported, setSupported] = useState(p2Available);
+  const pending = useRef(false);
+  const refresh = useCallback(() => {
+    if (!supported || pending.current) return;
+    pending.current = true;
+    void p2
+      .workspaceBuildLockStatus(thread)
+      .then(
+        (result) => {
+          if (result === undefined) setSupported(false);
+          setLock(result ?? null);
+          setError("");
+        },
+        (cause) => setError(errorMessage(cause, "빌드 상태를 불러오지 못했어요.")),
+      )
+      .finally(() => {
+        pending.current = false;
+      });
+  }, [supported, thread]);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+  useVisibleInterval(refresh, 5000, { on: supported, first: false });
+  if (error) return <p role="alert">{error}</p>;
+  if (!lock) return null;
+  return (
+    <section className="session-banner" aria-label="빌드 및 테스트 상태">
+      <div className="session-banner-head">
+        <strong>
+          {lock.owner_thread === thread ? "이 대화" : "다른 대화"}에서 {lock.command} 실행 중
+        </strong>
+        {lock.queued_waiters > 0 && (
+          <StatusBadge tone="info">대기 {lock.queued_waiters}건</StatusBadge>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function InterruptedRows({
   items,
   busy = false,
   onDismiss,
