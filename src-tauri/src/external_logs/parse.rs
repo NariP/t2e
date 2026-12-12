@@ -89,9 +89,19 @@ pub(super) fn read(path: &Path) -> Result<Log> {
         };
         let ty = row["type"].as_str().unwrap_or("");
         let (provider, meta, id, cwd) = if ty == "session_meta" {
-            ("codex", &row["payload"], "id", "cwd")
+            (
+                crate::onboarding::RunnerId::Codex.name(),
+                &row["payload"],
+                "id",
+                "cwd",
+            )
         } else {
-            ("claude", &row, "sessionId", "cwd")
+            (
+                crate::onboarding::RunnerId::Claude.name(),
+                &row,
+                "sessionId",
+                "cwd",
+            )
         };
         if let (Some(session), Some(folder)) = (meta[id].as_str(), meta[cwd].as_str()) {
             let session = uuid::Uuid::parse_str(session)

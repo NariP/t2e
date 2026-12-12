@@ -1,26 +1,18 @@
+use crate::process_guard::ChildGuard;
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Read, Seek, Write},
     os::unix::process::CommandExt,
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
 };
 pub(crate) struct Client {
-    child: Child,
     stdin: ChildStdin,
+    _child: ChildGuard,
     rx: Receiver<Result<Value, String>>,
     deadline: Instant,
     seq: u32,
-}
-impl Drop for Client {
-    fn drop(&mut self) {
-        if let Some(pid) = rustix::process::Pid::from_raw(self.child.id() as i32) {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 pub(crate) fn subscription_only(cmd: &mut Command) {
     for key in [
@@ -48,24 +40,25 @@ pub(crate) fn status_text(
     subscription_only(cmd);
     let err = |e: std::io::Error| e.to_string();
     let mut buf = tempfile::tempfile().map_err(err)?;
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(buf.try_clone().map_err(err)?)
-        .stderr(if include_stderr {
-            Stdio::from(buf.try_clone().map_err(err)?)
-        } else {
-            Stdio::null()
-        })
-        .spawn()
-        .map_err(err)?;
+    let mut child = ChildGuard::new(
+        cmd.process_group(0)
+            .stdin(Stdio::null())
+            .stdout(buf.try_clone().map_err(err)?)
+            .stderr(if include_stderr {
+                Stdio::from(buf.try_clone().map_err(err)?)
+            } else {
+                Stdio::null()
+            })
+            .spawn()
+            .map_err(err)?,
+    );
     let start = Instant::now();
     loop {
         if start.elapsed() > timeout || buf.metadata().map_err(err)?.len() > 1024 * 1024 {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err("The status query exceeded its time or size limit.".into());
         }
         if let Some(status) = child.try_wait().map_err(err)? {
+            let _ = child.disarm();
             if !status.success() {
                 return Err("This CLI did not return its status.".into());
             }
@@ -83,13 +76,14 @@ pub(crate) fn status_text(
 impl Client {
     pub fn start(mut cmd: Command, timeout: Duration) -> Result<Self, String> {
         subscription_only(&mut cmd);
-        let mut child = cmd
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        let mut child = ChildGuard::new(
+            cmd.process_group(0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| e.to_string())?,
+        );
         let stdin = child.stdin.take().ok_or("Runner input unavailable.")?;
         let stdout = child.stdout.take().ok_or("Runner output unavailable.")?;
         let (tx, rx) = mpsc::sync_channel(4);
@@ -122,8 +116,8 @@ impl Client {
             }
         });
         Ok(Self {
-            child,
             stdin,
+            _child: child,
             rx,
             deadline: Instant::now() + timeout,
             seq: 0,

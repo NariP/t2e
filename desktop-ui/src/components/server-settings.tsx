@@ -1,4 +1,4 @@
-import { servers, useWorkerLocations, worker, workersChanged } from "@/features/jobs/worker";
+import { servers, useWorkerLocations, worker } from "@/features/jobs/worker";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { ALL, currentOrg, useOrganizations } from "@/lib/orgs";
@@ -37,7 +37,6 @@ export function ServerSettings() {
     e.preventDefault();
     act(async () => {
       await worker({ kind: "connect", organization: org, name, alias });
-      workersChanged();
       setStatus(`${name.trim()} 클라우드 서버를 연결했어요`);
       setName("");
       setAlias("");
@@ -76,7 +75,6 @@ export function ServerSettings() {
                 onClick={() =>
                   act(async () => {
                     await worker({ kind: "disconnect", organization: org, location: place.id });
-                    workersChanged();
                   })
                 }
               >

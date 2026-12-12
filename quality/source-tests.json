@@ -3680,5 +3680,48 @@
     "ids": [
       "F17-03"
     ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "changes::tests::ready_constant_and_active_flag_default_false_in_isolated_tests",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::adapters_tests::vendor_adapters_do_not_leak_sibling_vendor_response_shapes",
+    "ids": [
+      "F08-15",
+      "F09-01",
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/event-subscriptions.test.mjs",
+    "name": "a live poll store with ready signal performs 0 fast polls while idle and still reads once per event",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/performance/event-subscriptions.test.mjs",
+    "name": "when change events are active, idle conversation list and pet window do not fast-poll before any event",
+    "ids": [
+      "performance-contracts"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/offered-tools.test.mjs",
+    "name": "tool approval readOnlyActions, botChat membership, and profile settings flow from declarations",
+    "ids": [
+      "F01-03",
+      "F01-17"
+    ]
   }
 ]

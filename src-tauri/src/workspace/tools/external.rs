@@ -1,7 +1,8 @@
 use super::{error, number, word, Context, Result, Scope};
+use crate::onboarding::RunnerId;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{path::Path, str::FromStr};
 
 const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS external_session_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM external_session_approvals WHERE expires<unixepoch()";
 
@@ -34,7 +35,10 @@ fn search(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         .filter(|s| !s.is_empty());
     let provider = word(args, "provider");
     if !provider.is_empty() {
-        if !matches!(provider.as_str(), "claude" | "codex") {
+        let supported = RunnerId::from_str(&provider)
+            .ok()
+            .is_some_and(|id| id.adapter().supports_external_sessions());
+        if !supported {
             return Err("provider must be claude or codex.".into());
         }
         let mut page =
@@ -52,7 +56,11 @@ fn search(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         return Err("Specify provider (claude or codex) when using cursor.".into());
     }
     let mut rows = Vec::new();
-    for runner in ["claude", "codex"] {
+    for runner in RunnerId::ALL
+        .into_iter()
+        .filter(|id| id.adapter().supports_external_sessions())
+        .map(RunnerId::name)
+    {
         let mut page = crate::external_logs::search(ctx.root, &scope.space, runner, query, None)?;
         if let Some(items) = page["sessions"].as_array_mut() {
             rows.append(items);

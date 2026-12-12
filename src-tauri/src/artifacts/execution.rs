@@ -11,6 +11,7 @@ use std::{
     fs::OpenOptions,
     io::{Read, Write},
     net::{IpAddr, ToSocketAddrs},
+    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
 };
@@ -551,18 +552,17 @@ pub fn send_authenticated(
     if let Some(etag) = &action.etag {
         cmd.args(["--header", &format!("If-Match: {etag}")]);
     }
-    cmd.args(["--config", "-"]);
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    cmd.args(["--config", "-"]).process_group(0);
+    let mut child = crate::process_guard::ChildGuard::new(
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?,
+    );
     let mut stdin = child.stdin.take().ok_or("Connector input unavailable")?;
     if stdin.write_all(config.as_bytes()).is_err() {
         drop(stdin);
-        let _ = child.kill();
-        let _ = child.wait();
         return Err("Could not send request data".into());
     }
     drop(stdin);
@@ -571,11 +571,10 @@ pub fn send_authenticated(
     let read = stdout.by_ref().take(1_000_011).read_to_end(&mut bytes);
     drop(stdout);
     if read.is_err() || bytes.len() > 1_000_010 {
-        let _ = child.kill();
-        let _ = child.wait();
         return Err("Connector response exceeded the size limit or could not be read".into());
     }
     let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = child.disarm();
     if !status.success() {
         return Err("Connector request failed or exceeded its deadline".into());
     }

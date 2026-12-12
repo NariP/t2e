@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/error-text";
-import { useHostEvent } from "@/lib/host-events";
+import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
 import { signals } from "@/lib/signals";
 import { useInterval } from "@/lib/use-event";
 import { invoke } from "@tauri-apps/api/core";
@@ -87,6 +87,10 @@ export function BotFlows({
     };
   }, [thread, busy]);
   const [heard, setHeard] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    return onChangeEventsReady(() => setHeard(true));
+  }, [busy]);
   useHostEvent("t2e:jobs", reload);
   useHostEvent(
     "t2e:workspace-changed",

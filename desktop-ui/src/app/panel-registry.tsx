@@ -1,11 +1,16 @@
 import type { Page } from "@/app/navigation";
 import {
   BotSidePanel,
+  BrowserWorkspace,
   ChromePanel,
   CodeViewPanel,
+  EnvImport,
+  FigmaConnectionPanel,
+  GoogleConnect,
   McpPanel,
   PolishPanel,
   ProjectContextPanel,
+  ProviderBalances,
   ProviderPanel,
   ReviewPanel,
   ScopedDeploymentDashboard,
@@ -13,21 +18,17 @@ import {
   SessionCommandPanel,
   SimulatorPanel,
   SkillManager,
+  SubscriptionLimits,
+  TaskPanel,
   TerminalPanel,
   WeatherPanel,
 } from "@/app/panels";
-import { type BrowserSeed, BrowserWorkspace } from "@/components/browser-workspace";
-import { FigmaConnectionPanel } from "@/components/figma-connection";
-import { GoogleConnect } from "@/components/google-connect";
+import type { BrowserSeed } from "@/components/browser-workspace";
 import { JournalPanel } from "@/components/journal-panel";
 import type { WorkSeed } from "@/components/project-workspace";
-import { ProviderBalances } from "@/components/provider-balances";
 import { SettingsPanel } from "@/components/settings-panel";
-import { SubscriptionLimits } from "@/components/subscription-limits";
-import { TaskPanel } from "@/components/task-list/panel";
 import { AgentActivity } from "@/components/today-workspace";
 import { UsageOverview } from "@/components/usage-panel";
-import { EnvImport } from "@/features/organizations/EnvImport";
 import { OrganizationLanguage } from "@/features/organizations/language";
 import { displayLanguage } from "@/lib/error-text";
 import {

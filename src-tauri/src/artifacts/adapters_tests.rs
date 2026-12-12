@@ -474,3 +474,25 @@ fn text_and_generation_adapters_send_and_parse_exactly_the_recorded_bytes() {
         }
     }
 }
+
+#[test]
+fn vendor_adapters_do_not_leak_sibling_vendor_response_shapes() {
+    let mureka_status = plan(
+        "https://api.mureka.ai",
+        "/v1/song/query",
+        "GET",
+        Some(json!({"task": "s1"})),
+    );
+    let err = super::generation::run(mureka_status, "status", &mut |_: &HttpAction| {
+        Ok(json!({"status": "succeeded", "data": {"image_urls": ["https://cdn.example/wrong.png"]}}))
+    })
+    .unwrap_err();
+    assert_eq!(err, "The provider returned an invalid number of results");
+
+    let mureka_health = plan("https://api.mureka.ai", "/v1/account/billing", "GET", None);
+    let ok = super::generation::run(mureka_health, "health", &mut |_: &HttpAction| {
+        Ok(json!({"balance": 5.0, "base_resp": {"status_code": 1}}))
+    })
+    .unwrap();
+    assert_eq!(ok, json!({"verified": true}));
+}

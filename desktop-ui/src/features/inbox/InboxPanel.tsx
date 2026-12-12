@@ -4,7 +4,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { signals } from "@/lib/signals";
+import { publishOnSuccess } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
@@ -38,7 +38,8 @@ type Rule = {
   label: "hide" | "normal" | "important" | "reply";
 };
 type RuleRow = Rule & { id: number };
-const action = <T,>(request: Record<string, unknown>) => invoke<T>("inbox_action", { request });
+const action = <T,>(request: Record<string, unknown>) =>
+  publishOnSuccess("inbox_action", { request }, invoke<T>("inbox_action", { request }));
 export function Sources({
   org,
   language,
@@ -329,7 +330,6 @@ function OrganizationInbox({
     await attempt(
       async () => {
         await fn();
-        signals.noticeChange.send(org);
         const handle = ++generation.current;
         const items = await currentRead.current();
         if (handle === generation.current) apply(items);
@@ -483,7 +483,15 @@ function OrganizationInbox({
           key={s.id}
           disabled={busy}
           variant="outline"
-          onClick={() => void task(() => invoke("inbox_sync", { organization: org, id: s.id }))}
+          onClick={() =>
+            void task(() =>
+              publishOnSuccess(
+                "inbox_sync",
+                { organization: org, id: s.id },
+                invoke("inbox_sync", { organization: org, id: s.id }),
+              ),
+            )
+          }
         >
           {t("Sync", "동기화")} · {s.name}
         </Button>
@@ -634,10 +642,14 @@ function OrganizationInbox({
                               );
                               return;
                             }
-                            await invoke("inbox_reply", {
-                              organization: org,
-                              ticket: draft.ticket,
-                            });
+                            await publishOnSuccess(
+                              "inbox_reply",
+                              { organization: org, ticket: draft.ticket },
+                              invoke("inbox_reply", {
+                                organization: org,
+                                ticket: draft.ticket,
+                              }),
+                            );
                             setOpen(null);
                             setReply("");
                             setDraft(null);

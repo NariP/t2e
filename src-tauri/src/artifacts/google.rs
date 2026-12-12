@@ -10,6 +10,7 @@ use std::{
     collections::BTreeMap,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
+    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     sync::{
@@ -143,40 +144,41 @@ fn token_form(client: &Client, fields: &[(&str, &str)]) -> Zeroizing<String> {
     Zeroizing::new(data.finish())
 }
 fn post_form(form: &str) -> Result<Value, String> {
-    let mut child = Command::new("/usr/bin/curl")
-        .args([
-            "--disable",
-            "--globoff",
-            "--proto",
-            "=https",
-            "--noproxy",
-            "*",
-            "--fail",
-            "--silent",
-            "--max-time",
-            "20",
-            "--max-filesize",
-            "65536",
-            "--header",
-            "Content-Type: application/x-www-form-urlencoded",
-            "--data-binary",
-            "@-",
-            "--url",
-            "https://oauth2.googleapis.com/token",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Could not contact Google's token service")?;
+    let mut child = crate::process_guard::ChildGuard::new(
+        Command::new("/usr/bin/curl")
+            .args([
+                "--disable",
+                "--globoff",
+                "--proto",
+                "=https",
+                "--noproxy",
+                "*",
+                "--fail",
+                "--silent",
+                "--max-time",
+                "20",
+                "--max-filesize",
+                "65536",
+                "--header",
+                "Content-Type: application/x-www-form-urlencoded",
+                "--data-binary",
+                "@-",
+                "--url",
+                "https://oauth2.googleapis.com/token",
+            ])
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "Could not contact Google's token service")?,
+    );
     let mut input = child
         .stdin
         .take()
         .ok_or("Token request input unavailable")?;
     if input.write_all(form.as_bytes()).is_err() {
         drop(input);
-        let _ = child.kill();
-        let _ = child.wait();
         return Err("Google token exchange failed".into());
     }
     drop(input);
@@ -188,11 +190,11 @@ fn post_form(form: &str) -> Result<Value, String> {
         .take(65537)
         .read_to_end(&mut bytes);
     if read.is_err() || bytes.len() > 65536 {
-        let _ = child.kill();
-        let _ = child.wait();
         return Err("Google token response unavailable".into());
     }
-    if !child.wait().map_err(|e| e.to_string())?.success() {
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = child.disarm();
+    if !status.success() {
         return Err("Google rejected the token request. Reconnect the account.".into());
     }
     serde_json::from_slice(&bytes).map_err(|_| "Google returned an invalid token response".into())

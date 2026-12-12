@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::net::UnixStream,
+    os::unix::{net::UnixStream, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -81,13 +81,16 @@ impl Drop for Host {
 impl Host {
     fn start(resources: &Path) -> Result<Self, String> {
         let node = crate::onboarding::find_program("node", &[])?;
-        let mut child = Command::new(node)
-            .arg(resources.join("host.mjs"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        let mut child = crate::process_guard::ChildGuard::new(
+            Command::new(node)
+                .arg(resources.join("host.mjs"))
+                .process_group(0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map_err(|e| e.to_string())?,
+        );
         let out = child
             .stdout
             .take()
@@ -109,8 +112,12 @@ impl Host {
                 }
             }
         });
+        let input = child.stdin.take();
+        let child = child
+            .disarm()
+            .ok_or("Could not initialize simulator host")?;
         Ok(Self {
-            input: child.stdin.take(),
+            input,
             child,
             replies,
         })

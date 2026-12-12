@@ -15,6 +15,14 @@ const ON_DEMAND = [
   "desktop-ui/src/components/weather-panel.tsx",
   "desktop-ui/src/components/project-context-panel.tsx",
   "desktop-ui/src/components/review-panel.tsx",
+  "desktop-ui/src/components/browser-workspace.tsx",
+  "desktop-ui/src/components/figma-connection.tsx",
+  "desktop-ui/src/components/google-connect.tsx",
+  "desktop-ui/src/components/task-list/panel.tsx",
+  "desktop-ui/src/features/organizations/EnvImport.tsx",
+  "desktop-ui/src/components/provider-balances.tsx",
+  "desktop-ui/src/components/subscription-limits.tsx",
+  "desktop-ui/src/components/notification-inbox.tsx",
 ];
 const ON_DEMAND_PACKAGES = ["qrcode.react"];
 

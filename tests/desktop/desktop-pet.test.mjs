@@ -178,6 +178,6 @@ test("clicking the pet bubble opens the waiting conversation, hidden organizatio
     "waiting conversation opened in the main window",
   );
   const used = [...new Set(pet.calls.map((c) => c.command))].sort();
-  assert.deepEqual(used, ["pet_open", "pet_status"]);
+  assert.deepEqual(used, ["change_events_active", "pet_open", "pet_status"]);
   assert.ok(!app.backend.calls.some((c) => /notif/i.test(c.command)));
 });

@@ -7,11 +7,6 @@ use std::collections::BTreeSet;
 
 const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS settings_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM settings_approvals WHERE expires<unixepoch()";
 
-const RUNNERS: [(&str, &str); 3] = [
-    ("claude", "Claude"),
-    ("codex", "Codex"),
-    ("gemini", "Gemini"),
-];
 const TIERS: [&str; 5] = ["lead", "design", "review", "build", "light"];
 const EFFORTS: [&str; 9] = [
     "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
@@ -115,7 +110,9 @@ fn catalog(
         item("review.first", "첫 리뷰 실행기", "claude | codex"),
         item("review.second", "교차 리뷰 실행기", "claude | codex"),
     ];
-    for (id, name) in RUNNERS {
+    for runner_id in crate::onboarding::RunnerId::ALL {
+        let adapter = runner_id.adapter();
+        let (id, name) = (adapter.name(), adapter.label());
         items.push(Item {
             key: format!("profile.{id}"),
             label: format!("{name} 활성 프로필"),
@@ -133,7 +130,9 @@ fn catalog(
         });
     }
     for tier in TIERS {
-        for (id, name) in RUNNERS {
+        for runner_id in crate::onboarding::RunnerId::ALL {
+            let adapter = runner_id.adapter();
+            let (id, name) = (adapter.name(), adapter.label());
             items.push(Item {
                 key: format!("tier.{tier}.{id}.model"),
                 label: format!("{tier} 등급 {name} 모델"),

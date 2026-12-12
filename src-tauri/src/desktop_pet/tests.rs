@@ -36,7 +36,7 @@ fn native_pet_commands_succeed_without_an_installed_bundle() {
 fn only_local_pet_ui_may_drag_review_or_read_bubble_information() {
     let local = url::Url::parse("tauri://localhost/index.html?pet=1").unwrap();
     let remote = url::Url::parse("https://example.test").unwrap();
-    for action in ["pet_drag", "pet_open", "pet_status"] {
+    for action in ["pet_drag", "pet_open", "pet_status", "change_events_active"] {
         assert!(permits("desktop-pet", action, &local, false));
         assert!(!permits("desktop-pet", action, &remote, false));
         assert!(!permits("browser-child", action, &local, false));

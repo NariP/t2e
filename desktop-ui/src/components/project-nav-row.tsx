@@ -2,7 +2,6 @@ import { attempt } from "@/lib/attempt";
 import type { BotRow } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { type Session, call } from "@/lib/workspace";
-import { workspaceStore } from "@/lib/workspace-store";
 import { Archive, ArchiveRestore, Clock3, LoaderCircle } from "lucide-react";
 import { memo } from "react";
 import { AgentMark } from "./agent-mark";
@@ -23,7 +22,6 @@ const archiveSession = (id: string, archived: boolean, onError: (text: string) =
   attempt(
     async () => {
       await call("manage_session", { sessionId: id, archived });
-      await workspaceStore.refresh();
     },
     (e) => {
       onError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));

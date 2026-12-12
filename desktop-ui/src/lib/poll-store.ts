@@ -6,7 +6,11 @@ export type PollStore<T> = StoreApi<Polled<T>> & {
   getSnapshot: () => Polled<T>;
   refresh: () => Promise<void>;
 };
-export type LiveSource = { on: (changed: () => void) => () => void; slow: () => number };
+export type LiveSource = {
+  on: (changed: () => void) => () => void;
+  ready?: (onReady: () => void) => () => void;
+  slow: () => number;
+};
 export function createPollStore<T>(
   initial: T,
   read: () => Promise<T>,
@@ -22,6 +26,7 @@ export function createPollStore<T>(
   let heard = false;
   let again = false;
   let stop: (() => void) | undefined;
+  let stopReady: (() => void) | undefined;
   function publish(next: Polled<T>) {
     const started = performance.now();
     store.setState(next, true);
@@ -42,6 +47,11 @@ export function createPollStore<T>(
     heard = true;
     if (pending) again = true;
     else void refresh();
+  }
+  function ready() {
+    if (heard) return;
+    heard = true;
+    if (!pending && timer) schedule();
   }
   function refresh(): Promise<void> {
     if (pending) return pending;
@@ -74,6 +84,7 @@ export function createPollStore<T>(
     watchers += 1;
     if (watchers === 1) {
       stop = live?.on(changed);
+      stopReady = live?.ready?.(ready);
       void refresh();
     }
     return () => {
@@ -82,6 +93,8 @@ export function createPollStore<T>(
       if (!watchers) {
         stop?.();
         stop = undefined;
+        stopReady?.();
+        stopReady = undefined;
         again = false;
         if (timer) clearTimeout(timer);
         timer = undefined;

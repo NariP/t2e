@@ -58,6 +58,12 @@ fn every_runner_has_one_adapter_that_answers_every_question() {
             .iter()
             .chain(adapter.skill_folders())
             .all(|dir| dir.starts_with('.') && !dir.contains("..")));
+        assert_eq!(
+            adapter.profile_session_logs().len(),
+            adapter.session_logs().len()
+        );
+        let _ = adapter.supports_peer_review();
+        let _ = adapter.supports_external_sessions();
         let seats = adapter.job_seats();
         assert!(seats.direct > 0 && seats.quick > 0 && seats.long > 0);
         let mut stream = Stream::new(id);

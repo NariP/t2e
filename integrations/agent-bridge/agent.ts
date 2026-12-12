@@ -17,7 +17,7 @@ import {answerToolQuestion} from './tool-question.ts';
 import {classifyAppTool} from './risk.ts';
 import {isUsageLimit} from './limit-detect.ts';
 import {grant} from './risk.ts';
-import {runners,isProvider} from './runners.ts';
+import {PROVIDERS,runners,isProvider} from './runners.ts';
 import type {Provider} from './runners.ts';
 import type {Inbound, RunHost, ToolResult} from './run-host.ts';
 import {runClaude} from './run-claude.ts';
@@ -202,22 +202,10 @@ function fullContext() {
 }
 function profileEnv(env: NodeJS.ProcessEnv, cfg?: RunConfig) {
   const dirs = cfg?.runnerProfileDirs;
-  const claudeDir = dirs?.claude ?? (cfg?.provider === "claude" ? cfg.runnerProfileDir : undefined);
-  if (claudeDir) env.CLAUDE_CONFIG_DIR = claudeDir;
-  const codexDir = dirs?.codex ?? (cfg?.provider === "codex" ? cfg.runnerProfileDir : undefined);
-  if (codexDir) env.CODEX_HOME = codexDir;
-  const geminiDir = dirs?.gemini ?? (cfg?.provider === "gemini" ? cfg.runnerProfileDir : undefined);
-  if (cfg?.provider === "gemini" && geminiDir) {
-    const realHome = process.env.HOME;
-    if (realHome) {
-      if (!env.CARGO_HOME) env.CARGO_HOME = `${realHome}/.cargo`;
-      if (!env.RUSTUP_HOME) env.RUSTUP_HOME = `${realHome}/.rustup`;
-      if (!env.GOPATH) env.GOPATH = `${realHome}/go`;
-      if (!env.PNPM_HOME) env.PNPM_HOME = `${realHome}/Library/pnpm`;
-      if (!env.NPM_CONFIG_CACHE) env.NPM_CONFIG_CACHE = `${realHome}/.npm`;
-    }
-    env.HOME = geminiDir;
-    env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
+  const realHome = process.env.HOME;
+  for (const provider of PROVIDERS) {
+    const dir = dirs?.[provider] ?? (cfg?.provider === provider ? cfg.runnerProfileDir : undefined);
+    if (dir) runners[provider].profileEnv(env, dir, realHome, cfg?.provider === provider);
   }
 }
 function cleanEnv() {

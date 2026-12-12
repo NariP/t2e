@@ -6,12 +6,12 @@ import {
   locationOptions,
   operationInput,
   placeName,
+  refreshWorkerLocations,
   requestToken,
   servers,
   useWorkerLocations,
   worker,
   workerRun,
-  workersChanged,
 } from "@/features/jobs/worker";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
@@ -144,7 +144,6 @@ export function WorkerLocations({ org }: { org: string }) {
   async function inspect(location: string) {
     setView(location);
     setState(await workerRun<State>(org, location, { kind: "state" }));
-    workersChanged();
   }
   const possible = locationOptions(locations, operation);
   const selected = possible.some((o) => o.id === target) ? target : (possible[0]?.id ?? "");
@@ -303,7 +302,12 @@ export function WorkerLocations({ org }: { org: string }) {
             variant="outline"
             size="sm"
             disabled={busy}
-            onClick={() => act(() => inspect(view))}
+            onClick={() =>
+              act(async () => {
+                await inspect(view);
+                refreshWorkerLocations();
+              })
+            }
           >
             결과 새로고침
           </Button>

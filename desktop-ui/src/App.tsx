@@ -1,14 +1,12 @@
 import { IntegrationDialog, SearchDialog, TaskDialog } from "@/app/dialogs";
 import { TasksPage, UsageHistory, UsageInfo } from "@/app/pages";
+import { NotificationInbox, ProviderBalances, SubscriptionLimits } from "@/app/panels";
 import { EnergyPopover } from "@/components/energy-control";
 import { JournalPanel } from "@/components/journal-panel";
-import { NotificationInbox } from "@/components/notification-inbox";
 import { OrganizationTagSelect } from "@/components/organization-tag-select";
-import { ProviderBalances } from "@/components/provider-balances";
 import { ReleaseButton } from "@/components/release-button";
 import { SettingsPanel } from "@/components/settings-panel";
 import { SidebarIcon } from "@/components/sidebar-icon";
-import { SubscriptionLimits } from "@/components/subscription-limits";
 import { ImportantNoticeBadge } from "@/components/today-notices";
 import { TodayWorkspace } from "@/components/today-workspace";
 import { notify } from "@/components/ui/toast";

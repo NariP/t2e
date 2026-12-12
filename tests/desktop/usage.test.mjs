@@ -18,7 +18,10 @@ const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 async function usagePage(app) {
   const view = app.view;
   await view.click("사용량");
-  await view.find(() => view.doc.querySelector(".usage-history"), "usage page");
+  await view.find(
+    () => view.doc.querySelector(".usage-history") && view.doc.querySelector(".subscription-card"),
+    "usage page",
+  );
   return view.doc.body;
 }
 async function chooseOption(view, label, option) {

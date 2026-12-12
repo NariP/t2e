@@ -9,6 +9,8 @@ import {MAX_WAITS_PER_RUN,MAX_WAIT_SECONDS_PER_RUN} from './task-wait.ts';
 import type {ToolDeclaration} from './types.ts';
 const builtIn: readonly string[]=['help','wait','task_result','ui_catalog'];
 const bridgeOnly: readonly string[]=['open_links','secret_archive','browser_control','bot_handoff','playwright_browser','agent_browser','google_calendar','task_graph','workspace_isolation','execution_policy','connectors','connector_resources','open_connector','providers','creative_register','balance'];
+const bridgeOnlyBotChat: readonly string[]=['open_links','secret_archive','connectors',...builtIn];
+export const botChatActions=new Set<string>(bridgeOnlyBotChat);
 let declared=new Map<string,ToolDeclaration>();
 let offeredList: readonly string[]=[...builtIn,...bridgeOnly];
 let vocabulary: readonly string[]=offeredList;
@@ -16,6 +18,9 @@ export function offer(list?: readonly string[],tools?: readonly ToolDeclaration[
  declared=new Map((tools??[]).map(t=>[t.name,t]));
  offeredList=list?[...new Set([...list,...builtIn])]:[...new Set([...declared.keys(),...builtIn,...bridgeOnly])];
  vocabulary=[...new Set([...offeredList,...declared.keys(),...builtIn,...bridgeOnly])];
+ botChatActions.clear();
+ for(const name of bridgeOnlyBotChat)botChatActions.add(name);
+ for(const tool of declared.values())if(tool.botChat)botChatActions.add(tool.name);
 }
 export const isAction=(action: unknown): action is string=>(offeredList as readonly unknown[]).includes(action);
 const named=(text: string): string[]=>vocabulary.filter(a=>new RegExp(`(^|[^a-z_])${a}([^a-z_]|$)`).test(text));
@@ -67,34 +72,23 @@ export function browserEnvironmentError(action: string,_input?: unknown): string
 }
 export function needsAppToolApproval(action: string,input: ToolInput): boolean{
  const op=typeof input.action==='string'?input.action:'';
- if(action==='dev_servers' && op==='list')return false;
- if(action==='skills' && ['list','read'].includes(op))return false;
+ const decl=declared.get(action);
+ if(decl?.readOnlyActions?.includes(op))return false;
  if(['playwright_browser','agent_browser'].includes(action) && ['status','tabs','snapshot','find','inspect','read','screen','publication_status','skills'].includes(op))return false;
- if(action==='browser' && ['','list','snapshot','inspect','receipts','login_accounts','captcha_request','captcha_snapshot','captcha_click'].includes(op))return false;
- if(action==='chrome_profile' && ['','status','receipts'].includes(op))return false;
  if(action==='mobile'){const mobOp=typeof input.operation==='string'?input.operation:'';return !(mobOp===''||mobOp==='status'||mobOp==='list'||(mobOp==='request'&&op==='frame'));}
- if(action==='terminal' && ['list','keys','read','show'].includes(op))return false;
- if(action==='preview_share' && ['','list','open','share','remove'].includes(op))return false;
- if(action==='project_outputs' && ['','list','review','trash'].includes(op))return false;
- if(action==='mutual_review' && ['','changes','start'].includes(op))return false;
- if(action==='app_update' && ['','status','install'].includes(op))return false;
  if(action==='desktop_pet')return typeof input.enabled==='boolean';
- if(action==='migration' && ['','status','id_page','apply'].includes(op))return false;
- if(action==='start_project' && ['connect','disconnect'].includes(op))return false;
- if(action==='external_sessions' && ['','list','search','import'].includes(op))return false;
- if(['notice_rules','notification_sources'].includes(action) && ['','list'].includes(op))return false;
  if(action==='settings'){
   if(typeof input.confirmToken==='string' && input.confirmToken.trim()!=='')return false;
   const changes=Array.isArray(input)?input:Array.isArray(input.changes)?input.changes:[];
   if(changes.length===0)return false;
   const backendApproved=changes.some(item=>{
    const key=typeof (item as {key?: unknown}|null)?.key==='string'?(item as {key: string}).key.trim():'';
-   return key==='remote.enabled' || (key.startsWith('account.') && key.endsWith('.organizations'));
+   return key==='remote.enabled' || key.startsWith('profile.') || (key.startsWith('account.') && key.endsWith('.organizations'));
   });
   if(backendApproved)return false;
   return true;
  }
- return declared.get(action)?.mutating ?? mutating.has(action);
+ return decl?.mutating ?? mutating.has(action);
 }
 const dedicatedNames=['desktop','playwright_browser'] as const;
 const dedicated=<T,>(name: string,tools: T[]): T[]=>offeredList.includes(name)?tools:[];
@@ -111,4 +105,3 @@ export function claudeTools(call: AppToolCall){
 export function sharedTodoAction(action: string,input: ToolInput): string {
  return action==='journal_save' && typeof input.id==='string' && input.kind===undefined && (typeof input.done==='boolean'||typeof input.status==='string'||typeof input.projectId==='string') ? 'todo_update' : action;
 }
-export const botChatActions=new Set<string>(['flow_cancel','bot_allow','bot_plan','bot_next','notice_rules','notification_sources','connectors','secret_archive','open_panel','open_links','bots','bot_run','bot_stop','bot_remember','bot_suggest_change','flows','flow_propose','task_result','session_inquiry','sessions','session_messages','conversation_history','memory_list','memory_save','todo_update','journal_list','briefing','weather','weather_places','help','ui_catalog','wait','wait_for','script_list','routines']);

@@ -308,11 +308,7 @@ pub(super) fn scan_profiles(db: &mut Connection, root: &Path, now: i64) -> Resul
     let mut roots = Vec::new();
     for profile in profiles {
         let adapter = profile.runner.adapter();
-        for dir in adapter.session_logs() {
-            let rel = dir
-                .strip_prefix(".claude/")
-                .or_else(|| dir.strip_prefix(".codex/"))
-                .unwrap_or(dir);
+        for rel in adapter.profile_session_logs() {
             roots.push((adapter, profile.dir.join(rel), "app", profile.id.clone()));
         }
     }

@@ -1,10 +1,25 @@
 use crate::workspace::model::database;
 use rusqlite::Connection;
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 pub const WORKSPACE: &str = "t2e:workspace-changed";
+pub const READY: &str = "t2e:changes-ready";
 const EVERY: Duration = Duration::from_millis(250);
 const RETRY: Duration = Duration::from_secs(5);
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn is_active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+#[tauri::command]
+pub fn change_events_active() -> bool {
+    is_active()
+}
 
 pub trait Publish {
     fn publish(&self, event: &str);
@@ -52,9 +67,12 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, root: &Path) {
             std::thread::sleep(RETRY);
             continue;
         };
+        ACTIVE.store(true, Ordering::Relaxed);
+        app.publish(READY);
         while watch.check(&app).is_ok() {
             std::thread::sleep(EVERY);
         }
+        ACTIVE.store(false, Ordering::Relaxed);
         std::thread::sleep(RETRY);
     });
 }
@@ -128,5 +146,11 @@ mod tests {
         assert!(watch.check(&out).unwrap());
         assert!(!watch.check(&out).unwrap());
         assert_eq!(out.take(), vec![WORKSPACE.to_owned()]);
+    }
+
+    #[test]
+    fn ready_constant_and_active_flag_default_false_in_isolated_tests() {
+        assert_eq!(READY, "t2e:changes-ready");
+        assert!(!change_events_active());
     }
 }

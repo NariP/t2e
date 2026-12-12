@@ -91,7 +91,6 @@ export function ProjectNavigator({
     await attempt(
       async () => {
         await call("disconnect_project", { projectId: removing.id });
-        await workspaceStore.refresh();
         setRemoving(null);
       },
       (e) => {

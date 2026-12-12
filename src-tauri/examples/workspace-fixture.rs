@@ -1026,6 +1026,7 @@ fn main() -> Result<(), String> {
                     )
                 }
                 "pet_drag" => Ok(Value::Null),
+                "change_events_active" => Ok(json!(t2e::changes::is_active())),
                 "pet_track" => {
                     pet.track(
                         args["thread"].as_str().ok_or("Missing conversation")?,

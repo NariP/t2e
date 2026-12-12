@@ -5,6 +5,7 @@ use crate::workspace::model::{RunContext, Turn};
 use crate::workspace::review;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
+use std::str::FromStr;
 
 const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mutual_review_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM mutual_review_approvals WHERE expires<unixepoch()";
 
@@ -23,14 +24,18 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
             return Err("Personal AI is disabled in isolated profiles.".into());
         }
+        let models = [
+            (RunnerId::Claude, claude.clone()),
+            (RunnerId::Codex, codex.clone()),
+        ];
         let options = crate::workspace::Options {
             attachments: vec![],
             runner,
-            model: if runner == RunnerId::Codex {
-                codex.clone()
-            } else {
-                claude.clone()
-            },
+            model: models
+                .iter()
+                .find(|(id, _)| *id == runner)
+                .map(|(_, model)| model.clone())
+                .unwrap_or_default(),
             effort: Some(crate::workspace::Effort::High),
         };
         let mut answer = None;
@@ -119,15 +124,21 @@ fn start(
     }
     let first: Option<&str> = match args.get("first") {
         None | Some(Value::Null) => None,
-        Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
-            "" => None,
-            "claude" => Some("claude"),
-            "codex" => Some("codex"),
-            "gemini" => {
-                return Err("Mutual review only supports claude or codex as first reviewer.".into())
+        Some(Value::String(s)) => {
+            let trimmed = s.trim().to_ascii_lowercase();
+            if trimmed.is_empty() {
+                None
+            } else if let Ok(id) = RunnerId::from_str(&trimmed) {
+                if !id.adapter().supports_peer_review() {
+                    return Err(
+                        "Mutual review only supports claude or codex as first reviewer.".into(),
+                    );
+                }
+                Some(id.name())
+            } else {
+                return Err("first must be claude or codex.".into());
             }
-            _ => return Err("first must be claude or codex.".into()),
-        },
+        }
         Some(_) => return Err("first must be claude or codex.".into()),
     };
     let claude_model = validate_model(args, "claudeModel")?;

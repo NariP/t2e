@@ -14,6 +14,12 @@ impl ChildGuard {
     pub(crate) fn new(child: Child) -> Self {
         Self(Some(child))
     }
+    pub(crate) fn group(&self) -> Option<Pid> {
+        self.0
+            .as_ref()
+            .and_then(|child| i32::try_from(child.id()).ok())
+            .and_then(Pid::from_raw)
+    }
     pub(crate) fn disarm(mut self) -> Option<Child> {
         self.0.take()
     }

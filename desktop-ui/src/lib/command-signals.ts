@@ -6,7 +6,9 @@ export type DataTopic =
   | "settingsChange"
   | "connectorsChange"
   | "addonsChange"
-  | "runnerProfilesChange";
+  | "runnerProfilesChange"
+  | "noticeChange"
+  | "workersChange";
 type Args = Record<string, unknown>;
 type Publish = {
   topic: DataTopic;
@@ -20,6 +22,9 @@ const records = (key: string, when?: Publish["when"]): Publish[] => [
   { topic: "recordsChange", detail: () => key, when },
 ];
 const request = (args: Args) => (args.request ?? {}) as Args;
+const workerAction = (args: Args) => (args.action ?? {}) as Args;
+const workerRequest = (args: Args) => (workerAction(args).request ?? {}) as Args;
+const workerInput = (args: Args) => (workerRequest(args).input ?? {}) as Args;
 
 export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
   edit_followup: on("workspaceChange"),
@@ -27,7 +32,17 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
   delete_followup: on("workspaceChange"),
   prioritize_followup: on("workspaceChange"),
   retry_followup: on("workspaceChange"),
+  connect_project: on("workspaceChange"),
   disconnect_project: on("workspaceChange"),
+  manage_session: on("workspaceChange"),
+  save_project_memory: on("workspaceChange"),
+  delete_project_memory: on("workspaceChange"),
+  bot_control: [
+    {
+      topic: "workspaceChange",
+      when: (args) => !["list", "get"].includes(String(args.operation ?? "")),
+    },
+  ],
   ticket_commit: on("workspaceChange"),
   delete_archived_sessions: [
     { topic: "sessionsDeleted", detail: (args) => args.sessionIds },
@@ -46,6 +61,32 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
   provider_save: records("providers"),
   provider_submit: records("api-jobs"),
   inbox_todo: records("journal", (args) => Boolean(args.draft)),
+  inbox_action: [
+    {
+      topic: "noticeChange",
+      detail: (args) => request(args).organization,
+      when: (args) =>
+        !["list", "sources", "rules", "service", "todoLookup", "draftReply"].includes(
+          String(request(args).kind ?? ""),
+        ),
+    },
+  ],
+  inbox_reply: [{ topic: "noticeChange", detail: (args) => args.organization ?? args.org }],
+  inbox_sync: [{ topic: "noticeChange", detail: (args) => args.organization ?? args.org }],
+  inbox_mark: [{ topic: "noticeChange", detail: (args) => args.org }],
+  inbox_save: [{ topic: "noticeChange", detail: (args) => (args.source as Args | undefined)?.org }],
+  inbox_remove: [{ topic: "noticeChange", detail: (args) => args.org }],
+  jobs_control: [
+    {
+      topic: "workersChange",
+      when: (args) => {
+        if (workerAction(args).kind !== "worker") return false;
+        const kind = String(workerRequest(args).kind ?? "");
+        if (kind === "run") return workerInput(args).kind !== "state";
+        return !["locations", "status", "read"].includes(kind);
+      },
+    },
+  ],
   save_app_data: [{ topic: "recordsChange", detail: (args) => args.key }],
   mutate_app_record: [{ topic: "recordsChange", detail: (args) => args.key }],
   desktop_pet_set: on("settingsChange"),

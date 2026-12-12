@@ -79,7 +79,10 @@ pub fn run(
     mut r: Request,
     mut runner: impl FnMut(Turn, RunContext, RunnerId) -> Result<String, String>,
 ) -> Result<(), String> {
-    if r.instruction.len() > 8000 || r.first == Some(RunnerId::Gemini) {
+    if r.instruction.len() > 8000
+        || r.first
+            .is_some_and(|id| !id.adapter().supports_peer_review())
+    {
         return Err("Invalid review options.".into());
     }
     if r.request.is_empty() || r.request.len() > 128 {
@@ -147,12 +150,12 @@ pub fn run(
     }
     let first_codex:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM peer_review_order WHERE request=? AND first_reviewer='codex')",[&r.request],|v|v.get(0)).map_err(error)?;
     let (initial, peer) = if first_codex {
-        (("Codex", RunnerId::Codex), ("Claude", RunnerId::Claude))
+        (RunnerId::Codex, RunnerId::Claude)
     } else {
-        (("Claude", RunnerId::Claude), ("Codex", RunnerId::Codex))
+        (RunnerId::Claude, RunnerId::Codex)
     };
-    for (pending, (name, engine), next) in [("first", initial, "peer"), ("peer", peer, "complete")]
-    {
+    for (pending, engine, next) in [("first", initial, "peer"), ("peer", peer, "complete")] {
+        let name = engine.adapter().label();
         if stage != pending {
             continue;
         }
@@ -224,17 +227,25 @@ pub async fn workspace_review(
     }
     let root = profile.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let claude = request.claude_model.clone().unwrap_or_default();
-        let codex = request.codex_model.clone().unwrap_or_default();
+        let models = [
+            (
+                RunnerId::Claude,
+                request.claude_model.clone().unwrap_or_default(),
+            ),
+            (
+                RunnerId::Codex,
+                request.codex_model.clone().unwrap_or_default(),
+            ),
+        ];
         run(&root, request, |turn, ctx, runner| {
             let options = super::Options {
                 attachments: vec![],
                 runner,
-                model: if runner == RunnerId::Codex {
-                    codex.clone()
-                } else {
-                    claude.clone()
-                },
+                model: models
+                    .iter()
+                    .find(|(id, _)| *id == runner)
+                    .map(|(_, model)| model.clone())
+                    .unwrap_or_default(),
                 effort: Some(super::Effort::High),
             };
             let mut answer = None;

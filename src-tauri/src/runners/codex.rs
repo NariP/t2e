@@ -116,6 +116,15 @@ impl RunnerAdapter for Codex {
     fn session_logs(&self) -> &'static [&'static str] {
         &[".codex/sessions", ".codex/archived_sessions"]
     }
+    fn profile_session_logs(&self) -> &'static [&'static str] {
+        &["sessions", "archived_sessions"]
+    }
+    fn supports_peer_review(&self) -> bool {
+        true
+    }
+    fn supports_external_sessions(&self) -> bool {
+        true
+    }
     fn read_session_log(
         &self,
         db: &Connection,

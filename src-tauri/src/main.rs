@@ -292,6 +292,7 @@ fn main() {
                 storage::release_status,
                 storage::release_install,
                 storage::system_status,
+                t2e::changes::change_events_active,
                 workspace::workspace_query,
                 workspace::workspace_mutate,
                 workspace::workspace_pick_folder,

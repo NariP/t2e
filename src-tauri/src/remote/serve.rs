@@ -1,9 +1,11 @@
+use crate::process_guard::ChildGuard;
 use serde_json::Value;
 use std::{
     ffi::OsStr,
     io::Read,
+    os::unix::process::CommandExt,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -51,13 +53,16 @@ fn cli() -> &'static OsStr {
     }
 }
 fn status(binary: &OsStr, args: &[&str]) -> Result<Value> {
-    let mut child = Command::new(binary)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Install and sign in to Tailscale on this Mac".to_owned())?;
+    let mut child = ChildGuard::new(
+        Command::new(binary)
+            .args(args)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "Install and sign in to Tailscale on this Mac".to_owned())?,
+    );
     let stdout = child.stdout.take().ok_or("Tailscale output unavailable")?;
     let reader = thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -71,15 +76,15 @@ fn status(binary: &OsStr, args: &[&str]) -> Result<Value> {
     loop {
         match child.try_wait() {
             Ok(Some(exit)) if exit.success() => {
-                return reader.join().map_err(|_| "Tailscale status interrupted")?
+                let _ = child.disarm();
+                return reader.join().map_err(|_| "Tailscale status interrupted")?;
             }
             Ok(Some(_)) => {
-                return Err("Tailscale status failed; check the local Tailscale app".into())
+                let _ = child.disarm();
+                return Err("Tailscale status failed; check the local Tailscale app".into());
             }
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(40)),
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
                 return Err("Timed out reading Tailscale status".into());
             }
         }
@@ -87,15 +92,7 @@ fn status(binary: &OsStr, args: &[&str]) -> Result<Value> {
 }
 pub struct Proxy {
     pub origin: String,
-    child: Option<Child>,
-}
-impl Drop for Proxy {
-    fn drop(&mut self) {
-        if let Some(child) = &mut self.child {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
+    child: Option<ChildGuard>,
 }
 impl Proxy {
     pub fn active(&mut self) -> bool {
@@ -129,13 +126,16 @@ impl Proxy {
         let external = choose_port(&status(binary, &["serve", "status", "--json"])?, name)?;
         let key = format!("{name}:{external}");
         let target = format!("http://127.0.0.1:{port}");
-        let child = Command::new(binary)
-            .args(["serve", &format!("--https={external}"), &target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "Could not start Tailscale Serve".to_owned())?;
+        let child = ChildGuard::new(
+            Command::new(binary)
+                .args(["serve", &format!("--https={external}"), &target])
+                .process_group(0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| "Could not start Tailscale Serve".to_owned())?,
+        );
         let mut proxy = Self {
             origin: format!("https://{key}"),
             child: Some(child),

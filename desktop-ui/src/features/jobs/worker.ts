@@ -1,4 +1,4 @@
-import { signals } from "@/lib/signals";
+import { publishOnSuccess, signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { invoke } from "@tauri-apps/api/core";
@@ -55,7 +55,11 @@ export async function requestToken(payload: unknown) {
 }
 
 export const worker = <T>(request: Record<string, unknown>) =>
-  invoke<T>("jobs_control", { action: { kind: "worker", request } });
+  publishOnSuccess(
+    "jobs_control",
+    { action: { kind: "worker", request } },
+    invoke<T>("jobs_control", { action: { kind: "worker", request } }),
+  );
 
 export const workerLocations = (organization: string) =>
   worker<Location[]>({ kind: "locations", organization });
@@ -77,7 +81,9 @@ function cached<T>(key: string, load: () => Promise<T>) {
   return value;
 }
 
-export function workersChanged() {
+signals.workersChange.on(() => cache.clear());
+
+export function refreshWorkerLocations() {
   cache.clear();
   signals.workersChange.send();
 }

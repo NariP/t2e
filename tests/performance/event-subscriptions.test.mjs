@@ -11,11 +11,12 @@ import { cleanup } from "../desktop/fixture-host.mjs";
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const idle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function liveStore() {
+function liveStore(withReady = false) {
   let reads = 0;
   let release;
   let held = false;
   const listeners = new Set();
+  const readyListeners = new Set();
   const store = createPollStore(
     0,
     () => {
@@ -32,6 +33,15 @@ function liveStore() {
         listeners.add(changed);
         return () => listeners.delete(changed);
       },
+      ...(withReady
+        ? {
+            ready: (onReady) => {
+              readyListeners.add(onReady);
+              onReady();
+              return () => readyListeners.delete(onReady);
+            },
+          }
+        : {}),
       slow: () => 30000,
     },
   );
@@ -39,8 +49,12 @@ function liveStore() {
     store,
     reads: () => reads,
     listeners,
+    readyListeners,
     emit: () => {
       for (const fn of listeners) fn();
+    },
+    emitReady: () => {
+      for (const fn of readyListeners) fn();
     },
     hold: (on) => {
       held = on;
@@ -210,4 +224,66 @@ test("bot flows do not reload on a timer while idle and reload once per job upda
   await s.view().find(() => lists() > quiet, "reload after a job update");
   await idle(300);
   assert.equal(lists(), quiet + 1);
+});
+
+test("a live poll store with ready signal performs 0 fast polls while idle and still reads once per event", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
+  const live = liveStore(true);
+  const off = live.store.subscribe(() => {});
+  await settle();
+  assert.equal(live.reads(), 1);
+  await minute();
+  assert.equal(live.reads(), 3, "only initial read + 2 slow 30s safety-net reads while idle");
+  live.emit();
+  await settle();
+  assert.equal(live.reads(), 4);
+  off();
+  assert.equal(live.readyListeners.size, 0);
+});
+
+test("when change events are active, idle conversation list and pet window do not fast-poll before any event", async (t) => {
+  const calls = [];
+  const app = await openApp(t, {
+    language: "ko",
+    visible: true,
+    commands: {
+      change_events_active: () => true,
+      workspace_query(args, forward) {
+        calls.push({ command: "workspace_query", args });
+        return forward();
+      },
+    },
+  });
+  const view = app.view;
+  await view.click("프로젝트");
+  await idle(300);
+  const quiet = indexReads(calls);
+  await idle(3200);
+  assert.equal(indexReads(calls), quiet, "no 1s idle polling when change events are active");
+  view.emit("t2e:workspace-changed", null);
+  await view.find(() => indexReads(calls) > quiet, "read on workspace change event");
+
+  await installPet(app.backend);
+  const petCalls = [];
+  const pet = mountDesktop(
+    await desktopCode(),
+    {
+      invoke: (command, args) => {
+        if (command === "change_events_active") return Promise.resolve(true);
+        petCalls.push(command);
+        return app.backend.invoke(command, args);
+      },
+    },
+    { events: true, path: "/?pet=1" },
+  );
+  cleanup(t, () => pet.close());
+  const petReads = () => petCalls.filter((c) => c === "pet_status").length;
+  await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "티이", "pet");
+  await idle(300);
+  const petQuiet = petReads();
+  await idle(3200);
+  assert.equal(petReads(), petQuiet, "no 2s pet idle polling when change events are active");
+  pet.emit("t2e:pet-update", null);
+  await pet.find(() => petReads() > petQuiet, "pet reads on update event");
 });

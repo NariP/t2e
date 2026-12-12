@@ -49,6 +49,9 @@ pub(crate) trait RunnerAdapter: Sync {
     fn command_folder(&self) -> (&'static str, &'static str);
     fn builtin_commands(&self) -> &'static [(&'static str, &'static str)];
     fn session_logs(&self) -> &'static [&'static str];
+    fn profile_session_logs(&self) -> &'static [&'static str];
+    fn supports_peer_review(&self) -> bool;
+    fn supports_external_sessions(&self) -> bool;
     fn read_session_log(
         &self,
         db: &Connection,

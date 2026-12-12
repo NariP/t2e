@@ -142,12 +142,16 @@ pub fn script_context(db: &Connection, thread: &str) -> Result<String> {
     scripts::context(db, &scope(db, thread)?)
 }
 #[derive(serde::Deserialize, serde::Serialize, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Declaration {
     pub name: String,
     pub description: String,
     #[serde(default)]
     pub mutating: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_only_actions: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot_chat: bool,
 }
 static DECLARED: std::sync::LazyLock<Result<Vec<Declaration>>> = std::sync::LazyLock::new(|| {
     serde_json::from_str(include_str!("../../declarations/core-tools.json")).map_err(error)

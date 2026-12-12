@@ -1,4 +1,10 @@
-export type ToolDeclaration = { name: string; description: string; mutating?: boolean };
+export type ToolDeclaration = {
+  name: string;
+  description: string;
+  mutating?: boolean;
+  readOnlyActions?: string[];
+  botChat?: boolean;
+};
 
 export interface RunConfig {
   cwd?: string;

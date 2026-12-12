@@ -13,6 +13,16 @@ const samples: Record<string, Record<string, unknown>> = {
   save_app_data: { key: "journal", value: [] },
   mutate_app_record: { key: "providers", id: "p", value: null, expected: null },
   artifact_library: { request: { op: "install" } },
+  bot_control: { operation: "save" },
+  inbox_action: { request: { kind: "addRule", organization: "personal" } },
+  inbox_reply: { organization: "personal", ticket: "t" },
+  inbox_sync: { organization: "personal", id: "s" },
+  inbox_mark: { org: "personal", id: 1, read: true },
+  inbox_save: { source: { org: "personal", id: "s", enabled: true } },
+  inbox_remove: { org: "personal", id: "s" },
+  jobs_control: {
+    action: { kind: "worker", request: { kind: "connect", organization: "personal" } },
+  },
 };
 
 function recorder() {
@@ -73,6 +83,34 @@ test("request kinds and options decide whether a command changes anything", () =
   );
   assert.deepEqual(commandTopics("inbox_todo", { org: "o", id: 1, draft: null }), []);
   assert.deepEqual(commandTopics("connector_draft_decide", { decision: "discard" }), []);
+  assert.deepEqual(commandTopics("bot_control", { operation: "get" }), []);
+  assert.deepEqual(commandTopics("bot_control", { operation: "save" }), [
+    { topic: "workspaceChange", detail: undefined },
+  ]);
+  assert.deepEqual(
+    commandTopics("inbox_action", { request: { kind: "list", organization: "o" } }),
+    [],
+  );
+  assert.deepEqual(
+    commandTopics("inbox_action", { request: { kind: "addRule", organization: "o" } }),
+    [{ topic: "noticeChange", detail: "o" }],
+  );
+  assert.deepEqual(
+    commandTopics("jobs_control", { action: { kind: "worker", request: { kind: "locations" } } }),
+    [],
+  );
+  assert.deepEqual(
+    commandTopics("jobs_control", {
+      action: { kind: "worker", request: { kind: "run", input: { kind: "state" } } },
+    }),
+    [],
+  );
+  assert.deepEqual(
+    commandTopics("jobs_control", {
+      action: { kind: "worker", request: { kind: "connect", organization: "o" } },
+    }),
+    [{ topic: "workersChange", detail: undefined }],
+  );
   assert.deepEqual(commandTopics("vault_accounts", { org: "o" }), []);
   assert.deepEqual(commandTopics("update_preferences", { items: [] }), []);
 });
@@ -169,6 +207,10 @@ test("every mutating command wrapper publishes through the table", async () => {
   for (const [file, command] of [
     ["features/artifacts/client.ts", '"artifact_library"'],
     ["features/organizations/EnvImport.tsx", "command"],
+    ["features/jobs/worker.ts", '"jobs_control"'],
+    ["features/inbox/InboxPanel.tsx", '"inbox_action"'],
+    ["features/inbox/InboxPanel.tsx", '"inbox_sync"'],
+    ["features/inbox/InboxPanel.tsx", '"inbox_reply"'],
   ] as const) {
     const code = await readFile(join(src, file), "utf8");
     assert.match(code, new RegExp(`publishOnSuccess\\(\\s*${command}`), file);

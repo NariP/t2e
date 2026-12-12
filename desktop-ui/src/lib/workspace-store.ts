@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useHide, visibleWorkspace } from "./hide-mode";
-import { onHostEvent } from "./host-events";
+import { onChangeEventsReady, onHostEvent } from "./host-events";
 import { createPollStore } from "./poll-store";
 import { signals } from "./signals";
 import { type Workspace, call, nativeWorkspace, remoteWorkspace } from "./workspace";
@@ -30,6 +30,7 @@ export const workspaceStore = createPollStore(
   true,
   {
     on: (changed) => onHostEvent("t2e:workspace-changed", changed),
+    ready: onChangeEventsReady,
     slow: () => (document.hidden ? 120000 : 30000),
   },
 );

@@ -75,6 +75,7 @@ pub fn permits(command: &str) -> bool {
             | "storage_clean"
             | "storage_notice"
             | "system_status"
+            | "change_events_active"
             | "sleep_settings"
             | "release_status"
             | "media_begin"

@@ -403,6 +403,10 @@ fn collect_for(
     let mut codex_found = codex_root.exists();
 
     for profile in runner_profiles {
+        let dirs = profile.runner.adapter().profile_session_logs();
+        if dirs.is_empty() {
+            continue;
+        }
         let bucket = Bucket::Profile {
             provider: profile.runner.name().to_owned(),
             id: profile.id.clone(),
@@ -410,27 +414,26 @@ fn collect_for(
             org_id: profile.org_id.clone(),
         };
         let prefix = format!("profile:{}:", profile.id);
-        match profile.runner {
-            crate::onboarding::RunnerId::Claude => {
-                let dir = profile.dir.join("projects");
-                if dir.exists() {
-                    claude_found = true;
+        for (idx, rel) in dirs.iter().enumerate() {
+            let dir = profile.dir.join(rel);
+            if !dir.exists() {
+                continue;
+            }
+            match profile.runner {
+                crate::onboarding::RunnerId::Claude => {
+                    if idx == 0 {
+                        claude_found = true;
+                    }
                     scan_claude_dir(&dir, &|_| (bucket.clone(), true), &prefix, &mut scan);
                 }
-            }
-            crate::onboarding::RunnerId::Codex => {
-                let sessions_dir = profile.dir.join("sessions");
-                let archived_dir = profile.dir.join("archived_sessions");
-                if sessions_dir.exists() {
-                    codex_found = true;
-                }
-                for dir in [sessions_dir, archived_dir] {
-                    if dir.exists() {
-                        scan_codex_dir(&dir, &|_| (bucket.clone(), true), &prefix, &mut scan);
+                crate::onboarding::RunnerId::Codex => {
+                    if idx == 0 {
+                        codex_found = true;
                     }
+                    scan_codex_dir(&dir, &|_| (bucket.clone(), true), &prefix, &mut scan);
                 }
+                crate::onboarding::RunnerId::Gemini => {}
             }
-            crate::onboarding::RunnerId::Gemini => {}
         }
     }
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  botChatActions,
   claudeToolNames,
   description,
   dynamicTool,
@@ -304,4 +305,25 @@ test("remaining management and convenience tools declare proper help and approva
   assert.equal(needsAppToolApproval("external_sessions", { action: "sync" }), true);
   assert.equal(needsAppToolApproval("inbox_mark", { action: "read" }), true);
   assert.equal(needsAppToolApproval("inbox_todo", { noticeId: 1 }), true);
+});
+
+test("tool approval readOnlyActions, botChat membership, and profile settings flow from declarations", () => {
+  const custom = {
+    name: "custom_declarative",
+    description: "custom_declarative:{action} declared dynamically",
+    mutating: true,
+    readOnlyActions: ["list"],
+    botChat: true,
+  };
+  offer([...declared.map((t) => t.name), custom.name, "help"], [...declared, custom]);
+  assert.equal(needsAppToolApproval(custom.name, { action: "list" }), false);
+  assert.equal(needsAppToolApproval(custom.name, { action: "delete" }), true);
+  assert.equal(botChatActions.has(custom.name), true);
+  assert.equal(botChatActions.has("sessions"), true);
+  assert.equal(botChatActions.has("connectors"), true);
+  assert.equal(botChatActions.has("settings"), false);
+  assert.equal(
+    needsAppToolApproval("settings", { changes: [{ key: "profile.claude", value: "work" }] }),
+    false,
+  );
 });

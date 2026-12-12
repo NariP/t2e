@@ -133,6 +133,15 @@ impl RunnerAdapter for Claude {
     fn session_logs(&self) -> &'static [&'static str] {
         &[".claude/projects"]
     }
+    fn profile_session_logs(&self) -> &'static [&'static str] {
+        &["projects"]
+    }
+    fn supports_peer_review(&self) -> bool {
+        true
+    }
+    fn supports_external_sessions(&self) -> bool {
+        true
+    }
     fn read_session_log(
         &self,
         db: &Connection,

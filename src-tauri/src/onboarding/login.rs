@@ -2,6 +2,7 @@ use super::{
     auth::{RunnerAuthAdapter, Subscription},
     RunnerId,
 };
+use crate::process_guard::ChildGuard;
 use rustix::process::{kill_process_group, Pid, Signal};
 use serde::Serialize;
 use std::{
@@ -9,7 +10,7 @@ use std::{
     io::{Read, Write},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
+    process::{ChildStdin, Command, ExitStatus, Stdio},
     sync::{mpsc, Arc, Condvar, LazyLock, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -175,24 +176,6 @@ impl Session {
             state if state.finished() => Err(progress.message.clone().unwrap_or_default()),
             state => Ok(state),
         }
-    }
-}
-
-struct ChildGuard(Child);
-
-impl ChildGuard {
-    fn group(&self) -> Option<Pid> {
-        Pid::from_raw(self.0.id() as i32)
-    }
-}
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        if let Some(group) = self.group() {
-            let _ = kill_process_group(group, Signal::KILL);
-        }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
     }
 }
 
@@ -466,7 +449,7 @@ fn launch(
         }
     })?;
     let stdin = child.stdin.take();
-    let guard = ChildGuard(child);
+    let guard = ChildGuard::new(child);
     let stdin = stdin.ok_or(CLI_FAILED)?;
     Ok((guard, stdin))
 }
@@ -585,11 +568,11 @@ fn supervise(
     real_home: Option<&Path>,
 ) {
     let (tx, rx) = mpsc::channel();
-    if let Some(out) = child.0.stdout.take() {
+    if let Some(out) = child.stdout.take() {
         let tx = tx.clone();
         std::thread::spawn(move || forward(0, out, tx));
     }
-    if let Some(err) = child.0.stderr.take() {
+    if let Some(err) = child.stderr.take() {
         let tx = tx.clone();
         std::thread::spawn(move || forward(1, err, tx));
     }
@@ -613,7 +596,7 @@ fn supervise(
             session.finish(LoginState::Cancelled, Some(CANCELLED));
             return;
         }
-        match child.0.try_wait() {
+        match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {}
             Err(_) => break None,

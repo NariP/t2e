@@ -14,7 +14,7 @@ pub fn permits(label: &str, command: &str, url: &url::Url, development: bool) ->
             || label == LABEL
                 && matches!(
                     command,
-                    "pet_status" | "pet_drag" | "pet_open" | "pet_close"
+                    "pet_status" | "pet_drag" | "pet_open" | "pet_close" | "change_events_active"
                 ))
 }
 pub fn spec() -> Result<Value> {

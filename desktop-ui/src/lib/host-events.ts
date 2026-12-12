@@ -1,4 +1,4 @@
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { LoginEvent } from "../features/onboarding/model";
@@ -12,8 +12,7 @@ export type HostEvents = {
   "t2e:pet-update": null;
   "t2e:pet-open": { id: string } | null;
   "t2e:workspace-changed": null;
-  "t2e:inbox-changed": null;
-  "t2e:records-changed": { keys?: string[] } | null;
+  "t2e:changes-ready": null;
   "t2e:onboarding-login": LoginEvent;
   "t2e:runner-profiles-changed": null;
   "external-log-changed": unknown;
@@ -60,6 +59,27 @@ export function useHostEvent<K extends HostEventName>(
   }, [key, on]);
 }
 
+export function onChangeEventsReady(onReady: () => void): () => void {
+  if (!bridged()) return () => {};
+  let active = true;
+  let fired = false;
+  const fireReady = () => {
+    if (!active || fired) return;
+    fired = true;
+    onReady();
+  };
+  const stop = onHostEvent("t2e:changes-ready", fireReady);
+  invoke<boolean>("change_events_active")
+    .then((ok) => {
+      if (ok) fireReady();
+    })
+    .catch(() => {});
+  return () => {
+    active = false;
+    stop();
+  };
+}
+
 export function useLiveInterval(
   work: () => void,
   events: HostEventName[],
@@ -69,6 +89,10 @@ export function useLiveInterval(
 ) {
   const run = useEffectEvent(work);
   const [heard, setHeard] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    return onChangeEventsReady(() => setHeard(true));
+  }, [on]);
   useHostEvent(
     events,
     () => {
