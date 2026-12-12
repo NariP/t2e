@@ -100,3 +100,21 @@ test("sidebar overflow menu has no trailing separator at the bottom", async () =
   assert.ok(menu);
   assert.doesNotMatch(menu, /<DropdownMenuSeparator\s*\/>\s*<\/DropdownMenuContent>/u);
 });
+
+test("chat-progress preserves inline-flex over output[data-inline]", async () => {
+  const css = await readFile(resolve(src, "components/chat-progress.css"), "utf8");
+  const rule = css.match(
+    /(?:output\.chat-progress\[data-inline\]|\.chat-progress\[data-inline\])[^\{]*\{([^}]*)\}/u,
+  )?.[1];
+  assert.ok(rule);
+  assert.match(rule, /\bdisplay:\s*inline-flex;/u);
+  assert.match(rule, /\bgap:\s*6px;/u);
+});
+
+test("today workspace aligns reply-thinking to the 780px transcript column", async () => {
+  const css = await readFile(resolve(src, "workbench.css"), "utf8");
+  const rule = css.match(/\.today-workspace\s+\.reply-thinking\s*\{([^}]*)\}/u)?.[1];
+  assert.ok(rule);
+  assert.match(rule, /\bmax-width:\s*780px;/u);
+  assert.match(rule, /\bmargin-inline:\s*auto;/u);
+});

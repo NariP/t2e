@@ -1634,6 +1634,12 @@ details > summary:focus-visible {
   display: block;
   margin: 0;
 }
+.today-workspace .reply-thinking {
+  width: 100%;
+  max-width: 780px;
+  margin-inline: auto;
+  box-sizing: border-box;
+}
 .virtual-message .work-message {
   max-width: 780px;
   margin: 0 auto;
