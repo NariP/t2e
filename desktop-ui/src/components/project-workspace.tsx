@@ -8,7 +8,7 @@ import { type Provider, providerName } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
-import { readStored, writeStored, writeStoredJson } from "@/lib/stored";
+import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/stored";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { useLeadLabel } from "./bot-chat-model";
@@ -21,6 +21,12 @@ import { FollowupControls } from "./followup-controls";
 import { LatestMessageButton } from "./latest-message-button";
 import { ProjectDiffTab, ProjectMemoryDialog, ProjectMemoryTab } from "./project-tabs";
 import { ReplyChip } from "./reply-quote";
+import {
+  InterruptedWorkBanner,
+  SkillPromotionBanner,
+  type SkillPromotionSuggestion,
+  extractInterruptedWorkForThread,
+} from "./session-banners";
 import { FailedDraft, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { Checkbox } from "./ui/checkbox";
 import { Input, Textarea } from "./ui/input";
@@ -309,6 +315,24 @@ export function ProjectWorkspace({
   const [tab, setTab] = useState<"chat" | "diff" | "memory" | "artifacts">("chat");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [ackedInterrupted, setAckedInterrupted] = useState<string[]>(() =>
+    readStoredJson<string[]>("t2e.interrupted-work-acked", []),
+  );
+  const [dismissedPromos, setDismissedPromos] = useState<string[]>(() =>
+    readStoredJson<string[]>("t2e.skill-promo-dismissed", []),
+  );
+  const acknowledgeInterrupted = (ids: string[]) => {
+    const next = [...new Set([...ackedInterrupted, ...ids])];
+    setAckedInterrupted(next);
+    writeStoredJson("t2e.interrupted-work-acked", next);
+  };
+  const dismissSkillPromo = (promoId: string) => {
+    const next = dismissedPromos.includes(promoId)
+      ? dismissedPromos
+      : [...dismissedPromos, promoId];
+    setDismissedPromos(next);
+    writeStoredJson("t2e.skill-promo-dismissed", next);
+  };
   const [connecting, setConnecting] = useState(false);
   const [memory, setMemory] = useState<Partial<Memory> | null>(null);
   const [diff, setDiff] = useState<{
@@ -937,6 +961,49 @@ export function ProjectWorkspace({
                 </div>
                 {tab === "chat" && (
                   <>
+                    {(() => {
+                      const interruptedItems = extractInterruptedWorkForThread(session).filter(
+                        (item) => !ackedInterrupted.includes(item.id),
+                      );
+                      const sessionExtras = session as
+                        | (typeof session & {
+                            skillPromotion?: SkillPromotionSuggestion | null;
+                            skill_promotion?: SkillPromotionSuggestion | null;
+                          })
+                        | undefined;
+                      const skillPromo =
+                        sessionExtras?.skillPromotion ?? sessionExtras?.skill_promotion ?? null;
+                      const visibleSkillPromo =
+                        skillPromo && !dismissedPromos.includes(skillPromo.id) ? skillPromo : null;
+                      return (
+                        <>
+                          {interruptedItems.length > 0 && (
+                            <InterruptedWorkBanner
+                              items={interruptedItems}
+                              onDismiss={(item) => acknowledgeInterrupted([item.id])}
+                              onAcknowledgeAll={() =>
+                                acknowledgeInterrupted(interruptedItems.map((item) => item.id))
+                              }
+                            />
+                          )}
+                          {visibleSkillPromo && (
+                            <SkillPromotionBanner
+                              suggestion={visibleSkillPromo}
+                              onPromote={(suggestion) => {
+                                dismissSkillPromo(suggestion.id);
+                                setPrompt((draft) =>
+                                  draft.trim()
+                                    ? `${draft}\n\n다음 반복 지시를 "${suggestion.title}" (${suggestion.orgScope}) 스킬로 저장해 줘:\n${suggestion.promptPattern}`
+                                    : `다음 반복 지시를 "${suggestion.title}" (${suggestion.orgScope}) 스킬로 저장해 줘:\n${suggestion.promptPattern}`,
+                                );
+                                openPanel("skills");
+                              }}
+                              onDismiss={(suggestion) => dismissSkillPromo(suggestion.id)}
+                            />
+                          )}
+                        </>
+                      );
+                    })()}
                     <div className="work-transcript" ref={scroll} onScroll={follow.onScroll}>
                       {!session && !submission.pending.length && (
                         <div className="chat-start">

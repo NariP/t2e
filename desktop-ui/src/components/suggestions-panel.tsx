@@ -5,9 +5,111 @@ import { signals } from "@/lib/signals";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatBot } from "./chat-blocks/bot";
+import { resolveOrgScopeBadge } from "./session-banners";
 import { Button } from "./ui/button";
 import { Input, Textarea } from "./ui/input";
+import { StatusBadge } from "./ui/status-badge";
 import "./bots.css";
+
+export type VerificationMetrics = {
+  successRate: number;
+  correctionRate: number;
+  sampleCount?: number;
+};
+
+export type PatchVerificationData = {
+  id: string;
+  title: string;
+  before: VerificationMetrics;
+  after: VerificationMetrics;
+  diffPreview?: string;
+  orgScope?: string;
+};
+
+export function isVerificationRegressed(data: PatchVerificationData): boolean {
+  return (
+    data.after.successRate < data.before.successRate ||
+    data.after.correctionRate > data.before.correctionRate
+  );
+}
+
+export function BeforeAfterVerificationCard({
+  data,
+  busy = false,
+  onApprove,
+  onDismiss,
+}: {
+  data: PatchVerificationData;
+  busy?: boolean;
+  onApprove?: (data: PatchVerificationData) => void;
+  onDismiss?: (data: PatchVerificationData) => void;
+}) {
+  const regressed = isVerificationRegressed(data);
+  const scopeBadge = data.orgScope ? resolveOrgScopeBadge(data.orgScope) : null;
+  const successDelta = data.after.successRate - data.before.successRate;
+  const correctionDelta = data.after.correctionRate - data.before.correctionRate;
+  return (
+    <section
+      className={`before-after-card${regressed ? " is-regressed" : ""}`}
+      aria-label={`패치 검증: ${data.title}`}
+    >
+      <header className="before-after-head">
+        <strong>{data.title}</strong>
+        {scopeBadge && <StatusBadge tone={scopeBadge.tone}>{scopeBadge.label}</StatusBadge>}
+        {regressed ? (
+          <StatusBadge tone="warning">롤백 권장 · 성능 하락</StatusBadge>
+        ) : (
+          <StatusBadge tone="success">검증 통과</StatusBadge>
+        )}
+      </header>
+      <div className="before-after-metrics">
+        <div className="before-after-metric">
+          <span>성공률</span>
+          <strong>
+            {data.before.successRate}% → {data.after.successRate}%
+          </strong>
+          <small>{successDelta >= 0 ? `+${successDelta}%p` : `${successDelta}%p`}</small>
+        </div>
+        <div className="before-after-metric">
+          <span>수정률</span>
+          <strong>
+            {data.before.correctionRate}% → {data.after.correctionRate}%
+          </strong>
+          <small>{correctionDelta >= 0 ? `+${correctionDelta}%p` : `${correctionDelta}%p`}</small>
+        </div>
+        {(data.before.sampleCount !== undefined || data.after.sampleCount !== undefined) && (
+          <div className="before-after-metric">
+            <span>표본 수</span>
+            <strong>
+              {data.before.sampleCount ?? 0} → {data.after.sampleCount ?? 0}건
+            </strong>
+          </div>
+        )}
+      </div>
+      {data.diffPreview && <pre className="before-after-diff">{data.diffPreview}</pre>}
+      {(onApprove || onDismiss) && (
+        <div className="before-after-actions">
+          {onApprove && (
+            <Button type="button" size="xs" disabled={busy} onClick={() => onApprove(data)}>
+              {regressed ? "강제 적용" : "승인 · 적용"}
+            </Button>
+          )}
+          {onDismiss && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={busy}
+              onClick={() => onDismiss(data)}
+            >
+              무시
+            </Button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
 type Draft =
   | { kind: "skill"; name: string; content: string }
   | { kind: "script"; script: unknown }
@@ -138,13 +240,36 @@ function SuggestionCard({
       if (d.kind === "script")
         setScript(JSON.stringify((d as { script: unknown }).script, null, 2));
     });
+  const dismiss = () =>
+    run(async () => {
+      await call("bot_suggestions", { operation: "dismiss", id: item.id });
+      refreshBots();
+      onDone();
+    });
+  const itemExtras = item as Suggestion & {
+    orgScope?: string;
+    org_scope?: string;
+    verification?: PatchVerificationData | null;
+  };
+  const scope = itemExtras.orgScope ?? itemExtras.org_scope;
+  const scopeBadge = scope ? resolveOrgScopeBadge(scope) : null;
+  const verification = itemExtras.verification ?? null;
   return (
     <article className="suggestion-card" aria-busy={busy}>
       <header>
         <span className="suggestion-kind">{kindLabel[item.kind] || item.kind}</span>
+        {scopeBadge && <StatusBadge tone={scopeBadge.tone}>{scopeBadge.label}</StatusBadge>}
         <strong>{item.title}</strong>
       </header>
       <p>{item.summary}</p>
+      {verification && (
+        <BeforeAfterVerificationCard
+          data={verification}
+          busy={busy}
+          onApprove={() => accept(draft)}
+          onDismiss={() => void dismiss()}
+        />
+      )}
       {item.kind === "bot-change" && item.field && (
         <div className="suggestion-change">
           <span>{fieldLabel[item.field] || item.field}을(를) 이렇게 바꿔요</span>
@@ -244,13 +369,7 @@ function SuggestionCard({
             size="sm"
             variant="ghost"
             disabled={!canExecute || busy}
-            onClick={() =>
-              void run(async () => {
-                await call("bot_suggestions", { operation: "dismiss", id: item.id });
-                refreshBots();
-                onDone();
-              })
-            }
+            onClick={() => void dismiss()}
           >
             숨기기
           </Button>

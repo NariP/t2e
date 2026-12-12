@@ -1,0 +1,82 @@
+.session-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  font-size: 13px;
+}
+.session-banner.is-interrupted {
+  border-color: var(--status-warning);
+  background: var(--status-warning-surface);
+}
+.session-banner.is-skill {
+  border-color: var(--brand-subtle-border);
+  background: var(--brand-subtle);
+}
+.session-banner-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.session-banner-head > button:last-child {
+  margin-left: auto;
+}
+.session-banner-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.session-banner-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--background);
+  border: 1px solid var(--border);
+}
+.session-banner-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.session-banner-text time,
+.session-banner-text small,
+.session-banner-body small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.session-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.session-banner-body p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.session-banner-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.continue-in-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

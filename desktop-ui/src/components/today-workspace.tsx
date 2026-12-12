@@ -11,6 +11,7 @@ import { mutateRecord, readRecords } from "@/lib/records";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
+import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { setAttachmentDraft } from "./composer-attachments";
 import { CompactionNotice, ContextIndicator } from "./context-indicator";
@@ -19,6 +20,11 @@ import { FollowupComposerContext, useFollowupComposer } from "./followup-compose
 import { FollowupControls } from "./followup-controls";
 import { LatestMessageButton } from "./latest-message-button";
 import { ReplyChip } from "./reply-quote";
+import {
+  ContinueInProjectAction,
+  InterruptedWorkBanner,
+  extractInterruptedWorkForThread,
+} from "./session-banners";
 import { FailedDraft, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { Textarea } from "./ui/input";
 import { inputGroup } from "./ui/rows";
@@ -488,7 +494,7 @@ export function TodayWorkspace({
   const notices = useTodayNotices();
   const [voiceActive, setVoiceActive] = useState(false);
   const attachment = useComposerAttachments("today:all");
-  const { assistantProjects } = useWorkspaceProjects("all");
+  const { projects: ownProjects, assistantProjects } = useWorkspaceProjects("all");
   const assistantSessions = useOrgSessions("all", "assistant");
   const syncError = useWorkspaceError();
   const data = { assistantProjects, assistantSessions, error: syncError };
@@ -519,6 +525,14 @@ export function TodayWorkspace({
   const [permission, setPermission] = useState<PermissionMode>("guarded");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [ackedInterrupted, setAckedInterrupted] = useState<string[]>(() =>
+    readStoredJson<string[]>("t2e.interrupted-work-acked", []),
+  );
+  const acknowledgeInterrupted = (ids: string[]) => {
+    const next = [...new Set([...ackedInterrupted, ...ids])];
+    setAckedInterrupted(next);
+    writeStoredJson("t2e.interrupted-work-acked", next);
+  };
   const globalProject = data.assistantProjects.find((p) => p.org === org);
   const [historyId, setHistoryId] = useState("");
   signals.assistantResume.useOn((detail) =>
@@ -768,6 +782,21 @@ export function TodayWorkspace({
               />
             )}
             <div className="today-conversation" aria-live="polite">
+              {(() => {
+                const interruptedItems = extractInterruptedWorkForThread(assistant).filter(
+                  (item) => !ackedInterrupted.includes(item.id),
+                );
+                if (!interruptedItems.length) return null;
+                return (
+                  <InterruptedWorkBanner
+                    items={interruptedItems}
+                    onDismiss={(item) => acknowledgeInterrupted([item.id])}
+                    onAcknowledgeAll={() =>
+                      acknowledgeInterrupted(interruptedItems.map((item) => item.id))
+                    }
+                  />
+                );
+              })()}
               {assistant && (
                 <VirtualMessages
                   key={assistant.id}
@@ -790,6 +819,22 @@ export function TodayWorkspace({
                 </Button>
               )}
               {hasDeploymentActivity(assistant) && <DeploymentChatCard session={assistant} />}
+              {conversation && assistant && ownProjects.length > 0 && (
+                <ContinueInProjectAction
+                  projects={ownProjects}
+                  session={assistant}
+                  provider={engine}
+                  onContinue={(nextSeed) =>
+                    onProject({
+                      prompt: nextSeed.prompt,
+                      projectId: nextSeed.projectId,
+                      provider: nextSeed.provider,
+                      ...settings[nextSeed.provider],
+                      nonce: Date.now(),
+                    })
+                  }
+                />
+              )}
               {assistant?.approvals.map((a) => (
                 <ApprovalCard
                   key={a.id}

@@ -13,6 +13,82 @@ import { Checkbox } from "./ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input, Textarea } from "./ui/input";
 import { Select } from "./ui/select";
+import { StatusBadge, type StatusTone } from "./ui/status-badge";
+
+export type RoutineWhenBusy = "queue" | "skip" | "reject";
+export type AgentSettledState = "settled" | "pending_user" | "running" | "unknown";
+
+export const WHEN_BUSY_OPTIONS: {
+  value: RoutineWhenBusy;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "queue",
+    label: "대기열에 넣기 (queue)",
+    description: "대화가 진행 중이면 끝난 뒤 순서대로 이어서 실행해요.",
+  },
+  {
+    value: "skip",
+    label: "이번 실행 건너뛰기 (skip)",
+    description: "대상 대화나 프로젝트가 바쁘면 이번 회차를 조용히 건너뛰어요.",
+  },
+  {
+    value: "reject",
+    label: "실행 거절 알리기 (reject)",
+    description: "사람이 대화 중일 때 섞이지 않도록 거절하고 실행 기록에 남겨요.",
+  },
+];
+
+const WHEN_BUSY_LABEL: Record<RoutineWhenBusy, string> = {
+  queue: "바쁘면 대기열",
+  skip: "바쁘면 건너뛰기",
+  reject: "바쁘면 거절",
+};
+
+export function resolveRoutineWhenBusy(routine: { whenBusy?: string | null }): RoutineWhenBusy {
+  if (routine.whenBusy === "skip" || routine.whenBusy === "reject") return routine.whenBusy;
+  return "queue";
+}
+
+export function resolveAgentSettledState(
+  routine: {
+    agentSettled?: boolean | null;
+    settledState?: string | null;
+    lastStatus?: string | null;
+  },
+  sessionStatus?: string | null,
+): AgentSettledState {
+  if (
+    routine.settledState === "settled" ||
+    routine.settledState === "pending_user" ||
+    routine.settledState === "running"
+  ) {
+    return routine.settledState;
+  }
+  if (routine.agentSettled === true) return "settled";
+  const status = (sessionStatus || routine.lastStatus || "").toLowerCase();
+  if (status === "waiting") return "pending_user";
+  if (status === "running" || status === "queued") return "running";
+  if (["succeeded", "success", "completed", "done", "idle"].includes(status)) return "settled";
+  return "unknown";
+}
+
+const SETTLED_BADGE: Record<
+  Exclude<AgentSettledState, "unknown">,
+  { label: string; tone: StatusTone }
+> = {
+  settled: { label: "agent_settled · 정리 완료", tone: "success" },
+  pending_user: { label: "승인·답변 대기", tone: "warning" },
+  running: { label: "실행 중", tone: "info" },
+};
+
+export function AgentSettledChip({ state }: { state: AgentSettledState }) {
+  if (state === "unknown") return null;
+  const meta = SETTLED_BADGE[state];
+  return <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>;
+}
+
 type Routine = {
   targetSessionId?: string | null;
   lastMessageId?: string | null;
@@ -31,6 +107,9 @@ type Routine = {
   afterRoutine?: string | null;
   afterStatus?: string;
   lastDependencyRun?: string | null;
+  whenBusy?: RoutineWhenBusy;
+  agentSettled?: boolean;
+  settledState?: string;
 };
 export function RoutinesPanel({
   org,
@@ -258,6 +337,23 @@ export function RoutinesPanel({
                 onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
               />
               <Select
+                label="대화 중일 때 (whenBusy)"
+                value={resolveRoutineWhenBusy(draft)}
+                onValueChange={(value) =>
+                  setDraft({ ...draft, whenBusy: value as RoutineWhenBusy })
+                }
+                options={WHEN_BUSY_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: opt.label,
+                }))}
+              />
+              <small>
+                {
+                  WHEN_BUSY_OPTIONS.find((opt) => opt.value === resolveRoutineWhenBusy(draft))
+                    ?.description
+                }
+              </small>
+              <Select
                 label="루틴 시작 조건"
                 value={draft.afterRoutine ? "dependency" : "schedule"}
                 onValueChange={(value) =>
@@ -369,8 +465,19 @@ export function RoutinesPanel({
           .map((r) => (
             <article key={r.id}>
               <div className="briefing-meta">
-                {r.enabled ? "예약됨" : "일시정지"} ·{" "}
-                {projects.find((p) => p.id === r.projectId)?.name}
+                <span>
+                  {r.enabled ? "예약됨" : "일시정지"} ·{" "}
+                  {projects.find((p) => p.id === r.projectId)?.name}
+                </span>
+                <StatusBadge tone="neutral">
+                  {WHEN_BUSY_LABEL[resolveRoutineWhenBusy(r)]}
+                </StatusBadge>
+                <AgentSettledChip
+                  state={resolveAgentSettledState(
+                    r,
+                    sessions.find((s) => s.id === r.lastSession)?.status,
+                  )}
+                />
               </div>
               <h3>{r.name}</h3>
               <p>

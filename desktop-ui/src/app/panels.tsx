@@ -105,3 +105,6 @@ export const SubscriptionLimits = deferred<Record<string, never>>(() =>
 export const NotificationInbox = deferred<
   React.ComponentProps<typeof import("@/components/notification-inbox")["NotificationInbox"]>
 >(() => import("@/components/notification-inbox").then((m) => ({ default: m.NotificationInbox })));
+export const InsightsPanel = deferred<
+  React.ComponentProps<typeof import("@/components/insights-panel")["InsightsPanel"]>
+>(() => import("@/components/insights-panel").then((m) => ({ default: m.InsightsPanel })));

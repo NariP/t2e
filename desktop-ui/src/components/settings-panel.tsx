@@ -12,6 +12,7 @@ import { readStored, writeStored } from "@/lib/stored";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useRef, useState } from "react";
 import { setBotMotionEnabled } from "./bot-avatar";
+import { CustomProviderRegistry } from "./custom-provider-registry";
 import { ModelSettings, savedModelSelection } from "./model-settings";
 import { ModelTierSettings } from "./model-tier-settings";
 import { OrganizationManager } from "./organization-manager";
@@ -298,6 +299,9 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
             <section className="settings-section" key={provider}>
               <h3>{providerName(provider, true)}</h3>
               <RunnerProfilesSection provider={provider} />
+              <p className="custom-provider-desc">
+                전역 기본 프로필 변경은 새 실행부터 적용되며 실행 중인 세션은 중단되지 않아요.
+              </p>
               <div className="settings-model-labels">
                 <span>모델</span>
                 <span>에포트</span>
@@ -345,6 +349,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
               />
             </div>
           </section>
+          <CustomProviderRegistry />
           <ModelTierSettings />
         </AppTabPanel>
         <AppTabPanel value="remote">
