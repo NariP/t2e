@@ -48,14 +48,16 @@ async function send(view, text) {
   await view.click("요청 보내기");
 }
 
-test("skipping import on a Mac with existing agent and Git app data keeps only what the user sets on the new profile across a reopen", async (t) => {
+test("first run offers no migration UI or commands and retains only user settings after reopening", async (t) => {
   const home = await existingMac(t);
   const app = await openApp(t, { env: { HOME: home } });
   let view = app.view;
   const guide = await view.find(() => view.doc.querySelector(".connection-guide"), "guide");
   await view.click("Codex");
   await view.click("한국어");
-  await view.find(() => guide.textContent.includes("백업 가져오기"), "import offer");
+  await view.button("나중에 연결");
+  assert.doesNotMatch(guide.textContent, /백업 가져오기|마지막 이관 결과/);
+  assert.ok(!app.backend.calls.some(({ command }) => command.startsWith("migration_")));
   await view.click("나중에 연결");
   await view.find(() => !view.doc.querySelector(".connection-guide"), "guide finished");
   await send(view, "다크 모드로 바꿔줘");

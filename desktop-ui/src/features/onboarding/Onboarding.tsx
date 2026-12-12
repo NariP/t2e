@@ -12,7 +12,7 @@ import { signals } from "@/lib/signals";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { useDirectory } from "../organizations/store";
-import { Migration } from "./Migration";
+import { type GuideStep, GuideStepper } from "./GuideStepper";
 import { guide } from "./bridge";
 import {
   type ChromeProfile,
@@ -84,9 +84,7 @@ function useTask(failureId: string, fallback: Copy) {
     setError(null);
     clearFailure(failureId);
     await attempt(
-      async () => {
-        await task();
-      },
+      task,
       async (cause) => {
         setError(cause);
         notifyFailure(failureId, cause, fallback);
@@ -378,14 +376,6 @@ export function BrowserConnections({ organization }: { organization?: string } =
   );
 }
 
-type ActiveLogin = {
-  id: string;
-  runner: RunnerId;
-  state: LoginState;
-  url?: string;
-  message?: string;
-};
-
 export function Onboarding({
   embedded = false,
   language: displayLanguage = "en",
@@ -406,15 +396,17 @@ export function Onboarding({
     ko: "연결 작업을 마치지 못했어요.",
     en: "Could not complete the connection step.",
   });
-  const [login, setLogin] = useState<ActiveLogin | null>(null);
+  const [step, setStep] = useState<GuideStep | null>(null);
+  const [login, setLogin] = useState<LoginEvent | null>(null);
   const [code, setCode] = useState("");
   const [loginError, setLoginError] = useState<unknown>(null);
-  const activeLoginRef = useRef<ActiveLogin | null>(null);
+  const activeLoginRef = useRef<LoginEvent | null>(null);
   const startingRef = useRef<{ runner: RunnerId; events: LoginEvent[] } | null>(null);
 
   const completeLogin = useCallback(
     async (runner: RunnerId) => {
       await guide.recordRunner(runner);
+      setStep(2);
       activeLoginRef.current = null;
       setLogin(null);
       setCode("");
@@ -457,13 +449,7 @@ export function Onboarding({
       });
       return;
     }
-    const next: ActiveLogin = {
-      id: payload.id,
-      runner: payload.runner,
-      state: payload.state,
-      url: payload.url ?? activeLoginRef.current?.url,
-      message: payload.message,
-    };
+    const next = { ...payload, url: payload.url ?? activeLoginRef.current?.url };
     activeLoginRef.current = next;
     setLogin(next);
   });
@@ -518,7 +504,7 @@ export function Onboarding({
       await completeLogin(runner);
       return;
     }
-    const initial: ActiveLogin = { id: started.id, runner, state: started.state };
+    const initial: LoginEvent = { id: started.id, runner, state: started.state };
     activeLoginRef.current = initial;
     setLogin(initial);
     for (const event of buffered) {
@@ -541,12 +527,19 @@ export function Onboarding({
   };
   const language = async (value: Language) => {
     await guide.language(value);
+    setStep(null);
     signals.language.send(value);
   };
   const finish = async () => {
     await guide.finish();
   };
-  const showChrome = Boolean(state.language && !state.guideFinished);
+  const connected = runnerChoices.find(({ id }) => engines?.[id]?.subscription === true);
+  const { guideFinished: finished } = state;
+  const afterAI = state.language ? 3 : 2;
+  const currentStep = step ?? (state.runner ? afterAI : 1);
+  const paired = Object.values(state.chrome ?? {}).some((profiles) => profiles.length > 0);
+  const startLabel = ko ? "지금 바로 시작하기" : "Start now";
+  const skipLabel = ko ? "나중에 연결" : "Maybe later";
   const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
   const loginStatusText = (current: LoginState) => {
     if (current === "starting") return ko ? "로그인을 준비하고 있어요…" : "Starting sign-in…";
@@ -558,13 +551,22 @@ export function Onboarding({
   };
   const body = (
     <>
-      {runnerName && (
+      {!finished && <GuideStepper step={currentStep} ko={ko} />}
+      {!finished && currentStep !== 1 && runnerName && (
         <output className="text-[13px] text-muted-foreground">
           {ko ? `${runnerName} 연결됨` : `${runnerName} connected`}
         </output>
       )}
-      {!state.runner && (
-        <div>
+      {!finished && currentStep === 1 && (
+        <div className="flex w-full flex-col items-start gap-3">
+          {connected && (
+            <Action
+              disabled={task.busy || !!login}
+              onClick={() => task.run(() => completeLogin(connected.id))}
+            >
+              {ko ? `${connected.name}로 바로 계속하기` : `Continue with ${connected.name}`}
+            </Action>
+          )}
           <p className="text-[13px] leading-relaxed text-muted-foreground">
             {ko
               ? "이 Mac에서 사용할 AI 구독을 선택하세요."
@@ -584,7 +586,9 @@ export function Onboarding({
                   key={choice.id}
                   aria-label={choice.name}
                   disabled={task.busy || !!login}
-                  onClick={() => task.run(() => startSignIn(choice.id))}
+                  onClick={() =>
+                    task.run(() => (signedIn ? completeLogin(choice.id) : startSignIn(choice.id)))
+                  }
                 >
                   {ProviderIcon && <ProviderIcon provider={choice.id} />}
                   <span>{choice.name}</span>
@@ -644,54 +648,49 @@ export function Onboarding({
           )}
         </div>
       )}
-      {state.runner && !state.language && (
-        <div>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {ko ? "표시 언어를 선택하세요." : "Choose your display language."}
-          </p>
-          <Action disabled={task.busy} onClick={() => task.run(() => language("en"))}>
-            English
-          </Action>{" "}
-          <Action disabled={task.busy} onClick={() => task.run(() => language("ko"))}>
-            한국어
-          </Action>
-        </div>
+      {(finished || currentStep === 2) && (
+        <>
+          {finished && <p>{ko ? "연결 가이드를 마쳤어요." : "Setup complete."}</p>}
+          {!finished && <p>{ko ? "표시 언어를 선택하세요." : "Choose your display language."}</p>}
+          <div className="guide-languages">
+            {(["en", "ko"] as const).map((value) => (
+              <Action
+                key={value}
+                variant="outline"
+                disabled={task.busy}
+                aria-pressed={state.language === value}
+                onClick={() => task.run(() => language(value))}
+              >
+                {value === "en" ? "English" : "한국어"}
+              </Action>
+            ))}
+          </div>
+        </>
       )}
-      {showChrome && (
-        <div>
-          <ScopedChrome state={state} finish={state.language ? finish : undefined} />
-          {!state.guideFinished && state.language && (
-            <Action variant="ghost" disabled={task.busy} onClick={() => task.run(finish)}>
-              {ko ? "나중에 연결" : "Maybe later"}
+      {!finished && currentStep === 3 && (
+        <>
+          <p>
+            {ko
+              ? "Chrome 프로필을 연결하면 AI가 해당 프로필로 웹 작업을 도울 수 있어요."
+              : "Connect a Chrome profile so your AI can help with web tasks in that profile."}
+          </p>
+          <ScopedChrome state={state} finish={finish} />
+        </>
+      )}
+      {!finished && currentStep !== 1 && (
+        <div className="guide-actions">
+          <Action
+            variant="outline"
+            disabled={task.busy}
+            onClick={() => setStep(currentStep === 3 ? 2 : 1)}
+          >
+            {ko ? "이전" : "Back"}
+          </Action>
+          {currentStep === 3 && (
+            <Action disabled={task.busy} onClick={() => task.run(finish)}>
+              {paired ? startLabel : skipLabel}
             </Action>
           )}
-        </div>
-      )}
-      {state.guideFinished && (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {ko
-              ? "가이드를 마쳤어요. 연결은 여기서 언제든 변경할 수 있어요."
-              : "Setup complete. You can change your connections here at any time."}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Action
-              variant={state.language === "en" ? "default" : "outline"}
-              size="sm"
-              disabled={task.busy}
-              onClick={() => task.run(() => language("en"))}
-            >
-              English
-            </Action>
-            <Action
-              variant={state.language === "ko" ? "default" : "outline"}
-              size="sm"
-              disabled={task.busy}
-              onClick={() => task.run(() => language("ko"))}
-            >
-              한국어
-            </Action>
-          </div>
         </div>
       )}
       {task.busy && !login && (
@@ -705,7 +704,6 @@ export function Onboarding({
           failed={ko ? "연결 작업을 마치지 못했어요." : "Could not complete the connection step."}
         />
       )}
-      {state.language && <Migration korean={ko} />}
     </>
   );
   if (embedded) return <div className="flex flex-col items-start gap-4">{body}</div>;

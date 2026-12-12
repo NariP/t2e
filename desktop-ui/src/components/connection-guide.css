@@ -13,9 +13,67 @@
   font-size: .875rem;
   line-height: 1.5;
 }
-.connection-guide > div > :is(div, [data-block="div"]) {
+.connection-guide .guide-stepper {
   display: grid;
-  gap: .75rem;
+  gap: .5rem;
+  width: 100%;
+}
+.connection-guide .guide-stepper-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.connection-guide .guide-stepper-meta span,
+.connection-guide .guide-steps {
+  font-size: .75rem;
+  color: var(--muted-foreground);
+}
+.connection-guide .guide-progress-track,
+.connection-guide .guide-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .5rem;
+}
+.connection-guide .guide-progress-segment {
+  height: .25rem;
+  border-radius: 1rem;
+}
+.connection-guide .guide-progress-segment[data-state="done"] {
+  background: var(--primary);
+  opacity: 0.55;
+}
+.connection-guide .guide-progress-segment[data-state="current"] {
+  background: var(--primary);
+}
+.connection-guide .guide-progress-segment[data-state="upcoming"] {
+  background: var(--border);
+}
+.connection-guide .guide-steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.connection-guide .guide-steps [aria-current="step"] {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.connection-guide .guide-languages {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  width: 100%;
+}
+.connection-guide .guide-languages button {
+  min-height: 3rem;
+}
+.connection-guide .guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
   width: 100%;
 }
 .connection-guide :is(p, output:not([data-inline], [data-block])) {
@@ -23,6 +81,7 @@
 }
 .connection-guide .guide-providers {
   display: grid;
+  width: 100%;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: .5rem;
 }
