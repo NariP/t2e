@@ -27,6 +27,7 @@
     "name": "Google Cloud",
     "adapter": "cli",
     "url": "https://console.cloud.google.com/",
+    "workerSource": true,
     "capabilities": ["계정 확인", "프로젝트 조회"],
     "schemaVersion": 1
   },
@@ -59,6 +60,16 @@
     "adapter": "cli",
     "url": "https://cloud.oracle.com/",
     "capabilities": ["프로필 확인", "컴파트먼트 조회"],
+    "workerSource": true,
+    "schemaVersion": 1
+  },
+  {
+    "id": "aws",
+    "name": "AWS",
+    "adapter": "cli",
+    "url": "https://console.aws.amazon.com/",
+    "capabilities": ["계정 확인", "리소스 조회"],
+    "workerSource": true,
     "schemaVersion": 1
   },
   {
