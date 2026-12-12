@@ -434,13 +434,6 @@ fn launch(
     if let Some(dir) = profile_dir {
         adapter.apply_profile_env(&mut cmd, dir, real_home);
     }
-    if let Some(dir) = executable.parent() {
-        let inherited = std::env::var_os("PATH").unwrap_or_default();
-        let paths = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&inherited));
-        if let Ok(joined) = std::env::join_paths(paths) {
-            cmd.env("PATH", joined);
-        }
-    }
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             format!("Install the {} CLI, then try again.", adapter.program())

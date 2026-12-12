@@ -28,6 +28,8 @@
 }
 .error-detail pre {
   margin: 4px 0 0;
+  max-height: 180px;
+  overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 11px;

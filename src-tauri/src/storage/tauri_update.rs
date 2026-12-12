@@ -176,7 +176,11 @@ mod tests {
     #[tokio::test]
     async fn loopback_only_offers_newer_versions() {
         let app = app(true);
-        for (version, expected) in [("0.2.0", Some("0.2.0")), ("0.1.0", None), ("0.0.9", None)] {
+        for (version, expected) in [
+            ("0.2.0", Some("0.2.0")),
+            (env!("CARGO_PKG_VERSION"), None),
+            ("0.0.9", None),
+        ] {
             let cfg = serve(Some(version)).await;
             assert_eq!(
                 check(app.handle(), &cfg).await.unwrap().as_deref(),

@@ -11,6 +11,21 @@
   box-shadow: 0 5px 30px var(--shadow-control);
   overflow-wrap: anywhere;
 }
+[data-sonner-toast][data-styled="true"].ui-toast {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+}
+[data-sonner-toast][data-styled="true"].ui-toast [data-icon] {
+  margin-top: 2px;
+}
+[data-sonner-toast][data-styled="true"].ui-toast [data-content] {
+  gap: 4px;
+}
+[data-sonner-toast][data-mounted="true"][data-expanded="true"].ui-toast {
+  height: auto;
+  min-height: var(--initial-height);
+}
 [data-sonner-toast].ui-toast [data-close-button] {
   background: var(--card);
   color: var(--muted-foreground);
