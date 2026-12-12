@@ -199,6 +199,27 @@ const MessageRow = memo(
     JSON.stringify(a.message.attachments) === JSON.stringify(b.message.attachments),
 );
 
+function scrollToCaptureSource(
+  rows: Row[],
+  sessionId: string,
+  virtual: {
+    scrollToIndex: (
+      index: number,
+      options?: { align?: "auto" | "start" | "center" | "end" },
+    ) => void;
+  },
+) {
+  const target = captureSourceTarget();
+  if (!target || target.sessionId !== sessionId) return;
+  const index = rows.findIndex(
+    (r) => "message" in r && !r.from && r.message.id === target.messageId,
+  );
+  if (index >= 0) {
+    virtual.scrollToIndex(index, { align: "center" });
+    clearCaptureSource();
+  }
+}
+
 const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   session,
   projectId,
@@ -287,7 +308,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   const anchorKey = `t2e.notice-arrivals:v2:${session.id}`;
   const anchors = useRef<NoticeAnchors>({});
   const loadedAnchorKey = useRef("");
-  const current = useMemo(() => {
+  const currentTimeline = useMemo(() => {
     if (loadedAnchorKey.current !== anchorKey) {
       loadedAnchorKey.current = anchorKey;
       attemptSync(
@@ -301,7 +322,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     }
     const timeline = noticeTimeline(messages, notices, anchors.current, noticeLookup);
     if (!session.summaryOnly) anchors.current = timeline.anchors;
-    return timeline.rows;
+    return timeline;
   }, [messages, notices, session.summaryOnly, anchorKey, noticeLookup]);
   const earlierIds = useMemo(
     () => (session.kind === "bot-chat" ? earlierChatIds(bots, session.id) : []),
@@ -313,7 +334,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     [earlierSessions],
   );
   const rows = useMemo<Row[]>(() => {
-    if (!earlier.length) return current;
+    if (!earlier.length) return currentTimeline.rows;
     const before = earlier.flatMap((s) => [
       { key: `day:${s.id}`, divider: dayLabel(s.updatedAt) },
       ...noticeTimeline(s.messages, [], {}, noticeLookup).rows.map((r) => ({
@@ -322,12 +343,11 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
         from: s,
       })),
     ]);
-    return [...before, { key: "day:now", divider: "지금 이어지는 대화" }, ...current];
-  }, [earlier, current, noticeLookup]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+    return [...before, { key: "day:now", divider: "지금 이어지는 대화" }, ...currentTimeline.rows];
+  }, [earlier, currentTimeline.rows, noticeLookup]);
   useEffect(() => {
-    if (!session.summaryOnly) writeStoredJson(anchorKey, anchors.current);
-  }, [anchorKey, notices, session.summaryOnly]);
+    if (!session.summaryOnly) writeStoredJson(anchorKey, currentTimeline.anchors);
+  }, [anchorKey, currentTimeline.anchors, session.summaryOnly]);
   const getItemKey = useCallback((index: number) => rows[index]?.key ?? index, [rows]);
   const virtual = useVirtualizer({
     count: rows.length,
@@ -339,23 +359,10 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     anchorTo: "end",
     followOnAppend: "auto",
   });
-  const jump = () => {
-    const target = captureSourceTarget();
-    if (!target || target.sessionId !== session.id) return;
-    const index = rows.findIndex(
-      (r) => "message" in r && !r.from && r.message.id === target.messageId,
-    );
-    if (index >= 0) {
-      virtual.scrollToIndex(index, { align: "center" });
-      clearCaptureSource();
-    }
-  };
-  const jumpNow = useEffectEvent(jump);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
-    jumpNow();
+    scrollToCaptureSource(rows, session.id, virtual);
   }, [rows, session.id, virtual]);
-  signals.captureSource.useOn(jump);
+  signals.captureSource.useOn(() => scrollToCaptureSource(rows, session.id, virtual));
   const thinking = session.status === "running" && messages.at(-1)?.role === "user";
   return (
     <>
@@ -477,6 +484,7 @@ export function useTranscriptFollow(
   const away = mark?.identity === identity ? mark.away : jumpingTo(identity);
   const setAway = useCallback((value: boolean) => setMark({ identity, away: value }), [identity]);
   const lastIdentity = useRef(identity);
+  const lastRevision = useRef(revision);
   const latest = useCallback(() => {
     stickRef.current = true;
     setAway(false);
@@ -491,10 +499,10 @@ export function useTranscriptFollow(
     }
   });
   const jumpingNow = useEffectEvent(jumpingTo);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useLayoutEffect(() => {
     if (jumpingNow(identity)) {
       lastIdentity.current = identity;
+      lastRevision.current = revision;
       stickRef.current = false;
       return;
     }
@@ -502,14 +510,14 @@ export function useTranscriptFollow(
       lastIdentity.current = identity;
       stickRef.current = true;
     }
+    lastRevision.current = revision;
     if (!stickRef.current) return;
     const frame = requestAnimationFrame(latest);
     return () => cancelAnimationFrame(frame);
   }, [identity, revision, latest, stickRef]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || !identity) return;
     let frame = 0;
     const observer = new ResizeObserver(() => {
       if (stickRef.current) {

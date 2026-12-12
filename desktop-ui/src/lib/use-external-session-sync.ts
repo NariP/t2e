@@ -30,7 +30,8 @@ export function useExternalSessionSync(session: Session | undefined, onUpdated: 
     !["running", "waiting", "queued"].includes(session.status) &&
     !session.followUps?.length;
   const on = nativeWorkspace && !!id && !!remoteId && idle;
-  const watch = useRef({ round: 0, last: 0 });
+  const syncKey = on ? `${id}:${remoteId}:${provider}` : "";
+  const watch = useRef({ round: 0, last: 0, key: "" });
   async function sync() {
     const round = watch.current.round;
     const alive = () => watch.current.round === round;
@@ -58,15 +59,15 @@ export function useExternalSessionSync(session: Session | undefined, onUpdated: 
   const syncFirst = useEffectEvent(() => {
     void sync();
   });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
-    if (!on) return;
+    if (!syncKey) return;
     const w = watch;
+    w.current = { round: w.current.round + 1, last: 0, key: syncKey };
     syncFirst();
     return () => {
-      w.current = { round: w.current.round + 1, last: 0 };
+      w.current = { round: w.current.round + 1, last: 0, key: "" };
     };
-  }, [on, id, remoteId, provider, idle]);
+  }, [syncKey]);
   useWindowEvent(
     "focus",
     () => {

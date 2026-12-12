@@ -4,7 +4,7 @@ import { errorMessage } from "@/lib/error-text";
 import { useProjectMemories } from "@/lib/project-memories";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { type Memory, call } from "@/lib/workspace";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ProjectArtifacts } from "./project-artifacts";
 import { Button } from "./ui/button";
 import { Input, Textarea } from "./ui/input";
@@ -19,37 +19,44 @@ export function ProjectContextPanel({
   const project = projects.find((p) => p.id === projectId);
   const [diff, setDiff] = useState<Diff | null>(null);
   const [error, setError] = useState("");
-  const [version, setVersion] = useState(0);
+  const [memoryVersion, setMemoryVersion] = useState(0);
   const memories = useProjectMemories(
     projectId,
-    (memoryRevision ?? 0) + version,
+    (memoryRevision ?? 0) + memoryVersion,
     kind === "memory",
   );
   const [draft, setDraft] = useState<Partial<Memory> | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const loadKey = `${kind}\n${projectId}\n${version}`;
+  const seqRef = useRef(0);
+  const loadKey = `${kind}\n${projectId}`;
   const [shownKey, setShownKey] = useState(loadKey);
   if (shownKey !== loadKey) {
     setShownKey(loadKey);
     if (kind === "changes" && projectId) setDiff(null);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
-  useEffect(() => {
-    let live = true;
-    if (kind === "changes" && projectId) {
-      void call<Diff>("project_diff", { projectId })
+  const loadDiff = useCallback(
+    async (reset = false) => {
+      if (kind !== "changes" || !projectId) return;
+      const seq = ++seqRef.current;
+      if (reset) setDiff(null);
+      await call<Diff>("project_diff", { projectId })
         .then((v) => {
-          if (live) setDiff(v);
+          if (seq === seqRef.current) setDiff(v);
         })
         .catch((e) => {
-          if (live) setError(errorMessage(e, "프로젝트 기억을 불러오지 못했어요."));
+          if (seq === seqRef.current)
+            setError(errorMessage(e, "프로젝트 기억을 불러오지 못했어요."));
         });
-    }
+    },
+    [kind, projectId],
+  );
+  useEffect(() => {
+    void loadDiff();
     return () => {
-      live = false;
+      seqRef.current++;
     };
-  }, [projectId, kind, version]);
+  }, [loadDiff]);
   async function edit(remove = false) {
     setBusy(true);
     setError("");
@@ -66,7 +73,7 @@ export function ProjectContextPanel({
           });
         setDraft(null);
         setDeleting(null);
-        setVersion((v) => v + 1);
+        setMemoryVersion((v) => v + 1);
       },
       (e) => {
         setError(errorMessage(e, "프로젝트 기억을 저장하지 못했어요."));
@@ -91,7 +98,7 @@ export function ProjectContextPanel({
       {kind === "changes" ? (
         <>
           <p>현재 폴더의 변경 사항입니다. 작업 전 변경도 포함돼요.</p>
-          <Button variant="outline" onClick={() => setVersion((v) => v + 1)}>
+          <Button variant="outline" onClick={() => void loadDiff(true)}>
             새로고침
           </Button>
           {diff ? (

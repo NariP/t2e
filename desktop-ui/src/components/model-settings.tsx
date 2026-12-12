@@ -15,7 +15,7 @@ import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
 import { type ModelChoice, call, nativeWorkspace } from "@/lib/workspace";
 import { ChevronDown } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
@@ -91,36 +91,44 @@ export function ModelSettings({
   const [switchingProfile, setSwitchingProfile] = useState(false);
   const [models, setModels] = useState<ModelChoice[] | null>(null);
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
+  const seqRef = useRef(0);
+  const loadCatalog = useCallback(
+    async (targetProvider: Provider, targetProfileKey: string, reset = true) => {
+      if (!nativeWorkspace) return;
+      const seq = ++seqRef.current;
+      if (reset) {
+        setModels(null);
+        setError("");
+      }
+      await catalog(targetProvider, targetProfileKey)
+        .then((list) => {
+          if (seq === seqRef.current) setModels(list);
+        })
+        .catch((e) => {
+          if (seq === seqRef.current) setError(errorMessage(e, "모델 설정을 불러오지 못했어요."));
+        });
+    },
+    [],
+  );
   const invalidateCatalog = () => {
     catalogs.clear();
-    setRetry((v) => v + 1);
+    void loadCatalog(provider, activeProfileKey);
   };
   signals.runnerProfilesChange.useOn(invalidateCatalog);
   useHostEvent("t2e:runner-profiles-changed", invalidateCatalog);
-  const loadKey = `${provider}\n${activeProfileKey}\n${retry}`;
+  const loadKey = `${provider}\n${activeProfileKey}`;
   const [shownKey, setShownKey] = useState(loadKey);
   if (shownKey !== loadKey) {
     setShownKey(loadKey);
     setModels(null);
     setError("");
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
-    let live = true;
-    if (nativeWorkspace) {
-      void catalog(provider, activeProfileKey)
-        .then((list) => {
-          if (live) setModels(list);
-        })
-        .catch((e) => {
-          if (live) setError(errorMessage(e, "모델 설정을 불러오지 못했어요."));
-        });
-    }
+    void loadCatalog(provider, activeProfileKey, false);
     return () => {
-      live = false;
+      seqRef.current++;
     };
-  }, [provider, activeProfileKey, retry]);
+  }, [provider, activeProfileKey, loadCatalog]);
   const efforts = models?.find((item) => item.id === model)?.efforts || [];
   function change(selection: ModelSelection) {
     if (remember) {
@@ -136,7 +144,7 @@ export function ModelSettings({
       async () => {
         const next = await activateRunnerProfile({ runner: provider, profileId });
         catalogs.clear();
-        setRetry((v) => v + 1);
+        void loadCatalog(provider, profileId);
         appToast.success(`${providerName(provider, true)} 프로필을 '${next.label}'로 전환했어요.`);
       },
       async (cause) => {
@@ -198,7 +206,7 @@ export function ModelSettings({
             size="xs"
             type="button"
             title={error}
-            onClick={() => setRetry((v) => v + 1)}
+            onClick={() => void loadCatalog(provider, activeProfileKey)}
           >
             다시 시도
           </Button>

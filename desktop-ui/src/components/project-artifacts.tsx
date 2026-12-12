@@ -1,7 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { MediaPreviewButton } from "./media-preview";
 import { Button } from "./ui/button";
 import { DatePicker } from "./ui/date-picker";
@@ -31,36 +31,47 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
   const [date, setDate] = useState(() => new Date().toLocaleDateString("en-CA"));
   const [items, setItems] = useState<Artifact[]>([]);
   const [error, setError] = useState("");
-  const [version, setVersion] = useState(0);
   const [pending, setPending] = useState<Artifact | null>(null);
-  const loadKey = `${projectId}\n${date}\n${version}`;
+  const seqRef = useRef(0);
+  const loadKey = `${projectId}\n${date}`;
   const [shownKey, setShownKey] = useState(loadKey);
   if (shownKey !== loadKey) {
     setShownKey(loadKey);
     setItems([]);
     setPending(null);
+    setError("");
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
-  useEffect(() => {
-    let alive = true;
-    void call<Artifact[]>("project_artifacts", { projectId, date })
+  function loadArtifacts(targetProjectId: string, targetDate: string, reset = false) {
+    const seq = ++seqRef.current;
+    if (reset) {
+      setItems([]);
+      setPending(null);
+      setError("");
+    }
+    void call<Artifact[]>("project_artifacts", { projectId: targetProjectId, date: targetDate })
       .then((x) => {
-        if (alive) setItems(x);
+        if (seq === seqRef.current) setItems(x);
       })
       .catch((e) => {
-        if (alive) setError(errorMessage(e, "프로젝트 산출물을 불러오지 못했어요."));
+        if (seq === seqRef.current)
+          setError(errorMessage(e, "프로젝트 산출물을 불러오지 못했어요."));
       });
+  }
+  const syncArtifacts = useEffectEvent((targetProjectId: string, targetDate: string) => {
+    loadArtifacts(targetProjectId, targetDate);
+  });
+  useEffect(() => {
+    syncArtifacts(projectId, date);
     return () => {
-      alive = false;
+      seqRef.current++;
     };
-  }, [projectId, date, version]);
+  }, [projectId, date]);
   async function act(item: Artifact, action: string) {
     setError("");
     await attempt(
       async () => {
         await call("artifact_action", { projectId, item, action });
-        setPending(null);
-        setVersion((v) => v + 1);
+        loadArtifacts(projectId, date, true);
       },
       (e) => {
         setError(errorMessage(e, "산출물 작업을 마치지 못했어요."));
@@ -76,7 +87,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
       </p>
       <div className="tool-controls">
         <DatePicker label="결과물 날짜" value={date} onChange={setDate} />
-        <Button variant="outline" onClick={() => setVersion((v) => v + 1)}>
+        <Button variant="outline" onClick={() => loadArtifacts(projectId, date, true)}>
           새로고침
         </Button>
       </div>

@@ -89,13 +89,12 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
       setError("");
     }
   }
-  const onShow = useEffectEvent(() => {
+  const onShow = useEffectEvent((projectId: string | undefined, isActive: boolean) => {
     revision.current++;
-    if (active && !terminal && pid && local) void fetchServers();
+    if (isActive && !terminal && projectId && local) void fetchServers();
   });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
-    onShow();
+    onShow(pid, active);
   }, [pid, active]);
   const onProfileChange = useEffectEvent(() => {
     revision.current++;

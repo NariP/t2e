@@ -9,7 +9,7 @@ import {
 } from "@/lib/code-view";
 import { errorMessage } from "@/lib/error-text";
 import { RefreshCw } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { MenuButton } from "../ui/rows";
@@ -38,7 +38,8 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
   const [line, setLine] = useState<number>();
   const [pair, setPair] = useState<FilePair | null>(null);
   const [error, setError] = useState("");
-  const [version, setVersion] = useState(0);
+  const changesSeq = useRef(0);
+  const pairSeq = useRef(0);
   const [appliedTarget, setAppliedTarget] = useState(-1);
   if (appliedTarget !== target.nonce) {
     setAppliedTarget(target.nonce);
@@ -49,32 +50,34 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
       setWhole(false);
     }
   }
-  const [loadedFrom, setLoadedFrom] = useState({ where, version });
-  if (loadedFrom.where !== where || loadedFrom.version !== version) {
-    setLoadedFrom({ where, version });
+  const [loadedFrom, setLoadedFrom] = useState(where);
+  if (loadedFrom !== where) {
+    setLoadedFrom(where);
     setError("");
     setFiles(null);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
-  useEffect(() => {
-    let live = true;
-    void codeView<Changes>(where, "changes")
+  const loadChanges = useCallback(async () => {
+    const seq = ++changesSeq.current;
+    await codeView<Changes>(where, "changes")
       .then((v) => {
-        if (live) {
+        if (seq === changesSeq.current) {
           setChanges(v);
           setPath((p) => p || v.files[0]?.path || "");
         }
       })
       .catch((e) => {
-        if (live) {
+        if (seq === changesSeq.current) {
           setChanges({ base: null, files: [] });
           setError(errorMessage(e, "파일을 저장하지 못했어요."));
         }
       });
+  }, [where]);
+  useEffect(() => {
+    void loadChanges();
     return () => {
-      live = false;
+      changesSeq.current++;
     };
-  }, [where, version]);
+  }, [loadChanges]);
   useEffect(() => {
     if (tab !== "files" || files) return;
     let live = true;
@@ -91,31 +94,35 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
   }, [tab, files, where]);
   const changed = changes?.files.find((f) => f.path === path);
   const asDiff = tab === "changes" && !!changed && !whole;
-  const [pairFor, setPairFor] = useState({ where, path, asDiff, version });
-  if (
-    pairFor.where !== where ||
-    pairFor.path !== path ||
-    pairFor.asDiff !== asDiff ||
-    pairFor.version !== version
-  ) {
-    setPairFor({ where, path, asDiff, version });
+  const [pairFor, setPairFor] = useState({ where, path, asDiff });
+  if (pairFor.where !== where || pairFor.path !== path || pairFor.asDiff !== asDiff) {
+    setPairFor({ where, path, asDiff });
     setPair(null);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
-  useEffect(() => {
+  const loadPair = useCallback(async () => {
     if (!path) return;
-    let live = true;
-    void codeView<FilePair>(where, "file", { path, diff: asDiff })
+    const seq = ++pairSeq.current;
+    await codeView<FilePair>(where, "file", { path, diff: asDiff })
       .then((v) => {
-        if (live) setPair(v);
+        if (seq === pairSeq.current) setPair(v);
       })
       .catch((e) => {
-        if (live) setError(errorMessage(e, "파일을 불러오지 못했어요."));
+        if (seq === pairSeq.current) setError(errorMessage(e, "파일을 불러오지 못했어요."));
       });
+  }, [where, path, asDiff]);
+  useEffect(() => {
+    void loadPair();
     return () => {
-      live = false;
+      pairSeq.current++;
     };
-  }, [where, path, asDiff, version]);
+  }, [loadPair]);
+  function refresh() {
+    setError("");
+    setFiles(null);
+    setPair(null);
+    void loadChanges();
+    void loadPair();
+  }
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (files || []).filter((f) => !q || f.toLowerCase().includes(q)).slice(0, 400);
@@ -141,12 +148,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
           <>
             <p className="code-view-meta">
               base <code>{changes?.base || "HEAD"}</code>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="새로고침"
-                onClick={() => setVersion((v) => v + 1)}
-              >
+              <Button variant="ghost" size="icon-xs" aria-label="새로고침" onClick={refresh}>
                 <RefreshCw />
               </Button>
             </p>

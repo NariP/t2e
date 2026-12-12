@@ -116,20 +116,20 @@ const useBriefing = () => {
       sameRows(a.cards, b.cards),
   );
   const key = useWorkspaceSelect(activityKey, Object.is);
-  const [overview, setOverview] = useState<Overview | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the overview is read again whenever a conversation changes
+  const [overviewState, setOverviewState] = useState<{ key: string; value: Overview } | null>(null);
   useEffect(() => {
     if (!nativeWorkspace || remoteWorkspace) return;
     let live = true;
     ignoreOptional(
       call<Overview>("today_overview", { organization: null }).then((value) => {
-        if (live) setOverview(value);
+        if (live) setOverviewState({ key, value });
       }),
     );
     return () => {
       live = false;
     };
   }, [key]);
+  const overview = overviewState?.value ?? null;
   if (!overview) return { ...local, cards: local.cards.slice(0, 5) };
   const state = new Map(overview.cards.map((c) => [c.thread, c.state]));
   const rank = (id: string) => ["waiting", "running"].indexOf(state.get(id) ?? "") + 1 || 3;

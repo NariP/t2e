@@ -12,18 +12,19 @@ const nextId = () => {
 };
 const loadMermaid = async () => (await import("mermaid")).default;
 const cache = new Map<string, string>();
+const readTheme = () =>
+  `${document.documentElement.className}|${document.documentElement.dataset.theme ?? ""}`;
 export default function ChatDiagram({ source }: { source: string }) {
   const [result, setResult] = useState<{ source: string; uri?: string; error?: string }>();
-  const [theme, setTheme] = useState(0);
+  const [theme, setTheme] = useState(readTheme);
   useEffect(() => {
-    const o = new MutationObserver(() => setTheme((n) => n + 1));
+    const o = new MutationObserver(() => setTheme(readTheme));
     o.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["class", "data-theme"],
     });
     return () => o.disconnect();
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     let alive = true;
     const timer = setTimeout(() => {
@@ -44,7 +45,7 @@ export default function ChatDiagram({ source }: { source: string }) {
               secondaryColor: color("--status-success-surface"),
               tertiaryColor: color("--status-warning-surface"),
             };
-            const key = JSON.stringify([source, colors]);
+            const key = JSON.stringify([source, theme, colors]);
             let uri = cache.get(key);
             if (!uri) {
               const mermaid = await loadMermaid();

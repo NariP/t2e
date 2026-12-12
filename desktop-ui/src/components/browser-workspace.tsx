@@ -107,10 +107,9 @@ export function BrowserWorkspace({
   }, [org, setSpaces]);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     let live = true;
-    if (nativeWorkspace && browserTags.some((tag) => tag === org)) {
+    if (active && nativeWorkspace && browserTags.some((tag) => tag === org)) {
       const tags = allAccounts ? [...browserTags] : [org];
       void Promise.all(
         tags.map(async (tag) => ({
@@ -191,15 +190,14 @@ export function BrowserWorkspace({
     setSelection((old) => ({ ...old, [space]: next.id }));
   };
   const [lastSeed, setLastSeed] = useKept("browser-seed", 0);
-  const openSeed = useEffectEvent(() => {
-    if (seed && seed.nonce !== lastSeed && seed.org === org) {
-      setLastSeed(seed.nonce);
-      openTab(seed.org, seed.url, seed.id);
+  const openSeed = useEffectEvent((nextSeed: typeof seed, currentOrg: string) => {
+    if (nextSeed && nextSeed.nonce !== lastSeed && nextSeed.org === currentOrg) {
+      setLastSeed(nextSeed.nonce);
+      openTab(nextSeed.org, nextSeed.url, nextSeed.id);
     }
   });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
-    openSeed();
+    openSeed(seed, org);
   }, [seed, org]);
   const addressKey = `${org}\n${selectedId ?? ""}\n${selectedUrl ?? ""}`;
   const [shownAddress, setShownAddress] = useState<string | null>(null);
@@ -240,7 +238,6 @@ export function BrowserWorkspace({
   }, []);
   const hasUrl = Boolean(selected?.url);
   const urlNow = useEffectEvent(() => selected?.url);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     if (!nativeWorkspace) return;
     let live = true;
@@ -275,7 +272,7 @@ export function BrowserWorkspace({
         bounds && selectedId && bounds.height >= 32 && bounds.width >= 32
           ? { action: "show", org, tab: selectedId, url, bounds, hidden: background }
           : { action: "hide", org };
-      const key = JSON.stringify(args);
+      const key = `${loginEpoch}:${JSON.stringify(args)}`;
       if (key === previous) return;
       previous = key;
       void command(args, () => live).catch((e) => {

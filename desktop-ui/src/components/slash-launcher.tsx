@@ -8,7 +8,7 @@ import { signals } from "@/lib/signals";
 import { type SlashCommand, filterSlash, matchSlash, slashRequest } from "@/lib/slash-commands";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import type { Session } from "@/lib/workspace";
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 import { deferred } from "./deferred";
 import { Button } from "./ui/button";
 import { Item } from "./ui/rows";
@@ -74,10 +74,6 @@ export function useSlashLauncher({
       ]
     : [];
   const visible = searching && !dismissed && !invocation?.args;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
-  useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
   function choose(command: SlashCommand | EngineCommand) {
     if ("insert" in command) {
       setPicked(command.insert);
@@ -150,6 +146,9 @@ export function useSlashLauncher({
           ? (i + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length
           : 0,
       );
+      requestAnimationFrame(() => {
+        list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+      });
       return true;
     }
     if (visible && e.key === "Enter" && !e.shiftKey && slashRequest(value)) return false;

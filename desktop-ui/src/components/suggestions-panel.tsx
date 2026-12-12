@@ -3,7 +3,7 @@ import { type Suggestion, refreshBots, useSuggestions, useWorkspacePart } from "
 import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { call, remoteWorkspace } from "@/lib/workspace";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatBot } from "./chat-blocks/bot";
 import { Button } from "./ui/button";
 import { Input, Textarea } from "./ui/input";
@@ -32,24 +32,36 @@ const fieldLabel: Record<string, string> = {
 const shown = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 function useRemoteSuggestions(enabled: boolean) {
   const revision = useWorkspacePart((d) => d.botsRevision);
-  const [rows, setRows] = useState<Suggestion[] | null>(null);
-  const [tick, setTick] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const [state, setState] = useState<{
+    revision: number | undefined;
+    rows: Suggestion[] | null;
+  }>({
+    revision: -1,
+    rows: null,
+  });
+  const seqRef = useRef(0);
+  const load = useCallback(
+    async (targetRevision: number | undefined) => {
+      if (!enabled) return;
+      const seq = ++seqRef.current;
+      await call<Suggestion[]>("bot_suggestions", { operation: "list" })
+        .then((r) => {
+          if (seq === seqRef.current)
+            setState({ revision: targetRevision, rows: r.filter((s) => s.status === "new") });
+        })
+        .catch(() => {
+          if (seq === seqRef.current) setState({ revision: targetRevision, rows: [] });
+        });
+    },
+    [enabled],
+  );
   useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    void call<Suggestion[]>("bot_suggestions", { operation: "list" })
-      .then((r) => {
-        if (live) setRows(r.filter((s) => s.status === "new"));
-      })
-      .catch(() => {
-        if (live) setRows([]);
-      });
+    void load(revision);
     return () => {
-      live = false;
+      seqRef.current++;
     };
-  }, [enabled, revision, tick]);
-  return { rows: rows ?? [], reload: () => setTick((t) => t + 1) };
+  }, [load, revision]);
+  return { rows: state.rows ?? [], reload: () => void load(revision) };
 }
 function SuggestionCard({
   item,

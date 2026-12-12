@@ -3,7 +3,7 @@ import { errorMessage } from "@/lib/error-text";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace } from "@/lib/workspace";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { Button } from "./ui/button";
 import { Input, Textarea } from "./ui/input";
@@ -29,14 +29,14 @@ export function SkillManager({ org }: { org: string }) {
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(nativeWorkspace);
-  const [version, setVersion] = useState(0);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
+  const seqRef = useRef(0);
   const filtered = skills.filter(
     (s) => s.scope === scope && s.name.toLowerCase().includes(query.toLowerCase()),
   );
   const validProject = projects.some((p) => p.id === projectId) ? projectId : "";
-  const loadKey = `${provider}\n${validProject}\n${version}`;
+  const loadKey = `${provider}\n${validProject}`;
   const [seenLoad, setSeenLoad] = useState(loadKey);
   if (seenLoad !== loadKey) {
     setSeenLoad(loadKey);
@@ -46,24 +46,36 @@ export function SkillManager({ org }: { org: string }) {
     setError("");
     if (nativeWorkspace) setBusy(true);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const loadSkills = useCallback(
+    async (reset = false) => {
+      if (!nativeWorkspace) return;
+      const seq = ++seqRef.current;
+      if (reset) {
+        setSelected(null);
+        setCreating(false);
+        setSkills([]);
+        setError("");
+        setBusy(true);
+      }
+      await call<Skill[]>("list_skills", { provider, projectId: validProject || null })
+        .then((s) => {
+          if (seq === seqRef.current) setSkills(s);
+        })
+        .catch((e) => {
+          if (seq === seqRef.current) setError(errorMessage(e, "스킬 목록을 불러오지 못했어요."));
+        })
+        .finally(() => {
+          if (seq === seqRef.current) setBusy(false);
+        });
+    },
+    [provider, validProject],
+  );
   useEffect(() => {
-    if (!nativeWorkspace) return;
-    let live = true;
-    void call<Skill[]>("list_skills", { provider, projectId: validProject || null })
-      .then((s) => {
-        if (live) setSkills(s);
-      })
-      .catch((e) => {
-        if (live) setError(errorMessage(e, "스킬 목록을 불러오지 못했어요."));
-      })
-      .finally(() => {
-        if (live) setBusy(false);
-      });
+    void loadSkills();
     return () => {
-      live = false;
+      seqRef.current++;
     };
-  }, [provider, validProject, version]);
+  }, [loadSkills]);
   async function save(enabled: boolean) {
     setBusy(true);
     setError("");
@@ -88,7 +100,7 @@ export function SkillManager({ org }: { org: string }) {
             content,
             enabled,
           });
-        setVersion((v) => v + 1);
+        void loadSkills(true);
       },
       (e) => {
         setError(errorMessage(e, "스킬을 바꾸지 못했어요."));
@@ -154,7 +166,7 @@ export function SkillManager({ org }: { org: string }) {
         >
           추가
         </Button>
-        <Button variant="ghost" disabled={busy} onClick={() => setVersion((v) => v + 1)}>
+        <Button variant="ghost" disabled={busy} onClick={() => void loadSkills(true)}>
           새로고침
         </Button>
       </div>

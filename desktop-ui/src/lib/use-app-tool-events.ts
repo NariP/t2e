@@ -70,25 +70,30 @@ export function useAppToolEvents(
     mediaRef.current = openMedia;
   });
   const activities = session?.activities;
-  const apply = useEffectEvent((list: Session["activities"] | undefined) => {
-    const firstObservation = !!session && !initialized.current.has(session.id);
-    const historical =
-      firstObservation && !!session && !["running", "waiting", "queued"].includes(session.status);
-    if (session) initialized.current.add(session.id);
-    for (const activity of list || []) {
-      if (activity.detail.includes("t2e-tool"))
-        applyToolEvent(activity.detail, {
-          session,
-          historical,
-          firstObservation,
-          active,
-          open,
-          showMedia: mediaRef.current,
-        });
-    }
-  });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const apply = useEffectEvent(
+    (
+      list: Session["activities"] | undefined,
+      isActive: boolean,
+      openPanel: (id: PanelId, org?: string) => void,
+    ) => {
+      const firstObservation = !!session && !initialized.current.has(session.id);
+      const historical =
+        firstObservation && !!session && !["running", "waiting", "queued"].includes(session.status);
+      if (session) initialized.current.add(session.id);
+      for (const activity of list || []) {
+        if (activity.detail.includes("t2e-tool"))
+          applyToolEvent(activity.detail, {
+            session,
+            historical,
+            firstObservation,
+            active: isActive,
+            open: openPanel,
+            showMedia: mediaRef.current,
+          });
+      }
+    },
+  );
   useEffect(() => {
-    apply(activities);
+    apply(activities, active, open);
   }, [activities, active, open]);
 }

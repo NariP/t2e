@@ -407,16 +407,17 @@ export function DeploymentDashboard({
     setError("");
     if (active && usable) setLoading(true);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const activeScope = useRef("");
   useEffect(() => {
     const counter = generation;
     counter.current++;
+    activeScope.current = scope;
     detailTarget.current = "";
     if (active && usable) void fetchOverview();
     return () => {
       counter.current++;
     };
-  }, [org, active, fetchOverview, usable, context?.session?.id, context?.project?.id]);
+  }, [active, usable, scope, fetchOverview]);
   signals.deploymentsChange.useOn(() => void load(), active);
   const refresh = async (s: Snapshot, target = "") => {
     const gen = generation.current;

@@ -379,11 +379,18 @@ export function BotAvatar(props: {
       ctl.current = null;
     };
   }, []);
-  const specKey = `${spec.tail}|${spec.color}`;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const { tail, color } = spec;
   useEffect(() => {
-    ctl.current?.update(latest.current);
-  }, [specKey, mood, size, idleMinutes, waitingMinutes, suggestion, alerts]);
+    ctl.current?.update({
+      spec: { tail, color },
+      mood,
+      size,
+      idleMinutes,
+      waitingMinutes,
+      suggestion,
+      alerts,
+    });
+  }, [tail, color, mood, size, idleMinutes, waitingMinutes, suggestion, alerts]);
 
   const activate = () => {
     ctl.current?.click();

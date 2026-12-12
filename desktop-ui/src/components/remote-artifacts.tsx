@@ -1,7 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { DatePicker } from "./ui/date-picker";
 type Artifact = { path: string; name: string; size: number; kind: string };
@@ -35,10 +35,9 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [revision, setRevision] = useState(0);
   const [pending, setPending] = useState<string | null>(null);
   const openSequence = useRef(0);
-  const loadKey = `${projectId}\n${date}\n${revision}`;
+  const loadKey = `${projectId}\n${date}`;
   const [shownKey, setShownKey] = useState(loadKey);
   if (shownKey !== loadKey) {
     setShownKey(loadKey);
@@ -46,28 +45,38 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
     setText("");
     setError("");
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const loadArtifacts = useCallback(
+    async (reset = false) => {
+      const seq = ++openSequence.current;
+      if (reset) {
+        setOpened(null);
+        setText("");
+        setError("");
+      }
+      if (!projectId) return;
+      await Promise.all([
+        call<Artifact[]>("project_artifacts", { projectId, date }),
+        call<Preview[]>("preview_list", { projectId }),
+      ])
+        .then(([a, p]) => {
+          if (seq === openSequence.current) {
+            setItems(a);
+            setSaved(p);
+          }
+        })
+        .catch((e) => {
+          if (seq === openSequence.current)
+            setError(errorMessage(e, "산출물을 불러오지 못했어요."));
+        });
+    },
+    [projectId, date],
+  );
   useEffect(() => {
-    let alive = true;
-    openSequence.current++;
-    if (!projectId) return;
-    void Promise.all([
-      call<Artifact[]>("project_artifacts", { projectId, date }),
-      call<Preview[]>("preview_list", { projectId }),
-    ])
-      .then(([a, p]) => {
-        if (alive) {
-          setItems(a);
-          setSaved(p);
-        }
-      })
-      .catch((e) => {
-        if (alive) setError(errorMessage(e, "산출물을 불러오지 못했어요."));
-      });
+    void loadArtifacts();
     return () => {
-      alive = false;
+      openSequence.current++;
     };
-  }, [projectId, date, revision]);
+  }, [loadArtifacts]);
   async function show(id: string) {
     const seq = ++openSequence.current;
     setBusy(true);
@@ -141,7 +150,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
       <div className="tool-controls">
         <h2>결과물</h2>
         <DatePicker label="결과물 날짜" value={date} onChange={setDate} />
-        <Button variant="ghost" disabled={busy} onClick={() => setRevision((v) => v + 1)}>
+        <Button variant="ghost" disabled={busy} onClick={() => void loadArtifacts(true)}>
           새로고침
         </Button>
       </div>

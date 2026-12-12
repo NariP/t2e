@@ -208,15 +208,16 @@ export function GitHubActions({
       setError("");
     }
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const activeScope = useRef("");
   useEffect(() => {
     const counter = version;
     counter.current++;
+    activeScope.current = scope;
     if (usable) void fetchActions();
     return () => {
       counter.current++;
     };
-  }, [fetchActions, usable, presetWorkflow, presetReference]);
+  }, [fetchActions, usable, scope]);
   const clock = useNow(1000, !!prepared);
   const startedRun = outcome?.run;
   const trackedRun = startedRun

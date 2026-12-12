@@ -49,10 +49,13 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
     setZoom(1);
     setNotice("");
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const currentId = current?.id;
   useEffect(() => {
-    player.current?.pause();
-  }, [current]);
+    if (!currentId) return;
+    return () => {
+      player.current?.pause();
+    };
+  }, [currentId]);
   function add(files: File[]) {
     setNotice("");
     const next: MediaItem[] = [];

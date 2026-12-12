@@ -161,12 +161,11 @@ export function Workbench({
     [change],
   );
   const lastRequest = useRef(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     if (!request || lastRequest.current === request.nonce) return;
     lastRequest.current = request.nonce;
     open(request.id, request.org);
-  }, [request, open, scope]);
+  }, [request, open]);
   const maximum = panelMaximum(bounds.width, bounds.sidebar);
   const clamp = (value: number) => panelWidth(value, bounds.width, bounds.sidebar);
   const visibleWidth = expanded ? bounds.width : clamp(width);

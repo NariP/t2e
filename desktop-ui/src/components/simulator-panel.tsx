@@ -43,7 +43,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
   const [appearance, setAppearance] = useState<DeviceAppearance | null>(null);
   const [frameError, setFrameError] = useState("");
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
-  const stage = useRef<HTMLDivElement>(null);
+  const [stageNode, setStageNode] = useState<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const current = useRef(session);
   const chain = useRef(Promise.resolve());
@@ -84,11 +84,10 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
     setFramedFor(framed);
     setAppearance(null);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     generation.current++;
     if (active && local) void refresh();
-  }, [sid, active, local, refresh]);
+  }, [active, local, refresh]);
   const shownNow = useRef(shown);
   useLayoutEffect(() => {
     current.current = session;
@@ -149,7 +148,6 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
       clearTimeout(timer);
     };
   }, [sid, active, sessionId, local]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     if (!active || session?.owner !== "human") return;
     const timer = setInterval(() => {
@@ -157,7 +155,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
       if (s) ignoreOptional(rpc("heartbeat", { id: s.id, epoch: s.epoch }));
     }, 2000);
     return () => clearInterval(timer);
-  }, [sid, active, session?.owner, rpc]);
+  }, [active, session?.owner, rpc]);
   useEffect(() => {
     if (!sessionId) return;
     let live = true;
@@ -172,7 +170,6 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
       live = false;
     };
   }, [sessionId, rpc]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     if (!active || !sessionId) return;
     let live = true;
@@ -184,11 +181,9 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
     return () => {
       live = false;
     };
-  }, [sid, active, sessionId, rpc]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  }, [active, sessionId, rpc]);
   useEffect(() => {
-    const node = stage.current;
-    if (!node) return;
+    if (!stageNode) return;
     const observer = new ResizeObserver(([entry]) => {
       if (entry)
         setStageSize({
@@ -196,9 +191,9 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
           height: Math.max(0, entry.contentRect.height - 24),
         });
     });
-    observer.observe(node);
+    observer.observe(stageNode);
     return () => observer.disconnect();
-  }, [sessionId]);
+  }, [stageNode]);
   const layout = deviceLayout(appearance, stageSize, session?.geometry || null);
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -272,8 +267,10 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
   useDocumentEvent("visibilitychange", () => {
     if (document.hidden) cancelTouch();
   });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
-  useEffect(() => cancelTouch, [sid, active, cancelTouch]);
+  useEffect(() => {
+    if (!active) cancelTouch();
+    return cancelTouch;
+  }, [active, cancelTouch]);
 
   function point(e: React.PointerEvent<HTMLCanvasElement>) {
     return framePoint(
@@ -365,7 +362,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
               대화에서 이 기기로 할 작업을 요청하세요. 직접 조작으로 언제든 돌아올 수 있어요.
             </p>
           )}
-          <div ref={stage} className="simulator-stage">
+          <div ref={setStageNode} className="simulator-stage">
             <div
               className={layout ? "simulator-device" : "simulator-plain"}
               style={layout ? { width: layout.width, height: layout.height } : undefined}

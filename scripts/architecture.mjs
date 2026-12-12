@@ -139,7 +139,7 @@ async function filesOutsideStrictSource() {
   );
 }
 
-export const MAX_BIOME_IGNORES = 68;
+export const MAX_BIOME_IGNORES = 20;
 
 export async function inspectBiomeIgnoreBudget(files, max = MAX_BIOME_IGNORES) {
   const locations = [];

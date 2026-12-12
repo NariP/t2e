@@ -158,23 +158,28 @@ export default function RemoteApp() {
   const [syncNotice, setSyncNotice] = useState("");
   const reconnecting = "Mac에 다시 연결하는 중이에요.";
 
-  function detailIds() {
+  function detailIds(extraId?: string) {
     const bots = workspaceSync.current.getSnapshot().bots;
     return [
-      detailId.current,
-      botChatId.current,
-      ...[detailId.current, botChatId.current].flatMap((id) =>
-        id ? earlierChatIds(bots, id) : [],
+      ...new Set(
+        [
+          extraId || detailId.current,
+          detailId.current,
+          botChatId.current,
+          ...[detailId.current, botChatId.current].flatMap((id) =>
+            id ? earlierChatIds(bots, id) : [],
+          ),
+        ].filter(Boolean),
       ),
-    ].filter(Boolean);
+    ];
   }
-  async function refresh() {
+  async function refresh(targetSessionId?: string) {
     const version = ++refreshVersion.current;
     return await attempt(
       async () => {
         const [device, workspace] = await Promise.all([
           deviceIdentity(),
-          workspaceSync.current.read(detailIds()),
+          workspaceSync.current.read(detailIds(targetSessionId)),
         ]);
         if (version < appliedVersion.current) return;
         appliedVersion.current = version;
@@ -248,8 +253,8 @@ export default function RemoteApp() {
   const sync = useEffectEvent(() => {
     void refresh();
   });
-  const syncIfSignedIn = useEffectEvent(() => {
-    if (identity) void refresh();
+  const syncIfSignedIn = useEffectEvent((targetSessionId: string) => {
+    if (identity) void refresh(targetSessionId);
   });
   const resume = () => {
     if (!document.hidden) void refresh();
@@ -260,9 +265,8 @@ export default function RemoteApp() {
   useInterval(resume, 4000);
   useWindowEvent("online", resume);
   useDocumentEvent("visibilitychange", resume);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
-    syncIfSignedIn();
+    syncIfSignedIn(sessionId);
   }, [sessionId]);
   signals.captureSource.useOn(() => {
     const target = captureSourceTarget();

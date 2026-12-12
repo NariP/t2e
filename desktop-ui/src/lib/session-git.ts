@@ -3,9 +3,9 @@ import { type SessionGit, mergeTarget, prLabel } from "./session-git-format";
 import { call, nativeWorkspace } from "./workspace";
 export { type SessionGit, mergeTarget, prLabel };
 const REFRESH_MS = 15000;
-const cache = new Map<string, { at: number; value: SessionGit | null }>();
+const cache = new Map<string, { at: number; key: string; value: SessionGit | null }>();
 const stale = new Set<string>();
-const queue = new Set<string>();
+const queue = new Map<string, string>();
 const listeners = new Set<() => void>();
 let busy = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -14,30 +14,33 @@ const notify = () => {
 };
 function pump() {
   if (busy || !queue.size) return;
-  const ids = [...queue].slice(0, 12);
+  const entries = [...queue.entries()].slice(0, 12);
+  const ids = entries.map(([id]) => id);
   for (const id of ids) queue.delete(id);
   busy = true;
   void call<Record<string, SessionGit | null>>("session_git", { ids, pr: true })
     .then((v) => {
       const at = Date.now();
-      for (const id of ids) cache.set(id, { at, value: v[id] ?? null });
+      for (const [id, key] of entries) cache.set(id, { at, key, value: v[id] ?? null });
       notify();
     })
     .catch(() => {
       const at = Date.now();
-      for (const id of ids) if (!cache.has(id)) cache.set(id, { at, value: null });
+      for (const [id, key] of entries) {
+        if (!cache.has(id)) cache.set(id, { at, key, value: null });
+      }
     })
     .finally(() => {
       busy = false;
       pump();
     });
 }
-function want(ids: string[]) {
+function want(ids: string[], key: string) {
   const now = Date.now();
   let next = Number.POSITIVE_INFINITY;
   for (const id of ids) {
     const c = cache.get(id);
-    if (!c || now - c.at >= REFRESH_MS) queue.add(id);
+    if (!c || now - c.at >= REFRESH_MS) queue.set(id, key);
     else {
       stale.add(id);
       next = Math.min(next, c.at + REFRESH_MS - now);
@@ -46,9 +49,9 @@ function want(ids: string[]) {
   if (stale.size && next < Number.POSITIVE_INFINITY && !timer)
     timer = setTimeout(() => {
       timer = null;
-      const ids = [...stale];
+      const pendingIds = [...stale];
       stale.clear();
-      want(ids);
+      want(pendingIds, key);
     }, next);
   pump();
 }
@@ -62,10 +65,9 @@ export function useSessionGit(ids: string[], key: string, _pr = true) {
       listeners.delete(l);
     };
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     const list = joined ? joined.split(",") : [];
-    if (nativeWorkspace && list.length) want(list);
+    if (nativeWorkspace && list.length) want(list, key);
   }, [joined, key]);
   const map: Record<string, SessionGit | null> = {};
   for (const id of ids) {

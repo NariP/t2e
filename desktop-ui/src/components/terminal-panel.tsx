@@ -56,14 +56,14 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
     if (active) void loadKeys();
   }, [active, loadKeys]);
   signals.vaultChange.useOn(() => void loadKeys(), active && local && !!projectOrg);
-  async function refresh() {
-    if (!pid || !local) return;
+  async function refresh(projectId = pid) {
+    if (!projectId || !local) return;
     await attempt(
       async () => {
-        const rows = await poll<Item[]>("terminal_list", { projectId: pid });
+        const rows = await poll<Item[]>("terminal_list", { projectId });
         setItems(rows);
         const focus = takeTerminalFocus(
-          pid,
+          projectId,
           rows.map((t) => t.id),
         );
         setSelected(
@@ -76,11 +76,10 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
       },
     );
   }
-  const onRefresh = useEffectEvent(refresh);
+  const onRefresh = useEffectEvent((projectId: string) => refresh(projectId));
   const visible = useWindowVisible();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
-    if (active && visible) void onRefresh();
+    if (active && visible && pid) void onRefresh(pid);
   }, [active, pid, visible]);
   useVisibleInterval(() => void refresh(), 2000, { on: active, first: false });
   signals.terminalFocus.useOn(() => void refresh(), active);

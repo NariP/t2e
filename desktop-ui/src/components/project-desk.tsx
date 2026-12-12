@@ -113,8 +113,8 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
   useEffect(() => {
     writeStoredJson(`${key}:${org}`, desk);
   }, [desk, org]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
+    if (!shownDesk.active || !tab.focused) return;
     host.current
       ?.querySelector<HTMLElement>(`[data-desk-pane="${tab.focused}"]`)
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });

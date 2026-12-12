@@ -38,7 +38,6 @@ export function ZoomableImage({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useLayoutEffect(() => {
     const el = viewport.current;
     if (el && pending.current) {
@@ -46,7 +45,7 @@ export function ZoomableImage({
       el.scrollTop = pending.current.y;
       pending.current = null;
     }
-  }, [zoom, box, natural]);
+  });
   function zoomAt(value: number, client?: Point) {
     const el = viewport.current;
     if (!el) return;

@@ -60,14 +60,14 @@ export function VoiceInput({
   useDocumentEvent("visibilitychange", () => {
     if (document.hidden) cancel();
   });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
-  useEffect(
-    () => () => {
-      cancelNow();
-      setError("");
-    },
-    [scope],
-  );
+  const prevScope = useRef(scope);
+  useEffect(() => {
+    if (prevScope.current === scope) return;
+    prevScope.current = scope;
+    cancelNow();
+    setError("");
+  }, [scope]);
+  useEffect(() => () => cancelNow(), []);
   useEffect(() => {
     if (disabled && run.current) cancelNow();
   }, [disabled]);

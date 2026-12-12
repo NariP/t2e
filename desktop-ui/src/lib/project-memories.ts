@@ -7,19 +7,22 @@ export function useProjectMemories(
   revision: number | undefined,
   enabled = true,
 ): Memory[] {
-  const [state, setState] = useState<{ projectId?: string; rows: Memory[] }>({ rows: none });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const loadKey = enabled && projectId ? `${projectId}\n${revision ?? ""}` : "";
+  const [state, setState] = useState<{ key: string; projectId?: string; rows: Memory[] }>({
+    key: "",
+    rows: none,
+  });
   useEffect(() => {
-    if (!enabled || !projectId) return;
+    if (!loadKey || !projectId) return;
     let live = true;
     ignoreOptional(
       call<Memory[]>("project_memories", { projectId }).then((rows) => {
-        if (live) setState({ projectId, rows });
+        if (live) setState({ key: loadKey, projectId, rows });
       }),
     );
     return () => {
       live = false;
     };
-  }, [projectId, enabled, revision]);
+  }, [projectId, loadKey]);
   return enabled && state.projectId === projectId ? state.rows : none;
 }

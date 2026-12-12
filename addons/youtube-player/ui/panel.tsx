@@ -33,6 +33,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -461,6 +462,10 @@ function YoutubePanelBody({
       void playTrack(queue, cursor);
     } else move(1);
   });
+  const lastVideoId = useRef<string | undefined>(undefined);
+  const syncVideoView = useEffectEvent((tabId: string) => {
+    ignoreOptional(controlPage({ addon, org: space, tab: tabId }, "video_view", embedded ? 1 : 0));
+  });
   useEffect(() => {
     if (!playTabId || !nativeWorkspace) return;
     let live = true;
@@ -472,6 +477,10 @@ function YoutubePanelBody({
         const v = await controlPage<Playback>({ addon, org: space, tab: playTabId }, "state");
         if (live) {
           setPlayer(v);
+          if (v.videoId !== lastVideoId.current) {
+            lastVideoId.current = v.videoId;
+            syncVideoView(playTabId);
+          }
           advanceIfEnded(v);
         }
       });
@@ -485,23 +494,25 @@ function YoutubePanelBody({
     };
   }, [addon, active, space, playTabId]);
   const embedded = showBrowser && !settingsOpen && !!playTab && tab?.id === playTab.id;
-  const playingVideo = player.videoId;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
     if (!playTabId || !nativeWorkspace) return;
     ignoreOptional(
       controlPage({ addon, org: space, tab: playTabId }, "video_view", embedded ? 1 : 0),
     );
-  }, [addon, embedded, space, playTabId, playingVideo]);
-  const displayedPlayer: Playback = {
-    ...player,
-    shuffle,
-    repeat,
-    canShuffle: queue.length > 1,
-    canNext: cursor < queue.length - 1 || (repeat === "all" && queue.length > 1),
-    canPrevious: cursor > 0 || (repeat === "all" && queue.length > 1),
-  };
-  const onPublish = useEffectEvent(() => {
+  }, [addon, embedded, space, playTabId]);
+  const displayedPlayer = useMemo<Playback>(
+    () => ({
+      ...player,
+      shuffle,
+      repeat,
+      canShuffle: queue.length > 1,
+      canNext: cursor < queue.length - 1 || (repeat === "all" && queue.length > 1),
+      canPrevious: cursor > 0 || (repeat === "all" && queue.length > 1),
+    }),
+    [player, shuffle, repeat, queue.length, cursor],
+  );
+  const onControl = useEffectEvent(runControl);
+  useEffect(() => {
     if (!playTab) {
       removeYoutubePlayer(org, owner.current);
       return;
@@ -512,16 +523,12 @@ function YoutubePanelBody({
       accountName: profiles.find((p) => p.id === profile)?.name || "",
       canPlay: nativeWorkspace,
       busy: false,
-      control: runControl,
+      control: (action) => onControl(action),
     });
-  });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
-  useEffect(() => {
-    onPublish();
-  }, [org, player, profile, profiles, playTab, queue, cursor, shuffle, repeat]);
+  }, [org, playTab, displayedPlayer, profile, profiles]);
   useEffect(() => () => removeYoutubePlayer(org, owner.current), [org]);
-  const receive = () => {
-    const request = takeYoutube(org);
+  const receive = (targetOrg = org) => {
+    const request = takeYoutube(targetOrg);
     if (!request) return;
     if (request.action === "search") {
       const query = request.query || "";
@@ -531,11 +538,10 @@ function YoutubePanelBody({
       else void searchTracks(query);
     } else if (request.action !== "open") runControl(request.action);
   };
-  const onRequest = useEffectEvent(() => receive());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const onRequest = useEffectEvent((targetOrg: string) => receive(targetOrg));
   useEffect(() => {
-    if (active && ready) onRequest();
-  }, [active, ready, profile, playTab, playlists, org, queue, cursor]);
+    if (active && ready) onRequest(org);
+  }, [active, ready, org]);
   signals.addonRequest.useOn((key) => {
     if (key === ADDON_KEY) receive();
   }, active && ready);

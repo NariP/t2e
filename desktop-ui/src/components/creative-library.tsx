@@ -16,7 +16,7 @@ import { useInterval } from "@/lib/use-event";
 import { type Project, call } from "@/lib/workspace";
 import { useWorkspaceDetails } from "@/lib/workspace-store";
 import { isTauri } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { MediaPreviewButton } from "./media-preview";
 import { Button } from "./ui/button";
 import { DatePicker } from "./ui/date-picker";
@@ -50,7 +50,6 @@ export function CreativeLibrary({
   const [kind, setKind] = useState("all");
   const [projectId, setProjectId] = useState("all");
   const [limit, setLimit] = useState(48);
-  const [version, setVersion] = useState(0);
   const [date, setDate] = useState(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -61,28 +60,37 @@ export function CreativeLibrary({
       .map((p) => ({ id: p.id, name: p.name, org: p.org, path: p.path })),
   );
   const completionKey = useWorkspacePart(completion);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const recordSeq = useRef(0);
+  const [, setScanState] = useState({ key: "" });
+  const scanSeq = useRef(0);
+  const scanTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const loadRegistered = (targetKey: string) => {
+    const seq = ++recordSeq.current;
+    void readRecords<MediaItem[]>("creative-media", [])
+      .then((rows) => {
+        if (seq === recordSeq.current) {
+          setRegistered(rows);
+          setRecordError("");
+        }
+      })
+      .catch((e) => {
+        if (seq === recordSeq.current)
+          setRecordError(errorMessage(e, "생성 기록을 불러오지 못했어요."));
+      });
+    return targetKey;
+  };
+  const syncRegistered = useEffectEvent((targetKey: string) => {
+    loadRegistered(targetKey);
+  });
   useEffect(() => {
-    let live = true;
-    const load = () =>
-      void readRecords<MediaItem[]>("creative-media", [])
-        .then((rows) => {
-          if (live) {
-            setRegistered(rows);
-            setRecordError("");
-          }
-        })
-        .catch((e) => {
-          if (live) setRecordError(errorMessage(e, "생성 기록을 불러오지 못했어요."));
-        });
-    load();
-    const stop = watchRecords("creative-media", load);
+    syncRegistered(completionKey);
+    const stop = watchRecords("creative-media", () => syncRegistered(completionKey));
     return () => {
-      live = false;
+      recordSeq.current++;
       stop();
     };
-  }, [version, completionKey]);
-  const scanKey = [projectKey, date, version, completionKey].join("\n");
+  }, [completionKey]);
+  const scanKey = [projectKey, date, completionKey].join("\n");
   const [seenScan, setSeenScan] = useState(scanKey);
   if (seenScan !== scanKey) {
     setSeenScan(scanKey);
@@ -95,25 +103,38 @@ export function CreativeLibrary({
     setSeenFilter(filterKey);
     setLimit(48);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
-  useEffect(() => {
-    let live = true;
+  function scheduleScan(
+    targetProjectKey: string,
+    targetDate: string,
+    targetScanKey: string,
+    reset = false,
+  ) {
     if (!isTauri()) return;
-    const timer = setTimeout(() => {
+    if (reset) {
+      setFiles([]);
+      setErrors([]);
+    }
+    clearTimeout(scanTimer.current);
+    const seq = ++scanSeq.current;
+    scanTimer.current = setTimeout(() => {
       void (async () => {
+        if (seq !== scanSeq.current) return;
         setLoading(true);
-        const projects: Project[] = JSON.parse(projectKey);
+        const list: Project[] = JSON.parse(targetProjectKey);
         const next: MediaItem[] = [];
         const failures: string[] = [];
         let cursor = 0;
         async function worker() {
-          while (live && cursor < projects.length) {
-            const p = projects[cursor];
+          while (seq === scanSeq.current && cursor < list.length) {
+            const p = list[cursor];
             cursor += 1;
             if (!p) continue;
             await attempt(
               async () => {
-                const rows = await call<Artifact[]>("project_artifacts", { projectId: p.id, date });
+                const rows = await call<Artifact[]>("project_artifacts", {
+                  projectId: p.id,
+                  date: targetDate,
+                });
                 for (const row of rows)
                   if (["image", "video", "audio"].includes(row.kind))
                     next.push({
@@ -133,20 +154,31 @@ export function CreativeLibrary({
           }
         }
         await Promise.all([worker(), worker()]);
-        if (live) {
+        if (seq === scanSeq.current) {
+          setScanState({ key: targetScanKey });
           setFiles(next);
           setErrors(failures);
           setLoading(false);
         }
       })();
     }, 400);
+  }
+  const syncScan = useEffectEvent((pk: string, d: string, sk: string) => {
+    scheduleScan(pk, d, sk);
+  });
+  useEffect(() => {
+    syncScan(projectKey, date, scanKey);
     return () => {
-      live = false;
-      clearTimeout(timer);
+      scanSeq.current++;
+      clearTimeout(scanTimer.current);
     };
-  }, [projectKey, date, version, completionKey]);
+  }, [projectKey, date, scanKey]);
+  const reload = () => {
+    void loadRegistered(completionKey);
+    scheduleScan(projectKey, date, scanKey, true);
+  };
   useInterval(() => {
-    if (!document.hidden) setVersion((v) => v + 1);
+    if (!document.hidden) reload();
   }, 60000);
   const conversation = useWorkspaceSelect(conversationOf, sameRows);
   const rows = uniqueMedia([...registered, ...conversation, ...files]).filter(
@@ -162,7 +194,7 @@ export function CreativeLibrary({
     <section className="creative-library" aria-label="대화와 프로젝트 소재">
       <div className="creative-library-heading">
         <h3>대화·프로젝트 소재</h3>
-        <Button variant="ghost" onClick={() => setVersion((v) => v + 1)}>
+        <Button variant="ghost" onClick={reload}>
           새로고침
         </Button>
       </div>

@@ -25,6 +25,7 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { BotLiveAvatar } from "./bot-roster";
@@ -94,12 +95,13 @@ export function BotHome({
   const [chatId, setChatId] = useState("");
   const panel = useWorkbench();
   const panelScope = panel.scope;
-  const onPanelScope = useEffectEvent(() => {
-    if (panel.scope.endsWith(":bots") && !panel.tabs.includes("bot")) panel.open("bot");
+  const lastBotScope = useRef("");
+  const onPanelScope = useEffectEvent((botId: string, scopeValue: string) => {
+    lastBotScope.current = `${botId}:${scopeValue}`;
+    if (scopeValue.endsWith(":bots") && !panel.tabs.includes("bot")) panel.open("bot");
   });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
-    onPanelScope();
+    onPanelScope(id, panelScope);
   }, [id, panelScope]);
   const live = bot && (bot.status === "active" || bot.status === "paused");
   const { state: inbox } = useInbox("all");
@@ -113,21 +115,26 @@ export function BotHome({
   const look = () => {
     if (!document.hidden && document.hasFocus()) markBotSeen(id);
   };
-  const lookNow = useEffectEvent(look);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const seenKey = useRef("");
+  const lookNow = useEffectEvent((botId: string, freshnessKey: string) => {
+    const nextKey = `${botId}|${freshnessKey}`;
+    if (seenKey.current === nextKey) return;
+    seenKey.current = nextKey;
+    if (!document.hidden && document.hasFocus()) markBotSeen(botId);
+  });
   useEffect(() => {
-    if (live) lookNow();
+    if (live) lookNow(id, freshness);
   }, [id, live, freshness]);
   useWindowEvent("focus", look, { on: !!live });
   useDocumentEvent("visibilitychange", look, { on: !!live });
   useWindowEvent("pointerdown", look, { on: !!live });
   const sessionId = chatId || bot?.chatSessionId || "";
-  const openChat = useEffectEvent(() => {
+  const openChat = useEffectEvent((botId: string) => {
     if (!bot) return;
     void call<{ sessionId: string; projectId: string }>("bot_control", {
       projectId: "",
       operation: "chat",
-      input: { id: bot.id },
+      input: { id: botId },
     })
       .then((r) => {
         setChatId(r.sessionId);
@@ -141,9 +148,8 @@ export function BotHome({
     setChatId("");
     setError("");
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
   useEffect(() => {
-    if (live && canExecute) openChat();
+    if (live && canExecute) openChat(id);
   }, [id, live, canExecute]);
   const chatProject = useWorkspacePart((d) =>
     sessionId ? sessionIndex(d.sessions).get(sessionId)?.projectId : undefined,

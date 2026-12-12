@@ -473,26 +473,27 @@ export function ProjectWorkspace({
     if (project?.id) writeStored(`t2e.project.${paneId}`, project.id);
     writeStored(`t2e.session.${paneId}`, sessionId);
   }, [paneId, project?.id, sessionId]);
-  const reportIdentity = useEffectEvent(() => {
-    if (project && (!sessionId || session))
-      onIdentity?.({
-        projectId: project.id,
-        sessionId: session?.id,
-        provider: session?.provider || provider,
-        title: session?.title || "새 대화",
-        projectName: project.name,
-      });
-  });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 나열한 값이 바뀔 때 다시 실행한다
+  const currentProjectId = project?.id;
+  const projectName = project?.name;
+  const actualSessionId = session?.id;
+  const sessionTitle = session?.title;
+  const sessionProvider = session?.provider;
   useEffect(() => {
-    reportIdentity();
+    if (currentProjectId && projectName !== undefined && (!sessionId || actualSessionId))
+      onIdentity?.({
+        projectId: currentProjectId,
+        sessionId: actualSessionId,
+        provider: sessionProvider || provider,
+        title: sessionTitle || "새 대화",
+        projectName,
+      });
   }, [
-    project?.id,
-    project?.name,
+    currentProjectId,
+    projectName,
     sessionId,
-    session?.id,
-    session?.title,
-    session?.provider,
+    actualSessionId,
+    sessionTitle,
+    sessionProvider,
     provider,
     onIdentity,
   ]);
