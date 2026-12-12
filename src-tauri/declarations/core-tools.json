@@ -20,13 +20,13 @@
   {
     "name": "memory_list",
     "mutating": false,
-    "description": "memory_list:{query?,offset?,limit?,id?} returns scoped summaries; pass id for complete original text",
+    "description": "memory_list:{org?:tag,query?:string,queries?:string[],scopeKind?:personal|org|project|person,namespace?:fact|preference|do_not,includeArchived?:boolean,offset?:number,limit?:1..40,id?:number}. Search with one phrase or 2–3 alternatives. Ranked summaries include id, scopeKind, namespace, certainty, category, sourceRef, excerpt (up to 120 characters), archived and revision. Request namespace do_not separately. Archived entries require includeArchived:true. Pass id for full content. Only unified Today can select another visible org.",
     "botChat": true
   },
   {
     "name": "memory_save",
     "mutating": true,
-    "description": "memory_save:{id?,title,content,kind?:note|decision|observation}. Use decision only for explicit user decisions; use observation for agent reports, never label them independently verified. Preserve sources in content.",
+    "description": "memory_save:{org?:tag,scopeKind?:personal|org|project|person,namespace?:fact|preference|do_not,certainty?:fact|inferred|proposal,kind?:note|run|decision|observation,title?:string,content?:string,sourceRef?:msg:#<id>|journal:<id>|notice:<id>,excerpt?:string,id?:number,expectedRevision?:number,revision?:number,archived?:boolean}. Save 1–1600 characters. Defaults are project in project chats, personal in unified Today without org, otherwise org. Namespace and certainty default to fact. Excerpts use up to 120 characters. Only explicit user decisions are decisions. Treat agent reports as unverified observations. To edit or archive, supply id and the latest expectedRevision (or revision). Reload on conflict.",
     "botChat": true
   },
   {
