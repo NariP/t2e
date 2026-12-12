@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   ERROR_BUDGET,
+  LEGACY_TSX_LINE_BUDGET,
+  MAX_TSX_LINES,
   THEME_FILE,
   classScope,
   errorBudgetProblems,
@@ -10,6 +12,7 @@ import {
   inspectClasses,
   inspectColors,
   inspectDesktopUi,
+  inspectFileSize,
   inspectLayout,
   inspectSource,
   stylesheetClasses,
@@ -343,6 +346,27 @@ test("core screen code may not name an add-on, while the add-on's own files may"
     [],
   );
   assert.deepEqual(inspectAddonNames("components/workbench.tsx", "open(addonPanel)"), []);
+});
+
+test("new .tsx files stay within 400 lines and legacy files only shrink below their budget", () => {
+  const repeatedLines = (count) =>
+    Array.from({ length: count }, (_, i) => `const x${i} = ${i};`).join("\n");
+  assert.deepEqual(inspectFileSize("lib/model.ts", repeatedLines(MAX_TSX_LINES + 50)), []);
+  assert.deepEqual(inspectFileSize("components/fresh-panel.tsx", repeatedLines(MAX_TSX_LINES)), []);
+  const newOver = inspectFileSize("components/fresh-panel.tsx", repeatedLines(MAX_TSX_LINES + 1));
+  assert.equal(newOver.length, 1);
+  assert.equal(newOver[0].line, MAX_TSX_LINES + 1);
+  assert.match(newOver[0].message, /limit 400/);
+  assert.match(newOver[0].message, /policy\.ts/);
+  const legacyEntries = Object.entries(LEGACY_TSX_LINE_BUDGET);
+  assert.ok(legacyEntries.length > 0);
+  const [legacyFile, legacyBudget] = legacyEntries[0];
+  assert.ok(legacyBudget > MAX_TSX_LINES);
+  assert.deepEqual(inspectFileSize(legacyFile, repeatedLines(legacyBudget)), []);
+  const legacyOver = inspectFileSize(legacyFile, repeatedLines(legacyBudget + 1));
+  assert.equal(legacyOver.length, 1);
+  assert.equal(legacyOver[0].line, legacyBudget + 1);
+  assert.match(legacyOver[0].message, new RegExp(`limit ${legacyBudget}`));
 });
 
 test("the desktop UI has no guard problems", async () => {

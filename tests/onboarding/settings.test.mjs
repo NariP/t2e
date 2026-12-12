@@ -11,6 +11,24 @@ import {
   preferenceValue,
   setPreferenceValue,
 } from "../../desktop-ui/src/features/organizations/settings-catalog.ts";
+const STATIC_PREFERENCE_VALUES = {
+  "ui.theme": "dark",
+  "sidebar.collapsed": "true",
+  "bot.motion": "false",
+  "history.days": "42",
+  "review.first": "codex",
+  "review.second": "claude",
+  "debug.stalls": "true",
+  "privacy.enabled": "true",
+};
+
+function fixtureValueForKey(key) {
+  if (key.startsWith("tier.") || key.startsWith("model.") || key.startsWith("effort.")) {
+    return key.endsWith(".model") || key.startsWith("model.") ? "fixture" : "high";
+  }
+  return STATIC_PREFERENCE_VALUES[key];
+}
+
 test("localized settings commands and the typed profile catalog round-trip every cell in saved profiles", () => {
   assert.deepEqual(parseSettingCommand("설정 변경 봇 움직임 끄기"), {
     key: "bot.motion",
@@ -22,21 +40,7 @@ test("localized settings commands and the typed profile catalog round-trip every
   assert.equal(parseSettingCommand("write about settings"), null);
   let p = readPreferences({ theme: "system", models: { claude: "", codex: "", gemini: "" } });
   for (const key of preferenceNames()) {
-    const testValue =
-      key.startsWith("tier.") || key.startsWith("model.") || key.startsWith("effort.")
-        ? key.endsWith(".model") || key.startsWith("model.")
-          ? "fixture"
-          : "high"
-        : {
-            "ui.theme": "dark",
-            "sidebar.collapsed": "true",
-            "bot.motion": "false",
-            "history.days": "42",
-            "review.first": "codex",
-            "review.second": "claude",
-            "debug.stalls": "true",
-            "privacy.enabled": "true",
-          }[key];
+    const testValue = fixtureValueForKey(key);
     assert.notEqual(testValue, undefined, key);
     p = setPreferenceValue(p, key, testValue);
     assert.equal(

@@ -542,6 +542,60 @@ export async function errorTallyOf(root = ROOT) {
   return tally;
 }
 
+export const MAX_TSX_LINES = 400;
+export const LEGACY_TSX_LINE_BUDGET = {
+  "../../addons/youtube-player/ui/panel.tsx": 1059,
+  "App.tsx": 948,
+  "components/bot-avatar.tsx": 418,
+  "components/bot-roster.tsx": 401,
+  "components/bot-settings.tsx": 799,
+  "components/browser-workspace.tsx": 590,
+  "components/capture-panel.tsx": 575,
+  "components/chat-blocks/agent-ui.tsx": 418,
+  "components/cloud-build-approvals.tsx": 549,
+  "components/cloud-releases.tsx": 641,
+  "components/custom-provider-registry.tsx": 468,
+  "components/deployment-dashboard.tsx": 849,
+  "components/github-actions.tsx": 756,
+  "components/insights-panel.tsx": 411,
+  "components/journal-panel.tsx": 758,
+  "components/model-settings.tsx": 547,
+  "components/project-desk.tsx": 438,
+  "components/project-navigator.tsx": 420,
+  "components/project-workspace.tsx": 1421,
+  "components/provider-panel.tsx": 800,
+  "components/remote-app.tsx": 1244,
+  "components/routines-panel.tsx": 565,
+  "components/runner-profiles-section.tsx": 464,
+  "components/session-banners.tsx": 412,
+  "components/settings-panel.tsx": 407,
+  "components/simulator-panel.tsx": 522,
+  "components/suggestions-panel.tsx": 413,
+  "components/swarm-board-panel.tsx": 631,
+  "components/today-workspace.tsx": 1161,
+  "components/vault-panel.tsx": 680,
+  "components/virtual-messages.tsx": 580,
+  "features/creative/Generation.tsx": 497,
+  "features/inbox/InboxPanel.tsx": 732,
+  "features/onboarding/Onboarding.tsx": 721,
+  "features/storage/WorkspaceMedia.tsx": 416,
+  "features/usage/Panel.tsx": 480,
+};
+
+export function inspectFileSize(file, code) {
+  if (!file.endsWith(".tsx")) return [];
+  const lines = code.split("\n").length;
+  const limit = LEGACY_TSX_LINE_BUDGET[file] ?? MAX_TSX_LINES;
+  if (lines <= limit) return [];
+  return [
+    {
+      file,
+      line: limit + 1,
+      message: `TSX file has ${lines} lines (limit ${limit}); split declarative sub-components or extract pure logic into a *-policy.ts module.`,
+    },
+  ];
+}
+
 export async function inspectDesktopUi(root = ROOT) {
   const entries = await sourceEntries(root);
   const problems = [];
@@ -554,7 +608,7 @@ export async function inspectDesktopUi(root = ROOT) {
     const script = /\.tsx?$/u.test(entry.name);
     if (!script && !entry.name.endsWith(".css")) continue;
     const code = await readFile(path, "utf8");
-    if (script) problems.push(...inspectSource(file, code));
+    if (script) problems.push(...inspectSource(file, code), ...inspectFileSize(file, code));
     else for (const name of stylesheetClasses(code)) styled.add(name);
     if (classScope(file)) scoped.push([file, code]);
     problems.push(...inspectColors(file, code), ...inspectAddonNames(file, code));

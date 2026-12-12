@@ -79,11 +79,11 @@
   },
   "overrides": [
     {
-      "include": ["desktop-ui/src/**/*.tsx", "addons/**/*.tsx"],
+      "include": ["desktop-ui/src/**/*.tsx", "addons/**/*.tsx", "tests/**", "desktop-ui/tests/**"],
       "linter": {
         "rules": {
           "nursery": {
-            "noNestedTernary": "warn"
+            "noNestedTernary": "error"
           }
         }
       }

@@ -1,6 +1,12 @@
 import { Server, Socket } from "node:net";
 import { after } from "node:test";
 
+function connectOptions(first, second) {
+  if (typeof first === "object" && first !== null) return first;
+  if (typeof first === "string" && !/^\d+$/.test(first)) return { path: first };
+  return { port: Number(first), host: typeof second === "string" ? second : undefined };
+}
+
 if (process.env.NODE_TEST_CONTEXT) {
   const servers = new Set();
   const unexpected = new Set();
@@ -15,12 +21,7 @@ if (process.env.NODE_TEST_CONTEXT) {
     const list = Array.isArray(args[0]) ? args[0] : args;
     const [first, second] = list;
     const callback = list.findLast((arg) => typeof arg === "function");
-    const options =
-      typeof first === "object" && first !== null
-        ? first
-        : typeof first === "string" && !/^\d+$/.test(first)
-          ? { path: first }
-          : { port: Number(first), host: typeof second === "string" ? second : undefined };
+    const options = connectOptions(first, second);
     for (const server of servers) {
       const bound = server.address();
       if (typeof bound === "string" && options.path === bound) return connect.apply(this, args);
