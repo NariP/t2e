@@ -431,6 +431,7 @@ pub(crate) fn complete_task(
     Ok(updated)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn post_message(
     db: &mut Connection,
     actor: &ActorContext,
@@ -584,7 +585,8 @@ mod tests {
 
         let board = create_board(&mut db, "board_1", &a, "Refactor Board", 100).unwrap();
         assert_eq!(board.title, "Refactor Board");
-        let created_task = create_task(&mut db, &a, "board_1", "task_1", "Split bridge", 101).unwrap();
+        let created_task =
+            create_task(&mut db, &a, "board_1", "task_1", "Split bridge", 101).unwrap();
         assert_eq!(created_task.board_id, "board_1");
 
         let claimed_a = claim_task(&mut db, &a, "board_1", "task_1", 60, 102).unwrap();
@@ -635,15 +637,19 @@ mod tests {
         assert_eq!(unread[0].author, "coder");
         assert_eq!(unread[0].artifact_paths, vec!["src/main.rs"]);
 
-        let acked =
-            acknowledge_mentions(&mut db, &reviewer, "board_2", "reviewer", &["msg_1".into()], 103)
-                .unwrap();
+        let acked = acknowledge_mentions(
+            &mut db,
+            &reviewer,
+            "board_2",
+            "reviewer",
+            &["msg_1".into()],
+            103,
+        )
+        .unwrap();
         assert_eq!(acked, 1);
-        assert!(
-            unread_mentions_for(&db, &reviewer, "board_2", "reviewer")
-                .unwrap()
-                .is_empty()
-        );
+        assert!(unread_mentions_for(&db, &reviewer, "board_2", "reviewer")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -694,7 +700,10 @@ mod tests {
         assert_eq!(done.status, TaskStatus::Done);
         assert!(done.claimed_by.is_none());
         assert!(done.lease_until.is_none());
-        assert_eq!(done.summary.as_deref(), Some("Implemented and tested endpoint"));
+        assert_eq!(
+            done.summary.as_deref(),
+            Some("Implemented and tested endpoint")
+        );
         assert_eq!(done.artifacts, vec!["src/api.rs", "tests/api.rs"]);
     }
 }

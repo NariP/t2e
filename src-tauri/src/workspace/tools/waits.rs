@@ -60,7 +60,8 @@ pub(super) fn wait_for(ctx: &Context, args: &Value) -> Result<Value> {
     if minutes.is_some() && until.is_some() {
         return Err("Provide either timeoutMinutes or until, not both.".into());
     }
-    let default_timer_at = until.unwrap_or_else(|| crate::jobs::clock() + minutes.unwrap_or(60) * 60);
+    let default_timer_at =
+        until.unwrap_or_else(|| crate::jobs::clock() + minutes.unwrap_or(60) * 60);
     let subject = if let Some(list) = args.get("targets").filter(|v| !v.is_null()) {
         let items = list
             .as_array()

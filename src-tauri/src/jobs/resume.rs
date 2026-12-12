@@ -186,7 +186,11 @@ fn collect_groups(db: &Connection, now: i64) -> Result<()> {
                 Some(c) => format!("Background {state}, exit {c}"),
                 None => format!("Background {state}"),
             };
-            let item_state = if state == "complete" { "done" } else { "failed" };
+            let item_state = if state == "complete" {
+                "done"
+            } else {
+                "failed"
+            };
             db.execute(
                 "UPDATE wait_group_items SET state=?,outcome=? WHERE job=? AND idx=? AND state='pending'",
                 params![item_state, outcome, job, idx],

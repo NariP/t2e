@@ -154,7 +154,12 @@ fn valid_id(id: &str) -> Result<String> {
 }
 
 fn clean_label(raw: &str, field: &str) -> Result<String> {
-    let cleaned: String = raw.trim().chars().filter(|c| !c.is_control()).take(80).collect();
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
     if cleaned.is_empty() {
         return Err(format!("{field} is required."));
     }
@@ -388,7 +393,8 @@ pub(crate) fn list_providers(db: &Connection) -> Result<Vec<CustomProvider>> {
         )
         .map_err(err)?;
     let rows = stmt.query_map([], row_to_provider).map_err(err)?;
-    rows.collect::<std::result::Result<Vec<_>, _>>().map_err(err)
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(err)
 }
 
 pub(crate) fn delete_provider(db: &mut Connection, provider_id: &str) -> Result<()> {
@@ -472,7 +478,8 @@ pub(crate) fn list_profiles(
         )
         .map_err(err)?;
     let rows = stmt.query_map([provider_id], row_to_profile).map_err(err)?;
-    rows.collect::<std::result::Result<Vec<_>, _>>().map_err(err)
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(err)
 }
 
 pub(crate) fn switch_active_profile(
@@ -616,13 +623,20 @@ pub(crate) fn check_capabilities(
 ) -> Vec<String> {
     let mut warnings = Vec::new();
     if req.tools && !capabilities.supports_tools {
-        warnings.push("Provider does not support native tools calling; degrading to text-only.".into());
+        warnings
+            .push("Provider does not support native tools calling; degrading to text-only.".into());
     }
     if req.vision && !capabilities.supports_vision {
-        warnings.push("Provider does not support vision image inputs; images will be omitted or stubbed.".into());
+        warnings.push(
+            "Provider does not support vision image inputs; images will be omitted or stubbed."
+                .into(),
+        );
     }
     if req.code_mode && !capabilities.supports_code_mode {
-        warnings.push("Provider does not support code_mode; falling back to single-step tool execution.".into());
+        warnings.push(
+            "Provider does not support code_mode; falling back to single-step tool execution."
+                .into(),
+        );
     }
     warnings
 }
@@ -643,32 +657,30 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn endpoint_validation_allows_https_and_loopback_http_but_blocks_remote_http_and_private_ssrf() {
-        assert!(
-            validate_endpoint_url(ProviderKind::OpenAiCompatible, "https://api.example.com/v1")
-                .is_ok()
-        );
+    fn endpoint_validation_allows_https_and_loopback_http_but_blocks_remote_http_and_private_ssrf()
+    {
+        assert!(validate_endpoint_url(
+            ProviderKind::OpenAiCompatible,
+            "https://api.example.com/v1"
+        )
+        .is_ok());
         assert!(
             validate_endpoint_url(ProviderKind::LocalOllama, "http://127.0.0.1:11434/v1").is_ok()
         );
         assert!(
             validate_endpoint_url(ProviderKind::LocalLmStudio, "http://localhost:1234/v1").is_ok()
         );
-        assert!(
-            validate_endpoint_url(ProviderKind::LocalOllama, "http://[::1]:11434/v1").is_ok()
-        );
+        assert!(validate_endpoint_url(ProviderKind::LocalOllama, "http://[::1]:11434/v1").is_ok());
 
         assert!(
             validate_endpoint_url(ProviderKind::OpenAiCompatible, "http://api.example.com/v1")
                 .is_err()
         );
-        assert!(
-            validate_endpoint_url(
-                ProviderKind::OpenAiCompatible,
-                "https://169.254.169.254/latest"
-            )
-            .is_err()
-        );
+        assert!(validate_endpoint_url(
+            ProviderKind::OpenAiCompatible,
+            "https://169.254.169.254/latest"
+        )
+        .is_err());
         assert!(
             validate_endpoint_url(ProviderKind::OpenAiCompatible, "https://10.0.0.5/v1").is_err()
         );
@@ -843,16 +855,14 @@ pub(crate) mod tests {
         )
         .unwrap();
 
-        let pinned_before =
-            resolve_profile_for_run(&db, "prov_1", Some(&prof_a.id), None).unwrap();
+        let pinned_before = resolve_profile_for_run(&db, "prov_1", Some(&prof_a.id), None).unwrap();
         assert_eq!(pinned_before.id, "prof_a");
 
         let outcome = switch_active_profile(&mut db, "prov_1", &prof_b.id, 3, 200).unwrap();
         assert_eq!(outcome.active_profile_id, "prof_b");
         assert_eq!(outcome.running_sessions_unaffected, 3);
 
-        let pinned_after =
-            resolve_profile_for_run(&db, "prov_1", Some(&prof_a.id), None).unwrap();
+        let pinned_after = resolve_profile_for_run(&db, "prov_1", Some(&prof_a.id), None).unwrap();
         assert_eq!(pinned_after.id, "prof_a");
         assert!(!pinned_after.is_active);
 

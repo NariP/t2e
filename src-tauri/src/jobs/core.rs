@@ -513,7 +513,10 @@ pub fn format_interrupted_notice(items: &[InterruptedWork]) -> Option<String> {
             if summary.is_empty() {
                 format!("[{}] ({}, {})", item.job_id, item.reason, item.kind)
             } else {
-                format!("[{}] ({}, {}: {})", item.job_id, item.reason, item.kind, summary)
+                format!(
+                    "[{}] ({}, {}: {})",
+                    item.job_id, item.reason, item.kind, summary
+                )
             }
         })
         .collect::<Vec<_>>()
@@ -991,7 +994,9 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
         .prepare("SELECT state,coalesce(outcome,'') FROM wait_group_items WHERE job=? ORDER BY idx")
         .map_err(err)?;
     let items = st
-        .query_map([job_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .query_map([job_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;

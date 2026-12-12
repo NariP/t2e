@@ -1106,7 +1106,9 @@ fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
     assert!(park(
         &mut db,
         &owner,
-        &WaitFor::Timer { at: start + 721 * 60 },
+        &WaitFor::Timer {
+            at: start + 721 * 60
+        },
         Some(721),
         &options,
         start,
