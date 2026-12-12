@@ -1,0 +1,30 @@
+.today-briefing-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto 6px;
+}
+.today-briefing-bar > button {
+  max-width: 100%;
+  pointer-events: auto;
+}
+.today-briefing-popover {
+  z-index: 90;
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: var(--shadow-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.today-briefing-popover > * {
+  flex-shrink: 0;
+}
