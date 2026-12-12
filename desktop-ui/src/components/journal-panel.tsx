@@ -12,18 +12,92 @@ import {
   todoStatus,
 } from "@/lib/journal-view";
 import { ALL, ORGS, SCOPES, SHARED, isShared, tagLabel } from "@/lib/orgs";
+import { mutateRecord, readRecords, watchRecords } from "@/lib/records";
+import { signals } from "@/lib/signals";
+import { currentOrgScope, useWorkspaceProjects } from "@/lib/use-workspace";
 import { ExternalLink, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ChatLink } from "./chat-link";
+import { JournalCalendar } from "./journal-calendar";
 import { Button } from "./ui/button";
 import { DatePicker } from "./ui/date-picker";
 import { Input, Textarea } from "./ui/input";
+import { Select } from "./ui/select";
+import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import "./journal-panel.css";
-import { mutateRecord, readRecords, watchRecords } from "@/lib/records";
-import { currentOrgScope, useWorkspaceProjects } from "@/lib/use-workspace";
-import { JournalCalendar } from "./journal-calendar";
-import { Select } from "./ui/select";
+
+export type MemoryScopeKind = "personal" | "org" | "project" | "person";
+export type MemoryNamespace = "fact" | "preference" | "do_not";
+export type ScopedJournalEntry = Entry & {
+  scopeKind?: MemoryScopeKind;
+  namespace?: MemoryNamespace;
+  sourceRef?: string;
+};
+
+const SCOPE_LABELS: Record<MemoryScopeKind, string> = {
+  personal: "개인",
+  org: "조직",
+  project: "프로젝트",
+  person: "인물",
+};
+const NAMESPACE_LABELS: Record<MemoryNamespace, string> = {
+  fact: "사실",
+  preference: "선호",
+  do_not: "금지",
+};
+const NAMESPACE_TONES: Record<MemoryNamespace, StatusTone> = {
+  fact: "neutral",
+  preference: "info",
+  do_not: "error",
+};
+
+export function resolveEntryScopeKind(entry: ScopedJournalEntry): MemoryScopeKind {
+  if (
+    entry.scopeKind === "personal" ||
+    entry.scopeKind === "org" ||
+    entry.scopeKind === "project" ||
+    entry.scopeKind === "person"
+  ) {
+    return entry.scopeKind;
+  }
+  if (entry.projectId) return "project";
+  if (entry.org === "personal") return "personal";
+  return "org";
+}
+
+export function resolveEntryNamespace(entry: ScopedJournalEntry): MemoryNamespace {
+  if (
+    entry.namespace === "fact" ||
+    entry.namespace === "preference" ||
+    entry.namespace === "do_not"
+  ) {
+    return entry.namespace;
+  }
+  return "fact";
+}
+
+export function resolveEntrySourceRef(entry: ScopedJournalEntry): string {
+  const direct = entry.sourceRef?.trim();
+  if (direct) return direct;
+  if (entry.source?.messageId) return `msg:#${entry.source.messageId}`;
+  const url = entry.sourceUrl?.trim();
+  if (url) return url;
+  return "";
+}
+
+export function filterEntriesByMemoryScope(
+  entries: ScopedJournalEntry[],
+  scopeKind: "all" | MemoryScopeKind,
+  namespace: "all" | MemoryNamespace,
+): ScopedJournalEntry[] {
+  return entries.filter(
+    (entry) =>
+      (scopeKind === "all" || resolveEntryScopeKind(entry) === scopeKind) &&
+      (namespace === "all" || resolveEntryNamespace(entry) === namespace),
+  );
+}
+
 export function JournalPanel({
   org,
   compact = false,
@@ -48,23 +122,28 @@ export function JournalPanel({
   presentation?: "board" | "brief";
 }) {
   const { projects } = useWorkspaceProjects("all");
-  const [entries, setEntries] = useState<Entry[]>([]);
-  const [draft, setDraft] = useState<Entry | null>(null);
-  const [original, setOriginal] = useState<Entry | null>(null);
-  const [completing, setCompleting] = useState<{ entry: Entry; evidence: string } | null>(null);
+  const [entries, setEntries] = useState<ScopedJournalEntry[]>([]);
+  const [draft, setDraft] = useState<ScopedJournalEntry | null>(null);
+  const [original, setOriginal] = useState<ScopedJournalEntry | null>(null);
+  const [completing, setCompleting] = useState<{
+    entry: ScopedJournalEntry;
+    evidence: string;
+  } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<Entry | null>(null);
+  const [removed, setRemoved] = useState<ScopedJournalEntry | null>(null);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [date, setDate] = useState(initialDate || day());
   const [view, setView] = useState("all");
   const [tag, setTag] = useState(initialTag);
+  const [scopeKind, setScopeKind] = useState<"all" | MemoryScopeKind>("all");
+  const [namespace, setNamespace] = useState<"all" | MemoryNamespace>("all");
   const [period, setPeriod] = useState<JournalPeriod>(initialPeriod);
   useEffect(() => {
     let alive = true;
     const refresh = () =>
-      void readRecords<Entry[]>("journal", [])
+      void readRecords<ScopedJournalEntry[]>("journal", [])
         .then((v) => {
           if (alive) {
             setEntries(v);
@@ -94,7 +173,7 @@ export function JournalPanel({
     const t = setTimeout(() => setRemoved(null), 8000);
     return () => clearTimeout(t);
   }, [removed]);
-  async function persist(value: Entry | null, expected: Entry | null) {
+  async function persist(value: ScopedJournalEntry | null, expected: ScopedJournalEntry | null) {
     const id = value?.id || expected?.id;
     if (!id) return;
     setBusy(true);
@@ -109,7 +188,7 @@ export function JournalPanel({
       },
       async (e) => {
         setError(errorMessage(e, "일지를 저장하지 못했어요."));
-        setEntries(await readRecords<Entry[]>("journal", []));
+        setEntries(await readRecords<ScopedJournalEntry[]>("journal", []));
       },
       () => {
         setBusy(false);
@@ -121,17 +200,19 @@ export function JournalPanel({
       ? tag
       : projects.find((p) => p.id === projectId)?.org || (org === ALL ? SHARED : org);
   const draftProject = projects.find((p) => p.id === projectId)?.org === draftOrg ? projectId : "";
-  function create(kind: Entry["kind"]) {
+  function create(nextKind: Entry["kind"]) {
     setOriginal(null);
     setDraft({
       id: crypto.randomUUID(),
       org: draftOrg,
       projectId: draftProject,
       date,
-      kind,
+      kind: nextKind,
       title: "",
       content: "",
       done: false,
+      scopeKind: draftProject ? "project" : draftOrg === "personal" ? "personal" : "org",
+      namespace: "fact",
     });
   }
   function summarize() {
@@ -164,10 +245,12 @@ export function JournalPanel({
           )
           .join("\n\n") || "이 기간에 한 일을 적어 주세요.",
       done: false,
+      scopeKind: draftProject ? "project" : draftOrg === "personal" ? "personal" : "org",
+      namespace: "fact",
     });
   }
   const range = periodRange(date, period);
-  const visible = entries.filter(
+  const visible = filterEntriesByMemoryScope(entries, scopeKind, namespace).filter(
     (e) =>
       (tag === "all" || e.org === tag) &&
       inPeriod(e, range) &&
@@ -181,7 +264,7 @@ export function JournalPanel({
     { value: "waiting", label: "대기" },
     { value: "done", label: "완료" },
   ];
-  const completionForm = (e: Entry) =>
+  const completionForm = (e: ScopedJournalEntry) =>
     completing?.entry.id === e.id && (
       <form
         className="journal-complete-form"
@@ -207,7 +290,46 @@ export function JournalPanel({
         </Button>
       </form>
     );
-  function renderEntry(e: Entry) {
+
+  function openSourceReference(e: ScopedJournalEntry, sourceRef: string) {
+    signals.captureSource.send({ org: e.org, sourceRef, source: e.source });
+    openCapture({ view: e.kind === "todo" ? "todo" : "recent", id: e.id, readOnly });
+  }
+
+  function renderSourceControl(e: ScopedJournalEntry, compactLink = false) {
+    const sourceRef = resolveEntrySourceRef(e);
+    if (!sourceRef) return null;
+    if (/^https?:\/\//i.test(sourceRef)) {
+      return (
+        <ChatLink org={e.org} href={sourceRef}>
+          <span
+            className={compactLink ? "journal-brief-source" : "journal-source-ref"}
+            aria-label="원문 열기"
+            title={sourceRef}
+          >
+            <ExternalLink size={compactLink ? 15 : 14} />
+          </span>
+        </ChatLink>
+      );
+    }
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        className="journal-source-ref"
+        aria-label={`출처 이동 ${sourceRef}`}
+        title={`원문 출처로 이동 (${sourceRef})`}
+        onClick={() => openSourceReference(e, sourceRef)}
+      >
+        {sourceRef}
+      </Button>
+    );
+  }
+
+  function renderEntry(e: ScopedJournalEntry) {
+    const entryScope = resolveEntryScopeKind(e);
+    const entryNamespace = resolveEntryNamespace(e);
     if (presentation === "brief") {
       const body =
         e.content && (e.sourceUrl ? e.content.replace(`\n\n원문: ${e.sourceUrl}`, "") : e.content);
@@ -215,6 +337,10 @@ export function JournalPanel({
         <article className="journal-brief-entry" key={e.id}>
           <div className="journal-entry-meta">
             <span className="journal-tag">{tagLabel(e.org)}</span>
+            <StatusBadge tone="neutral">{SCOPE_LABELS[entryScope]}</StatusBadge>
+            <StatusBadge tone={NAMESPACE_TONES[entryNamespace]}>
+              {NAMESPACE_LABELS[entryNamespace]}
+            </StatusBadge>
             <time>{e.date}</time>
             {e.tentative && <span>미정</span>}
             {!readOnly && (
@@ -263,13 +389,7 @@ export function JournalPanel({
             >
               상세 보기
             </Button>
-            {e.sourceUrl && (
-              <ChatLink org={e.org} href={e.sourceUrl}>
-                <span className="journal-brief-source" aria-label="원문 열기" title="원문 열기">
-                  <ExternalLink size={15} />
-                </span>
-              </ChatLink>
-            )}
+            {renderSourceControl(e, true)}
           </div>
           {completionForm(e)}
         </article>
@@ -279,14 +399,12 @@ export function JournalPanel({
       <article className="journal-entry" key={e.id}>
         <div className="journal-entry-meta">
           <span className="journal-tag">{tagLabel(e.org)}</span>
+          <StatusBadge tone="neutral">{SCOPE_LABELS[entryScope]}</StatusBadge>
+          <StatusBadge tone={NAMESPACE_TONES[entryNamespace]}>
+            {NAMESPACE_LABELS[entryNamespace]}
+          </StatusBadge>
           <span>{e.date}</span>
-          {e.sourceUrl && (
-            <ChatLink org={e.org} href={e.sourceUrl}>
-              <span aria-label="원문 열기" title="원문 열기">
-                <ExternalLink size={14} />
-              </span>
-            </ChatLink>
-          )}
+          {renderSourceControl(e)}
         </div>
         <strong style={{ textDecoration: e.done ? "line-through" : undefined }}>{e.title}</strong>
         {e.tentative && <small>미정</small>}
@@ -444,6 +562,29 @@ export function JournalPanel({
                 ]}
               />
             )}
+            <Select
+              label="기억 범위"
+              value={scopeKind}
+              onValueChange={(v) => setScopeKind(v as "all" | MemoryScopeKind)}
+              options={[
+                { value: "all", label: "모든 범위" },
+                { value: "personal", label: "개인" },
+                { value: "org", label: "조직" },
+                { value: "project", label: "프로젝트" },
+                { value: "person", label: "인물" },
+              ]}
+            />
+            <Select
+              label="기억 분류"
+              value={namespace}
+              onValueChange={(v) => setNamespace(v as "all" | MemoryNamespace)}
+              options={[
+                { value: "all", label: "모든 분류" },
+                { value: "fact", label: "사실" },
+                { value: "preference", label: "선호" },
+                { value: "do_not", label: "금지" },
+              ]}
+            />
           </div>
           <p className="journal-range">
             {range.start}
@@ -472,7 +613,7 @@ export function JournalPanel({
           <Select
             label="계정 태그"
             value={draft.org}
-            onValueChange={(org) => setDraft({ ...draft, org, projectId: "" })}
+            onValueChange={(nextOrg) => setDraft({ ...draft, org: nextOrg, projectId: "" })}
             options={[SHARED, ...ORGS.map((o) => o.id)].map((value) => ({
               value,
               label: tagLabel(value),
@@ -481,12 +622,33 @@ export function JournalPanel({
           <Select
             label="기록 프로젝트"
             value={draft.projectId}
-            onValueChange={(projectId) => setDraft({ ...draft, projectId })}
+            onValueChange={(nextProjectId) => setDraft({ ...draft, projectId: nextProjectId })}
             options={[
               { value: "", label: "프로젝트 없음" },
               ...projects
                 .filter((p) => p.org === draft.org || isShared(p.org))
                 .map((p) => ({ value: p.id, label: p.name })),
+            ]}
+          />
+          <Select
+            label="기억 범위 지정"
+            value={resolveEntryScopeKind(draft)}
+            onValueChange={(value) => setDraft({ ...draft, scopeKind: value as MemoryScopeKind })}
+            options={[
+              { value: "personal", label: "개인" },
+              { value: "org", label: "조직" },
+              { value: "project", label: "프로젝트" },
+              { value: "person", label: "인물" },
+            ]}
+          />
+          <Select
+            label="기억 분류 지정"
+            value={resolveEntryNamespace(draft)}
+            onValueChange={(value) => setDraft({ ...draft, namespace: value as MemoryNamespace })}
+            options={[
+              { value: "fact", label: "사실" },
+              { value: "preference", label: "선호" },
+              { value: "do_not", label: "금지" },
             ]}
           />
           <Textarea

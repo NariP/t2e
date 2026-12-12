@@ -1,9 +1,13 @@
 import { attempt } from "@/lib/attempt";
+import { openCapture } from "@/lib/capture-records";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
+import { type JournalEntry, setTodoStatus } from "@/lib/journal-view";
+import { tagLabel } from "@/lib/orgs";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
+import { mutateRecord, readRecords } from "@/lib/records";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
@@ -19,6 +23,7 @@ import { FailedDraft, SubmittedMessage, useSubmittedDraft } from "./submitted-dr
 import { Textarea } from "./ui/input";
 import { inputGroup } from "./ui/rows";
 import { Item } from "./ui/rows";
+import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import { VoiceInput } from "./voice-input";
 const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
@@ -96,11 +101,137 @@ const briefing = perWorkspace((data) => {
   };
 });
 type Briefing = ReturnType<typeof briefing>;
+export type OpenThreadItem = {
+  id: string;
+  org: string;
+  sourceKind: "journal" | "notice" | "routine" | string;
+  sourceId: string;
+  sourceRef: string;
+  title: string;
+  dueAt?: string | null;
+  projectId?: string | null;
+  routineId?: string | null;
+};
+
+export type OpenThreadDueState = "overdue" | "soon" | "scheduled" | "none";
+
+export function classifyOpenThreadDue(
+  dueAt: string | null | undefined,
+  now = Date.now(),
+): OpenThreadDueState {
+  const raw = dueAt?.trim();
+  if (!raw) return "none";
+  const ts = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+    ? new Date(`${raw}T23:59:59`).getTime()
+    : Date.parse(raw);
+  if (!Number.isFinite(ts)) return "none";
+  if (ts < now) return "overdue";
+  if (ts - now <= 24 * 60 * 60 * 1000) return "soon";
+  return "scheduled";
+}
+
+const OPEN_THREAD_SOURCE_LABEL: Record<string, string> = {
+  journal: "할 일",
+  notice: "답장 필요",
+  routine: "리마인더",
+};
+
+const OPEN_THREAD_DUE_META: Record<
+  Exclude<OpenThreadDueState, "none">,
+  { label: string; tone: StatusTone }
+> = {
+  overdue: { label: "마감 지남", tone: "error" },
+  soon: { label: "마감 임박", tone: "warning" },
+  scheduled: { label: "예정", tone: "info" },
+};
+
+export function OpenThreadsCard({
+  items,
+  busyId = "",
+  error = "",
+  onOpenSource,
+  onComplete,
+  onArchive,
+}: {
+  items: OpenThreadItem[];
+  busyId?: string;
+  error?: string;
+  onOpenSource?: (item: OpenThreadItem) => void;
+  onComplete?: (item: OpenThreadItem) => void;
+  onArchive?: (item: OpenThreadItem) => void;
+}) {
+  return (
+    <section className="open-threads-card" aria-label="미결 과제">
+      <div className="open-threads-head">
+        <h2>Active Open Threads</h2>
+        <StatusBadge tone={items.length ? "info" : "neutral"}>{items.length}개</StatusBadge>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {items.length ? (
+        <ul className="open-threads-list">
+          {items.map((item) => {
+            const dueState = classifyOpenThreadDue(item.dueAt);
+            const dueMeta = dueState === "none" ? null : OPEN_THREAD_DUE_META[dueState];
+            const busy = busyId === item.id;
+            return (
+              <li key={item.id} className="open-threads-item">
+                <div className="open-threads-meta">
+                  <StatusBadge tone="neutral">
+                    {OPEN_THREAD_SOURCE_LABEL[item.sourceKind] || item.sourceKind}
+                  </StatusBadge>
+                  <StatusBadge tone="neutral">{tagLabel(item.org)}</StatusBadge>
+                  {dueMeta && <StatusBadge tone={dueMeta.tone}>{dueMeta.label}</StatusBadge>}
+                  {item.routineId && <StatusBadge tone="info">루틴</StatusBadge>}
+                  {item.dueAt && <time>{item.dueAt.slice(0, 10)}</time>}
+                  <span className="open-threads-ref">{item.sourceRef}</span>
+                </div>
+                <strong>{item.title}</strong>
+                <div className="open-threads-actions">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => onOpenSource?.(item)}
+                  >
+                    {item.routineId ? "루틴 열기" : "출처 열기"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => onComplete?.(item)}
+                  >
+                    완료
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => onArchive?.(item)}
+                  >
+                    보관
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="open-threads-empty">지금 챙겨야 할 미결 과제가 없어요.</p>
+      )}
+    </section>
+  );
+}
+
 type Overview = {
   projects: number;
   waiting: number;
   running: number;
   cards: { thread: string; state: string }[];
+  openThreads?: OpenThreadItem[];
 };
 const activityKey = perWorkspace((data) =>
   data.sessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.archived}`).join("|"),
@@ -116,27 +247,40 @@ const useBriefing = () => {
       sameRows(a.cards, b.cards),
   );
   const key = useWorkspaceSelect(activityKey, Object.is);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  signals.recordsChange.useOn(() => setRefreshNonce((n) => n + 1));
+  signals.noticeChange.useOn(() => setRefreshNonce((n) => n + 1));
   const [overviewState, setOverviewState] = useState<{ key: string; value: Overview } | null>(null);
   useEffect(() => {
     if (!nativeWorkspace || remoteWorkspace) return;
     let live = true;
+    const marker = `${key}:${refreshNonce}`;
     ignoreOptional(
       call<Overview>("today_overview", { organization: null }).then((value) => {
-        if (live) setOverviewState({ key, value });
+        if (live) setOverviewState({ key: marker, value });
       }),
     );
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [key, refreshNonce]);
+  const refresh = () => setRefreshNonce((n) => n + 1);
   const overview = overviewState?.value ?? null;
-  if (!overview) return { ...local, cards: local.cards.slice(0, 5) };
+  if (!overview)
+    return {
+      ...local,
+      cards: local.cards.slice(0, 5),
+      openThreads: [] as OpenThreadItem[],
+      refresh,
+    };
   const state = new Map(overview.cards.map((c) => [c.thread, c.state]));
   const rank = (id: string) => ["waiting", "running"].indexOf(state.get(id) ?? "") + 1 || 3;
   return {
     projects: overview.projects,
     waiting: overview.waiting,
     running: overview.running,
+    openThreads: overview.openThreads ?? [],
+    refresh,
     cards: local.cards
       .map((c) => {
         const known = state.get(c.id) ?? "";
@@ -187,8 +331,94 @@ function TodayWelcome() {
     </>
   );
 }
-function TodayBriefing({ onOpen, onAgents }: { onOpen: Launch; onAgents: () => void }) {
-  const { projects, waiting, running, cards } = useBriefing();
+function TodayBriefing({
+  onOpen,
+  onAgents,
+  onRoutines,
+}: { onOpen: Launch; onAgents: () => void; onRoutines: () => void }) {
+  const { projects, waiting, running, cards, openThreads, refresh } = useBriefing();
+  const [threadBusy, setThreadBusy] = useState("");
+  const [threadError, setThreadError] = useState("");
+
+  function openSource(item: OpenThreadItem) {
+    if (item.routineId) {
+      onRoutines();
+      return;
+    }
+    if (/^https?:\/\//i.test(item.sourceRef)) {
+      signals.openChatLink.send({ url: item.sourceRef, org: item.org });
+      return;
+    }
+    if (item.sourceKind === "notice") {
+      setThreadError("");
+      void attempt(
+        () => call("inbox_open", { org: item.org, id: item.sourceId }),
+        (e) => setThreadError(errorMessage(e, "원문 알림을 열지 못했어요.")),
+      );
+      return;
+    }
+    openCapture({ view: "todo", id: item.sourceId });
+  }
+
+  async function completeThread(item: OpenThreadItem) {
+    setThreadBusy(item.id);
+    setThreadError("");
+    await attempt(
+      async () => {
+        if (item.sourceKind === "journal") {
+          const rows = await readRecords<JournalEntry[]>("journal", []);
+          const row = rows.find((r) => r.id === item.sourceId);
+          if (row) {
+            await mutateRecord(
+              "journal",
+              row.id,
+              setTodoStatus(row, "done", undefined, "오늘에서 완료"),
+              row,
+            );
+          }
+        } else if (item.sourceKind === "notice") {
+          await call("inbox_mark", { org: item.org, id: item.sourceId, read: true });
+        } else if (item.sourceKind === "routine") {
+          await call("chat_routine_toggle", {
+            id: item.routineId ?? item.sourceId,
+            enabled: false,
+            expected: true,
+          });
+        }
+        refresh();
+      },
+      (e) => setThreadError(errorMessage(e, "미결 과제를 완료하지 못했어요.")),
+      () => setThreadBusy(""),
+    );
+  }
+
+  async function archiveThread(item: OpenThreadItem) {
+    setThreadBusy(item.id);
+    setThreadError("");
+    await attempt(
+      async () => {
+        if (item.sourceKind === "notice") {
+          await call("inbox_mark", { org: item.org, id: item.sourceId, archived: true });
+        } else if (item.sourceKind === "journal") {
+          const rows = await readRecords<JournalEntry[]>("journal", []);
+          const row = rows.find((r) => r.id === item.sourceId);
+          if (row) {
+            await mutateRecord("journal", row.id, null, row);
+          }
+        } else if (item.sourceKind === "routine") {
+          await call("chat_routine_toggle", {
+            id: item.routineId ?? item.sourceId,
+            enabled: false,
+            expected: true,
+          });
+        }
+        refresh();
+      },
+      (e) => setThreadError(errorMessage(e, "미결 과제를 보관하지 못했어요.")),
+      () => setThreadBusy(""),
+    );
+  }
+
   return (
     <>
       <div className="briefing-cards">
@@ -214,6 +444,14 @@ function TodayBriefing({ onOpen, onAgents }: { onOpen: Launch; onAgents: () => v
           </article>
         )}
       </div>
+      <OpenThreadsCard
+        items={openThreads}
+        busyId={threadBusy}
+        error={threadError}
+        onOpenSource={openSource}
+        onComplete={(item) => void completeThread(item)}
+        onArchive={(item) => void archiveThread(item)}
+      />
       <JournalPanel org="all" compact />
       <Button variant="ghost" size="xs" className="today-status" onClick={onAgents}>
         실행 중 {running} · 확인 대기 {waiting}
@@ -580,7 +818,13 @@ export function TodayWorkspace({
                 <p role="alert">{errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}</p>
               )}
             </div>
-            {!conversation && <TodayBriefing onOpen={launch} onAgents={() => open("agents")} />}
+            {!conversation && (
+              <TodayBriefing
+                onOpen={launch}
+                onAgents={() => open("agents")}
+                onRoutines={() => signals.navigate.send("routines")}
+              />
+            )}
           </div>
         </div>
         <div className="today-composer-dock">

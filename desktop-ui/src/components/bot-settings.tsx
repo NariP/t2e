@@ -11,8 +11,7 @@ import { errorMessage } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
 import { TAGS } from "@/lib/orgs";
 import { type Project, call } from "@/lib/workspace";
-import { Pause, Play } from "lucide-react";
-import { Shuffle } from "lucide-react";
+import { Pause, Play, Shuffle } from "lucide-react";
 import { useState } from "react";
 import {
   BOT_COLORS,
@@ -28,11 +27,209 @@ import { Input, Textarea } from "./ui/input";
 import { Radio, RadioGroup } from "./ui/radio-group";
 import { Pressable } from "./ui/rows";
 import { Select } from "./ui/select";
+import { StatusBadge } from "./ui/status-badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import "./bots.css";
+
+export type BotMemorySlot = "soul" | "facts" | "doNot" | "openThreads";
+export type BotMemorySections = Record<BotMemorySlot, string>;
+export type SoulDiffProposal = {
+  id: string;
+  before: string;
+  after: string;
+  reason?: string;
+};
+
+const SECTION_META: {
+  key: BotMemorySlot;
+  heading: string;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    key: "soul",
+    heading: "SOUL",
+    label: "SOUL",
+    hint: "봇의 말투, 판단 기준, 일하는 성격을 적어요.",
+  },
+  {
+    key: "facts",
+    heading: "Curated Facts",
+    label: "Curated Facts",
+    hint: "봇이 오래 기억해야 할 프로젝트·업무 사실이에요.",
+  },
+  {
+    key: "doNot",
+    heading: "Do-Not Rules",
+    label: "Do-Not Rules",
+    hint: "절대 하지 말아야 할 행동과 경계 규칙을 적어요.",
+  },
+  {
+    key: "openThreads",
+    heading: "Open Threads",
+    label: "Open Threads",
+    hint: "후속 확인이 남아 있는 미결 과제를 적어요.",
+  },
+];
+
+const HEADING_TO_SLOT: Record<string, BotMemorySlot> = {
+  soul: "soul",
+  "curated facts": "facts",
+  facts: "facts",
+  "do-not rules": "doNot",
+  "do-not": "doNot",
+  donot: "doNot",
+  "open threads": "openThreads",
+};
+
+export const emptyBotMemory = (): BotMemorySections => ({
+  soul: "",
+  facts: "",
+  doNot: "",
+  openThreads: "",
+});
+
+export function parseBotMemory(raw: string): BotMemorySections {
+  const sections = emptyBotMemory();
+  const normalized = raw.replace(/\r\n/g, "\n").trim();
+  if (!normalized) return sections;
+
+  const lines = normalized.split("\n");
+  let current: BotMemorySlot | null = null;
+  let foundSection = false;
+  const buffers: Record<BotMemorySlot, string[]> = {
+    soul: [],
+    facts: [],
+    doNot: [],
+    openThreads: [],
+  };
+
+  for (const line of lines) {
+    const match = /^##\s+(.+?)\s*$/.exec(line);
+    const heading = match?.[1];
+    const slot = heading ? HEADING_TO_SLOT[heading.toLowerCase()] : undefined;
+    if (slot) {
+      foundSection = true;
+      current = slot;
+      continue;
+    }
+    if (current) {
+      buffers[current].push(line);
+    }
+  }
+
+  if (!foundSection) {
+    sections.facts = normalized;
+    return sections;
+  }
+
+  for (const { key } of SECTION_META) {
+    sections[key] = buffers[key].join("\n").trim();
+  }
+  return sections;
+}
+
+export function serializeBotMemory(sections: BotMemorySections): string {
+  const cleaned: BotMemorySections = {
+    soul: sections.soul.trim(),
+    facts: sections.facts.trim(),
+    doNot: sections.doNot.trim(),
+    openThreads: sections.openThreads.trim(),
+  };
+  if (!cleaned.soul && !cleaned.doNot && !cleaned.openThreads) {
+    return cleaned.facts;
+  }
+  return SECTION_META.filter(({ key }) => cleaned[key].length > 0)
+    .map(({ key, heading }) => `## ${heading}\n${cleaned[key]}`)
+    .join("\n\n");
+}
+
+export function computeSoulDiffLines(
+  before: string,
+  after: string,
+): { kind: "same" | "remove" | "add"; text: string }[] {
+  const prev = before.replace(/\r\n/g, "\n").split("\n");
+  const next = after.replace(/\r\n/g, "\n").split("\n");
+  const rows: { kind: "same" | "remove" | "add"; text: string }[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < prev.length || j < next.length) {
+    const a = prev[i];
+    const b = next[j];
+    if (a !== undefined && a === b) {
+      if (a !== "") rows.push({ kind: "same", text: a });
+      i += 1;
+      j += 1;
+      continue;
+    }
+    if (a !== undefined && (b === undefined || !next.slice(j).includes(a))) {
+      if (a !== "") rows.push({ kind: "remove", text: a });
+      i += 1;
+      continue;
+    }
+    if (b !== undefined) {
+      if (b !== "") rows.push({ kind: "add", text: b });
+      j += 1;
+    }
+  }
+  return rows;
+}
+
+const DIFF_PREFIX: Record<"same" | "remove" | "add", string> = {
+  same: " ",
+  remove: "-",
+  add: "+",
+};
+
+export function SoulDiffCard({
+  proposal,
+  busy = false,
+  onApprove,
+  onReject,
+}: {
+  proposal: SoulDiffProposal;
+  busy?: boolean;
+  onApprove: (proposal: SoulDiffProposal) => void;
+  onReject: (proposal: SoulDiffProposal) => void;
+}) {
+  const lines = computeSoulDiffLines(proposal.before, proposal.after);
+  return (
+    <section className="soul-diff-card" aria-label="SOUL 변경 제안">
+      <header className="soul-diff-head">
+        <strong>SOUL 변경 제안</strong>
+        <StatusBadge tone="review">검토 필요</StatusBadge>
+      </header>
+      {proposal.reason && <p className="soul-diff-reason">{proposal.reason}</p>}
+      <ul className="soul-diff-lines">
+        {lines.map((line, index) => (
+          <li key={`${line.kind}-${index}`} className={`soul-diff-line is-${line.kind}`}>
+            <span>{DIFF_PREFIX[line.kind]}</span>
+            <span>{line.text}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="soul-diff-actions">
+        <Button type="button" size="sm" disabled={busy} onClick={() => onApprove(proposal)}>
+          승인
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => onReject(proposal)}
+        >
+          거절
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 type Draft = {
   name: string;
   responsibility: string;
-  memory: string;
+  memorySections: BotMemorySections;
   provider: BotRow["provider"];
   scope: BotScope;
   avatar: BotAvatarSpec;
@@ -43,7 +240,7 @@ type Draft = {
 const draftOf = (bot: BotRow): Draft => ({
   name: bot.name,
   responsibility: bot.responsibility,
-  memory: bot.memory,
+  memorySections: parseBotMemory(bot.memory),
   provider: bot.provider,
   scope: bot.scope ?? { kind: "projects", ids: [bot.projectId] },
   avatar: normalizeAvatar(bot.avatar, bot.id),
@@ -64,19 +261,29 @@ export function BotSettings({
   projects,
   canExecute,
   minimal = false,
+  soulProposal,
+  onApproveSoul,
+  onRejectSoul,
   onDone,
 }: {
   bot: BotRow;
   projects: Project[];
   canExecute: boolean;
   minimal?: boolean;
+  soulProposal?: SoulDiffProposal | null;
+  onApproveSoul?: (proposal: SoulDiffProposal) => void;
+  onRejectSoul?: (proposal: SoulDiffProposal) => void;
   onDone: () => void;
 }) {
   const [draft, setDraft] = useState(() => draftOf(bot));
+  const [memoryTab, setMemoryTab] = useState<BotMemorySlot>("soul");
+  const [dismissedProposalId, setDismissedProposalId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
+  const setMemorySlot = (slot: BotMemorySlot, value: string) =>
+    setDraft((d) => ({ ...d, memorySections: { ...d.memorySections, [slot]: value } }));
   const avatar = (patch: Partial<BotAvatarSpec>) =>
     setDraft((d) => ({ ...d, avatar: { ...d.avatar, ...patch } }));
   const others = useBots()
@@ -87,6 +294,13 @@ export function BotSettings({
   const sources = useInbox("all").state.sources.filter((x) => x.service !== "google-calendar");
   const watch = (patch: Partial<BotWatch>) =>
     setDraft((d) => ({ ...d, watch: { ...d.watch, ...patch } }));
+  const serializedMemory = serializeBotMemory(draft.memorySections);
+  const memoryChars = serializedMemory.length;
+  const activeProposal =
+    soulProposal ?? (bot as BotRow & { soulProposal?: SoulDiffProposal }).soulProposal ?? null;
+  const visibleProposal =
+    activeProposal && activeProposal.id !== dismissedProposalId ? activeProposal : null;
+
   async function run(operation: string, patch?: object) {
     if (!canExecute || busy) return;
     setBusy(true);
@@ -110,13 +324,17 @@ export function BotSettings({
     );
   }
   function save() {
+    if (memoryChars > 8000) {
+      setError("봇 기억 전체 분량은 8,000자 이하여야 해요.");
+      return;
+    }
     const patch = minimal
       ? { dailyReport: draft.dailyReport, autonomy: draft.autonomy }
       : {
           name: draft.name.trim(),
           responsibility: draft.responsibility.trim(),
           provider: draft.provider,
-          memory: draft.memory,
+          memory: serializedMemory,
           scope: draft.scope,
           avatar: draft.avatar,
           watch: draft.watch,
@@ -157,15 +375,51 @@ export function BotSettings({
               onChange={(e) => set("responsibility", e.target.value)}
             />
           </label>
-          <label>
-            기억
-            <Textarea
-              maxLength={8000}
-              value={draft.memory}
-              disabled={!canExecute}
-              onChange={(e) => set("memory", e.target.value)}
-            />
-          </label>
+          <fieldset className="bot-memory-fieldset">
+            <legend>
+              기억 4칸
+              <small className={memoryChars > 8000 ? "is-over" : ""}>
+                {memoryChars.toLocaleString()} / 8,000자
+              </small>
+            </legend>
+            {visibleProposal && (
+              <SoulDiffCard
+                proposal={visibleProposal}
+                busy={busy}
+                onApprove={(p) => {
+                  setMemorySlot("soul", p.after);
+                  setMemoryTab("soul");
+                  setDismissedProposalId(p.id);
+                  onApproveSoul?.(p);
+                }}
+                onReject={(p) => {
+                  setDismissedProposalId(p.id);
+                  onRejectSoul?.(p);
+                }}
+              />
+            )}
+            <Tabs value={memoryTab} onValueChange={(value) => setMemoryTab(value as BotMemorySlot)}>
+              <TabsList aria-label="봇 기억 4칸">
+                {SECTION_META.map((section) => (
+                  <TabsTrigger key={section.key} value={section.key}>
+                    {section.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              {SECTION_META.map((section) => (
+                <TabsContent key={section.key} value={section.key} className="bot-memory-panel">
+                  <small className="bot-memory-hint">{section.hint}</small>
+                  <Textarea
+                    aria-label={`${section.label} 기억`}
+                    maxLength={8000}
+                    value={draft.memorySections[section.key]}
+                    disabled={!canExecute}
+                    onChange={(e) => setMemorySlot(section.key, e.target.value)}
+                  />
+                </TabsContent>
+              ))}
+            </Tabs>
+          </fieldset>
           <fieldset>
             <legend>범위</legend>
             <RadioGroup
@@ -403,7 +657,7 @@ export function BotSettings({
         </p>
       )}
       <div className="bot-actions">
-        <Button disabled={!canExecute || busy}>저장</Button>
+        <Button disabled={!canExecute || busy || memoryChars > 8000}>저장</Button>
         <Button type="button" variant="outline" onClick={onDone}>
           닫기
         </Button>

@@ -1703,3 +1703,80 @@
   gap: 12px;
   align-items: start;
 }
+.bot-memory-fieldset > legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.bot-memory-fieldset > legend small {
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.bot-memory-fieldset > legend small.is-over {
+  color: var(--status-error);
+  font-weight: 600;
+}
+.bot-memory-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bot-memory-hint {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.soul-diff-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--secondary);
+}
+.soul-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.soul-diff-reason {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.soul-diff-lines {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.soul-diff-line {
+  display: flex;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.soul-diff-line.is-remove {
+  background: var(--status-error-surface);
+  color: var(--status-error);
+}
+.soul-diff-line.is-add {
+  background: var(--status-success-surface);
+  color: var(--status-success);
+}
+.soul-diff-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}

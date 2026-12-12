@@ -47,7 +47,21 @@ pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
         waiting = r.get(5).map_err(err)?;
         running = r.get(6).map_err(err)?;
     }
-    Ok(json!({"projects":projects,"waiting":waiting,"running":running,"cards":cards}))
+    drop(rows);
+    drop(st);
+    let hidden_orgs: Vec<String> = orgs
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let open_threads = crate::today::open_threads::list(&tx, org.unwrap_or("all"), &hidden_orgs)?;
+    Ok(
+        json!({"projects":projects,"waiting":waiting,"running":running,"cards":cards,"openThreads":open_threads}),
+    )
 }
 #[tauri::command(async)]
 pub fn today_overview(

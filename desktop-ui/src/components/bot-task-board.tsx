@@ -20,6 +20,78 @@ import { Button } from "./ui/button";
 import { Item } from "./ui/rows";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./bots.css";
+
+export type WorktreeBuildLockState = "none" | "holding" | "waiting";
+export type WorktreeBuildLockInfo = {
+  state: WorktreeBuildLockState;
+  label?: string;
+  holder?: string;
+};
+export type SessionRuntimeMeta = Session & {
+  subagentCount?: number;
+  activeSubagents?: number;
+  worktreeBuildLock?: WorktreeBuildLockState | WorktreeBuildLockInfo;
+  buildLock?: WorktreeBuildLockState | WorktreeBuildLockInfo;
+};
+
+export function resolveSubagentCount(
+  session: SessionRuntimeMeta,
+  bot?: Pick<BotRow, "taskInfo">,
+  allSessions?: Session[],
+): number {
+  const direct = session.subagentCount ?? session.activeSubagents;
+  if (typeof direct === "number" && Number.isFinite(direct) && direct >= 0) {
+    return Math.round(direct);
+  }
+  if (!bot?.taskInfo) return 0;
+  const sessionMap = new Map((allSessions ?? []).map((s) => [s.id, s]));
+  let count = 0;
+  for (const [childId, info] of Object.entries(bot.taskInfo)) {
+    if (info.parent !== session.id) continue;
+    const child = sessionMap.get(childId);
+    if (!child || ["running", "queued", "waiting"].includes(child.status)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function resolveWorktreeBuildLock(session: SessionRuntimeMeta): WorktreeBuildLockInfo {
+  const raw = session.worktreeBuildLock ?? session.buildLock;
+  if (typeof raw === "string") {
+    if (raw === "holding" || raw === "waiting") return { state: raw };
+    return { state: "none" };
+  }
+  if (raw && typeof raw === "object") {
+    if (raw.state === "holding" || raw.state === "waiting") {
+      return { state: raw.state, label: raw.label, holder: raw.holder };
+    }
+    return { state: "none" };
+  }
+  for (let i = (session.activities?.length ?? 0) - 1; i >= 0; i -= 1) {
+    const detail = session.activities[i]?.detail ?? "";
+    if (detail === "t2e:build-lock:released") return { state: "none" };
+    if (detail === "t2e:build-lock:holding") return { state: "holding" };
+    if (detail === "t2e:build-lock:waiting") return { state: "waiting" };
+  }
+  return { state: "none" };
+}
+
+export function SubagentBadge({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return <StatusBadge tone="info">Subagent {count}</StatusBadge>;
+}
+
+export function WorktreeLockChip({ lock }: { lock: WorktreeBuildLockInfo }) {
+  if (lock.state === "none") return null;
+  return (
+    <StatusBadge tone={lock.state === "holding" ? "review" : "warning"}>
+      {lock.label ||
+        (lock.state === "holding" ? "Worktree Build Lock 보유" : "Worktree Build Lock 대기")}
+    </StatusBadge>
+  );
+}
+
 const tone = (s: string): StatusTone =>
   s === "running" || s === "queued" || s === "sleeping"
     ? "info"
@@ -30,6 +102,7 @@ const tone = (s: string): StatusTone =>
         : s === "completed"
           ? "success"
           : "neutral";
+
 export function BotTaskBoard({
   bot,
   sessions,
@@ -90,64 +163,71 @@ export function BotTaskBoard({
     <>
       {running > 1 && <output className="bot-board-running">진행 중 {running}개</output>}
       <ul className="bot-board" aria-label={`${bot.name} 작업 보드`}>
-        {tasks.map(({ session: s, project, elapsed }) => (
-          <li key={s.id}>
-            <Item type="button" onClick={() => onOpen(s)}>
-              <span className="bot-board-head">
-                <span
-                  className="bot-board-project"
-                  title={project ? `${project.name} · ${project.path}` : undefined}
-                >
-                  {project?.org || "프로젝트"}
+        {tasks.map(({ session: s, project, elapsed }) => {
+          const runtime = s as SessionRuntimeMeta;
+          const subagents = resolveSubagentCount(runtime, bot, sessions);
+          const buildLock = resolveWorktreeBuildLock(runtime);
+          return (
+            <li key={s.id}>
+              <Item type="button" onClick={() => onOpen(s)}>
+                <span className="bot-board-head">
+                  <span
+                    className="bot-board-project"
+                    title={project ? `${project.name} · ${project.path}` : undefined}
+                  >
+                    {project?.org || "프로젝트"}
+                  </span>
+                  <strong>{s.title}</strong>
                 </span>
-                <strong>{s.title}</strong>
-              </span>
-              <SessionGitLine git={git[s.id]} link={false} />
-              <span className="bot-board-meta">
-                <StatusBadge tone={tone(s.status)}>
-                  {s.archived ? "보관됨" : taskStatusLabel[s.status] || s.status}
-                </StatusBadge>
-                <TaskModelChip session={s} />
-                <TaskContext session={s} />
-                <span>{duration(elapsed)}</span>
-                <span>{relativeTime(s.updatedAt)}</span>
-              </span>
-              {(s.approvals?.[0]?.title || s.activities?.at(-1)?.text || s.error) && (
-                <span className="bot-board-line">
-                  {s.approvals?.[0]?.title ||
-                    (s.status === "failed" && s.error
-                      ? errorMessage(s.error, "맡긴 일을 마치지 못했어요.")
-                      : s.activities.at(-1)?.text)}
+                <SessionGitLine git={git[s.id]} link={false} />
+                <span className="bot-board-meta">
+                  <StatusBadge tone={tone(s.status)}>
+                    {s.archived ? "보관됨" : taskStatusLabel[s.status] || s.status}
+                  </StatusBadge>
+                  <SubagentBadge count={subagents} />
+                  <WorktreeLockChip lock={buildLock} />
+                  <TaskModelChip session={s} />
+                  <TaskContext session={s} />
+                  <span>{duration(elapsed)}</span>
+                  <span>{relativeTime(s.updatedAt)}</span>
                 </span>
-              )}
-            </Item>
-            {nativeWorkspace &&
-              !s.archived &&
-              s.approvals?.map((a) => (
-                <ApprovalCard
-                  key={a.id}
-                  approval={a}
-                  onAnswer={async (allow, answers) => {
-                    setError("");
-                    await attempt(
-                      async () => {
-                        await call("answer_work", {
-                          sessionId: s.id,
-                          approvalId: a.id,
-                          allow,
-                          answers,
-                        });
-                        refreshBots();
-                      },
-                      (e) => {
-                        setError(errorMessage(e, "맡긴 일을 바꾸지 못했어요."));
-                      },
-                    );
-                  }}
-                />
-              ))}
-          </li>
-        ))}
+                {(s.approvals?.[0]?.title || s.activities?.at(-1)?.text || s.error) && (
+                  <span className="bot-board-line">
+                    {s.approvals?.[0]?.title ||
+                      (s.status === "failed" && s.error
+                        ? errorMessage(s.error, "맡긴 일을 마치지 못했어요.")
+                        : s.activities.at(-1)?.text)}
+                  </span>
+                )}
+              </Item>
+              {nativeWorkspace &&
+                !s.archived &&
+                s.approvals?.map((a) => (
+                  <ApprovalCard
+                    key={a.id}
+                    approval={a}
+                    onAnswer={async (allow, answers) => {
+                      setError("");
+                      await attempt(
+                        async () => {
+                          await call("answer_work", {
+                            sessionId: s.id,
+                            approvalId: a.id,
+                            allow,
+                            answers,
+                          });
+                          refreshBots();
+                        },
+                        (e) => {
+                          setError(errorMessage(e, "맡긴 일을 바꾸지 못했어요."));
+                        },
+                      );
+                    }}
+                  />
+                ))}
+            </li>
+          );
+        })}
       </ul>
       {doneToggle}
       {error && (
