@@ -123,6 +123,24 @@ fn briefing(db: &Connection, org: &str) -> Result<Value> {
         json!({"projects":texts(db,"SELECT name FROM spaces WHERE kind='project' AND connected=1 AND org=? ORDER BY name LIMIT 30",org)?,"assignments":texts(db,"SELECT substr(a.prompt,1,220)||' ('||a.state||')' FROM tasks a JOIN threads t ON t.id=a.parent JOIN spaces s ON s.id=t.space WHERE s.org=? ORDER BY a.rowid DESC LIMIT 20",org)?,"notifications":texts(db,"SELECT substr(n.title,1,240) FROM notices n JOIN inbox_sources s ON s.id=n.source WHERE s.org=? AND n.unread ORDER BY n.important DESC,n.id DESC LIMIT 20",org)?,"openTodos":texts(db,"SELECT substr(title,1,240) FROM journal WHERE kind='todo' AND evidence='' AND org=? ORDER BY day,id LIMIT 25",org)?,"balances":texts(db,"SELECT service||' '||value||' '||unit FROM today_balances WHERE org=? ORDER BY service",org)?}),
     )
 }
+fn record_message(
+    tx: &rusqlite::Transaction<'_>,
+    thread: &str,
+    role: &str,
+    body: &str,
+) -> Result<()> {
+    let id: i64 = tx
+        .query_row(
+            "INSERT INTO messages(thread,role,body) VALUES(?,?,?) RETURNING id",
+            params![thread, role, body],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    tx.execute("INSERT INTO today_message_times(message) VALUES(?)", [id])
+        .map_err(err)?;
+    Ok(())
+}
+
 struct Guard {
     fingerprint: String,
 }
@@ -159,11 +177,7 @@ fn begin(db: &mut Connection, input: &Request) -> Result<Option<Guard>> {
         }
         return Err("This request already has a recorded or interrupted attempt.".into());
     }
-    tx.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
-        params![input.thread, input.text.trim()],
-    )
-    .map_err(err)?;
+    record_message(&tx, &input.thread, "user", input.text.trim())?;
     tx.execute("UPDATE threads SET draft='' WHERE id=?", [&input.thread])
         .map_err(err)?;
     tx.commit().map_err(err)?;
@@ -264,11 +278,7 @@ pub fn respond(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
     for (name, reply) in outputs {
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-            params![input.thread, format!("{name}\n{reply}")],
-        )
-        .map_err(err)?;
+        record_message(&tx, &input.thread, "assistant", &format!("{name}\n{reply}"))?;
     }
     if let Err(e) = &result {
         tx.execute(
@@ -353,4 +363,110 @@ pub async fn today_dialogue(
     })
     .await
     .map_err(err)?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectHandoff {
+    org_id: String,
+    thread: String,
+    project: String,
+    goal: String,
+    citations: Vec<String>,
+    open_threads: Vec<String>,
+    body: String,
+}
+
+pub fn build_continue_in_project_handoff(
+    db: &Connection,
+    org: &str,
+    thread: &str,
+    project: &str,
+    message_ids: &[i64],
+    hidden_bots: &[String],
+) -> Result<ProjectHandoff> {
+    let tx =
+        rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Deferred).map_err(err)?;
+    let allowed: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space
+          JOIN spaces p ON p.id=?2 AND p.kind='project' AND p.connected=1
+          WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind IN ('today','assistant')
+            AND p.org=?3 AND (s.org=p.org OR (s.id='today' AND s.org='')))",
+            params![thread, project, org],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !allowed {
+        return Err(
+            "Choose a Today conversation and connected project in the same organization.".into(),
+        );
+    }
+
+    let selected: std::collections::BTreeSet<_> = message_ids.iter().copied().collect();
+    if selected.len() > 8 {
+        return Err("Choose at most eight messages for the handoff.".into());
+    }
+    let mut messages = tx
+        .prepare(
+            "SELECT id,role,body FROM messages WHERE thread=?1 AND role IN ('user','assistant')
+         AND trim(body)<>'' AND (?2='[]' OR id IN (SELECT value FROM json_each(?2)))
+         ORDER BY id DESC LIMIT 8",
+        )
+        .map_err(err)?
+        .query_map(params![thread, json!(selected).to_string()], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    if messages.is_empty() || (!selected.is_empty() && messages.len() != selected.len()) {
+        return Err("Choose messages from this conversation.".into());
+    }
+    let goal = messages
+        .iter()
+        .find(|(_, role, _)| role == "user")
+        .unwrap_or(&messages[0]);
+    let goal = open_threads::compact(&goal.2, 240);
+    let mut body = format!("## Goal\n{goal}\n\n## Dialogue");
+    let mut citations = vec![];
+    messages.reverse();
+    for (id, _, text) in &messages {
+        let citation = format!("[#{id}]");
+        let excerpt = open_threads::compact(text, 720 / messages.len());
+        body.push_str(&format!("\n- {citation} {excerpt}"));
+        citations.push(citation);
+    }
+    let now = chrono::Local::now();
+    let mut items = open_threads::scoped(&tx, org, hidden_bots, now.timestamp())?;
+    tx.commit().map_err(err)?;
+    items.retain(|item| match item.project_id.as_deref() {
+        Some(id) => id == project,
+        None => {
+            item.source_ref == format!("thread:#{thread}")
+                || messages
+                    .iter()
+                    .any(|(id, _, _)| item.source_ref == format!("msg:#{id}"))
+        }
+    });
+    items.truncate(5);
+    let groups = open_threads::group_by_due_bucket(&items, now);
+    body.push_str("\n\n");
+    body.push_str(&open_threads::render_groups(
+        &groups,
+        1500 - body.chars().count(),
+    ));
+    Ok(ProjectHandoff {
+        org_id: org.into(),
+        thread: thread.into(),
+        project: project.into(),
+        goal,
+        citations,
+        open_threads: items.into_iter().map(|i| i.id).collect(),
+        body,
+    })
 }

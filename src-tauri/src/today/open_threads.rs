@@ -1,5 +1,16 @@
-use rusqlite::{params, Connection};
+use super::Result;
+use chrono::{DateTime, Local, NaiveDate, TimeZone};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+
+pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS open_threads(
+    org_id TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved')),
+    snooze_until INTEGER,
+    PRIMARY KEY(org_id,source_ref)
+)";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +30,7 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn has_table(db: &Connection, name: &str) -> Result<bool, String> {
+fn has_table(db: &Connection, name: &str) -> Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
         [name],
@@ -32,11 +43,12 @@ fn ts_iso(ts: Option<i64>) -> Option<String> {
     ts.and_then(|v| chrono::DateTime::from_timestamp(v, 0).map(|dt| dt.to_rfc3339()))
 }
 
-pub fn list(
+fn sources(
     db: &Connection,
     org: &str,
     hidden: &[String],
-) -> std::result::Result<Vec<OpenThreadItem>, String> {
+    hidden_bots: &[String],
+) -> Result<Vec<OpenThreadItem>> {
     let org_filter = match org.trim() {
         "" | "all" => "",
         other => other,
@@ -74,7 +86,7 @@ pub fn list(
              FROM journal j{joins}
              WHERE j.kind = 'todo'
                AND trim(coalesce(j.evidence, '')) = ''
-               AND (j.project IS NULL OR sp.id IS NULL OR sp.connected = 1)
+               AND (j.project IS NULL OR (sp.org=j.org AND sp.connected=1))
                AND (?1 = '' OR j.org = ?1)
                AND j.org NOT IN (SELECT value FROM json_each(?2))"
         );
@@ -181,7 +193,7 @@ pub fn list(
              LEFT JOIN spaces sp ON sp.id = json_extract(r.definition, '$.project')
              WHERE r.enabled = 1
                AND json_extract(r.definition, '$.purpose') = 'reminder'
-               AND (sp.id IS NULL OR sp.connected = 1)
+               AND (sp.id IS NULL OR (sp.org=r.org AND sp.connected=1))
                AND (?1 = '' OR r.org = ?1)
                AND r.org NOT IN (SELECT value FROM json_each(?2)){once_done_filter}"
         );
@@ -213,12 +225,304 @@ pub fn list(
         }
     }
 
+    if has_table(db, "tasks")? {
+        let mut stmt = db
+            .prepare(
+                "SELECT k.request,s.org,substr(k.prompt,1,240),s.id FROM tasks k
+             JOIN threads child ON child.id=k.child JOIN spaces s ON s.id=child.space
+             JOIN threads parent ON parent.id=k.parent JOIN spaces origin ON origin.id=parent.space
+             WHERE k.state='ready' AND child.archived=0 AND s.connected=1
+               AND (origin.org=s.org OR origin.id='today') AND origin.connected=1
+               AND origin.id NOT IN (SELECT value FROM json_each(?3))
+               AND (?1='' OR s.org=?1) AND s.org NOT IN (SELECT value FROM json_each(?2))",
+            )
+            .map_err(err)?;
+        let jobs = stmt
+            .query_map(
+                params![
+                    org_filter,
+                    hidden_json,
+                    serde_json::to_string(hidden_bots).map_err(err)?
+                ],
+                |r| {
+                    let request: String = r.get(0)?;
+                    let id = format!("job:{request}");
+                    Ok(OpenThreadItem {
+                        source_ref: id.clone(),
+                        id,
+                        org: r.get(1)?,
+                        source_kind: "job".into(),
+                        source_id: request,
+                        title: r.get(2)?,
+                        due_at: None,
+                        project_id: r.get(3)?,
+                        routine_id: None,
+                    })
+                },
+            )
+            .map_err(err)?;
+        for job in jobs {
+            items.push(job.map_err(err)?);
+        }
+    }
+
     items.sort_by(|a, b| match (&a.due_at, &b.due_at) {
         (Some(da), Some(db)) => da.cmp(db).then_with(|| a.id.cmp(&b.id)),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => a.id.cmp(&b.id),
     });
+
+    Ok(items)
+}
+
+fn resolve_matching(
+    tx: &Transaction<'_>,
+    org: &str,
+    hidden: &str,
+    completed: &str,
+) -> Result<usize> {
+    tx.execute(
+        &format!(
+            "UPDATE open_threads SET status='resolved',snooze_until=NULL
+         WHERE status='open' AND (?1='' OR org_id=?1)
+           AND org_id NOT IN (SELECT value FROM json_each(?2))
+           AND (org_id,source_ref) IN ({completed})"
+        ),
+        params![org, hidden],
+    )
+    .map_err(err)
+}
+
+pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]) -> Result<usize> {
+    let hidden = serde_json::to_string(hidden).map_err(err)?;
+    let mut count = resolve_matching(
+        tx,
+        org,
+        &hidden,
+        "SELECT org,'journal:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''",
+    )?;
+    let todo_ids = if has_table(tx, "renderer_journal")? {
+        "SELECT j.org,'todo:'||coalesce(r.public_id,cast(j.id AS TEXT))
+         FROM journal j LEFT JOIN renderer_journal r ON r.entry=j.id
+         WHERE j.kind='todo' AND trim(j.evidence)<>''"
+    } else {
+        "SELECT org,'todo:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''"
+    };
+    count += resolve_matching(tx, org, &hidden, todo_ids)?;
+    if has_table(tx, "run_jobs")? {
+        count += resolve_matching(
+            tx,
+            org,
+            &hidden,
+            "SELECT s.org,'job:'||j.id FROM run_jobs j
+             JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space
+             WHERE json_extract(j.record,'$.state')='succeeded'
+               AND NOT EXISTS(SELECT 1 FROM tasks k WHERE k.request=j.id)",
+        )?;
+    }
+    count += resolve_matching(
+        tx,
+        org,
+        &hidden,
+        "SELECT s.org,'job:'||k.request FROM tasks k
+         JOIN threads t ON t.id=k.child JOIN spaces s ON s.id=t.space
+         WHERE k.state IN ('done','archived')",
+    )?;
+    if has_table(tx, "notices")? && has_table(tx, "inbox_sources")? {
+        let mut completed = String::from(
+            "SELECT s.org,'notice:'||n.id FROM notices n
+             JOIN inbox_sources s ON s.id=n.source WHERE n.unread=0",
+        );
+        if has_table(tx, "inbox_archived")? {
+            completed.push_str(" OR EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice=n.id)");
+        }
+        if has_table(tx, "inbox_replies")? {
+            completed.push_str(
+                " OR EXISTS(SELECT 1 FROM inbox_replies r WHERE r.notice=n.id AND r.phase='sent')",
+            );
+        }
+        count += resolve_matching(tx, org, &hidden, &completed)?;
+    }
+    Ok(count)
+}
+
+fn record_active(tx: &Transaction<'_>, items: &[OpenThreadItem]) -> Result<()> {
+    let mut stmt = tx
+        .prepare(
+            "INSERT INTO open_threads(org_id,source_ref) VALUES(?,?)
+         ON CONFLICT(org_id,source_ref) DO UPDATE SET status='open',snooze_until=NULL
+         WHERE status='resolved'",
+        )
+        .map_err(err)?;
+    for item in items {
+        stmt.execute(params![item.org, item.id]).map_err(err)?;
+    }
+    Ok(())
+}
+
+pub(super) fn refresh(
+    tx: &Transaction<'_>,
+    org: &str,
+    hidden: &[String],
+    hidden_bots: &[String],
+    now: i64,
+) -> Result<Vec<OpenThreadItem>> {
+    reconcile_open_threads(tx, org, hidden)?;
+    let items = sources(tx, org, hidden, hidden_bots)?;
+    record_active(tx, &items)?;
+    let mut items = awake(tx, items, now)?;
     items.truncate(50);
     Ok(items)
+}
+
+fn awake(db: &Connection, mut items: Vec<OpenThreadItem>, now: i64) -> Result<Vec<OpenThreadItem>> {
+    if has_table(db, "open_threads")? {
+        let mut query = db
+            .prepare(
+                "SELECT org_id,source_ref FROM open_threads WHERE status='open' AND snooze_until>?",
+            )
+            .map_err(err)?;
+        let snoozed = query
+            .query_map([now], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(err)?
+            .collect::<rusqlite::Result<HashSet<_>>>()
+            .map_err(err)?;
+        if !snoozed.is_empty() {
+            items.retain(|item| !snoozed.contains(&(item.org.clone(), item.id.clone())));
+        }
+    }
+    Ok(items)
+}
+
+pub(crate) fn scoped(
+    db: &Connection,
+    org: &str,
+    hidden_bots: &[String],
+    now: i64,
+) -> Result<Vec<OpenThreadItem>> {
+    if org.trim().is_empty() || org.trim() != org || org.eq_ignore_ascii_case("all") {
+        return Err("Choose a single organization.".into());
+    }
+    awake(db, sources(db, org, &[], hidden_bots)?, now)
+}
+
+pub fn list(db: &Connection, org: &str, hidden: &[String]) -> Result<Vec<OpenThreadItem>> {
+    if hidden.iter().any(|id| id == org) {
+        return Ok(vec![]);
+    }
+    let hidden_bots = db
+        .path()
+        .and_then(|path| std::path::Path::new(path).parent())
+        .map(|root| super::dialogue::privacy(root, org))
+        .transpose()?
+        .unwrap_or_default();
+    let mut items = awake(
+        db,
+        sources(db, org, hidden, &hidden_bots)?,
+        Local::now().timestamp(),
+    )?;
+    items.truncate(50);
+    Ok(items)
+}
+
+pub fn snooze_open_thread(
+    db: &mut Connection,
+    org: &str,
+    id: &str,
+    snooze_until: Option<i64>,
+    hidden_bots: &[String],
+) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let item = sources(&tx, org, &[], hidden_bots)?
+        .into_iter()
+        .find(|i| i.org == org && i.id == id)
+        .ok_or("No active open thread in this organization.")?;
+    record_active(&tx, &[item])?;
+    tx.execute(
+        "UPDATE open_threads SET snooze_until=? WHERE org_id=? AND source_ref=?",
+        params![snooze_until, org, id],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)
+}
+
+const BUCKETS: [&str; 4] = ["overdue", "due_today", "upcoming", "unscheduled"];
+
+fn due_bucket<T: TimeZone>(due: Option<&str>, now: &DateTime<T>) -> &'static str {
+    let Some(raw) = due else { return "unscheduled" };
+    let date = if let Ok(at) = DateTime::parse_from_rfc3339(raw) {
+        if at < *now {
+            return "overdue";
+        }
+        at.with_timezone(&now.timezone()).date_naive()
+    } else if let Ok(day) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        day
+    } else {
+        return "unscheduled";
+    };
+    match date.cmp(&now.date_naive()) {
+        std::cmp::Ordering::Less => "overdue",
+        std::cmp::Ordering::Equal => "due_today",
+        std::cmp::Ordering::Greater => "upcoming",
+    }
+}
+
+pub fn group_by_due_bucket<T: TimeZone>(
+    items: &[OpenThreadItem],
+    now: DateTime<T>,
+) -> BTreeMap<&'static str, Vec<&OpenThreadItem>> {
+    let mut groups: BTreeMap<_, Vec<_>> = BUCKETS.into_iter().map(|name| (name, vec![])).collect();
+    for item in items {
+        groups
+            .entry(due_bucket(item.due_at.as_deref(), &now))
+            .or_default()
+            .push(item);
+    }
+    groups
+}
+
+pub(crate) fn compact(text: &str, limit: usize) -> String {
+    let mut chars = text
+        .split_whitespace()
+        .flat_map(|word| std::iter::once(' ').chain(word.chars()))
+        .skip(1);
+    let mut line: String = chars.by_ref().take(limit).collect();
+    if chars.next().is_some() && limit > 0 {
+        line.pop();
+        line.truncate(line.trim_end().len());
+        line.push('…');
+    }
+    line
+}
+
+pub fn render_open_threads_snapshot<T: TimeZone>(
+    items: &[OpenThreadItem],
+    now: DateTime<T>,
+) -> String {
+    render_groups(&group_by_due_bucket(items, now), 1500)
+}
+
+pub(super) fn render_groups(groups: &BTreeMap<&str, Vec<&OpenThreadItem>>, limit: usize) -> String {
+    let mut output = String::from("## Open threads");
+    let mut used = output.chars().count();
+    for bucket in BUCKETS {
+        for item in &groups[bucket] {
+            let line = format!(
+                "\n- [{bucket}] {} ({})",
+                compact(&item.title, 100),
+                compact(&item.source_ref, 160)
+            );
+            used += line.chars().count();
+            if used > limit {
+                return output;
+            }
+            output.push_str(&line);
+        }
+    }
+    output
 }

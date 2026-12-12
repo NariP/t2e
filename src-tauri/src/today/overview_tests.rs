@@ -242,3 +242,30 @@ fn open_threads_excludes_hidden_organizations_under_f15_07_privacy() {
     assert_eq!(direct.len(), 3);
     assert!(direct.iter().all(|item| item.org == "a"));
 }
+
+#[test]
+fn overview_snapshot_is_bounded_and_uses_only_visible_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(tmp.path().to_owned()).unwrap();
+    let db = database(&root.0).unwrap();
+    db.execute_batch(
+        "INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo','b','','','Hidden','')",
+    )
+    .unwrap();
+    for _ in 0..30 {
+        db.execute(
+            "INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo','a','','',?,'')",
+            ["가".repeat(500)],
+        )
+        .unwrap();
+    }
+    let first = summary(&root, Some("a")).unwrap();
+    let snapshot = first["openThreadsSnapshot"].as_str().unwrap();
+    assert!(snapshot.chars().count() <= 1500);
+    assert!(snapshot.contains("unscheduled") && snapshot.contains("journal:#2"));
+    assert!(!snapshot.contains("Hidden"));
+    assert_eq!(
+        snapshot,
+        summary(&root, Some("a")).unwrap()["openThreadsSnapshot"]
+    );
+}
