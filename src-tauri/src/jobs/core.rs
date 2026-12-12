@@ -32,7 +32,8 @@ pub(super) fn init(db: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS run_jobs_state ON run_jobs(json_extract(record,'$.state'),started);
         CREATE INDEX IF NOT EXISTS run_jobs_wait ON run_jobs(subject) WHERE subject IS NOT NULL;
         CREATE TABLE IF NOT EXISTS run_policy(id INTEGER PRIMARY KEY CHECK(id=1),stall INTEGER NOT NULL);
-        INSERT OR IGNORE INTO run_policy VALUES(1,30);").map_err(err)?;
+        INSERT OR IGNORE INTO run_policy VALUES(1,30);
+        CREATE TABLE IF NOT EXISTS interrupted_notices_ack(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,acked_at INTEGER NOT NULL);").map_err(err)?;
     super::resume::init(db)
 }
 struct Selected<'a> {
@@ -440,13 +441,128 @@ pub(crate) fn decision_denied(db: &Connection, thread: &str, original: &str) -> 
     }
     Ok(())
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptedWork {
+    pub job_id: String,
+    pub kind: String,
+    pub prompt: String,
+    pub reason: String,
+}
+pub fn interrupted_work_for_thread(db: &Connection, thread: &str) -> Result<Vec<InterruptedWork>> {
+    let has_jobs: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_jobs')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !has_jobs {
+        return Ok(Vec::new());
+    }
+    let has_ack: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='interrupted_notices_ack')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let has_tasks: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tasks')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let ack_filter = if has_ack {
+        "AND id NOT IN (SELECT job FROM interrupted_notices_ack)"
+    } else {
+        ""
+    };
+    let prompt_expr = if has_tasks {
+        "coalesce((SELECT substr(t.prompt,1,120) FROM tasks t WHERE t.request=run_jobs.id LIMIT 1),coalesce(json_extract(record,'$.payload.text'),''))"
+    } else {
+        "coalesce(json_extract(record,'$.payload.text'),'')"
+    };
+    let sql = format!(
+        "SELECT id,coalesce(json_extract(record,'$.kind'),'run'),{prompt_expr},coalesce(json_extract(record,'$.result.reason'),'app_restarted') FROM run_jobs WHERE thread=?1 AND json_extract(record,'$.state')='uncertain' AND json_extract(record,'$.result.reason')='app_restarted' {ack_filter} ORDER BY rowid DESC LIMIT 5"
+    );
+    let mut st = db.prepare(&sql).map_err(err)?;
+    let rows = st
+        .query_map([thread], |r| {
+            Ok(InterruptedWork {
+                job_id: r.get(0)?,
+                kind: r.get(1)?,
+                prompt: r.get(2)?,
+                reason: r.get(3)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(rows)
+}
+pub fn format_interrupted_notice(items: &[InterruptedWork]) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    let list = items
+        .iter()
+        .map(|item| {
+            let summary = item.prompt.trim();
+            if summary.is_empty() {
+                format!("[{}] ({}, {})", item.job_id, item.reason, item.kind)
+            } else {
+                format!("[{}] ({}, {}: {})", item.job_id, item.reason, item.kind, summary)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    Some(format!(
+        "Interrupted prior jobs on restart (verify state before continuing): {list}"
+    ))
+}
+pub fn acknowledge_interrupted_work(db: &Connection, items: &[InterruptedWork]) -> Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    init(db)?;
+    let at = now();
+    for item in items {
+        db.execute(
+            "INSERT OR IGNORE INTO interrupted_notices_ack(job,acked_at) VALUES(?,?)",
+            params![item.job_id, at],
+        )
+        .map_err(err)?;
+    }
+    Ok(())
+}
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitPolicy {
+    AllSettled,
+    FailFast,
+    Any,
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum WaitFor {
-    Conversation { id: String },
-    Background { id: String },
-    Generation { id: String },
-    Timer { at: i64 },
+    Conversation {
+        id: String,
+    },
+    Background {
+        id: String,
+    },
+    Generation {
+        id: String,
+    },
+    Timer {
+        at: i64,
+    },
+    Group {
+        policy: WaitPolicy,
+        targets: Vec<WaitFor>,
+    },
 }
 fn short_command(text: &str) -> Result<Option<Vec<i64>>> {
     let mut terms = text.split_whitespace();
@@ -564,11 +680,12 @@ pub(super) fn register_watch(
     watch(&tx, thread, target, minutes, time)?;
     tx.commit().map_err(err)
 }
-fn watch(
+fn watch_with_until(
     tx: &Connection,
     thread: String,
     target: &WaitFor,
     minutes: Option<i64>,
+    until: Option<i64>,
     time: i64,
 ) -> Result<String> {
     let id = uuid::Uuid::new_v4().to_string();
@@ -592,14 +709,34 @@ fn watch(
             notified: false,
         },
     )?;
-    set_wait(tx, &watch, target, minutes, time)?;
+    set_wait_deadline(tx, &watch, target, minutes, until, time)?;
     Ok(id)
+}
+fn watch(
+    tx: &Connection,
+    thread: String,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    time: i64,
+) -> Result<String> {
+    watch_with_until(tx, thread, target, minutes, None, time)
 }
 pub(super) fn park(
     db: &mut Connection,
     thread: &str,
     target: &WaitFor,
     minutes: Option<i64>,
+    options: &crate::workspace::Options,
+    time: i64,
+) -> Result<()> {
+    park_until(db, thread, target, minutes, None, options, time)
+}
+pub(super) fn park_until(
+    db: &mut Connection,
+    thread: &str,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    until: Option<i64>,
     options: &crate::workspace::Options,
     time: i64,
 ) -> Result<()> {
@@ -615,7 +752,7 @@ pub(super) fn park(
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     drop(earlier);
-    let id = watch(&tx, thread.to_owned(), target, minutes, time)?;
+    let id = watch_with_until(&tx, thread.to_owned(), target, minutes, until, time)?;
     for old in replaced {
         let job = load(&tx, &old)?;
         kit::finish(
@@ -656,18 +793,27 @@ pub(super) fn wait_for(
     CHANGED.1.notify_all();
     Ok(())
 }
-fn set_wait(
+fn is_failure_outcome(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "failed",
+        "cancelled",
+        "error",
+        "uncertain",
+        "interrupted",
+        "blocked",
+        "denied",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+fn validate_single_wait(
     tx: &Connection,
     job: &Job,
     target: &WaitFor,
-    minutes: Option<i64>,
+    deadline: i64,
     time: i64,
-) -> Result<()> {
-    let limit = minutes.unwrap_or(60);
-    if !(1..=720).contains(&limit) {
-        return Err("Wait limit must be between 1 and 720 minutes".into());
-    }
-    let deadline = time + limit * 60;
+) -> Result<(i64, Option<String>)> {
     let mut completed = None;
     let due = match target {
         WaitFor::Timer { at } if *at > time && *at <= deadline => *at,
@@ -708,8 +854,96 @@ fn set_wait(
             }
             deadline
         }
+        WaitFor::Group { .. } => return Err("Nested wait groups are not allowed.".into()),
         _ => return Err("Wait target is outside this conversation's scope".into()),
     };
+    Ok((due, completed))
+}
+fn set_wait(
+    tx: &Connection,
+    job: &Job,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    time: i64,
+) -> Result<()> {
+    set_wait_deadline(tx, job, target, minutes, None, time)
+}
+fn set_wait_deadline(
+    tx: &Connection,
+    job: &Job,
+    target: &WaitFor,
+    minutes: Option<i64>,
+    until: Option<i64>,
+    time: i64,
+) -> Result<()> {
+    let deadline = if let Some(at) = until {
+        if minutes.is_some() {
+            return Err("Provide either timeoutMinutes or until, not both.".into());
+        }
+        if at < time + 60 || at > time + 90 * 86_400 {
+            return Err("Wait until must be between 1 minute and 90 days from now".into());
+        }
+        at
+    } else {
+        let limit = minutes.unwrap_or(60);
+        if !(1..=720).contains(&limit) {
+            return Err("Wait limit must be between 1 and 720 minutes".into());
+        }
+        time + limit * 60
+    };
+    if let WaitFor::Group { targets, .. } = target {
+        if !(1..=16).contains(&targets.len()) {
+            return Err("Wait group must contain between 1 and 16 targets.".into());
+        }
+        let mut earliest = deadline;
+        let mut completed_items = Vec::new();
+        for (idx, item) in targets.iter().enumerate() {
+            let (due, completed) = validate_single_wait(tx, job, item, deadline, time)?;
+            if due < earliest {
+                earliest = due;
+            }
+            if let Some(summary) = completed {
+                completed_items.push((idx as i64, summary));
+            }
+        }
+        kit::finish(
+            &Selected {
+                db: tx,
+                id: &job.id,
+            },
+            job,
+            State::Waiting,
+            json!({"for":target}),
+            earliest,
+        )?;
+        tx.execute(
+            "UPDATE run_jobs SET subject=?,deadline=? WHERE id=?",
+            params![
+                serde_json::to_string(target).map_err(err)?,
+                deadline,
+                job.id
+            ],
+        )
+        .map_err(err)?;
+        super::resume::seed_group(tx, &job.id, targets)?;
+        for (idx, summary) in completed_items {
+            let item_state = if is_failure_outcome(&summary) {
+                "failed"
+            } else {
+                "done"
+            };
+            tx.execute(
+                "UPDATE wait_group_items SET state=?,outcome=? WHERE job=? AND idx=?",
+                params![item_state, summary, job.id, idx],
+            )
+            .map_err(err)?;
+        }
+        evaluate_group(tx, &job.id, time)?;
+        return Ok(());
+    }
+    let (due, completed) = validate_single_wait(tx, job, target, deadline, time)?;
+    tx.execute("DELETE FROM wait_group_items WHERE job=?", [&job.id])
+        .map_err(err)?;
     kit::finish(
         &Selected {
             db: tx,
@@ -734,8 +968,111 @@ fn set_wait(
     }
     Ok(())
 }
+pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result<()> {
+    let row: Option<(String, i64)> = db
+        .query_row(
+            "SELECT subject,deadline FROM run_jobs WHERE id=? AND subject IS NOT NULL AND result IS NULL AND json_extract(record,'$.state')='waiting'",
+            [job_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let Some((subject, deadline)) = row else {
+        return Ok(());
+    };
+    if deadline <= time {
+        return Ok(());
+    }
+    let WaitFor::Group { policy, .. } = serde_json::from_str(&subject).map_err(err)? else {
+        return Ok(());
+    };
+    let mut st = db
+        .prepare("SELECT state,coalesce(outcome,'') FROM wait_group_items WHERE job=? ORDER BY idx")
+        .map_err(err)?;
+    let items = st
+        .query_map([job_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(st);
+    if items.is_empty() {
+        return Ok(());
+    }
+    let all_settled = items.iter().all(|(s, _)| s != "pending");
+    let settled = match policy {
+        WaitPolicy::AllSettled => all_settled,
+        WaitPolicy::FailFast => items.iter().any(|(s, _)| s == "failed") || all_settled,
+        WaitPolicy::Any => items.iter().any(|(s, _)| s == "done") || all_settled,
+    };
+    if !settled {
+        return Ok(());
+    }
+    let summary = items
+        .iter()
+        .enumerate()
+        .map(|(i, (s, out))| {
+            let snippet = out.trim();
+            if snippet.is_empty() {
+                format!("#{i}:{s}")
+            } else {
+                format!("#{i}({s}): {snippet}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+        .chars()
+        .take(4096)
+        .collect::<String>();
+    db.execute(
+        "UPDATE run_jobs SET result=?,record=json_set(record,'$.nextAt',?) WHERE id=? AND result IS NULL",
+        params![summary, time, job_id],
+    )
+    .map_err(err)?;
+    Ok(())
+}
 fn signal_tx(db: &Connection, target: &WaitFor, result: &str, time: i64) -> Result<()> {
-    db.execute("UPDATE run_jobs SET result=?,record=json_set(record,'$.nextAt',?) WHERE subject=? AND result IS NULL AND deadline>?",params![result.chars().take(4096).collect::<String>(),time,serde_json::to_string(target).map_err(err)?,time]).map_err(err)?;
+    let encoded = serde_json::to_string(target).map_err(err)?;
+    let truncated = result.chars().take(4096).collect::<String>();
+    db.execute(
+        "UPDATE run_jobs SET result=?,record=json_set(record,'$.nextAt',?) WHERE subject=? AND result IS NULL AND deadline>?",
+        params![truncated, time, encoded, time],
+    )
+    .map_err(err)?;
+    let has_groups: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='wait_group_items')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !has_groups {
+        return Ok(());
+    }
+    let mut st = db
+        .prepare("SELECT DISTINCT i.job FROM wait_group_items i JOIN run_jobs j ON j.id=i.job WHERE i.target=?1 AND i.state='pending' AND j.result IS NULL AND j.deadline>?2")
+        .map_err(err)?;
+    let group_jobs = st
+        .query_map(params![encoded, time], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(st);
+    if group_jobs.is_empty() {
+        return Ok(());
+    }
+    let item_state = if is_failure_outcome(result) {
+        "failed"
+    } else {
+        "done"
+    };
+    db.execute(
+        "UPDATE wait_group_items SET state=?,outcome=? WHERE target=? AND state='pending' AND job IN (SELECT id FROM run_jobs WHERE result IS NULL AND deadline>?)",
+        params![item_state, truncated, encoded, time],
+    )
+    .map_err(err)?;
+    for job_id in group_jobs {
+        evaluate_group(db, &job_id, time)?;
+    }
     Ok(())
 }
 #[cfg(test)]

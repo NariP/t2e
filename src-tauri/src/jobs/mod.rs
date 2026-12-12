@@ -7,8 +7,11 @@ use core::*;
 pub(crate) fn prepare_overview(db: &rusqlite::Connection) -> Result<()> {
     init(db)
 }
-pub use core::{awaiting_user, close_left_running, wake_waiting_runs, with_options, with_slot};
-pub(crate) use core::{decision_denied, WaitFor};
+pub use core::{
+    acknowledge_interrupted_work, awaiting_user, close_left_running, format_interrupted_notice,
+    interrupted_work_for_thread, wake_waiting_runs, with_options, with_slot, InterruptedWork,
+};
+pub(crate) use core::{decision_denied, WaitFor, WaitPolicy};
 #[cfg(test)]
 use policy::{Active, Policy};
 use serde::Deserialize;
@@ -121,16 +124,17 @@ pub async fn jobs_control(
     .await
     .map_err(|e| e.to_string())?
 }
-pub(crate) fn park_conversation(
+pub(crate) fn park_conversation_until(
     root: &Path,
     thread: &str,
     target: &WaitFor,
     minutes: Option<i64>,
+    until: Option<i64>,
     options: &crate::workspace::Options,
 ) -> Result<()> {
     let mut db = database(root)?;
     init(&db)?;
-    park(&mut db, thread, target, minutes, options, now())?;
+    park_until(&mut db, thread, target, minutes, until, options, now())?;
     notify_wakes(root);
     Ok(())
 }
