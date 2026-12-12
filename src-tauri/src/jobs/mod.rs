@@ -1,6 +1,8 @@
+pub(crate) mod codemode_batch;
 mod core;
 mod policy;
 mod resume;
+pub(crate) mod swarm_board;
 pub mod worker;
 use crate::{profile::ProfileRoot, workspace::model::database};
 use core::*;
