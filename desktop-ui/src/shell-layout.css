@@ -25,6 +25,16 @@
   background: transparent;
   position: relative;
 }
+:root[data-window-chrome="macos-overlay"] .compact-shell .main-shell > .topbar {
+  user-select: none;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  background: linear-gradient(
+    to bottom,
+    var(--canvas) 72%,
+    color-mix(in srgb, var(--canvas) 0%, transparent)
+  );
+}
 .compact-shell .header-date {
   font-size: 12px;
   color: var(--muted-foreground);
@@ -157,6 +167,18 @@
   margin: 5px 4px;
 }
 @media (min-width: 701px) {
+  :root[data-window-chrome="macos-overlay"] .workbench .compact-shell .sidebar {
+    padding-top: 48px;
+  }
+  :root[data-window-chrome="macos-overlay"] .compact-shell .sidebar-heading::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 48px;
+  }
+  :root[data-window-chrome="macos-overlay"] .compact-shell .main-shell > .topbar {
+    padding-left: 36px;
+  }
   .compact-shell.icon-rail .sidebar {
     width: 52px;
     padding-left: 4px;
@@ -214,6 +236,9 @@
   }
   .compact-shell .main-shell > .topbar {
     padding: 0 6px;
+  }
+  :root[data-window-chrome="macos-overlay"] .compact-shell .main-shell > .topbar {
+    padding-left: 84px;
   }
   .compact-shell .sidebar.open {
     background: var(--canvas);

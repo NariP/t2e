@@ -104,14 +104,23 @@ fn main() {
             if !dev::isolated() {
                 storage::start_power_schedule(app.handle());
             }
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .disable_drag_drop_handler()
-                .on_navigation(|url| t2e::browser::shell_navigation(url, cfg!(debug_assertions)))
-                .title("t2e")
-                .inner_size(1380.0, 920.0)
-                .min_inner_size(780.0, 640.0)
-                .data_store_identifier(store)
-                .build()?;
+            let builder =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .disable_drag_drop_handler()
+                    .on_navigation(|url| {
+                        t2e::browser::shell_navigation(url, cfg!(debug_assertions))
+                    })
+                    .title("t2e")
+                    .inner_size(1380.0, 920.0)
+                    .min_inner_size(780.0, 640.0)
+                    .data_store_identifier(store);
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .decorations(true)
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(16.0, 24.0));
+            builder.build()?;
             Ok(())
         })
         .invoke_handler({

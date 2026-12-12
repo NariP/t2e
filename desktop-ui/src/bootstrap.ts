@@ -1,13 +1,15 @@
 import { errorMessage } from "@/lib/error-text";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PERSONAL, setOrganizations } from "./lib/orgs";
+import { applyWindowChrome, isMacDesktopOverlay } from "./lib/window-chrome";
 
 async function mount() {
-  if (
-    isTauri() &&
-    !new URLSearchParams(location.search).has("pet") &&
-    !location.pathname.startsWith("/remote")
-  ) {
+  const tauri = isTauri();
+  const remote = location.pathname.startsWith("/remote");
+  const pet = new URLSearchParams(location.search).has("pet");
+  const platform = navigator.platform || navigator.userAgent;
+  applyWindowChrome(document, isMacDesktopOverlay({ tauri, remote, pet, platform }));
+  if (tauri && !remote && !pet) {
     const [directory, preferences] = await Promise.all([
       invoke<{ organizations: { id: string; name: string }[]; current: string | null } | null>(
         "read_profile_section",
@@ -27,10 +29,7 @@ async function mount() {
     const { setHiddenBots } = await import("./lib/host-workspace");
     setHiddenBots(hidden?.bots ?? []);
   }
-  if (
-    !location.pathname.startsWith("/remote") &&
-    !new URLSearchParams(location.search).has("pet")
-  ) {
+  if (!remote && !pet) {
     const { directoryStore } = await import("./features/organizations/store");
     const { preferencesStore } = await import("./features/organizations/preferences-store");
     const { visibleDirectory } = await import("./features/organizations/preferences");

@@ -439,7 +439,7 @@ export default function App() {
             aria-label="주 메뉴"
             className={`sidebar ${sidebarOpen ? "open" : ""}`}
           >
-            <div className="sidebar-heading">
+            <div className="sidebar-heading" data-tauri-drag-region>
               <Pressable className="brand" onClick={() => navigate("home")} aria-label="T2E 홈">
                 <img
                   className="brand-lockup"
@@ -609,8 +609,8 @@ export default function App() {
           </aside>
         </TooltipProvider>
         <div className="main-shell">
-          <header className="topbar">
-            <div className="breadcrumb">
+          <header className="topbar" data-tauri-drag-region>
+            <div className="breadcrumb" data-tauri-drag-region>
               <Button
                 variant="ghost"
                 size="icon"
@@ -623,7 +623,7 @@ export default function App() {
                 <Menu size={20} />
               </Button>
             </div>
-            <time className="header-date">
+            <time className="header-date" data-tauri-drag-region>
               {new Date().toLocaleDateString("ko-KR", {
                 month: "long",
                 day: "numeric",
