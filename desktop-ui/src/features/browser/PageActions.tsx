@@ -17,6 +17,24 @@ type Review = {
   needsPageClick?: boolean;
   started: number;
 };
+const actionNotices = {
+  focusPicker: {
+    ko: "페이지의 파일 선택창을 직접 클릭한 뒤 다시 검토하세요.",
+    en: "Click the focused file picker on the page, then review again.",
+  },
+  reviewFile: {
+    ko: "파일 선택 후 탭을 다시 검토하세요.",
+    en: "Select a file, then review the tab again.",
+  },
+  dispatched: {
+    ko: "제출 요청을 보냈습니다. 사이트에서 결과를 확인하세요.",
+    en: "Form submitted. Check the result on the site.",
+  },
+  unconfirmed: {
+    ko: "제출 결과를 확인할 수 없습니다. 재시도하기 전에 사이트에서 확인하세요.",
+    en: "Submission is unconfirmed. Check the site before retrying.",
+  },
+};
 export function PageActions({
   org,
   tab,
@@ -33,6 +51,7 @@ export function PageActions({
   const [note, show] = useState("");
   const [confirm, confirmPost] = useState(false);
   const [busy, block] = useState(false);
+  const language = ko ? "ko" : "en";
   async function run(action: Record<string, unknown>) {
     if (busy) return;
     block(true);
@@ -53,27 +72,14 @@ export function PageActions({
         const data = await invoke<Review>("browser_page", { org, tab, url, action });
         setSteps((list) => [...list, String(action.kind)].slice(-24));
         if (action.kind === "chooseFile") {
-          show(
-            data.needsPageClick
-              ? ko
-                ? "페이지의 파일 선택창을 직접 클릭한 뒤 다시 검토하세요."
-                : "Click the focused file picker on the page, then review again."
-              : ko
-                ? "파일 선택 후 탭을 다시 검토하세요."
-                : "Select a file, then review the tab again.",
-          );
+          const notice = data.needsPageClick ? actionNotices.focusPicker : actionNotices.reviewFile;
+          show(notice[language]);
           set(null);
         }
         if (action.kind === "publish") {
-          show(
-            data.state === "dispatched"
-              ? ko
-                ? "제출 요청을 보냈습니다. 사이트에서 결과를 확인하세요."
-                : "Form submitted. Check the result on the site."
-              : ko
-                ? "제출 결과를 확인할 수 없습니다. 재시도하기 전에 사이트에서 확인하세요."
-                : "Submission is unconfirmed. Check the site before retrying.",
-          );
+          const notice =
+            data.state === "dispatched" ? actionNotices.dispatched : actionNotices.unconfirmed;
+          show(notice[language]);
           confirmPost(false);
           set(null);
         }

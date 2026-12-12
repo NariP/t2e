@@ -30,6 +30,10 @@ type Device = {
   message?: string;
 };
 type Delivery = { delivery: string; error?: { message: string } };
+const ownerLabels: Record<NonNullable<Session["owner"]>, string> = {
+  agent: "티투이가 조작 중",
+  human: "내가 조작 중",
+};
 export function SimulatorPanel({ scope, active }: { scope: string; active: boolean }) {
   const sid = scope.split(":").at(-1) || "";
   const [devices, setDevices] = useState<Device[]>([]);
@@ -326,13 +330,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
       {session && (
         <>
           <div className="simulator-toolbar">
-            <span>
-              {session.owner === "agent"
-                ? "티투이가 조작 중"
-                : session.owner === "human"
-                  ? "내가 조작 중"
-                  : "제어권 대기"}
-            </span>
+            <span>{session.owner ? ownerLabels[session.owner] : "제어권 대기"}</span>
             <Button
               variant="outline"
               disabled={busy}

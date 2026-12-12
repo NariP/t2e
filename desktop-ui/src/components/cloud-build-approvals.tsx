@@ -125,15 +125,26 @@ const regionNames: Record<string, string> = {
   "us-west1": "오리건",
   "europe-west1": "벨기에",
 };
-const regionOptions = (options: { value: string; label: string }[]) =>
+type RegionOption = { value: string; label: string };
+
+function compareRegions(a: RegionOption, b: RegionOption) {
+  if (a.value === "global") return -1;
+  if (b.value === "global") return 1;
+  return a.value.localeCompare(b.value);
+}
+
+const regionOptions = (options: RegionOption[]) =>
   options
     .map((o) => ({
       ...o,
       label: regionNames[o.value] ? `${regionNames[o.value]} · ${o.value}` : o.label,
     }))
-    .sort((a, b) =>
-      a.value === "global" ? -1 : b.value === "global" ? 1 : a.value.localeCompare(b.value),
-    );
+    .sort(compareRegions);
+
+function confirmationLabel(pending: string, decision?: Prepared["decision"]) {
+  if (pending === "commit") return "처리 확인 중…";
+  return decision === "APPROVED" ? "승인하고 빌드 시작" : "이 빌드 거절";
+}
 export function CloudBuildApprovals({
   org,
   accountId,
@@ -322,6 +333,8 @@ export function CloudBuildApprovals({
     );
   };
   const remaining = prepared ? Math.max(0, Math.ceil((prepared.expiresAt - clock) / 1000)) : 0;
+  const canReview = canExecute && queue?.canApprove && !pending;
+  const canConfirm = canExecute && !pending && remaining !== 0;
   return (
     <section className="build-approvals" aria-label="Cloud Build 승인 대기">
       <header>
@@ -441,7 +454,7 @@ export function CloudBuildApprovals({
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={!canExecute || !queue.canApprove || !!pending || !!build.attempt}
+                        disabled={!canReview || !!build.attempt}
                         onClick={() => void review(build, "REJECTED")}
                       >
                         <X size={14} />
@@ -450,7 +463,7 @@ export function CloudBuildApprovals({
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={!canExecute || !queue.canApprove || !!pending || !!build.attempt}
+                        disabled={!canReview || !!build.attempt}
                         onClick={() => void review(build, "APPROVED")}
                       >
                         <Check size={14} />
@@ -524,15 +537,8 @@ export function CloudBuildApprovals({
             <Button variant="outline" disabled={!!pending} onClick={() => setPrepared(null)}>
               취소
             </Button>
-            <Button
-              disabled={!canExecute || !!pending || remaining === 0}
-              onClick={() => void confirm()}
-            >
-              {pending === "commit"
-                ? "처리 확인 중…"
-                : prepared?.decision === "APPROVED"
-                  ? "승인하고 빌드 시작"
-                  : "이 빌드 거절"}
+            <Button disabled={!canConfirm} onClick={() => void confirm()}>
+              {confirmationLabel(pending, prepared?.decision)}
             </Button>
           </DialogFooter>
         </DialogContent>

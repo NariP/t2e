@@ -151,6 +151,26 @@ function conversationRows(projectId: string | undefined, data: Workspace) {
   return rows(data);
 }
 type SettingsEntry = Session["settingsHistory"][number];
+function describeSetting(entry: SettingsEntry) {
+  switch (entry.event) {
+    case "external_session":
+      return "기존 세션 연결";
+    case "compaction":
+      return "대화 압축 완료";
+    case "context":
+      return `프로젝트 기억 ${entry.injectedChars || 0}자 전달`;
+    default: {
+      const effort = entry.effort === "default" ? "실행기 기본값" : entry.effort;
+      return `${entry.model} · 에포트 ${effort}`;
+    }
+  }
+}
+
+function engineStatus(engine: Engines["claude"] | Engines["codex"] | undefined, loginHint: string) {
+  if (!engine) return "확인 중";
+  if (engine.subscription) return "구독 연결";
+  return engine.installed ? loginHint : "설치 필요";
+}
 function SettingsHistory({ entries }: { entries: SettingsEntry[] }) {
   const [open, setOpen] = useState(false);
   return (
@@ -159,14 +179,7 @@ function SettingsHistory({ entries }: { entries: SettingsEntry[] }) {
       {open &&
         withKeys(entries, (s) => JSON.stringify(s)).map(({ key, item: s }) => (
           <p key={key}>
-            {new Date(s.at).toLocaleTimeString("ko-KR")} ·{" "}
-            {s.event === "external_session"
-              ? "기존 세션 연결"
-              : s.event === "compaction"
-                ? "대화 압축 완료"
-                : s.event === "context"
-                  ? `프로젝트 기억 ${s.injectedChars || 0}자 전달`
-                  : `${s.model} · 에포트 ${s.effort === "default" ? "실행기 기본값" : s.effort}`}
+            {new Date(s.at).toLocaleTimeString("ko-KR")} · {describeSetting(s)}
           </p>
         ))}
     </details>
@@ -738,6 +751,48 @@ export function ProjectWorkspace({
   }, [activities, settingsHistory, context, statusText, sessionStatus]);
   useEffect(() => () => flushDraft(draftKey), [draftKey]);
 
+  function renderComposerAction() {
+    const hasDraft = !!prompt.trim() || attachment.files.length > 0;
+    const isComposing = voiceActive || busy || sending || attachment.loading;
+    if (active && hasDraft) return <FollowupControls disabled={isComposing} />;
+    if (active) {
+      return (
+        <Button
+          type="button"
+          className="work-send"
+          aria-label="작업 중단"
+          disabled={busy}
+          onClick={() =>
+            void attempt(async () => {
+              await call("stop_work", { sessionId: active.id });
+              await refresh();
+            })
+          }
+        >
+          <Square size={12} fill="currentColor" />
+        </Button>
+      );
+    }
+    const hasProvider =
+      !!selection.customProviderId || !!engines?.[session?.provider || provider].subscription;
+    const canSubmit =
+      hasDraft &&
+      !isComposing &&
+      engines?.nodeFound &&
+      hasProvider &&
+      !route.pending &&
+      !route.error;
+    return (
+      <Button
+        type="submit"
+        className="work-send"
+        aria-label={session ? "이어서 실행" : "실행"}
+        disabled={!canSubmit}
+      >
+        <ArrowUp size={17} />
+      </Button>
+    );
+  }
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <div className="project-workspace">
@@ -887,24 +942,10 @@ export function ProjectWorkspace({
               <summary>실행기 연결 상태</summary>
               <div className="engine-status">
                 <span className={engines?.claude.subscription ? "ready" : ""}>
-                  Claude Code ·{" "}
-                  {engines
-                    ? engines.claude.subscription
-                      ? "구독 연결"
-                      : engines.claude.installed
-                        ? "구독 로그인 필요"
-                        : "설치 필요"
-                    : "확인 중"}
+                  Claude Code · {engineStatus(engines?.claude, "구독 로그인 필요")}
                 </span>
                 <span className={engines?.codex.subscription ? "ready" : ""}>
-                  Codex ·{" "}
-                  {engines
-                    ? engines.codex.subscription
-                      ? "구독 연결"
-                      : engines.codex.installed
-                        ? "ChatGPT 로그인 필요"
-                        : "설치 필요"
-                    : "확인 중"}
+                  Codex · {engineStatus(engines?.codex, "ChatGPT 로그인 필요")}
                 </span>
                 <Button
                   variant="ghost"
@@ -1240,46 +1281,7 @@ export function ProjectWorkspace({
                             onActiveChange={setVoiceActive}
                             disabled={busy || sending || !!session?.reviewOnly}
                           />
-                          {active && (prompt.trim() || attachment.files.length) ? (
-                            <FollowupControls
-                              disabled={voiceActive || busy || sending || attachment.loading}
-                            />
-                          ) : active ? (
-                            <Button
-                              type="button"
-                              className="work-send"
-                              aria-label="작업 중단"
-                              disabled={busy}
-                              onClick={() =>
-                                void attempt(async () => {
-                                  await call("stop_work", { sessionId: active.id });
-                                  await refresh();
-                                })
-                              }
-                            >
-                              <Square size={12} fill="currentColor" />
-                            </Button>
-                          ) : (
-                            <Button
-                              type="submit"
-                              className="work-send"
-                              aria-label={session ? "이어서 실행" : "실행"}
-                              disabled={
-                                voiceActive ||
-                                busy ||
-                                sending ||
-                                (!prompt.trim() && !attachment.files.length) ||
-                                attachment.loading ||
-                                !engines?.nodeFound ||
-                                route.pending ||
-                                !!route.error ||
-                                (!selection.customProviderId &&
-                                  !engines?.[session?.provider || provider].subscription)
-                              }
-                            >
-                              <ArrowUp size={17} />
-                            </Button>
-                          )}
+                          {renderComposerAction()}
                         </div>
                       )}
                     </form>

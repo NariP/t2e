@@ -103,13 +103,82 @@ export function ChatPrStack({
         prompt: `restack이 conflict로 멈췄어요. 아래 파일의 conflict를 resolve하고 git add 한 뒤 git 도구로 continue, 그다음 restack을 다시 해 주세요. 양쪽 의도를 모두 살리고, 판단이 필요한 곳은 알려 주세요.\n${conflicts.map((f) => `- ${f}`).join("\n")}`,
       }),
     );
-  const [headTone, headLabel]: [Tone, string] = stuck
-    ? ["error", "conflict"]
-    : card.step?.result === "done"
-      ? ["success", "restack 완료"]
-      : moving
-        ? ["warning", "rebase 필요"]
-        : ["neutral", `${card.prs.length}개`];
+  function stackHeader(): [Tone, string] {
+    if (stuck) return ["error", "conflict"];
+    if (card.step?.result === "done") return ["success", "restack 완료"];
+    if (moving) return ["warning", "rebase 필요"];
+    return ["neutral", `${card.prs.length}개`];
+  }
+  const [headTone, headLabel] = stackHeader();
+
+  function renderStackFooter() {
+    if (stuck)
+      return (
+        <>
+          <span>
+            rebase가 conflict {conflicts.length}개로 멈췄어요. 봇이 고쳐서 continue 하거나, abort로
+            되돌려요.
+          </span>
+          <span className="pr-stack-space" />
+          {live && (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!!busy}
+                onClick={() => void run("abort", () => gitOp(sessionId, "abort"))}
+              >
+                abort
+              </Button>
+              <Button size="sm" disabled={!!busy} onClick={() => void fix()}>
+                봇이 고치고 continue
+              </Button>
+            </>
+          )}
+        </>
+      );
+    if (card.step?.result === "done")
+      return (
+        <span>
+          #{card.step.number}를 {card.step.onto} 위로 옮기고 PR base를 {card.step.onto}로 바꿨어요.
+          push는 --force-with-lease로 했어요.
+        </span>
+      );
+    if (moving)
+      return (
+        <>
+          <span>
+            #{moving.number}를 {moving.restackOnto} 위로 <b>rebase</b>하고 PR base를{" "}
+            {moving.restackOnto}로 바꿔요. push는 --force-with-lease.
+          </span>
+          <span className="pr-stack-space" />
+          {live && mine?.number === moving.number ? (
+            <GitCards thread={sessionId} language="ko" />
+          ) : (
+            <small>#{moving.number} 브랜치의 대화에서 할 수 있어요.</small>
+          )}
+        </>
+      );
+    return (
+      <>
+        <span>
+          {openPrs.length > 1 && top ? (
+            <>
+              아래 PR만 보면 위 PR 내용이 안 보여요. 다 보려면 맨 위 <b>#{top.number}</b>를 보세요.
+            </>
+          ) : (
+            "쌓인 PR이에요."
+          )}
+        </span>
+        <span className="pr-stack-space" />
+        {mine && sessionId && (
+          <Button size="sm" variant="outline" onClick={() => view()}>
+            코드에서 보기
+          </Button>
+        )}
+      </>
+    );
+  }
   return (
     <div className="chat-block pr-stack" data-tone={headTone}>
       <div className="pr-stack-head">
@@ -180,69 +249,7 @@ export function ChatPrStack({
           ))}
         </ul>
       )}
-      <div className="pr-stack-foot">
-        {stuck ? (
-          <>
-            <span>
-              rebase가 conflict {conflicts.length}개로 멈췄어요. 봇이 고쳐서 continue 하거나,
-              abort로 되돌려요.
-            </span>
-            <span className="pr-stack-space" />
-            {live && (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={!!busy}
-                  onClick={() => void run("abort", () => gitOp(sessionId, "abort"))}
-                >
-                  abort
-                </Button>
-                <Button size="sm" disabled={!!busy} onClick={() => void fix()}>
-                  봇이 고치고 continue
-                </Button>
-              </>
-            )}
-          </>
-        ) : card.step?.result === "done" ? (
-          <span>
-            #{card.step.number}를 {card.step.onto} 위로 옮기고 PR base를 {card.step.onto}로
-            바꿨어요. push는 --force-with-lease로 했어요.
-          </span>
-        ) : moving ? (
-          <>
-            <span>
-              #{moving.number}를 {moving.restackOnto} 위로 <b>rebase</b>하고 PR base를{" "}
-              {moving.restackOnto}로 바꿔요. push는 --force-with-lease.
-            </span>
-            <span className="pr-stack-space" />
-            {live && mine?.number === moving.number ? (
-              <GitCards thread={sessionId} language="ko" />
-            ) : (
-              <small>#{moving.number} 브랜치의 대화에서 할 수 있어요.</small>
-            )}
-          </>
-        ) : (
-          <>
-            <span>
-              {openPrs.length > 1 && top ? (
-                <>
-                  아래 PR만 보면 위 PR 내용이 안 보여요. 다 보려면 맨 위 <b>#{top.number}</b>를
-                  보세요.
-                </>
-              ) : (
-                "쌓인 PR이에요."
-              )}
-            </span>
-            <span className="pr-stack-space" />
-            {mine && sessionId && (
-              <Button size="sm" variant="outline" onClick={() => view()}>
-                코드에서 보기
-              </Button>
-            )}
-          </>
-        )}
-      </div>
+      <div className="pr-stack-foot">{renderStackFooter()}</div>
       {used && (
         <output data-inline="small">
           {used === "fix" ? "봇에게 맡겼어요." : `${used} 했어요. 결과는 아래 카드에 있어요.`}

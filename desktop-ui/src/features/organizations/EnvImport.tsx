@@ -16,6 +16,12 @@ interface Summary {
   entries: { id: string; name: string; service?: string; kind?: "api-key" | "password" }[];
 }
 
+type ImportFormat = "api-key" | "password" | "transfer";
+const chooseImport: Record<ImportFormat, () => Promise<Summary | null>> = {
+  transfer: () => invoke<Summary | null>("choose_vault_transfer"),
+  password: () => invoke<Summary | null>("choose_password_csv"),
+  "api-key": () => invoke<Summary | null>("choose_env_credentials"),
+};
 export function EnvImport({
   organization,
   only,
@@ -25,7 +31,7 @@ export function EnvImport({
 }) {
   const t = useText();
   const [preview, setPreview] = useState<Summary | null>(null);
-  const [format, setFormat] = useState<"api-key" | "password" | "transfer">("api-key");
+  const [format, setFormat] = useState<ImportFormat>("api-key");
   const [selected, select] = useState<string[]>([]);
   const [service, setService] = useState("");
   const [notice, setNotice] = useState("");
@@ -48,15 +54,9 @@ export function EnvImport({
       },
     );
   }
-  async function choose(format: "api-key" | "password" | "transfer") {
+  async function choose(format: ImportFormat) {
     await run(async () => {
-      const list = await invoke<Summary | null>(
-        format === "transfer"
-          ? "choose_vault_transfer"
-          : format === "password"
-            ? "choose_password_csv"
-            : "choose_env_credentials",
-      );
+      const list = await chooseImport[format]();
       setPreview(list);
       setFormat(format);
       select([]);

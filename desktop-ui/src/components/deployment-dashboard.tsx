@@ -21,7 +21,7 @@ import { ChatLink } from "./chat-link";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
-import { StatusBadge } from "./ui/status-badge";
+import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import { AppTabs } from "./ui/tabs";
 import { useWorkbench } from "./workbench";
 import "./deployment-dashboard.css";
@@ -124,19 +124,14 @@ function safeConsole(url: string) {
     return undefined;
   }
 }
+const healthTones: Record<string, StatusTone> = {
+  healthy: "success",
+  progress: "info",
+  error: "error",
+};
 function State({ row }: { row: Resource }) {
   return (
-    <StatusBadge
-      tone={
-        row.health === "healthy"
-          ? "success"
-          : row.health === "progress"
-            ? "info"
-            : row.health === "error"
-              ? "error"
-              : "neutral"
-      }
-    >
+    <StatusBadge tone={healthTones[row.health] ?? "neutral"}>
       {states[row.state] || row.state || "확인 필요"}
     </StatusBadge>
   );
@@ -159,6 +154,12 @@ function Counts({ items }: { items: Snapshot[] }) {
     </div>
   );
 }
+function emptySnapshotMessage(snapshot: Snapshot) {
+  if (snapshot.error || snapshot.groups?.some((group) => group.error))
+    return "조회하지 못했어요. 연결과 권한을 확인해 주세요.";
+  if (snapshot.checkedAt) return "조회한 범위에 항목이 없어요.";
+  return "새로고침하면 실제 상태를 가져와요.";
+}
 function Rows({
   snapshot,
   compact = false,
@@ -166,7 +167,8 @@ function Rows({
 }: { snapshot: Snapshot; compact?: boolean; onProject?: (id: string) => void }) {
   const [expanded, setExpanded] = useState(false);
   const rows = snapshot.rows || [];
-  const visible = expanded ? rows : rows.slice(0, compact ? 4 : 8);
+  const limit = compact ? 4 : 8;
+  const visible = expanded ? rows : rows.slice(0, limit);
   return (
     <>
       <div className="deployment-rows">
@@ -209,20 +211,12 @@ function Rows({
           더 보기 · {rows.length - visible.length}개
         </Button>
       )}
-      {expanded && rows.length > (compact ? 4 : 8) && (
+      {expanded && rows.length > limit && (
         <Button variant="ghost" size="sm" onClick={() => setExpanded(false)}>
           접기
         </Button>
       )}
-      {!rows.length && (
-        <p className="deployment-empty">
-          {snapshot.error || snapshot.groups?.some((g) => g.error)
-            ? "조회하지 못했어요. 연결과 권한을 확인해 주세요."
-            : snapshot.checkedAt
-              ? "조회한 범위에 항목이 없어요."
-              : "새로고침하면 실제 상태를 가져와요."}
-        </p>
-      )}
+      {!rows.length && <p className="deployment-empty">{emptySnapshotMessage(snapshot)}</p>}
     </>
   );
 }
@@ -283,6 +277,32 @@ function ServerDeployments({
 }: { snapshot: Snapshot; org: string; canExecute: boolean }) {
   const [opened, setOpened] = useState("");
   if (!snapshot.deploymentLinks?.length) return null;
+  function renderDeploymentAction(t: DeploymentLink) {
+    if (t.github) {
+      const isOpen = opened === t.id;
+      return (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={isOpen}
+          onClick={() => setOpened(isOpen ? "" : t.id)}
+        >
+          {isOpen ? "접기" : "배포·승인"}
+        </Button>
+      );
+    }
+    if (!t.server) return <span className="deployment-note">연결 안 됨</span>;
+    return (
+      <ServerDeployment
+        key={`${org}:${t.id}`}
+        org={org}
+        accountId={snapshot.account.id}
+        target={t.server}
+        label={t.label}
+        canExecute={canExecute}
+      />
+    );
+  }
   return (
     <div className="server-deployments">
       <h4>서버 앱 배포</h4>
@@ -296,27 +316,7 @@ function ServerDeployments({
                 {t.github && ` · ${t.github.reference}`}
               </small>
             </div>
-            {t.github ? (
-              <Button
-                size="sm"
-                variant="outline"
-                aria-expanded={opened === t.id}
-                onClick={() => setOpened(opened === t.id ? "" : t.id)}
-              >
-                {opened === t.id ? "접기" : "배포·승인"}
-              </Button>
-            ) : t.server ? (
-              <ServerDeployment
-                key={`${org}:${t.id}`}
-                org={org}
-                accountId={snapshot.account.id}
-                target={t.server}
-                label={t.label}
-                canExecute={canExecute}
-              />
-            ) : (
-              <span className="deployment-note">연결 안 됨</span>
-            )}
+            {renderDeploymentAction(t)}
           </header>
           <details className="deployment-explanation">
             <summary>배포 방식</summary>

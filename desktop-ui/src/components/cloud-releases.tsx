@@ -17,7 +17,7 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { StatusBadge } from "./ui/status-badge";
+import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
 import "./cloud-releases.css";
 import { withKeys } from "@/lib/keys";
@@ -78,28 +78,29 @@ type Outcome = {
   result?: Row;
   auditSaved: boolean;
 };
-const labels: Record<string, string> = {
-  READY: "준비됨",
-  ERROR: "실패",
-  CANCELED: "취소됨",
-  BUILDING: "빌드 중",
-  QUEUED: "대기 중",
-  INITIALIZING: "준비 중",
-  ACTIVE: "활성",
-  IN_PROGRESS: "진행 중",
-  SUCCEEDED: "성공",
-  FAILED: "실패",
-  ACCEPTED: "접수됨",
+const releaseStates: Record<string, { label: string; tone: StatusTone }> = {
+  READY: { label: "준비됨", tone: "success" },
+  ERROR: { label: "실패", tone: "error" },
+  CANCELED: { label: "취소됨", tone: "neutral" },
+  BUILDING: { label: "빌드 중", tone: "info" },
+  QUEUED: { label: "대기 중", tone: "info" },
+  INITIALIZING: { label: "준비 중", tone: "info" },
+  ACTIVE: { label: "활성", tone: "success" },
+  IN_PROGRESS: { label: "진행 중", tone: "info" },
+  SUCCEEDED: { label: "성공", tone: "success" },
+  FAILED: { label: "실패", tone: "error" },
+  ACCEPTED: { label: "접수됨", tone: "info" },
 };
+
+const confirmationLabels: Record<string, string> = {
+  "운영 반영 승인": "확인하고 적용",
+  "배포 승인": "확인하고 승인",
+  "배포 거절": "확인하고 거절",
+};
+
 function State({ value }: { value: string }) {
-  const tone = ["READY", "SUCCEEDED", "ACTIVE"].includes(value)
-    ? "success"
-    : ["ERROR", "FAILED"].includes(value)
-      ? "error"
-      : ["IN_PROGRESS", "BUILDING", "QUEUED", "INITIALIZING", "ACCEPTED"].includes(value)
-        ? "info"
-        : "neutral";
-  return <StatusBadge tone={tone}>{labels[value] || value}</StatusBadge>;
+  const state = releaseStates[value];
+  return <StatusBadge tone={state?.tone ?? "neutral"}>{state?.label ?? value}</StatusBadge>;
 }
 
 export function CloudReleases({
@@ -614,13 +615,7 @@ export function CloudReleases({
             <Button disabled={disabled || remaining === 0} onClick={() => void confirm()}>
               {busy
                 ? "처리 중…"
-                : summary?.operation === "운영 반영 승인"
-                  ? "확인하고 적용"
-                  : summary?.operation === "배포 승인"
-                    ? "확인하고 승인"
-                    : summary?.operation === "배포 거절"
-                      ? "확인하고 거절"
-                      : "확인하고 배포"}
+                : (confirmationLabels[summary?.operation ?? ""] ?? "확인하고 배포")}
             </Button>
           </DialogFooter>
         </DialogContent>

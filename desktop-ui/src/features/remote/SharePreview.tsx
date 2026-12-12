@@ -5,11 +5,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { attempt } from "../attempt";
 type Link = { id: string; url: string; minutes: number };
+const shareLabels = {
+  page: { ko: "로컬 페이지 스냅숏 공유", en: "Share local page snapshot" },
+  file: { ko: "파일 스냅숏 공유", en: "Share a file snapshot" },
+};
 export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: boolean }) {
   const [minutes, setMinutes] = useState("15");
   const [link, setLink] = useState<Link | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const lifetime = Number(minutes);
+  const isValidLifetime = Number.isInteger(lifetime) && lifetime >= 1 && lifetime <= 60;
+  const canPublish = !busy && !link && !!org && isValidLifetime;
+  const shareLabel = tab ? shareLabels.page : shareLabels.file;
   async function publish() {
     setBusy(true);
     setNotice("");
@@ -18,7 +26,7 @@ export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: 
         const result = await invoke<Link | null>("remote_share_preview", {
           org,
           tab: tab ?? null,
-          minutes: Number(minutes),
+          minutes: lifetime,
         });
         if (result) setLink(result);
       },
@@ -70,25 +78,8 @@ export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: 
           onChange={(e) => setMinutes(e.target.value)}
         />
       </label>
-      <Button
-        variant="outline"
-        disabled={
-          busy ||
-          !!link ||
-          !org ||
-          !Number.isInteger(Number(minutes)) ||
-          Number(minutes) < 1 ||
-          Number(minutes) > 60
-        }
-        onClick={() => void publish()}
-      >
-        {tab
-          ? ko
-            ? "로컬 페이지 스냅숏 공유"
-            : "Share local page snapshot"
-          : ko
-            ? "파일 스냅숏 공유"
-            : "Share a file snapshot"}
+      <Button variant="outline" disabled={!canPublish} onClick={() => void publish()}>
+        {shareLabel[ko ? "ko" : "en"]}
       </Button>
       {link && (
         <p className="flex flex-wrap items-center gap-2 text-[13px]">

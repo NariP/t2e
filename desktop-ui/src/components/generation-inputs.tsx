@@ -8,6 +8,16 @@ import { FileButton } from "./ui/file-button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 export type GenerationMedia = { role: string; url: string; name?: string };
+function acceptedMediaTypes(kind?: string) {
+  switch (kind) {
+    case "image":
+      return "image/png,image/jpeg,image/webp";
+    case "video":
+      return "video/mp4,video/quicktime";
+    default:
+      return "audio/mpeg,audio/wav,audio/x-wav";
+  }
+}
 export function GenerationInputs({
   api,
   model,
@@ -29,7 +39,9 @@ export function GenerationInputs({
   const roles = api.mediaRoles || [];
   const selected = roles.find((r) => r.role === role) || roles[0];
   const selectedRole = selected?.role ?? role;
-  const selectedKind = selected?.kind;
+  const visibleFields = api.inputFields?.filter(
+    (field) => !field.models?.length || field.models.includes(model),
+  );
   function add(rows: GenerationMedia[]) {
     setError("");
     const next = [...media, ...rows];
@@ -55,27 +67,25 @@ export function GenerationInputs({
     <details className="generation-inputs">
       <summary>생성 옵션 · 참조 미디어</summary>
       <div className="generation-options">
-        {api.inputFields
-          ?.filter((f) => !f.models?.length || f.models.includes(model))
-          .map((f) => (
-            <label key={f.key}>
-              {f.label}
-              <Select
-                label={f.label}
-                value={options[f.key] === undefined ? "default" : JSON.stringify(options[f.key])}
-                onValueChange={(value) => {
-                  const next = { ...options };
-                  if (value === "default") delete next[f.key];
-                  else next[f.key] = JSON.parse(value);
-                  onOptions(next);
-                }}
-                options={[
-                  { value: "default", label: "기본값" },
-                  ...f.choices.map((v) => ({ value: JSON.stringify(v), label: String(v) })),
-                ]}
-              />
-            </label>
-          ))}
+        {visibleFields?.map((f) => (
+          <label key={f.key}>
+            {f.label}
+            <Select
+              label={f.label}
+              value={options[f.key] === undefined ? "default" : JSON.stringify(options[f.key])}
+              onValueChange={(value) => {
+                const next = { ...options };
+                if (value === "default") delete next[f.key];
+                else next[f.key] = JSON.parse(value);
+                onOptions(next);
+              }}
+              options={[
+                { value: "default", label: "기본값" },
+                ...f.choices.map((v) => ({ value: JSON.stringify(v), label: String(v) })),
+              ]}
+            />
+          </label>
+        ))}
       </div>
       {!!roles.length && (
         <>
@@ -89,13 +99,7 @@ export function GenerationInputs({
             <FileButton
               multiple
               label="참조 미디어 첨부"
-              accept={
-                selectedKind === "image"
-                  ? "image/png,image/jpeg,image/webp"
-                  : selectedKind === "video"
-                    ? "video/mp4,video/quicktime"
-                    : "audio/mpeg,audio/wav,audio/x-wav"
-              }
+              accept={acceptedMediaTypes(selected?.kind)}
               onFiles={(files) =>
                 void attempt(
                   async () => {

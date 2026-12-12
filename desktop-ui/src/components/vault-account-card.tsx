@@ -19,6 +19,12 @@ export type ResourceResult = {
   checkedAt: string;
 };
 
+function accountStatus(account: Account, result?: ResourceResult, error?: string) {
+  if (account.archived) return "보관됨";
+  if (result) return "조회 확인";
+  if (error) return "연결 확인 필요";
+  return account.hasSecret ? "키 저장됨 · 연동 별도" : "계정 등록됨";
+}
 export function VaultAccountCard({
   account,
   result,
@@ -47,17 +53,7 @@ export function VaultAccountCard({
             {tagLabel(account.org)} · {account.identity || "계정 정보 미입력"}
           </p>
         </div>
-        <span className="vault-status">
-          {account.archived
-            ? "보관됨"
-            : result
-              ? "조회 확인"
-              : error
-                ? "연결 확인 필요"
-                : account.hasSecret
-                  ? "키 저장됨 · 연동 별도"
-                  : "계정 등록됨"}
-        </span>
+        <span className="vault-status">{accountStatus(account, result, error)}</span>
       </div>
       {account.scope && (
         <p className="vault-scope">

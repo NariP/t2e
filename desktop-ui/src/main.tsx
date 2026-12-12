@@ -21,7 +21,10 @@ const DesktopPet = lazy(() =>
 );
 const RemoteApp = lazy(() => import("./components/remote-app"));
 
-if (isTauri() && !remoteWorkspace && !new URLSearchParams(location.search).has("pet")) {
+const isPetWindow = new URLSearchParams(location.search).has("pet");
+const shouldTrackJank = isTauri() && !remoteWorkspace && !isPetWindow;
+
+if (shouldTrackJank) {
   let stop: (() => void) | undefined;
   const apply = (on: boolean) => {
     stop?.();
@@ -42,30 +45,37 @@ if (isTauri() && !remoteWorkspace && !new URLSearchParams(location.search).has("
     }),
   );
 }
+function renderWindow() {
+  if (isPetWindow)
+    return (
+      <Suspense fallback={null}>
+        <DesktopPet />
+      </Suspense>
+    );
+  if (remoteWorkspace)
+    return (
+      <Suspense fallback={null}>
+        <RemoteApp />
+      </Suspense>
+    );
+  return (
+    <Timed id="app">
+      <ConnectionGuide>
+        <ScreenFallback
+          failed={{ ko: "화면을 그리지 못했어요.", en: "Couldn't draw this screen." }}
+        >
+          <App />
+        </ScreenFallback>
+      </ConnectionGuide>
+    </Timed>
+  );
+}
 const root = document.getElementById("root");
 if (!root) throw Error("Missing #root");
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
-    {new URLSearchParams(location.search).has("pet") ? (
-      <Suspense fallback={null}>
-        <DesktopPet />
-      </Suspense>
-    ) : remoteWorkspace ? (
-      <Suspense fallback={null}>
-        <RemoteApp />
-      </Suspense>
-    ) : (
-      <Timed id="app">
-        <ConnectionGuide>
-          <ScreenFallback
-            failed={{ ko: "화면을 그리지 못했어요.", en: "Couldn't draw this screen." }}
-          >
-            <App />
-          </ScreenFallback>
-        </ConnectionGuide>
-      </Timed>
-    )}
-    {!new URLSearchParams(location.search).has("pet") && <CapturePanelHost />}
-    {!new URLSearchParams(location.search).has("pet") && <Toaster />}
+    {renderWindow()}
+    {!isPetWindow && <CapturePanelHost />}
+    {!isPetWindow && <Toaster />}
   </React.StrictMode>,
 );

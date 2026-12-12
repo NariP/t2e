@@ -332,6 +332,13 @@ type FormProps = {
   busy: boolean;
   submit: (r: Omit<Request, "account">) => void;
 };
+function defaultModel(kind: string, baseUrl: Manifest["baseUrl"]) {
+  if (kind === "audio") return "auto";
+  if (kind === "image") return "image-01";
+  if (baseUrl === mini.baseUrl) return "MiniMax-H3";
+  if (baseUrl === byte.baseUrl) return "seedance-2-0";
+  return "doubao-seedance-2-0-260128";
+}
 function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
   const t = (en: string, kr: string) => (ko ? kr : en);
   const m = item.bundle.manifest;
@@ -339,17 +346,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
     .filter((v) => v.operation === "create")
     .map((v) => (v.id === "music" ? "audio" : v.id));
   const [kind, select] = useState(kinds[0] ?? "");
-  const defaultModel = (k: string) =>
-    k === "audio"
-      ? "auto"
-      : k === "image"
-        ? "image-01"
-        : m.baseUrl === mini.baseUrl
-          ? "MiniMax-H3"
-          : m.baseUrl === byte.baseUrl
-            ? "seedance-2-0"
-            : "doubao-seedance-2-0-260128";
-  const [model, changeModel] = useState(defaultModel(kinds[0] ?? ""));
+  const [model, changeModel] = useState(defaultModel(kinds[0] ?? "", m.baseUrl));
   const [prompt, setPrompt] = useState("");
   const [ratio, setRatio] = useState("1:1");
   const [duration, setDuration] = useState(6);
@@ -401,7 +398,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
           value={kind}
           onValueChange={(k) => {
             select(k);
-            changeModel(defaultModel(k));
+            changeModel(defaultModel(k, m.baseUrl));
             setRefs([]);
           }}
           options={kinds.map((v) => ({ value: v, label: v }))}
