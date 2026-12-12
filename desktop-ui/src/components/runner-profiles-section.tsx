@@ -315,7 +315,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                         setEditOrg(profile.orgId ?? "");
                       }}
                     >
-                      이름 변경
+                      편집
                     </Button>
                     {profile.connected && (
                       <Button

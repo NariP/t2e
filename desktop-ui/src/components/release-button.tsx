@@ -31,8 +31,8 @@ export function ReleaseButton() {
       (next) => {
         if (live) setVersion(next);
       },
-      (cause) => {
-        if (live) setError(errorMessage(cause, "업데이트 정보를 불러오지 못했어요."));
+      () => {
+        if (live) setVersion(null);
       },
     );
     return () => {
