@@ -9,9 +9,9 @@ export function themeColor(name: string) {
     theme = current;
   }
   let value = cache.get(name);
-  if (value === undefined) {
+  if (value === undefined || value === "") {
     value = getComputedStyle(root).getPropertyValue(`--${name}`).trim();
-    cache.set(name, value);
+    if (value) cache.set(name, value);
   }
   return value;
 }

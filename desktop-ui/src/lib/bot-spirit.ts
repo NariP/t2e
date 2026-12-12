@@ -1,4 +1,4 @@
-import { themeColor } from "./theme-color";
+import { themeColor } from "./theme-color.ts";
 type Ctx = CanvasRenderingContext2D;
 type Pen = Pick<
   Ctx,
@@ -395,18 +395,65 @@ export function morphPose(a: SpiritPose, b: SpiritPose, f: number): SpiritPose {
   };
 }
 
-const mix = (a: string, b: string, t: number) => {
-  const p = (h: string) => [1, 3, 5].map((i) => Number.parseInt(h.slice(i, i + 2), 16));
-  const x = p(a);
-  const y = p(b);
-  return `#${x
-    .map((v, i) =>
-      Math.round(v + ((y[i] ?? v) - v) * t)
-        .toString(16)
-        .padStart(2, "0"),
-    )
-    .join("")}`;
-};
+function parseHexRgb(text: string): [number, number, number] | null {
+  if (!text.startsWith("#")) return null;
+  const body = text.slice(1);
+  if (body.length === 3 || body.length === 4) {
+    const c0 = body.charAt(0);
+    const c1 = body.charAt(1);
+    const c2 = body.charAt(2);
+    const r = Number.parseInt(c0 + c0, 16);
+    const g = Number.parseInt(c1 + c1, 16);
+    const b = Number.parseInt(c2 + c2, 16);
+    return Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b) ? null : [r, g, b];
+  }
+  if (body.length === 6 || body.length === 8) {
+    const r = Number.parseInt(body.slice(0, 2), 16);
+    const g = Number.parseInt(body.slice(2, 4), 16);
+    const b = Number.parseInt(body.slice(4, 6), 16);
+    return Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b) ? null : [r, g, b];
+  }
+  return null;
+}
+
+function parseRgb(color: string): [number, number, number] | null {
+  const text = color.trim();
+  const hex = parseHexRgb(text);
+  if (hex) return hex;
+  const match = /^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/iu.exec(text);
+  if (!match) return null;
+  const r = Number.parseInt(match[1] ?? "", 10);
+  const g = Number.parseInt(match[2] ?? "", 10);
+  const b = Number.parseInt(match[3] ?? "", 10);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+  return [Math.min(255, r), Math.min(255, g), Math.min(255, b)];
+}
+
+function formatHex(rgb: [number, number, number]): string {
+  const parts = rgb.map((v) =>
+    Math.min(255, Math.max(0, Math.round(v)))
+      .toString(16)
+      .padStart(2, "0"),
+  );
+  return `#${parts.join("")}`;
+}
+
+export function mixColor(a: string, b: string, t: number): string {
+  const x = parseRgb(a);
+  const y = parseRgb(b);
+  if (!x && !y) return a;
+  if (!x && y) return formatHex(y);
+  if (x && !y) return formatHex(x);
+  if (!x || !y) return a;
+  const ratio = Math.min(1, Math.max(0, t));
+  return formatHex([
+    x[0] + (y[0] - x[0]) * ratio,
+    x[1] + (y[1] - x[1]) * ratio,
+    x[2] + (y[2] - x[2]) * ratio,
+  ]);
+}
+
+const mix = mixColor;
 
 function bend(c: Ctx, wag: number): Pen {
   const W = (x: number, y: number): [number, number] => {
