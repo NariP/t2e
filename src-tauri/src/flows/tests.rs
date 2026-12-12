@@ -69,3 +69,58 @@ fn a_step_that_asks_the_user_pauses_the_flow_and_continues_from_the_same_task() 
     assert_eq!(finished["steps"][0]["state"], "done");
     assert_eq!(runs.len(), 1);
 }
+
+#[test]
+fn completed_task_with_an_unsettled_delivery_defers_the_next_step() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');
+      INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    let id = Uuid::new_v4();
+    let act = |v| serde_json::from_value(v).unwrap();
+    handle(home.path(),"parent",act(json!({"op":"propose","id":id,"draft":{"title":"Release","steps":[{"kind":"work","title":"Draft","project":"p"},{"kind":"work","title":"Review","project":"p"}]},"options":{"runner":"claude","model":""}})),|_,_|panic!()).unwrap();
+    let mut runs = 0;
+    let mut run = |turn: &Turn, _: Options| {
+        runs += 1;
+        model::delegation::report(&db, &turn.id, &turn.request, "ok", "done")?;
+        if runs == 1 {
+            db.execute(
+                "INSERT INTO deliveries VALUES('active',?,'User turn','submitted')",
+                [&turn.id],
+            )
+            .map_err(err)?;
+        }
+        Ok(())
+    };
+    for op in ["approve", "resume"] {
+        handle(
+            home.path(),
+            "parent",
+            act(json!({"op":op,"id":id,"rev":body(&db,id)["rev"]})),
+            &mut run,
+        )
+        .unwrap();
+        assert_eq!(body(&db, id)["state"], "waiting");
+    }
+    db.execute("UPDATE deliveries SET thread='parent'", [])
+        .unwrap();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"resume","id":id,"rev":body(&db,id)["rev"]})),
+        &mut run,
+    )
+    .unwrap();
+    assert_eq!(body(&db, id)["state"], "waiting");
+    db.execute("UPDATE deliveries SET state='done'", [])
+        .unwrap();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"resume","id":id,"rev":body(&db,id)["rev"]})),
+        &mut run,
+    )
+    .unwrap();
+    assert_eq!(runs, 2);
+    assert_eq!(body(&db, id)["state"], "done");
+}

@@ -1,3 +1,5 @@
+#[path = "../build_lock.rs"]
+mod build_lock;
 use super::{panels, Context, Result, Scope};
 use crate::organizations::terminal_keys::{self, Selection};
 use crate::renderer::terminals::Terminals;
@@ -62,6 +64,10 @@ pub(super) fn call_with(
     }
     let project = scope.space.as_str();
     match action.as_str() {
+        "lock" => {
+            let root = crate::storage::project_host::project_folder(ctx.root, project)?;
+            Ok(json!({"lock":build_lock::status(ctx.db,&root)?}))
+        }
         "list" => Ok(json!({"projectId": project, "terminals": terminals.list(project)?})),
         "keys" => Ok(json!({"keys": terminal_keys::metadata(ctx.root, &scope.org)?})),
         "open" => {
@@ -86,7 +92,12 @@ pub(super) fn call_with(
                     &terminals.read(&id, args["since"].as_u64().unwrap_or(0))?,
                 )),
                 "write" => {
-                    terminals.write(&id, &text(args, "text")?)?;
+                    let input = text(args, "text")?;
+                    if let Some(command) = build_lock::heavy(&input) {
+                        let root = crate::storage::project_host::project_folder(ctx.root, project)?;
+                        return build_lock::write(ctx.db, &root, ctx.thread, &id, &input, &command);
+                    }
+                    terminals.write(&id, &input)?;
                     Ok(json!({"written": true}))
                 }
                 "close" => {
@@ -96,7 +107,7 @@ pub(super) fn call_with(
                 _ => Ok(panels::opened(scope, args, "terminal", ui)),
             }
         }
-        _ => Err("Choose action list, keys, open, read, write, show or close.".into()),
+        _ => Err("Choose action list, lock, keys, open, read, write, show or close.".into()),
     }
 }
 

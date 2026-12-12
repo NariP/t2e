@@ -1,3 +1,4 @@
+pub(crate) mod improvement;
 use crate::{
     artifacts,
     external_logs::skills,
