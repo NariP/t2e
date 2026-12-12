@@ -67,6 +67,7 @@ pub enum Action {
         enabled: bool,
         language: String,
     },
+    OpenThreads,
 }
 fn drafts(db: &Connection, org: &str) -> Result<Value> {
     let mut q=db.prepare("SELECT json_object('id',id,'text',text,'runner',runner,'done',json(CASE WHEN done THEN 'true' ELSE 'false' END),'created',created) FROM saved_requests WHERE org=? ORDER BY id DESC").map_err(err)?;
@@ -165,6 +166,7 @@ fn dispatch_visible(
             set_report(db, org, &bot, &time, enabled, &language)?;
             report(db, org, &bot)
         }
+        Action::OpenThreads => serde_json::to_value(open_threads::list(db, org, &[])?).map_err(err),
     }
 }
 #[tauri::command(async)]

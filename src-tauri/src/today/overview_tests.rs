@@ -62,3 +62,183 @@ fn queue_and_decisions_count_unique_visible_conversations() {
     .unwrap();
     assert_eq!(summary(&root, None).unwrap()["running"], 0);
 }
+
+#[test]
+fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(tmp.path().to_owned()).unwrap();
+    let db = database(&root.0).unwrap();
+    crate::inbox::model::setup(&db).unwrap();
+    crate::routines::model::install(&db).unwrap();
+
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('proj-a','project','Alpha','a')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO threads(id,space,title) VALUES('thr-a','proj-a','Release')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO messages(id,thread,role,body) VALUES(77,'thr-a','assistant','Check billing cancel')",
+        [],
+    )
+    .unwrap();
+
+    db.execute(
+        "INSERT INTO journal(id,kind,org,project,day,tag,title,body,source,evidence) VALUES
+        (1,'todo','a','proj-a','2026-12-13','ops','Cancel subscription','','77',''),
+        (2,'todo','a','proj-a','2026-12-12','ops','Finished todo','','77','Done in PR #4'),
+        (3,'memo','a','proj-a','2026-12-12','ops','Just a memo','',NULL,'')",
+        [],
+    )
+    .unwrap();
+
+    db.execute(
+        "INSERT INTO inbox_sources(id,org,name,config) VALUES
+        ('src-slack','a','Slack','{\"name\":\"Slack\",\"service\":\"slack\",\"connector\":\"00000000-0000-0000-0000-000000000001\",\"revision\":1,\"readAction\":\"read\",\"replyAction\":\"reply\",\"target\":\"C1\",\"place\":\"#ops\"}')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important,unread,at,url) VALUES
+        (10,'src-slack','ext-10','Alex','Reply on contract','Need signoff','#ops','thread-10',1,1,1,1797100000,'https://example.invalid/msg/10'),
+        (11,'src-slack','ext-11','Alex','FYI update','No reply needed','#ops','',0,0,1,1797100000,''),
+        (12,'src-slack','ext-12','Alex','Archived reply','Old','#ops','thread-12',1,1,1,1797100000,''),
+        (13,'src-slack','ext-13','Alex','Already read reply','Done','#ops','thread-13',1,1,0,1797100000,''),
+        (14,'src-slack','ext-14','Alex','Replied thread','Sent','#ops','thread-14',1,1,1,1797100000,'')",
+        [],
+    )
+    .unwrap();
+    db.execute("INSERT INTO inbox_archived(notice) VALUES(12)", [])
+        .unwrap();
+    db.execute(
+        "INSERT INTO inbox_replies(ticket,notice,body,phase,source_config,reviewed_target) VALUES('tkt-14',14,'Sent ok','sent','{}','thread-14')",
+        [],
+    )
+    .unwrap();
+
+    db.execute(
+        "INSERT INTO routines(id,org,definition,enabled,next_at) VALUES
+        ('rtn-rem','a','{\"name\":\"Follow up invoice\",\"project\":\"proj-a\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"thread\":\"thr-a\",\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',1,1797200000),
+        ('rtn-task','a','{\"name\":\"Nightly build\",\"project\":\"proj-a\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Build\",\"thread\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"daily\"},\"artifactRef\":null,\"purpose\":\"task\"}',1,1797200000),
+        ('rtn-off','a','{\"name\":\"Paused reminder\",\"project\":\"proj-a\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"thread\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',0,1797200000)",
+        [],
+    )
+    .unwrap();
+
+    let all = summary(&root, None).unwrap();
+    let threads = all["openThreads"]
+        .as_array()
+        .expect("today_overview must include openThreads array");
+    assert_eq!(threads.len(), 3, "{threads:?}");
+
+    let journal_item = threads
+        .iter()
+        .find(|item| item["sourceKind"] == "journal")
+        .expect("journal open thread");
+    assert_eq!(journal_item["id"], "journal:1");
+    assert_eq!(journal_item["org"], "a");
+    assert_eq!(journal_item["sourceId"], "1");
+    assert_eq!(journal_item["sourceRef"], "msg:#77");
+    assert_eq!(journal_item["title"], "Cancel subscription");
+    assert_eq!(journal_item["dueAt"], "2026-12-13");
+    assert_eq!(journal_item["projectId"], "proj-a");
+    assert!(journal_item["routineId"].is_null());
+
+    let notice_item = threads
+        .iter()
+        .find(|item| item["sourceKind"] == "notice")
+        .expect("notice open thread");
+    assert_eq!(notice_item["id"], "notice:10");
+    assert_eq!(notice_item["org"], "a");
+    assert_eq!(notice_item["sourceId"], "10");
+    assert_eq!(notice_item["sourceRef"], "https://example.invalid/msg/10");
+    assert_eq!(notice_item["title"], "Reply on contract");
+    assert!(notice_item["dueAt"].as_str().is_some());
+
+    let routine_item = threads
+        .iter()
+        .find(|item| item["sourceKind"] == "routine")
+        .expect("routine open thread");
+    assert_eq!(routine_item["id"], "routine:rtn-rem");
+    assert_eq!(routine_item["org"], "a");
+    assert_eq!(routine_item["sourceId"], "rtn-rem");
+    assert_eq!(routine_item["sourceRef"], "thread:#thr-a");
+    assert_eq!(routine_item["title"], "Follow up invoice");
+    assert_eq!(routine_item["projectId"], "proj-a");
+    assert_eq!(routine_item["routineId"], "rtn-rem");
+    assert!(routine_item["dueAt"].as_str().is_some());
+
+    db.execute("UPDATE journal SET evidence='Cancelled' WHERE id=1", [])
+        .unwrap();
+    db.execute("UPDATE notices SET unread=0 WHERE id=10", [])
+        .unwrap();
+    db.execute("UPDATE routines SET enabled=0 WHERE id='rtn-rem'", [])
+        .unwrap();
+
+    let after_gc = summary(&root, None).unwrap();
+    assert_eq!(after_gc["openThreads"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn open_threads_excludes_hidden_organizations_under_f15_07_privacy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(tmp.path().to_owned()).unwrap();
+    let db = database(&root.0).unwrap();
+    crate::inbox::model::setup(&db).unwrap();
+    crate::routines::model::install(&db).unwrap();
+
+    for (space, org) in [("pa", "a"), ("pb", "b")] {
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org) VALUES(?,'project',?,?)",
+            params![space, space, org],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO journal(id,kind,org,project,day,tag,title,body,source,evidence) VALUES
+        (1,'todo','a','pa','2026-12-13','ops','Visible todo','',NULL,''),
+        (2,'todo','b','pb','2026-12-13','ops','Hidden org todo','',NULL,'')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO inbox_sources(id,org,name,config) VALUES
+        ('sa','a','Slack A','{\"name\":\"Slack A\",\"service\":\"slack\",\"connector\":\"00000000-0000-0000-0000-000000000001\",\"revision\":1,\"readAction\":\"read\",\"replyAction\":\"reply\",\"target\":\"C1\",\"place\":\"#a\"}'),
+        ('sb','b','Slack B','{\"name\":\"Slack B\",\"service\":\"slack\",\"connector\":\"00000000-0000-0000-0000-000000000002\",\"revision\":1,\"readAction\":\"read\",\"replyAction\":\"reply\",\"target\":\"C2\",\"place\":\"#b\"}')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important,unread) VALUES
+        (1,'sa','e1','Alice','Visible reply','Ping','#a','t1',1,1,1),
+        (2,'sb','e2','Bob','Hidden reply','Ping','#b','t2',1,1,1)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO routines(id,org,definition,enabled,next_at) VALUES
+        ('ra','a','{\"name\":\"Visible reminder\",\"project\":\"pa\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"thread\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',1,1797200000),
+        ('rb','b','{\"name\":\"Hidden reminder\",\"project\":\"pb\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"thread\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',1,1797200000)",
+        [],
+    )
+    .unwrap();
+
+    root.write(
+        "preferences",
+        &json!({"privacy":{"enabled":true,"organizations":["b"],"bots":[]}}),
+    )
+    .unwrap();
+
+    let all = summary(&root, None).unwrap();
+    let threads = all["openThreads"].as_array().unwrap();
+    assert_eq!(threads.len(), 3);
+    assert!(threads.iter().all(|item| item["org"] == "a"));
+
+    let direct = crate::today::open_threads::list(&db, "all", &[String::from("b")]).unwrap();
+    assert_eq!(direct.len(), 3);
+    assert!(direct.iter().all(|item| item.org == "a"));
+}
