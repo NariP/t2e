@@ -213,3 +213,38 @@ fn skill_and_command_folders_per_runner_stay_the_same() {
         "Unknown runner."
     );
 }
+
+#[test]
+fn creating_first_user_skill_syncs_symlink_into_existing_isolated_profiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile_root = dir.path().join("app-profile");
+    fs::create_dir_all(&profile_root).unwrap();
+
+    let claude_prof =
+        crate::onboarding::profiles::active_profile(&profile_root, RunnerId::Claude).unwrap();
+    assert!(!claude_prof.dir.join("skills").exists());
+
+    let prev_root = std::env::var_os("T2E_PROFILE_ROOT");
+    std::env::set_var("T2E_PROFILE_ROOT", &profile_root);
+    let res = handle(
+        &ProfileRoot(profile_root.clone()),
+        None,
+        "claude".into(),
+        serde_json::from_value(json!({
+            "op": "create",
+            "scope": "User",
+            "folder": "first-skill",
+            "content": "---\nname: first-skill\n---\nHello.\n",
+            "revision": ""
+        }))
+        .unwrap(),
+    );
+    if let Some(v) = prev_root {
+        std::env::set_var("T2E_PROFILE_ROOT", v);
+    } else {
+        std::env::remove_var("T2E_PROFILE_ROOT");
+    }
+    res.unwrap();
+
+    assert!(claude_prof.dir.join("skills/first-skill/SKILL.md").exists());
+}

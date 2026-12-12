@@ -75,3 +75,30 @@ test("empty development profile opens without importing; a symlinked source is r
     /regular file/,
   );
 });
+
+test("cloned development SQLite strips runner_profiles.account_hint without changing source", async (t) => {
+  const source = await mkdtemp(join(tmpdir(), "t2e-dev-profiles-"));
+  t.after(() => rm(source, { recursive: true, force: true }));
+  const db = new DatabaseSync(join(source, "workspace.sqlite3"));
+  t.after(() => db.close());
+  db.exec(
+    "CREATE TABLE runner_profiles(id TEXT PRIMARY KEY, runner TEXT NOT NULL, label TEXT NOT NULL, account_hint TEXT NOT NULL DEFAULT '', org_id TEXT, is_active INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);" +
+      "INSERT INTO runner_profiles VALUES('prof_claude_work','claude','회사','real-user@work.example','company',1,100,100);",
+  );
+  await withDevProfile(source, async (env) => {
+    const copy = new DatabaseSync(join(env.T2E_PROFILE_ROOT, "workspace.sqlite3"));
+    try {
+      const row = copy
+        .prepare("SELECT label, account_hint FROM runner_profiles WHERE id=?")
+        .get("prof_claude_work");
+      assert.equal(row.label, "회사");
+      assert.equal(row.account_hint, "");
+    } finally {
+      copy.close();
+    }
+  });
+  const srcRow = db
+    .prepare("SELECT account_hint FROM runner_profiles WHERE id=?")
+    .get("prof_claude_work");
+  assert.equal(srcRow.account_hint, "real-user@work.example");
+});

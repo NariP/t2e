@@ -324,6 +324,20 @@ pub fn activate_profile(
     profile_by_id(root, &target.id)
 }
 
+pub fn sync_shared_assets(
+    root: &Path,
+    runner: RunnerId,
+    home: Option<&Path>,
+) -> Result<(), String> {
+    let profiles = list_profiles(root)?;
+    let adapter = auth_adapter(runner);
+    for profile in profiles.into_iter().filter(|p| p.runner == runner) {
+        ensure_dir(&profile.dir)?;
+        adapter.prepare_profile_dir(&profile.dir, home)?;
+    }
+    Ok(())
+}
+
 pub fn update_profile(
     root: &Path,
     profile_id: &str,

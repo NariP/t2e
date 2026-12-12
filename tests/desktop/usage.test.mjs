@@ -523,3 +523,78 @@ test("balance connector account dropdown lists eligible accounts for the bound s
   const last = app.backend.calls.filter((c) => c.command === "usage_balances").at(-1);
   assert.equal(last.args.action.binding.account, "acc-sample");
 });
+
+test("the usage page lists per-profile breakdown alongside a separate terminal direct usage row", async (t) => {
+  const app = await openApp(t, {
+    language: "ko",
+    sections: { organizations },
+    commands: {
+      get_usage: () => ({
+        collectedAt: new Date().toISOString(),
+        startDate: "2026-12-06",
+        today: "2026-12-12",
+        filesScanned: 3,
+        warnings: [],
+        claudeFound: true,
+        codexFound: true,
+        pricingDate: "2026-10-27",
+        rows: [
+          {
+            date: "2026-12-12",
+            provider: "claude",
+            model: "claude-sonnet-4-5",
+            tokens: { input: 1_500_000, cacheRead: 0, cacheWrite: 0, cacheWriteHour: 0, output: 0 },
+            requests: 3,
+            sessions: 2,
+            estimatedUsd: 4.5,
+            appTokens: {
+              input: 1_000_000,
+              cacheRead: 0,
+              cacheWrite: 0,
+              cacheWriteHour: 0,
+              output: 0,
+            },
+            appRequests: 2,
+            appUsd: 3.0,
+          },
+        ],
+        profiles: [
+          {
+            key: "profile:prof_claude_work",
+            kind: "profile",
+            provider: "claude",
+            profileId: "prof_claude_work",
+            label: "회사",
+            orgId: "personal",
+            tokens: { input: 1_000_000, cacheRead: 0, cacheWrite: 0, cacheWriteHour: 0, output: 0 },
+            requests: 2,
+            sessions: 1,
+            estimatedUsd: 3.0,
+          },
+          {
+            key: "terminal",
+            kind: "terminal",
+            provider: null,
+            profileId: null,
+            label: "터미널 직접 사용",
+            orgId: null,
+            tokens: { input: 500_000, cacheRead: 0, cacheWrite: 0, cacheWriteHour: 0, output: 0 },
+            requests: 1,
+            sessions: 1,
+            estimatedUsd: 1.5,
+          },
+        ],
+      }),
+    },
+  });
+  const page = await usagePage(app);
+  const view = app.view;
+  const list = await view.find(
+    () => page.querySelector('[aria-label="프로필별 사용량"]'),
+    "per-profile usage breakdown",
+  );
+  assert.match(list.textContent, /회사/);
+  assert.match(list.textContent, /\$3\.00/);
+  assert.match(list.textContent, /터미널 직접 사용/);
+  assert.match(list.textContent, /\$1\.50/);
+});

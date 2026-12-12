@@ -2,9 +2,15 @@ import { Select } from "@/components/ui/select";
 import { appToast, notifyFailure } from "@/components/ui/toast";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import { type Provider, providerName } from "@/lib/providers";
-import { activateRunnerProfile, useRunnerProfiles } from "@/lib/runner-profiles";
+import {
+  activateRunnerProfile,
+  displayProfileMeta,
+  filterVisibleProfiles,
+  useRunnerProfiles,
+} from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
 import { type ModelChoice, call, nativeWorkspace } from "@/lib/workspace";
@@ -71,11 +77,16 @@ export function ModelSettings({
     if (openRequest) setExpanded(true);
   }
   const { status: profilesStatus } = useRunnerProfiles();
+  const hide = useHide();
   const providerProfiles = profilesStatus?.providers?.[provider] ?? null;
+  const visibleProfiles = providerProfiles
+    ? filterVisibleProfiles(providerProfiles.profiles, hide)
+    : [];
   const activeProfile =
-    providerProfiles?.profiles?.find(
-      (item) => item.id === providerProfiles.activeProfileId || item.isActive,
+    visibleProfiles.find(
+      (item) => item.id === providerProfiles?.activeProfileId || item.isActive,
     ) ?? null;
+  const activeDisplay = activeProfile ? displayProfileMeta(activeProfile, hide) : null;
   const activeProfileKey = activeProfile?.id ?? "";
   const [switchingProfile, setSwitchingProfile] = useState(false);
   const [models, setModels] = useState<ModelChoice[] | null>(null);
@@ -226,12 +237,12 @@ export function ModelSettings({
           type="button"
           className="composer-model-trigger"
           disabled={disabled}
-          aria-label={`모델 및 에포트: ${modelName}, ${effortName}${activeProfile ? `, 프로필 ${activeProfile.label}` : ""}`}
+          aria-label={`모델 및 에포트: ${modelName}, ${effortName}${activeDisplay ? `, 프로필 ${activeDisplay.label}` : ""}`}
         >
-          {activeProfile && (
+          {activeDisplay && (
             <span className="composer-profile-name">
-              {activeProfile.label}
-              {!activeProfile.connected ? " (!)" : ""}
+              {activeDisplay.label}
+              {!activeProfile?.connected ? " (!)" : ""}
             </span>
           )}
           <span className="composer-model-name">{modelName}</span>
@@ -268,10 +279,13 @@ export function ModelSettings({
               value={activeProfile?.id ?? providerProfiles.activeProfileId}
               disabled={disabled || switchingProfile}
               onValueChange={(value) => void handleProfileSwitch(value)}
-              options={providerProfiles.profiles.map((item) => ({
-                value: item.id,
-                label: `${item.label}${item.accountHint ? ` (${item.accountHint})` : item.connected ? "" : " · 로그인 필요"}`,
-              }))}
+              options={visibleProfiles.map((item) => {
+                const shown = displayProfileMeta(item, hide);
+                return {
+                  value: item.id,
+                  label: `${shown.label}${shown.accountHint ? ` (${shown.accountHint})` : item.connected ? "" : " · 로그인 필요"}`,
+                };
+              })}
             />
           </div>
         )}

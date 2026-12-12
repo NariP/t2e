@@ -1147,6 +1147,77 @@ fn a_limit_moves_to_the_next_installed_runner_with_a_continue_prompt() {
 }
 
 #[test]
+fn fallback_strategy_skips_unready_runners_and_respects_disabled_strategy() {
+    struct MapReadiness {
+        claude: bool,
+        codex: bool,
+        gemini: bool,
+    }
+    impl super::fallback::RunnerReadiness for MapReadiness {
+        fn is_ready(
+            &self,
+            _: Option<&std::path::Path>,
+            runner: crate::onboarding::RunnerId,
+        ) -> bool {
+            match runner {
+                crate::onboarding::RunnerId::Claude => self.claude,
+                crate::onboarding::RunnerId::Codex => self.codex,
+                crate::onboarding::RunnerId::Gemini => self.gemini,
+            }
+        }
+    }
+
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let id = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Fallback"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let turn_req = Turn {
+        id: id.clone(),
+        request: "turn-strategy".into(),
+        text: "Continue please".into(),
+    };
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+
+    let disabled = super::fallback::DisabledFallbackStrategy;
+    assert_eq!(
+        super::fallback::plan_with_strategy(&db, &turn_req, &turn_req.request, &options, &disabled)
+            .unwrap(),
+        None
+    );
+
+    let skip_codex = super::fallback::ActiveProfileCrossRunnerStrategy::new(MapReadiness {
+        claude: true,
+        codex: false,
+        gemini: true,
+    });
+    let planned = super::fallback::plan_with_strategy(
+        &db,
+        &turn_req,
+        &turn_req.request,
+        &options,
+        &skip_codex,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(planned.contains("Gemini"), "{planned}");
+    let runner: String = db
+        .query_row(
+            "SELECT json_extract(options,'$.runner') FROM followups WHERE thread=?",
+            [&id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(runner, "gemini");
+}
+
+#[test]
 fn the_reply_is_saved_while_a_background_job_process_holds_a_write_on_the_profile() {
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();

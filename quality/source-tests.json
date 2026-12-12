@@ -3535,5 +3535,150 @@
       "F05-04",
       "F09-07"
     ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::profiles::tests::seeds_default_profile_per_runner_and_supports_manual_crud_switching",
+    "ids": [
+      "N-01",
+      "F15-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::profiles::tests::busy_runner_blocks_profile_switch_logout_and_delete_until_run_finishes",
+    "ids": [
+      "F15-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "onboarding::profiles::tests::isolated_profile_dirs_do_not_inherit_or_follow_external_home_logins",
+    "ids": [
+      "N-01",
+      "F15-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "usage::tests::quota_snapshots_stay_isolated_per_active_profile",
+    "ids": [
+      "F10-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "usage::tests::report_breaks_down_isolated_profiles_separately_from_direct_terminal_usage",
+    "ids": [
+      "F10-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::model::tests::fallback_strategy_skips_unready_runners_and_respects_disabled_strategy",
+    "ids": [
+      "F01-18"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "external_logs::skills::tests::creating_first_user_skill_syncs_symlink_into_existing_isolated_profiles",
+    "ids": [
+      "F08-14"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::settings::tests::settings_tool_lists_and_manually_switches_runner_profile_respecting_hidden_orgs",
+    "ids": [
+      "F15-04",
+      "F15-07"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-profiles.test.mjs",
+    "name": "codexStorage never symlinks external auth.json or config.toml and links skills safely",
+    "ids": [
+      "N-01",
+      "F15-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-profiles.test.mjs",
+    "name": "ensureGeminiProxy writes mcp_config.json inside isolated runnerProfileDir without touching real HOME",
+    "ids": [
+      "N-01",
+      "F15-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-profiles.test.mjs",
+    "name": "agent-bridge injects isolated profile directories into Claude, Codex, and Gemini subprocesses",
+    "ids": [
+      "N-01",
+      "F15-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/runner-profiles.test.mjs",
+    "name": "externalSessions does not let isolated runnerProfileDir override personal external Codex lookup",
+    "ids": [
+      "F01-11"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/runner-profiles.test.mjs",
+    "name": "input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens AI · 프로필 settings",
+    "ids": [
+      "F15-03",
+      "F10-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/runner-profiles.test.mjs",
+    "name": "Settings AI · 프로필 tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection",
+    "ids": [
+      "F15-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/runner-profiles.test.mjs",
+    "name": "hide mode masks hidden-org profiles and MCP / Figma panels show active profile badges and refresh on profile switch",
+    "ids": [
+      "F15-07",
+      "F08-12",
+      "F08-13"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/usage.test.mjs",
+    "name": "the usage page lists per-profile breakdown alongside a separate terminal direct usage row",
+    "ids": [
+      "F10-01"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/onboarding/dev-profile.test.mjs",
+    "name": "cloned development SQLite strips runner_profiles.account_hint without changing source",
+    "ids": [
+      "F17-03"
+    ]
   }
 ]

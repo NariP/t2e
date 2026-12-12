@@ -16,6 +16,7 @@ import { createInterface } from "node:readline";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { codexStorage } from "../../integrations/agent-bridge/codex-storage.ts";
+import { externalSessions } from "../../integrations/agent-bridge/external-sessions.ts";
 import { ensureGeminiProxy } from "../../integrations/agent-bridge/gemini-tools.ts";
 
 const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
@@ -159,5 +160,53 @@ exec "${process.execPath}" "${fake}" ${kind} "$@"
       assert.equal(seen.HOME, profDir);
       assert.equal(seen.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
     }
+  }
+});
+
+test("externalSessions does not let isolated runnerProfileDir override personal external Codex lookup", async () => {
+  const root = makeTmp("t2e-ext-iso-");
+  const home = join(root, "home");
+  const bin = join(root, "bin");
+  const profDir = join(root, "runner-profiles/codex/prof_work");
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(profDir, { recursive: true });
+
+  const codexBin = join(bin, "codex");
+  writeFileSync(
+    codexBin,
+    `#!${process.execPath}
+import { createInterface } from "node:readline";
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(join(root, "codex-home.txt"))}, String(process.env.CODEX_HOME ?? "__UNSET__"));
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") process.stdout.write(JSON.stringify({ id: msg.id, result: {} }) + "\\n");
+  if (msg.method === "thread/list") process.stdout.write(JSON.stringify({ id: msg.id, result: { data: [{ id: "ext-1", preview: "Terminal Thread", cwd: "/tmp", updatedAt: 1700000000 }], nextCursor: null } }) + "\\n");
+});
+`,
+  );
+  chmodSync(codexBin, 0o755);
+
+  const prevHome = process.env.HOME;
+  const prevCodex = process.env.CODEX_HOME;
+  process.env.HOME = home;
+  process.env.CODEX_HOME = profDir;
+  try {
+    const res = await externalSessions({
+      provider: "codex",
+      action: "list",
+      codexPath: codexBin,
+      runnerProfileDir: profDir,
+      runnerProfileDirs: { codex: profDir },
+    });
+    assert.equal(res.sessions.length, 1);
+    assert.equal(res.sessions[0].title, "Terminal Thread");
+    const seenCodexHome = readFileSync(join(root, "codex-home.txt"), "utf8");
+    assert.notEqual(seenCodexHome, profDir);
+  } finally {
+    process.env.HOME = prevHome;
+    if (prevCodex === undefined) Reflect.deleteProperty(process.env, "CODEX_HOME");
+    else process.env.CODEX_HOME = prevCodex;
   }
 });

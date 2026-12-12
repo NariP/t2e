@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{BufRead, BufReader, Seek, SeekFrom},
+    path::PathBuf,
     time::UNIX_EPOCH,
 };
 fn stamp(v: &Value) -> Option<i64> {
@@ -47,12 +48,20 @@ enum Line {
     Partial,
     End,
 }
+fn default_source() -> String {
+    "direct".into()
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Cursor {
     offset: u64,
     session: String,
     model: String,
     previous: Value,
+    #[serde(default = "default_source")]
+    pub(crate) source: String,
+    #[serde(default)]
+    pub(crate) profile_id: String,
 }
 impl Default for Cursor {
     fn default() -> Self {
@@ -61,6 +70,8 @@ impl Default for Cursor {
             session: String::new(),
             model: "unknown".into(),
             previous: Value::Null,
+            source: default_source(),
+            profile_id: String::new(),
         }
     }
 }
@@ -129,7 +140,7 @@ pub(crate) fn codex(
         let opt = &payload["rate_limits"][name];
         if let (Some(used), Some(reset)) = (opt["used_percent"].as_f64(), opt["resets_at"].as_i64())
         {
-            limit(db, provider, name, used, reset, at)?
+            limit_profile(db, provider, &c.profile_id, name, used, reset, at)?
         }
     }
     if !range.is_object() {
@@ -143,11 +154,16 @@ pub(crate) fn codex(
         n(range, "output_tokens"),
         n(range, "cached_input_tokens")
     );
+    let source = if c.source.is_empty() {
+        "direct"
+    } else {
+        c.source.as_str()
+    };
     record(
         db,
         Entry {
             provider,
-            source: "direct",
+            source,
             event: &event,
             session: &c.session,
             model: &c.model,
@@ -162,6 +178,7 @@ pub(crate) fn claude(
     v: &Value,
     provider: &str,
     (start, now): (i64, i64),
+    c: &Cursor,
 ) -> Result<()> {
     let Some(at) = stamp(v).filter(|t| *t >= start && *t <= now) else {
         return Ok(());
@@ -177,7 +194,7 @@ pub(crate) fn claude(
                 name,
                 "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet"
             ) {
-                limit(db, provider, name, used * 100., reset, at)?;
+                limit_profile(db, provider, &c.profile_id, name, used * 100., reset, at)?;
             }
         }
     }
@@ -192,11 +209,16 @@ pub(crate) fn claude(
     ) else {
         return Ok(());
     };
+    let source = if c.source.is_empty() {
+        "direct"
+    } else {
+        c.source.as_str()
+    };
     record(
         db,
         Entry {
             provider,
-            source: "direct",
+            source,
             event: &format!("{sid}:{id}"),
             session: sid,
             model: name,
@@ -211,18 +233,15 @@ pub(super) struct Scanned {
     pub files: usize,
     pub bytes: u64,
 }
-pub(super) fn scan(db: &mut Connection, home: &Path, now: i64) -> Result<Scanned> {
+fn scan_roots(
+    db: &mut Connection,
+    roots: Vec<(&'static dyn RunnerAdapter, PathBuf, &'static str, String)>,
+    now: i64,
+) -> Result<Scanned> {
     use std::os::unix::fs::MetadataExt;
     let since = period(now)?;
     let mut scanned = Scanned::default();
-    for (adapter, dir) in RunnerId::ALL.into_iter().flat_map(|id| {
-        let adapter = id.adapter();
-        adapter
-            .session_logs()
-            .iter()
-            .map(move |dir| (adapter, *dir))
-    }) {
-        let base = home.join(dir);
+    for (adapter, base, source, profile_id) in roots {
         if !base.is_dir() {
             continue;
         }
@@ -259,11 +278,13 @@ pub(super) fn scan(db: &mut Connection, home: &Path, now: i64) -> Result<Scanned
             if prior.as_ref().is_some_and(|(old, _)| *old == stamp) {
                 continue;
             }
-            let from = prior
+            let mut from = prior
                 .filter(|(old, _)| old.split(':').next() == stamp.split(':').next())
                 .and_then(|(_, cursor)| serde_json::from_str::<Cursor>(&cursor).ok())
                 .filter(|cursor| cursor.offset <= meta.len())
                 .unwrap_or_default();
+            from.source = source.to_owned();
+            from.profile_id = profile_id.clone();
             let offset = from.offset;
             let tx = db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -279,6 +300,42 @@ pub(super) fn scan(db: &mut Connection, home: &Path, now: i64) -> Result<Scanned
             scanned.bytes += meta.len().saturating_sub(offset);
         }
     }
+    Ok(scanned)
+}
+
+pub(super) fn scan_profiles(db: &mut Connection, root: &Path, now: i64) -> Result<Scanned> {
+    let profiles = crate::onboarding::profiles::list_profiles(root)?;
+    let mut roots = Vec::new();
+    for profile in profiles {
+        let adapter = profile.runner.adapter();
+        for dir in adapter.session_logs() {
+            let rel = dir
+                .strip_prefix(".claude/")
+                .or_else(|| dir.strip_prefix(".codex/"))
+                .unwrap_or(dir);
+            roots.push((adapter, profile.dir.join(rel), "app", profile.id.clone()));
+        }
+    }
+    let since = period(now)?;
+    let scanned = scan_roots(db, roots, now)?;
+    db.execute("DELETE FROM usage_events WHERE at<?", [since])
+        .map_err(err)?;
+    Ok(scanned)
+}
+
+pub(super) fn scan(db: &mut Connection, home: &Path, now: i64) -> Result<Scanned> {
+    let since = period(now)?;
+    let roots = RunnerId::ALL
+        .into_iter()
+        .flat_map(|id| {
+            let adapter = id.adapter();
+            adapter
+                .session_logs()
+                .iter()
+                .map(move |dir| (adapter, home.join(dir), "direct", String::new()))
+        })
+        .collect();
+    let scanned = scan_roots(db, roots, now)?;
     db.execute("DELETE FROM usage_events WHERE at<?", [since])
         .map_err(err)?;
     Ok(scanned)

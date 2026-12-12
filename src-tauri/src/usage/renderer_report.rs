@@ -56,16 +56,45 @@ pub struct Row {
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProfileBreakdown {
+    pub key: String,
+    pub kind: String,
+    pub provider: Option<String>,
+    pub profile_id: Option<String>,
+    pub label: String,
+    pub org_id: Option<String>,
+    pub tokens: Tokens,
+    pub requests: u64,
+    pub sessions: usize,
+    pub estimated_usd: Option<f64>,
+    #[serde(skip)]
+    session_ids: HashSet<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Report {
     pub collected_at: String,
     pub start_date: String,
     pub today: String,
     pub rows: Vec<Row>,
+    pub profiles: Vec<ProfileBreakdown>,
     pub files_scanned: usize,
     pub warnings: Vec<String>,
     pub claude_found: bool,
     pub codex_found: bool,
     pub pricing_date: String,
+}
+#[derive(Clone)]
+enum Bucket {
+    Profile {
+        provider: String,
+        id: String,
+        label: String,
+        org_id: Option<String>,
+    },
+    LegacyApp,
+    Terminal,
 }
 struct Event {
     date: String,
@@ -74,6 +103,8 @@ struct Event {
     session: String,
     tokens: Tokens,
     long_context: bool,
+    from_app: bool,
+    bucket: Bucket,
 }
 fn num(v: &Value, key: &str) -> u64 {
     v[key].as_u64().unwrap_or(0)
@@ -171,28 +202,34 @@ pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
         .map_err(super::err)?
         .collect::<rusqlite::Result<HashSet<_>>>()
         .map_err(super::err)?;
-    collect_for(home, &sessions)
+    let profiles = crate::onboarding::profiles::list_profiles(root)?;
+    collect_for(home, &sessions, &profiles)
 }
-fn collect_for(home: &Path, app_sessions: &HashSet<String>) -> Result<Report, String> {
-    let claude_root = home.join(".claude/projects");
-    let codex_root = home.join(".codex/sessions");
-    let now = Utc::now().with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap());
-    let today = now.format("%Y-%m-%d").to_string();
-    let start = (now - Duration::days(6)).format("%Y-%m-%d").to_string();
-    let since = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 86400);
-    let mut events: HashMap<String, Event> = HashMap::new();
-    let mut files = 0;
-    let mut failed_files = 0;
-    let mut skipped_lines = 0;
-    for path in paths(&claude_root, since) {
+struct ScanParams<'a> {
+    since: std::time::SystemTime,
+    start: &'a str,
+    today: &'a str,
+    files: usize,
+    failed_files: usize,
+    skipped_lines: usize,
+    events: HashMap<String, Event>,
+    seen_codex: HashSet<String>,
+}
+fn scan_claude_dir(
+    root: &Path,
+    bucket_for: &dyn Fn(&str) -> (Bucket, bool),
+    key_prefix: &str,
+    scan: &mut ScanParams<'_>,
+) {
+    for path in paths(root, scan.since) {
         let Ok(file) = File::open(&path) else {
-            failed_files += 1;
+            scan.failed_files += 1;
             continue;
         };
-        files += 1;
+        scan.files += 1;
         for line in BufReader::new(file).lines() {
             let Ok(line) = line else {
-                skipped_lines += 1;
+                scan.skipped_lines += 1;
                 continue;
             };
             if !line.contains("\"usage\"")
@@ -202,7 +239,7 @@ fn collect_for(home: &Path, app_sessions: &HashSet<String>) -> Result<Report, St
                 continue;
             }
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
-                skipped_lines += 1;
+                scan.skipped_lines += 1;
                 continue;
             };
             if text(&v, "type") != "assistant" {
@@ -216,7 +253,7 @@ fn collect_for(home: &Path, app_sessions: &HashSet<String>) -> Result<Report, St
             let Some(day) = date(text(&v, "timestamp")) else {
                 continue;
             };
-            if day < start || day > today {
+            if day.as_str() < scan.start || day.as_str() > scan.today {
                 continue;
             }
             let tokens = claude_tokens(&message["usage"]);
@@ -225,12 +262,13 @@ fn collect_for(home: &Path, app_sessions: &HashSet<String>) -> Result<Report, St
             }
             let id = text(message, "id");
             if id.is_empty() {
-                skipped_lines += 1;
+                scan.skipped_lines += 1;
                 continue;
             }
-            let key = format!("claude:{}:{}", text(&v, "requestId"), id);
             let session = text(&v, "sessionId").to_string();
-            events
+            let (bucket, from_app) = bucket_for(&session);
+            let key = format!("{key_prefix}claude:{}:{}", text(&v, "requestId"), id);
+            scan.events
                 .entry(key)
                 .and_modify(|e| e.tokens.merge_max(&tokens))
                 .or_insert(Event {
@@ -240,97 +278,181 @@ fn collect_for(home: &Path, app_sessions: &HashSet<String>) -> Result<Report, St
                     session,
                     tokens,
                     long_context: false,
+                    from_app,
+                    bucket,
                 });
         }
     }
-    let mut seen_codex = HashSet::new();
-    for root in [&codex_root, &home.join(".codex/archived_sessions")] {
-        for path in paths(root, since) {
-            let Ok(file) = File::open(&path) else {
-                failed_files += 1;
+}
+fn scan_codex_dir(
+    root: &Path,
+    bucket_for: &dyn Fn(&str) -> (Bucket, bool),
+    key_prefix: &str,
+    scan: &mut ScanParams<'_>,
+) {
+    for path in paths(root, scan.since) {
+        let Ok(file) = File::open(&path) else {
+            scan.failed_files += 1;
+            continue;
+        };
+        scan.files += 1;
+        let mut model = String::from("unknown");
+        let mut session = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let mut previous = Value::Null;
+        for (index, line) in BufReader::new(file).lines().enumerate() {
+            let Ok(line) = line else {
+                scan.skipped_lines += 1;
                 continue;
             };
-            files += 1;
-            let mut model = String::from("unknown");
-            let mut session = path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            let mut previous = Value::Null;
-            for (index, line) in BufReader::new(file).lines().enumerate() {
-                let Ok(line) = line else {
-                    skipped_lines += 1;
-                    continue;
-                };
-                if !line.contains("\"token_count\"")
-                    && !line.contains("\"session_meta\"")
-                    && !line.contains("\"turn_context\"")
-                {
-                    continue;
+            if !line.contains("\"token_count\"")
+                && !line.contains("\"session_meta\"")
+                && !line.contains("\"turn_context\"")
+            {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                scan.skipped_lines += 1;
+                continue;
+            };
+            let p = &v["payload"];
+            match text(&v, "type") {
+                "session_meta" => {
+                    if !text(p, "id").is_empty() {
+                        session = text(p, "id").into();
+                    }
                 }
-                let Ok(v) = serde_json::from_str::<Value>(&line) else {
-                    skipped_lines += 1;
-                    continue;
-                };
-                let p = &v["payload"];
-                match text(&v, "type") {
-                    "session_meta" => {
-                        if !text(p, "id").is_empty() {
-                            session = text(p, "id").into();
-                        }
+                "turn_context" => {
+                    if !text(p, "model").is_empty() {
+                        model = text(p, "model").into();
                     }
-                    "turn_context" => {
-                        if !text(p, "model").is_empty() {
-                            model = text(p, "model").into();
-                        }
-                    }
-                    "event_msg" if text(p, "type") == "token_count" => {
-                        let current = &p["info"]["total_token_usage"];
-                        if current.is_null() {
-                            continue;
-                        }
-                        let tokens = codex_delta(current, &previous);
-                        previous = current.clone();
-                        if tokens.total() == 0 {
-                            continue;
-                        }
-                        let Some(day) = date(text(&v, "timestamp")) else {
-                            continue;
-                        };
-                        if day < start || day > today {
-                            continue;
-                        }
-                        let fingerprint = format!(
-                            "{}:{}:{}:{}",
-                            session,
-                            num(current, "input_tokens"),
-                            num(current, "output_tokens"),
-                            num(current, "cached_input_tokens")
-                        );
-                        if !seen_codex.insert(fingerprint) {
-                            continue;
-                        }
-                        let long_context =
-                            num(&p["info"]["last_token_usage"], "input_tokens") > 272_000;
-                        events.insert(
-                            format!("codex:{session}:{index}"),
-                            Event {
-                                date: day,
-                                model: model.clone(),
-                                provider: "codex".into(),
-                                session: session.clone(),
-                                tokens,
-                                long_context,
-                            },
-                        );
-                    }
-                    _ => {}
                 }
+                "event_msg" if text(p, "type") == "token_count" => {
+                    let current = &p["info"]["total_token_usage"];
+                    if current.is_null() {
+                        continue;
+                    }
+                    let tokens = codex_delta(current, &previous);
+                    previous = current.clone();
+                    if tokens.total() == 0 {
+                        continue;
+                    }
+                    let Some(day) = date(text(&v, "timestamp")) else {
+                        continue;
+                    };
+                    if day.as_str() < scan.start || day.as_str() > scan.today {
+                        continue;
+                    }
+                    let fingerprint = format!(
+                        "{}:{}:{}:{}",
+                        session,
+                        num(current, "input_tokens"),
+                        num(current, "output_tokens"),
+                        num(current, "cached_input_tokens")
+                    );
+                    if !scan.seen_codex.insert(fingerprint) {
+                        continue;
+                    }
+                    let long_context =
+                        num(&p["info"]["last_token_usage"], "input_tokens") > 272_000;
+                    let (bucket, from_app) = bucket_for(&session);
+                    scan.events.insert(
+                        format!("{key_prefix}codex:{session}:{index}"),
+                        Event {
+                            date: day,
+                            model: model.clone(),
+                            provider: "codex".into(),
+                            session: session.clone(),
+                            tokens,
+                            long_context,
+                            from_app,
+                            bucket,
+                        },
+                    );
+                }
+                _ => {}
             }
         }
     }
+}
+fn collect_for(
+    home: &Path,
+    app_sessions: &HashSet<String>,
+    runner_profiles: &[crate::onboarding::profiles::RunnerProfile],
+) -> Result<Report, String> {
+    let claude_root = home.join(".claude/projects");
+    let codex_root = home.join(".codex/sessions");
+    let now = Utc::now().with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap());
+    let today = now.format("%Y-%m-%d").to_string();
+    let start = (now - Duration::days(6)).format("%Y-%m-%d").to_string();
+    let mut scan = ScanParams {
+        since: std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 86400),
+        start: &start,
+        today: &today,
+        files: 0,
+        failed_files: 0,
+        skipped_lines: 0,
+        events: HashMap::new(),
+        seen_codex: HashSet::new(),
+    };
+
+    let mut claude_found = claude_root.exists();
+    let mut codex_found = codex_root.exists();
+
+    for profile in runner_profiles {
+        let bucket = Bucket::Profile {
+            provider: profile.runner.name().to_owned(),
+            id: profile.id.clone(),
+            label: profile.label.clone(),
+            org_id: profile.org_id.clone(),
+        };
+        let prefix = format!("profile:{}:", profile.id);
+        match profile.runner {
+            crate::onboarding::RunnerId::Claude => {
+                let dir = profile.dir.join("projects");
+                if dir.exists() {
+                    claude_found = true;
+                    scan_claude_dir(&dir, &|_| (bucket.clone(), true), &prefix, &mut scan);
+                }
+            }
+            crate::onboarding::RunnerId::Codex => {
+                let sessions_dir = profile.dir.join("sessions");
+                let archived_dir = profile.dir.join("archived_sessions");
+                if sessions_dir.exists() {
+                    codex_found = true;
+                }
+                for dir in [sessions_dir, archived_dir] {
+                    if dir.exists() {
+                        scan_codex_dir(&dir, &|_| (bucket.clone(), true), &prefix, &mut scan);
+                    }
+                }
+            }
+            crate::onboarding::RunnerId::Gemini => {}
+        }
+    }
+
+    let home_bucket = |session: &str| {
+        if app_sessions.contains(session) {
+            (Bucket::LegacyApp, true)
+        } else {
+            (Bucket::Terminal, false)
+        }
+    };
+    scan_claude_dir(&claude_root, &home_bucket, "", &mut scan);
+    for root in [&codex_root, &home.join(".codex/archived_sessions")] {
+        scan_codex_dir(root, &home_bucket, "", &mut scan);
+    }
+
+    let files_scanned = scan.files;
+    let failed_files = scan.failed_files;
+    let skipped_lines = scan.skipped_lines;
+    let events = scan.events;
+
     let mut rows: BTreeMap<(String, String, String), Row> = BTreeMap::new();
+    let mut breakdowns: BTreeMap<String, ProfileBreakdown> = BTreeMap::new();
     for e in events.into_values() {
         let estimate = price(&e.model, &e.tokens, e.long_context);
         let row = rows
@@ -348,7 +470,7 @@ fn collect_for(home: &Path, app_sessions: &HashSet<String>) -> Result<Report, St
                 app_usd: estimate.map(|_| 0.),
                 session_ids: HashSet::new(),
             });
-        if app_sessions.contains(&e.session) {
+        if e.from_app {
             row.app_tokens.add(&e.tokens);
             row.app_requests += 1;
             if let (Some(sum), Some(cost)) = (&mut row.app_usd, estimate) {
@@ -357,12 +479,78 @@ fn collect_for(home: &Path, app_sessions: &HashSet<String>) -> Result<Report, St
         }
         row.tokens.add(&e.tokens);
         row.requests += 1;
-        row.session_ids.insert(e.session);
+        row.session_ids.insert(e.session.clone());
         row.sessions = row.session_ids.len();
         if let (Some(sum), Some(cost)) = (&mut row.estimated_usd, estimate) {
             *sum += cost;
         }
+
+        let (bkey, kind, bprovider, pid, label, org_id) = match e.bucket {
+            Bucket::Profile {
+                provider,
+                id,
+                label,
+                org_id,
+            } => (
+                format!("profile:{id}"),
+                "profile".to_owned(),
+                Some(provider),
+                Some(id),
+                label,
+                org_id,
+            ),
+            Bucket::LegacyApp => (
+                "legacy".to_owned(),
+                "legacy".to_owned(),
+                None,
+                None,
+                "티투이 앱 기록".to_owned(),
+                None,
+            ),
+            Bucket::Terminal => (
+                "terminal".to_owned(),
+                "terminal".to_owned(),
+                None,
+                None,
+                "터미널 직접 사용".to_owned(),
+                None,
+            ),
+        };
+        let entry = breakdowns.entry(bkey.clone()).or_insert(ProfileBreakdown {
+            key: bkey,
+            kind,
+            provider: bprovider,
+            profile_id: pid,
+            label,
+            org_id,
+            tokens: Tokens::default(),
+            requests: 0,
+            sessions: 0,
+            estimated_usd: estimate.map(|_| 0.),
+            session_ids: HashSet::new(),
+        });
+        entry.tokens.add(&e.tokens);
+        entry.requests += 1;
+        entry.session_ids.insert(e.session);
+        entry.sessions = entry.session_ids.len();
+        if let (Some(sum), Some(cost)) = (&mut entry.estimated_usd, estimate) {
+            *sum += cost;
+        }
     }
+
+    let mut profiles_list: Vec<ProfileBreakdown> = breakdowns.into_values().collect();
+    profiles_list.sort_by(|a, b| {
+        let rank = |k: &str| match k {
+            "profile" => 0u8,
+            "legacy" => 1,
+            _ => 2,
+        };
+        rank(&a.kind)
+            .cmp(&rank(&b.kind))
+            .then_with(|| b.tokens.total().cmp(&a.tokens.total()))
+            .then_with(|| a.key.cmp(&b.key))
+    });
+
     let mut warnings = Vec::new();
     if failed_files > 0 {
         warnings.push(format!("{failed_files}개 로그를 읽지 못했습니다."));
@@ -377,10 +565,11 @@ fn collect_for(home: &Path, app_sessions: &HashSet<String>) -> Result<Report, St
         start_date: start,
         today,
         rows: rows.into_values().collect(),
-        files_scanned: files,
+        profiles: profiles_list,
+        files_scanned,
         warnings,
-        claude_found: claude_root.exists(),
-        codex_found: codex_root.exists(),
+        claude_found,
+        codex_found,
         pricing_date: "2026-10-27".into(),
     })
 }

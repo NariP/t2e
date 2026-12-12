@@ -1,5 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useDirectory } from "@/features/organizations/store";
+import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { providerName } from "@/lib/providers";
 import {
   type Provider,
@@ -8,6 +10,7 @@ import {
   dollars,
   shortNumber,
   summary,
+  tokenTotal,
 } from "@/lib/usage";
 import { ArrowUpRight, Info, RefreshCw } from "lucide-react";
 import { Item } from "./ui/rows";
@@ -158,6 +161,12 @@ export function UsageOverview({
   expanded?: boolean;
 }) {
   const rows = report?.rows ?? [];
+  const profileRows = report?.profiles ?? [];
+  const hide = useHide();
+  const { directory } = useDirectory();
+  const orgs = directory?.organizations ?? [];
+  const orgName = (orgId: string | null) =>
+    orgId ? (orgs.find((o) => o.id === orgId)?.name ?? orgId) : null;
   const hasGemini = rows.some((r) => r.provider === "gemini");
   const total = summary(rows);
   const providers = new Map<string, (typeof rows)[number]["provider"]>();
@@ -237,6 +246,35 @@ export function UsageOverview({
                   </dd>
                 </div>
               </dl>
+            )}
+            {profileRows.length > 0 && (
+              <div className="usage-profiles">
+                <h3>프로필별 사용량</h3>
+                <ul className="usage-profile-list" aria-label="프로필별 사용량">
+                  {profileRows.map((p) => {
+                    const hidden = hidesOrg(hide, p.orgId);
+                    const org = hidden ? null : orgName(p.orgId);
+                    const label = hidden ? "숨긴 프로필" : p.label;
+                    return (
+                      <li key={p.key} className="usage-profile-item">
+                        <div className="usage-profile-label">
+                          {p.provider && <AgentMark provider={p.provider} />}
+                          <strong>{label}</strong>
+                          {org && <Badge variant="outline">{org}</Badge>}
+                          {p.kind === "terminal" && <Badge variant="secondary">외부 터미널</Badge>}
+                        </div>
+                        <div className="usage-profile-stats">
+                          <strong>{p.estimatedUsd === null ? "—" : dollars(p.estimatedUsd)}</strong>
+                          <span>
+                            {shortNumber(tokenTotal(p.tokens))} 토큰 · 요청{" "}
+                            {p.requests.toLocaleString()}회
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
           </>
         )}

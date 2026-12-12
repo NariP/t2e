@@ -138,9 +138,9 @@ impl RunnerAdapter for Claude {
         db: &Connection,
         line: &Value,
         window: (i64, i64),
-        _: &mut SessionLogCursor,
+        cursor: &mut SessionLogCursor,
     ) -> Result<()> {
-        crate::usage::logs::claude(db, line, self.name(), window)
+        crate::usage::logs::claude(db, line, self.name(), window, cursor)
     }
     fn record_receipt(&self, db: &Connection, model: &str, raw: &str, at: i64) -> Result<()> {
         crate::usage::claude_receipt(db, self.name(), model, raw, at)

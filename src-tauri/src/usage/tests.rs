@@ -229,3 +229,135 @@ for command in ['initialize', 'get_usage']:
         .iter()
         .any(|r| r["profileId"] == second.id && r["used"] == 77.0));
 }
+
+#[test]
+fn report_breaks_down_isolated_profiles_separately_from_direct_terminal_usage() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let now = chrono::Utc::now();
+    let iso_now = now.to_rfc3339();
+
+    let work = crate::onboarding::profiles::create_profile(
+        root.path(),
+        RunnerId::Claude,
+        "회사",
+        Some("company"),
+        true,
+    )
+    .unwrap();
+    let personal = crate::onboarding::profiles::create_profile(
+        root.path(),
+        RunnerId::Codex,
+        "개인",
+        Some("personal"),
+        false,
+    )
+    .unwrap();
+
+    let work_logs = work.dir.join("projects/sample");
+    fs::create_dir_all(&work_logs).unwrap();
+    fs::write(
+        work_logs.join("w.jsonl"),
+        json!({
+            "type": "assistant",
+            "timestamp": iso_now,
+            "sessionId": "isolated-claude-sess",
+            "requestId": "req-1",
+            "message": {
+                "id": "m-work",
+                "model": "claude-sonnet-4-5",
+                "usage": { "input_tokens": 1000, "output_tokens": 200 }
+            }
+        })
+        .to_string()
+            + "\n",
+    )
+    .unwrap();
+
+    let codex_iso = personal.dir.join("sessions/2026");
+    fs::create_dir_all(&codex_iso).unwrap();
+    fs::write(
+        codex_iso.join("rollout.jsonl"),
+        [
+            json!({"type":"session_meta","payload":{"id":"isolated-codex-sess"}}),
+            json!({"type":"turn_context","payload":{"model":"gpt-6-astra"}}),
+            json!({
+                "type":"event_msg",
+                "timestamp": iso_now,
+                "payload":{
+                    "type":"token_count",
+                    "info":{
+                        "total_token_usage":{"input_tokens":500,"cached_input_tokens":0,"output_tokens":50},
+                        "last_token_usage":{"input_tokens":500}
+                    }
+                }
+            }),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+
+    let term_claude = home.path().join(".claude/projects/direct");
+    fs::create_dir_all(&term_claude).unwrap();
+    fs::write(
+        term_claude.join("d.jsonl"),
+        json!({
+            "type": "assistant",
+            "timestamp": iso_now,
+            "sessionId": "terminal-only-sess",
+            "requestId": "req-term",
+            "message": {
+                "id": "m-term",
+                "model": "claude-sonnet-4-5",
+                "usage": { "input_tokens": 400, "output_tokens": 100 }
+            }
+        })
+        .to_string()
+            + "\n",
+    )
+    .unwrap();
+
+    let report = super::renderer_report::report(root.path(), home.path()).unwrap();
+    let json_report = serde_json::to_value(&report).unwrap();
+    let profiles = json_report["profiles"].as_array().unwrap();
+
+    assert!(profiles.iter().any(|p| {
+        p["kind"] == "profile"
+            && p["profileId"] == work.id
+            && p["label"] == "회사"
+            && p["orgId"] == "company"
+            && p["tokens"]["input"] == 1000
+    }));
+    assert!(profiles.iter().any(|p| {
+        p["kind"] == "profile"
+            && p["profileId"] == personal.id
+            && p["label"] == "개인"
+            && p["orgId"] == "personal"
+            && p["tokens"]["input"] == 500
+    }));
+    assert!(profiles.iter().any(|p| {
+        p["kind"] == "terminal" && p["label"] == "터미널 직접 사용" && p["tokens"]["input"] == 400
+    }));
+
+    let claude_row = json_report["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["provider"] == "claude")
+        .unwrap();
+    assert_eq!(claude_row["tokens"]["input"], 1400);
+    assert_eq!(claude_row["appTokens"]["input"], 1000);
+
+    let db_report = super::read(root.path(), Some(home.path()), now.timestamp()).unwrap();
+    let db_rows = db_report["rows"].as_array().unwrap();
+    assert!(db_rows
+        .iter()
+        .any(|r| r["provider"] == "claude" && r["source"] == "app" && r["tokens"] == 1200));
+    assert!(db_rows
+        .iter()
+        .any(|r| r["provider"] == "claude" && r["source"] == "direct" && r["tokens"] == 500));
+}

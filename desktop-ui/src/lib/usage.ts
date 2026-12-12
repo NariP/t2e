@@ -21,11 +21,24 @@ export type UsageRow = {
   appRequests?: number;
   appUsd?: number | null;
 };
+export type UsageProfileRow = {
+  key: string;
+  kind: "profile" | "legacy" | "terminal";
+  provider: Provider | null;
+  profileId: string | null;
+  label: string;
+  orgId: string | null;
+  tokens: TokenUsage;
+  requests: number;
+  sessions: number;
+  estimatedUsd: number | null;
+};
 export type UsageReport = {
   collectedAt: string;
   startDate: string;
   today: string;
   rows: UsageRow[];
+  profiles?: UsageProfileRow[];
   filesScanned: number;
   warnings: string[];
   claudeFound: boolean;

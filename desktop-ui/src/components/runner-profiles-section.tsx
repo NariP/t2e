@@ -5,6 +5,7 @@ import { Select } from "@/components/ui/select";
 import { appToast, clearFailure, notifyFailure } from "@/components/ui/toast";
 import { useDirectory } from "@/features/organizations/store";
 import { attempt } from "@/lib/attempt";
+import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import { type Provider, providerName } from "@/lib/providers";
 import {
@@ -13,6 +14,8 @@ import {
   cancelProfileLogin,
   createRunnerProfile,
   deleteRunnerProfile,
+  displayProfileMeta,
+  filterVisibleProfiles,
   logoutRunnerProfile,
   startProfileLogin,
   submitProfileLoginCode,
@@ -31,8 +34,9 @@ type ActiveLogin = {
 
 export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   const { status, refresh } = useRunnerProfiles();
+  const hide = useHide();
   const { directory } = useDirectory();
-  const orgs = directory?.organizations ?? [];
+  const orgs = (directory?.organizations ?? []).filter((o) => !hidesOrg(hide, o.id));
   const state = status?.providers?.[provider] ?? null;
 
   const [adding, setAdding] = useState(false);
@@ -85,6 +89,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
 
   const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
   const orgLabel = (id: string | null) => (id ? (orgs.find((o) => o.id === id)?.name ?? id) : null);
+  const visibleProfiles = state ? filterVisibleProfiles(state.profiles, hide) : [];
 
   async function runBusy(failureId: string, fallback: string, work: () => Promise<void>) {
     if (busy) return;
@@ -213,9 +218,10 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
       )}
 
       <ul className="runner-profiles-list">
-        {state.profiles.map((profile) => {
+        {visibleProfiles.map((profile) => {
           const isEditing = editingId === profile.id;
-          const orgName = orgLabel(profile.orgId);
+          const shown = displayProfileMeta(profile, hide);
+          const orgName = orgLabel(shown.orgId);
           return (
             <li
               key={profile.id}
@@ -262,7 +268,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                 <>
                   <div className="runner-profile-info">
                     <div className="runner-profile-name-line">
-                      <strong>{profile.label}</strong>
+                      <strong>{shown.label}</strong>
                       {profile.isActive && <Badge>활성</Badge>}
                       {orgName && <Badge variant="outline">{orgName}</Badge>}
                       <Badge variant={profile.connected ? "secondary" : "outline"}>
@@ -270,7 +276,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                       </Badge>
                     </div>
                     <span className="runner-profile-hint">
-                      {profile.accountHint || "외부 터미널과 분리된 독립 프로필"}
+                      {shown.accountHint || "외부 터미널과 분리된 독립 프로필"}
                     </span>
                   </div>
                   <div className="runner-profile-actions">

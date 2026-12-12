@@ -138,16 +138,6 @@ fn record(db: &Connection, e: Entry) -> Result<()> {
     db.execute("INSERT INTO usage_events VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(provider,source,event) DO UPDATE SET tokens=excluded.tokens,usd=excluded.usd WHERE excluded.tokens>usage_events.tokens",params![e.provider,e.source,e.event,e.session,model,e.at,e.tokens.total() as i64,e.cost.filter(|x|x.is_finite()&&*x>=0.).or_else(||e.tokens.price(model))]).map_err(err)?;
     Ok(())
 }
-fn limit(
-    db: &Connection,
-    provider: &str,
-    bucket: &str,
-    used: f64,
-    reset: i64,
-    seen: i64,
-) -> Result<()> {
-    limit_profile(db, provider, "", bucket, used, reset, seen)
-}
 fn limit_profile(
     db: &Connection,
     provider: &str,
@@ -304,6 +294,7 @@ fn report(db: &Connection, now: i64) -> Result<Value> {
 }
 pub fn read(root: &Path, logs: Option<&Path>, now: i64) -> Result<Value> {
     let mut db = open(root)?;
+    logs::scan_profiles(&mut db, root, now)?;
     if let Some(home) = logs {
         scan(&mut db, home, now)?;
     }

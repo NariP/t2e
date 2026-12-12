@@ -318,6 +318,8 @@ fn system_status_reads_the_mac_and_runner_capabilities_for_this_project() {
     let plain = run(&f, &f.thread, "system_status", json!({}), &host).unwrap();
     assert_eq!(plain["system"]["diskAvailable"], 5);
     assert_eq!(plain["engines"]["codex"]["subscription"], true);
+    assert!(plain["profiles"]["claude"]["activeProfileId"].is_string());
+    assert!(plain["profiles"]["claude"]["profiles"].is_array());
     assert!(plain.get("capabilities").is_none());
     assert!(host.calls.borrow().is_empty());
     let codex = run(

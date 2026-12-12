@@ -2,9 +2,28 @@ import {isProvider,runners} from './runners.ts';
 import type {Provider} from './runners.ts';
 import {listSessions,getSessionInfo,getSessionMessages} from '@anthropic-ai/claude-agent-sdk';
 import {spawn,execFileSync} from 'node:child_process';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {codexStorage} from './codex-storage.ts';
 import {recoverClaudeHistory,claudeStartFolder} from './claude-history.ts';
+
+function externalEnv(stripKey: 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME'): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env[stripKey];
+  return env;
+}
+
+async function withExternalClaudeEnv<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CLAUDE_CONFIG_DIR;
+  try {
+    return await fn();
+  } finally {
+    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prev;
+  }
+}
 
 import type {HistoryMessage, RunConfig} from './types.ts';
 
@@ -53,7 +72,8 @@ export async function codexClient<T>(binary: string,fn: (request: CodexRequest) 
 }
 type Reader=(config: ExternalConfig,action: string | undefined,sessionId: string)=>Promise<unknown>;
 const readers: Partial<Record<Provider,Reader>>={
- claude:async(config,action,sessionId)=>{
+ claude:(config,action,sessionId)=>withExternalClaudeEnv(async()=>{
+  const personalRoot=join(homedir(),'.claude');
   if(action==='list'){
    const q=(config.search||'').trim().toLocaleLowerCase();const offset=Math.max(0,Number(config.cursor)||0);
    const all=((await listSessions(config.cwd?{dir:config.cwd}:{})) as ClaudeSessionInfo[]).map(claudeMeta).filter(s=>s.cwd&&(!q||s.title.toLocaleLowerCase().includes(q))).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
@@ -62,26 +82,26 @@ const readers: Partial<Record<Provider,Reader>>={
   const info=await getSessionInfo(sessionId) as ClaudeSessionInfo | undefined;if(!info)throw new Error('원본 Claude Code 대화를 찾지 못했어요.');
   const rows=await getSessionMessages(sessionId) as unknown as ClaudeRow[];const last=rows.at(-1);const messages=claudeMessages(rows);
   const anchors=Array.isArray(config.historyAnchorIds)?(config.historyAnchorIds as unknown[]).filter((id): id is string=>typeof id==='string').slice(-2000):[];
-  const recovered=anchors.length&&!messages.some(m=>anchors.includes(m.id))&&info.cwd?await recoverClaudeHistory({sessionId,cwd:info.cwd,tip:last?.uuid,anchors}):null;
+  const recovered=anchors.length&&!messages.some(m=>anchors.includes(m.id))&&info.cwd?await recoverClaudeHistory({sessionId,cwd:info.cwd,tip:last?.uuid,anchors,root:personalRoot}):null;
   const window=recovered||anchoredWindow(messages,anchors);
   const recentIncomplete=Date.now()-info.lastModified<120000&&!!last&&(last.type==='user'||last.message?.stop_reason==='tool_use');
-  return {...claudeMeta(info),startFolder:await claudeStartFolder(sessionId),model:[...rows].reverse().find(m=>m.type==='assistant')?.message?.model||null,...window,busy:externalBusy({processRunning:!config.displayOnly&&processBusy(sessionId),incomplete:recentIncomplete,modifiedAt:info.lastModified,ownedStoppedAt:config.ownedStoppedAt})};
- },
+  return {...claudeMeta(info),startFolder:await claudeStartFolder(sessionId,personalRoot),model:[...rows].reverse().find(m=>m.type==='assistant')?.message?.model||null,...window,busy:externalBusy({processRunning:!config.displayOnly&&processBusy(sessionId),incomplete:recentIncomplete,modifiedAt:info.lastModified,ownedStoppedAt:config.ownedStoppedAt})};
+ }),
  codex:async(config,action,sessionId)=>{
- const storage=codexStorage(config);
- const privateThread=action==='read'?storage.lookup(sessionId):null;
- const targetId=privateThread?.id||sessionId;
- return codexClient(config.codexPath||'codex',async request=>{
-  if(action==='list'){
-   const page=await request('thread/list',{limit:50,cursor:config.cursor||null,searchTerm:(config.search||'').trim()||null,cwd:config.cwd||null,sortKey:'updated_at',modelProviders:[],sourceKinds:['cli','vscode','exec','appServer','unknown']});
-   return {sessions:(page.data as CodexThread[]).map(codexMeta),cursor:page.nextCursor||null};
-  }
-  const {thread}: {thread: CodexThread}=await request('thread/read',{threadId:targetId,includeTurns:false});
-  const page=await request('thread/turns/list',{threadId:targetId,limit:100,sortDirection:'desc',itemsView:'full'});
-  thread.turns=page.data.slice().reverse();
-  const messages=codexMessages(thread);
-  return {...codexMeta(thread),messages:messages.slice(-200),historyTruncated:!!page.nextCursor||messages.length>200,busy:externalBusy({processRunning:!config.displayOnly&&processBusy(targetId),incomplete:thread.turns?.at(-1)?.status==='inProgress',modifiedAt:thread.updatedAt*1000,ownedStoppedAt:config.ownedStoppedAt})};
- },privateThread?storage.env:process.env);
+  const storage=codexStorage(config);
+  const privateThread=action==='read'?storage.lookup(sessionId):null;
+  const targetId=privateThread?.id||sessionId;
+  return codexClient(config.codexPath||'codex',async request=>{
+   if(action==='list'){
+    const page=await request('thread/list',{limit:50,cursor:config.cursor||null,searchTerm:(config.search||'').trim()||null,cwd:config.cwd||null,sortKey:'updated_at',modelProviders:[],sourceKinds:['cli','vscode','exec','appServer','unknown']});
+    return {sessions:(page.data as CodexThread[]).map(codexMeta),cursor:page.nextCursor||null};
+   }
+   const {thread}: {thread: CodexThread}=await request('thread/read',{threadId:targetId,includeTurns:false});
+   const page=await request('thread/turns/list',{threadId:targetId,limit:100,sortDirection:'desc',itemsView:'full'});
+   thread.turns=page.data.slice().reverse();
+   const messages=codexMessages(thread);
+   return {...codexMeta(thread),messages:messages.slice(-200),historyTruncated:!!page.nextCursor||messages.length>200,busy:externalBusy({processRunning:!config.displayOnly&&processBusy(targetId),incomplete:thread.turns?.at(-1)?.status==='inProgress',modifiedAt:thread.updatedAt*1000,ownedStoppedAt:config.ownedStoppedAt})};
+  },privateThread?storage.env:externalEnv('CODEX_HOME'));
  },
 };
 export async function externalSessions(config: ExternalConfig){

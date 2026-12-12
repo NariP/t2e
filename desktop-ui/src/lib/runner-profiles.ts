@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { ignoreOptional, isMissingCommand, optionalRead } from "@/lib/error-text";
+import { type HideSettings, hidesOrg } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import type { Provider } from "@/lib/providers";
 import { publishOnSuccess, signals } from "@/lib/signals";
@@ -15,6 +16,34 @@ export type RunnerProfile = {
   isActive: boolean;
   connected: boolean;
 };
+
+export function isHiddenProfile(
+  profile: Pick<RunnerProfile, "orgId">,
+  hide: HideSettings,
+): boolean {
+  return hidesOrg(hide, profile.orgId);
+}
+
+export function filterVisibleProfiles(
+  profiles: RunnerProfile[],
+  hide: HideSettings,
+): RunnerProfile[] {
+  if (!hide.on) return profiles;
+  return profiles.filter((p) => p.isActive || !isHiddenProfile(p, hide));
+}
+
+export function displayProfileMeta(
+  profile: Pick<RunnerProfile, "label" | "accountHint" | "orgId">,
+  hide: HideSettings,
+): { label: string; accountHint: string; orgId: string | null; masked: boolean } {
+  const masked = isHiddenProfile(profile, hide);
+  return {
+    label: masked ? "프로필" : profile.label,
+    accountHint: masked ? "" : profile.accountHint,
+    orgId: masked ? null : profile.orgId,
+    masked,
+  };
+}
 
 export type ProviderProfilesState = {
   installed: boolean;

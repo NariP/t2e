@@ -283,7 +283,22 @@ pub fn handle(
     runner: String,
     change: Change,
 ) -> Result<Value> {
-    edit(&scopes(root, project, runner)?, change)
+    let parsed: RunnerId = runner.parse()?;
+    let (home, proj) = resolve_paths(root, project)?;
+    let folders = folders(parsed, home.as_deref(), proj.as_deref())?;
+    let mutating = matches!(change.op.as_str(), "create" | "save" | "enable" | "disable");
+    if mutating {
+        if let Some(h) = home.as_deref() {
+            for rel in parsed.adapter().skill_folders() {
+                let _ = fs::create_dir_all(h.join(rel));
+            }
+        }
+    }
+    let result = edit(&folders, change)?;
+    if mutating {
+        crate::onboarding::profiles::sync_shared_assets(&root.0, parsed, home.as_deref())?;
+    }
+    Ok(result)
 }
 #[tauri::command(async)]
 pub fn runner_skill_change(

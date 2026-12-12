@@ -1,8 +1,9 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
+import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
-import { useRunnerProfiles } from "@/lib/runner-profiles";
+import { displayProfileMeta, useRunnerProfiles } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { RefreshCw } from "lucide-react";
@@ -34,11 +35,13 @@ function LimitCard({ provider }: { provider: Provider }) {
   const [busy, setBusy] = useState<boolean>(nativeWorkspace);
   const [error, setError] = useState("");
   const { status: profilesStatus } = useRunnerProfiles();
+  const hide = useHide();
   const providerProfiles = profilesStatus?.providers?.[provider] ?? null;
   const activeProfile =
     providerProfiles?.profiles?.find(
       (item) => item.id === providerProfiles.activeProfileId || item.isActive,
     ) ?? null;
+  const activeDisplay = activeProfile ? displayProfileMeta(activeProfile, hide) : null;
   const name = providerName(provider, true);
   const load = useCallback(
     () =>
@@ -77,8 +80,12 @@ function LimitCard({ provider }: { provider: Provider }) {
   useHostEvent("t2e:runner-profiles-changed", () => {
     if (nativeWorkspace) ignoreOptional(load());
   });
-  const profileLabel = data?.profileLabel || activeProfile?.label || "";
-  const accountHint = data?.accountHint || activeProfile?.accountHint || "";
+  const profileLabel = activeDisplay?.masked
+    ? activeDisplay.label
+    : activeDisplay?.label || data?.profileLabel || "";
+  const accountHint = activeDisplay?.masked
+    ? ""
+    : activeDisplay?.accountHint || data?.accountHint || "";
   const accountText = profileLabel
     ? `프로필: ${profileLabel}${accountHint ? ` (${accountHint})` : ""}`
     : "티투이 전용 구독 프로필";

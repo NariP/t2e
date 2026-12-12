@@ -33,6 +33,15 @@ async function cloneProfile(source, target) {
     } finally {
       db.close();
     }
+    const copy = new DatabaseSync(join(target, "workspace.sqlite3"));
+    try {
+      const hasProfiles = copy
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runner_profiles'")
+        .get();
+      if (hasProfiles) copy.exec("UPDATE runner_profiles SET account_hint=''");
+    } finally {
+      copy.close();
+    }
   }
   if (!settingsDir) return;
   if (!settingsDir.isDirectory())

@@ -117,6 +117,11 @@ fn catalog(
     ];
     for (id, name) in RUNNERS {
         items.push(Item {
+            key: format!("profile.{id}"),
+            label: format!("{name} 활성 프로필"),
+            choices: "프로필 ID 또는 별칭",
+        });
+        items.push(Item {
             key: format!("model.{id}"),
             label: format!("{name} 기본 모델"),
             choices: "모델 ID | default",
@@ -368,6 +373,15 @@ fn account_key(key: &str) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
+fn profile_key(key: &str) -> Option<crate::onboarding::RunnerId> {
+    match key.strip_prefix("profile.")? {
+        "claude" => Some(crate::onboarding::RunnerId::Claude),
+        "codex" => Some(crate::onboarding::RunnerId::Codex),
+        "gemini" => Some(crate::onboarding::RunnerId::Gemini),
+        _ => None,
+    }
+}
+
 struct Store<'a, F, G>
 where
     F: Fn() -> bool,
@@ -380,6 +394,9 @@ where
     organizations: Value,
     addon_settings: Value,
     addon_fields: Vec<AddonField>,
+    runner_profiles: Vec<crate::onboarding::profiles::RunnerProfile>,
+    hidden_orgs: BTreeSet<String>,
+    profile_selections: std::collections::BTreeMap<String, String>,
     pet: bool,
     sleep: (bool, Option<(u16, u16)>),
     remote: Option<bool>,
@@ -397,6 +414,16 @@ where
     fn open(ctx: &'a Context<'a>, remote_status: F, remote_set: G) -> Result<Self> {
         let profile = ProfileRoot(ctx.root.to_path_buf());
         let preferences = merged(profile.read("preferences").map_err(error)?)?;
+        let hidden_orgs: BTreeSet<String> = if preferences["privacy"]["enabled"] == true {
+            preferences["privacy"]["organizations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         let onboarding = profile
             .read("onboarding")
             .map_err(error)?
@@ -407,6 +434,7 @@ where
             .map_err(error)?
             .unwrap_or_else(|| json!({}));
         let addon_fields = installed_addon_fields(ctx.root)?;
+        let runner_profiles = crate::onboarding::profiles::list_profiles(ctx.root)?;
         let pet = profile
             .read("desktop-pet")
             .map_err(error)?
@@ -420,6 +448,9 @@ where
             organizations,
             addon_settings,
             addon_fields,
+            runner_profiles,
+            hidden_orgs,
+            profile_selections: Default::default(),
             pet,
             sleep,
             remote: None,
@@ -453,6 +484,18 @@ where
                 })
                 .ok_or_else(|| format!("Unknown setting: {key}"))?;
             return Ok(list_text(&acc["scope"]));
+        }
+        if let Some(runner_id) = profile_key(key) {
+            if let Some(selected) = self.profile_selections.get(key) {
+                return Ok(selected.clone());
+            }
+            let active = self
+                .runner_profiles
+                .iter()
+                .find(|p| p.runner == runner_id && p.is_active)
+                .map(|p| p.id.clone())
+                .unwrap_or_default();
+            return Ok(active);
         }
         if key != "addon.pet.window" {
             if let Some(field) = self.addon_fields.iter().find(|f| f.full_key == key) {
@@ -617,6 +660,52 @@ where
             }
             self.dirty.insert("organizations");
             return Ok("공용 계정 사용 조직과 커넥터 선택에 바로 반영");
+        }
+        if let Some(runner_id) = profile_key(key) {
+            if raw.is_empty() {
+                return Err("전환할 프로필 ID나 이름을 알려 주세요.".into());
+            }
+            if crate::onboarding::profiles::is_busy(runner_id) {
+                return Err(crate::onboarding::profiles::BUSY_ERROR.into());
+            }
+            let candidates: Vec<_> = self
+                .runner_profiles
+                .iter()
+                .filter(|p| p.runner == runner_id)
+                .collect();
+            let chosen = if let Some(by_id) = candidates.iter().find(|p| p.id == raw) {
+                *by_id
+            } else {
+                let by_label: Vec<_> = candidates
+                    .into_iter()
+                    .filter(|p| p.label.trim().eq_ignore_ascii_case(raw))
+                    .collect();
+                match by_label.as_slice() {
+                    [only] => *only,
+                    [] => {
+                        return Err(format!(
+                            "일치하는 {} 프로필이 없어요: {raw}",
+                            runner_id.adapter().label()
+                        ))
+                    }
+                    _ => {
+                        return Err(
+                            "같은 이름의 프로필이 여럿 있어요. 프로필 ID로 알려 주세요.".into()
+                        )
+                    }
+                }
+            };
+            let is_hidden = chosen
+                .org_id
+                .as_deref()
+                .is_some_and(|org| self.hidden_orgs.contains(org));
+            if !chosen.is_active && is_hidden {
+                return Err("가린 조직의 프로필은 선택할 수 없어요.".into());
+            }
+            self.profile_selections
+                .insert(key.to_owned(), chosen.id.clone());
+            self.dirty.insert("runner_profiles");
+            return Ok("대화 입력창과 AI · 프로필 설정에 바로 반영");
         }
         if key != "addon.pet.window" {
             if let Some(spec) = self.addon_fields.iter().find(|f| f.full_key == key) {
@@ -833,6 +922,17 @@ where
                     crate::remote::restore_on_launch_with(self.ctx.db, self.remote, connected)?;
                 }
                 "remote_live" => (),
+                "runner_profiles" => {
+                    for (key, target_id) in &self.profile_selections {
+                        if let Some(runner_id) = profile_key(key) {
+                            crate::onboarding::profiles::activate_profile(
+                                self.ctx.root,
+                                runner_id,
+                                target_id,
+                            )?;
+                        }
+                    }
+                }
                 _ => {
                     crate::jobs::stall_policy(self.ctx.db, self.stall)?;
                 }
@@ -960,9 +1060,9 @@ pub(super) fn call_with_remote(
             .map_err(|e| format!("{}: {e}", label(key).unwrap_or_default()))?;
         applied.push(scope);
     }
-    let needs_approval = changes
-        .iter()
-        .any(|(key, _)| key == "remote.enabled" || account_key(key).is_some());
+    let needs_approval = changes.iter().any(|(key, _)| {
+        key == "remote.enabled" || account_key(key).is_some() || profile_key(key).is_some()
+    });
     let mut rows = vec![];
     let mut show = String::from("바꾼 설정");
     let mut preview = Vec::new();

@@ -22,12 +22,16 @@ const bundlePromise = build({
       import { ModelSettings } from "./desktop-ui/src/components/model-settings";
       import { SettingsPanel } from "./desktop-ui/src/components/settings-panel";
       import { SubscriptionLimits } from "./desktop-ui/src/components/subscription-limits";
+      import { McpPanel } from "./desktop-ui/src/components/mcp-panel";
+      import { FigmaConnectionPanel } from "./desktop-ui/src/components/figma-connection";
+      import { setHide } from "./desktop-ui/src/lib/hide-mode";
       import { signals } from "./desktop-ui/src/lib/signals";
 
       function Harness() {
         const [selection, setSelection] = React.useState({ model: "opus", effort: "" });
         const [settingsTab, setSettingsTab] = React.useState("agents");
         const [navigatedTab, setNavigatedTab] = React.useState("");
+        const [showPanels, setShowPanels] = React.useState(false);
         signals.settingsTab.useOn((tab) => {
           setNavigatedTab(tab);
           setSettingsTab(tab);
@@ -35,6 +39,12 @@ const bundlePromise = build({
         return (
           <div>
             <output data-navigated-tab="">{navigatedTab}</output>
+            <button type="button" data-hide-company="" onClick={() => setHide({ on: true, orgs: ["company"] })}>
+              hide-company
+            </button>
+            <button type="button" data-show-panels="" onClick={() => setShowPanels(true)}>
+              show-panels
+            </button>
             <div data-composer-area="">
               <ModelSettings
                 compact
@@ -46,6 +56,12 @@ const bundlePromise = build({
             </div>
             <SettingsPanel initialTab={settingsTab} />
             <SubscriptionLimits />
+            {showPanels && (
+              <>
+                <McpPanel scope="personal:project:proj-1" active />
+                <FigmaConnectionPanel />
+              </>
+            )}
             <Toaster />
           </div>
         );
@@ -439,6 +455,199 @@ test("Settings AI · 프로필 tab supports add, in-app login with code, rename,
     await view.find(
       () => !claudeSection.textContent.includes("보조"),
       "deleted profile removed from list",
+    );
+  } finally {
+    view.close();
+  }
+});
+
+test("hide mode masks hidden-org profiles and MCP / Figma panels show active profile badges and refresh on profile switch", async () => {
+  const code = await bundlePromise;
+  let activeClaude = "prof_claude_default";
+  let mcpListQueries = 0;
+  let figmaQueries = 0;
+
+  const currentProfiles = () => ({
+    nodeFound: true,
+    providers: {
+      claude: {
+        installed: true,
+        activeProfileId: activeClaude,
+        profiles: [
+          {
+            id: "prof_claude_default",
+            runner: "claude",
+            label: "기본",
+            accountHint: "home@example.test",
+            orgId: "personal",
+            isActive: activeClaude === "prof_claude_default",
+            connected: true,
+          },
+          {
+            id: "prof_claude_work",
+            runner: "claude",
+            label: "회사 비밀",
+            accountHint: "secret@company.example",
+            orgId: "company",
+            isActive: activeClaude === "prof_claude_work",
+            connected: true,
+          },
+        ],
+      },
+      codex: {
+        installed: true,
+        activeProfileId: "prof_codex_default",
+        profiles: [
+          {
+            id: "prof_codex_default",
+            runner: "codex",
+            label: "코덱스 기본",
+            accountHint: "codex@example.test",
+            orgId: null,
+            isActive: true,
+            connected: true,
+          },
+        ],
+      },
+      gemini: {
+        installed: true,
+        activeProfileId: "prof_gemini_default",
+        profiles: [],
+      },
+    },
+  });
+
+  const view = mountDesktop(
+    code,
+    {
+      invoke: checkedInvoke(async (command, args) => {
+        if (command === "runner_profiles_status") return currentProfiles();
+        if (command === "read_profile_section" && args?.section === "organizations") {
+          return {
+            organizations: [
+              { id: "personal", name: "Personal", color: "#487b69" },
+              { id: "company", name: "Company", color: "#3d6a88" },
+            ],
+            current: "personal",
+            accounts: [],
+            defaults: [],
+          };
+        }
+        if (command === "read_profile_section") return null;
+        if (command === "workspace_query") {
+          if (args?.request?.kind === "projects") {
+            return [{ id: "proj-1", name: "Main Repo", org: "personal", path: "/tmp/repo" }];
+          }
+          return {
+            projects: [{ id: "proj-1", name: "Main Repo", org: "personal", path: "/tmp/repo" }],
+            sessions: [],
+          };
+        }
+        if (command === "runner_skills" || command === "runner_commands") return [];
+        if (command === "mcp_connections") {
+          if (args?.operation?.kind === "figmaStatus") {
+            figmaQueries += 1;
+            return [
+              {
+                name: "figma",
+                status: activeClaude === "prof_claude_work" ? "connected" : "login required",
+              },
+            ];
+          }
+          if (args?.operation?.kind === "list") {
+            mcpListQueries += 1;
+            return [
+              {
+                name: activeClaude === "prof_claude_work" ? "work-mcp" : "personal-mcp",
+                status: "connected",
+              },
+            ];
+          }
+          return [];
+        }
+        if (command === "model_catalog") return [{ id: "opus", name: "Opus" }];
+        if (command === "usage_refresh_quota") {
+          const group = currentProfiles().providers[args?.runner ?? "claude"];
+          const active = group?.profiles?.find((p) => p.id === group.activeProfileId || p.isActive);
+          return {
+            subscription: {
+              profileId: activeClaude,
+              profileLabel: active?.label ?? "기본",
+              rateLimitsByLimitId: {},
+            },
+          };
+        }
+        if (command === "desktop_pet_state") return { enabled: false };
+        if (command === "read_app_data") return {};
+        return null;
+      }),
+    },
+    { events: true },
+  );
+
+  try {
+    const showPanelsBtn = await view.find(
+      () => view.doc.querySelector("[data-show-panels]"),
+      "show-panels trigger",
+    );
+    showPanelsBtn.click();
+    const mcpPanel = await view.find(() => view.doc.querySelector(".mcp-panel"), "MCP panel");
+    await view.find(
+      () => mcpPanel.textContent.includes("personal-mcp"),
+      "initial MCP server loaded",
+    );
+    assert.ok(mcpPanel.textContent.includes("기본"), "MCP panel displays active profile badge");
+
+    const figmaPanel = await view.find(
+      () => view.doc.querySelector(".figma-connection"),
+      "Figma panel",
+    );
+    assert.ok(figmaPanel.textContent.includes("기본"), "Figma panel displays active profile badge");
+    const statusBtn = [...figmaPanel.querySelectorAll("button")].find((b) =>
+      b.textContent.includes("연결 상태 확인"),
+    );
+    statusBtn.click();
+    await view.find(
+      () => figmaQueries >= 2 && figmaPanel.textContent.includes("로그인 필요"),
+      "Figma status checked and settled",
+    );
+
+    const beforeMcp = mcpListQueries;
+    const beforeFigma = figmaQueries;
+    activeClaude = "prof_claude_work";
+    view.emit("t2e:runner-profiles-changed", {
+      runner: "claude",
+      activeProfileId: "prof_claude_work",
+    });
+
+    await view.find(
+      () => mcpListQueries > beforeMcp && mcpPanel.textContent.includes("work-mcp"),
+      "MCP panel refreshes automatically on profile switch",
+    );
+    await view.find(
+      () =>
+        figmaQueries > beforeFigma &&
+        figmaPanel.textContent.includes("회사 비밀") &&
+        figmaPanel.textContent.includes("연결 확인"),
+      "Figma panel refreshes automatically on profile switch",
+    );
+
+    view.doc.querySelector("[data-hide-company]").click();
+    await view.find(
+      () =>
+        !view.doc
+          .querySelector(".settings-section")
+          ?.textContent.includes("secret@company.example"),
+      "active hidden-org profile email masked in Settings",
+    );
+    const trigger = view.doc.querySelector("[data-composer-area] .composer-model-trigger");
+    assert.ok(
+      !trigger.textContent.includes("회사 비밀"),
+      "hidden active profile label masked in composer",
+    );
+    assert.ok(
+      !mcpPanel.textContent.includes("회사 비밀"),
+      "hidden active profile masked in MCP badge",
     );
   } finally {
     view.close();

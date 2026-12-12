@@ -136,8 +136,64 @@ fn usage(root: &ProfileRoot, scope: &Scope, args: &Value, host: &dyn Host) -> Re
     }
 }
 
+fn hidden_organizations(root: &Path) -> std::collections::BTreeSet<String> {
+    let Ok(Some(prefs)) = ProfileRoot(root.to_path_buf()).read("preferences") else {
+        return Default::default();
+    };
+    if prefs["privacy"]["enabled"] != true {
+        return Default::default();
+    }
+    prefs["privacy"]["organizations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn profiles_summary(root: &Path) -> Result<Value> {
+    let hidden = hidden_organizations(root);
+    let all = crate::onboarding::profiles::list_profiles(root)?;
+    let mut map = serde_json::Map::new();
+    for id in RunnerId::ALL {
+        let rows: Vec<_> = all.iter().filter(|p| p.runner == id).collect();
+        let active = rows.iter().find(|p| p.is_active).copied();
+        let active_hidden =
+            active.is_some_and(|p| p.org_id.as_deref().is_some_and(|org| hidden.contains(org)));
+        let visible: Vec<Value> = rows
+            .into_iter()
+            .filter(|p| p.is_active || !p.org_id.as_deref().is_some_and(|org| hidden.contains(org)))
+            .map(|p| {
+                let masked = p.org_id.as_deref().is_some_and(|org| hidden.contains(org));
+                json!({
+                    "id": p.id,
+                    "label": if masked { "프로필" } else { p.label.as_str() },
+                    "isActive": p.is_active,
+                })
+            })
+            .collect();
+        map.insert(
+            id.name().to_owned(),
+            json!({
+                "activeProfileId": active.map(|p| p.id.as_str()).unwrap_or(""),
+                "activeProfileLabel": match active {
+                    Some(_) if active_hidden => "프로필",
+                    Some(p) => p.label.as_str(),
+                    None => "",
+                },
+                "profiles": visible,
+            }),
+        );
+    }
+    Ok(Value::Object(map))
+}
+
 fn system(root: &ProfileRoot, scope: &Scope, args: &Value, host: &dyn Host) -> Result<Value> {
-    let mut out = json!({"system": host.system(&root.0)?, "engines": host.engines(root)?});
+    let mut out = json!({
+        "system": host.system(&root.0)?,
+        "engines": host.engines(root)?,
+        "profiles": profiles_summary(&root.0)?,
+    });
     if !word(args, "runner").is_empty() {
         let id = runner(args)?;
         let name = word(args, "runner");

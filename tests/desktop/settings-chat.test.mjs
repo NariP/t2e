@@ -103,7 +103,15 @@ test("chat reports every user setting, changes each one, and the settings screen
   );
   let view = app.view;
   const keys = Object.keys(changes);
-  const listed = [...keys, "org.personal.name", "org.personal.color", "remote.enabled"];
+  const listed = [
+    ...keys,
+    "org.personal.name",
+    "org.personal.color",
+    "profile.claude",
+    "profile.codex",
+    "profile.gemini",
+    "remote.enabled",
+  ];
   await send(view, ASK);
   const before = await reported(view, "현재 설정", listed.length);
   assert.deepEqual(Object.keys(before).sort(), listed.sort(), "every user setting is listed once");

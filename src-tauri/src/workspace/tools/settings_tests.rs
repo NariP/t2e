@@ -392,3 +392,103 @@ fn installed_addon_declared_settings_are_listed_validated_and_persisted() {
     );
     assert!(missing.get("error").is_some());
 }
+
+#[test]
+fn settings_tool_lists_and_manually_switches_runner_profile_respecting_hidden_orgs() {
+    let dir = tempfile::tempdir().unwrap();
+    let company = crate::onboarding::profiles::create_profile(
+        dir.path(),
+        crate::onboarding::RunnerId::Claude,
+        "회사",
+        Some("company"),
+        false,
+    )
+    .unwrap();
+    let personal = crate::onboarding::profiles::create_profile(
+        dir.path(),
+        crate::onboarding::RunnerId::Claude,
+        "개인",
+        Some("personal"),
+        false,
+    )
+    .unwrap();
+
+    let mut db = database(dir.path()).unwrap();
+    let project = model::mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"connectProject","path":dir.path(),"org":"personal"}))
+            .unwrap(),
+    )
+    .unwrap();
+    let thread = model::mutate(
+        &mut db,
+        serde_json::from_value(
+            json!({"kind":"newThread","space":project["id"],"title":"ProfileSwitch"}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let thread_id = thread["id"].as_str().unwrap().to_owned();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let invoke = |args: Value| {
+        crate::workspace::tools::call(
+            &crate::workspace::tools::Context {
+                db: &db,
+                root: dir.path(),
+                thread: &thread_id,
+                options: &options,
+                notify: &|_| {},
+                read_only: false,
+            },
+            "settings",
+            &args,
+        )
+    };
+
+    let all = invoke(json!({}));
+    assert!(all["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["key"] == "profile.claude"));
+
+    let preview = invoke(json!({"changes":[{"key":"profile.claude","value":personal.id}]}));
+    let token = preview["approvalRequired"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(
+        crate::onboarding::profiles::active_profile(
+            dir.path(),
+            crate::onboarding::RunnerId::Claude
+        )
+        .unwrap()
+        .id,
+        personal.id
+    );
+
+    let switched = invoke(
+        json!({"changes":[{"key":"profile.claude","value":personal.id}],"confirmToken":token}),
+    );
+    assert_eq!(switched["values"]["profile.claude"], personal.id);
+    assert_eq!(
+        crate::onboarding::profiles::active_profile(
+            dir.path(),
+            crate::onboarding::RunnerId::Claude
+        )
+        .unwrap()
+        .id,
+        personal.id
+    );
+
+    crate::profile::ProfileRoot(dir.path().into())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"organizations":["company"]}}),
+        )
+        .unwrap();
+    let hidden_blocked =
+        invoke(json!({"changes":[{"key":"profile.claude","value":company.label}]}));
+    assert!(hidden_blocked.get("error").is_some());
+}

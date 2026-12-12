@@ -1,10 +1,15 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
+import { useHide } from "@/lib/hide-mode";
+import { useHostEvent } from "@/lib/host-events";
+import { displayProfileMeta, useRunnerProfiles } from "@/lib/runner-profiles";
+import { signals } from "@/lib/signals";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { OriginalTerminal } from "./session-command-panel";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import "./mcp-panel.css";
@@ -32,6 +37,16 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
   const terminalRef = useRef("");
   const pid = selected || data.assistantProjects[0]?.id || data.projects[0]?.id;
   const local = nativeWorkspace && !remoteWorkspace;
+  const hide = useHide();
+  const { status: profilesStatus } = useRunnerProfiles();
+  const claudeProfiles = profilesStatus?.providers?.claude;
+  const activeClaudeProfile =
+    claudeProfiles?.profiles?.find(
+      (item) => item.id === claudeProfiles.activeProfileId || item.isActive,
+    ) ?? null;
+  const activeClaudeDisplay = activeClaudeProfile
+    ? displayProfileMeta(activeClaudeProfile, hide)
+    : null;
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -82,6 +97,12 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
   useEffect(() => {
     onShow();
   }, [pid, active]);
+  const onProfileChange = useEffectEvent(() => {
+    revision.current++;
+    if (active && !terminal && pid && local) void fetchServers();
+  });
+  signals.runnerProfilesChange.useOn(onProfileChange);
+  useHostEvent("t2e:runner-profiles-changed", onProfileChange);
   async function login(server: Server) {
     if (!pid) return;
     setBusy(true);
@@ -122,7 +143,10 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
   return (
     <section className="tool-pane mcp-panel">
       <header>
-        <h2>MCP 연결</h2>
+        <div className="inline-flex items-center gap-2">
+          <h2>MCP 연결</h2>
+          {activeClaudeDisplay && <Badge variant="outline">{activeClaudeDisplay.label}</Badge>}
+        </div>
         <Button
           variant="ghost"
           size="icon"
