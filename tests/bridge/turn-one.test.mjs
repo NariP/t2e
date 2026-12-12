@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  claudeToolNames,
+  dedicatedDescriptions,
+  description,
+  fixedRules,
+  isAction,
+  offer,
+  toolHelp,
+} from "../../integrations/agent-bridge/app-tools.ts";
+import { contextPrompt } from "../../integrations/agent-bridge/context.ts";
+import { OutputGuard } from "../../integrations/agent-bridge/output-guard.ts";
+
+const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
+const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
+const declared = JSON.parse(
+  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
+);
+const names = declared.map((tool) => tool.name);
+
+async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {} } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "t2e-turn-one-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dirs = Object.fromEntries(["home", "work", "log"].map((name) => [name, join(root, name)]));
+  for (const dir of Object.values(dirs)) mkdirSync(dir);
+  const runner = join(root, kind);
+  writeFileSync(runner, `#!/bin/sh\nexec "${process.execPath}" "${fake}" ${kind} "$@"\n`);
+  chmodSync(runner, 0o755);
+  mkdirSync(join(dirs.home, ".codex"));
+  setup(dirs);
+  const child = spawn(process.execPath, [bridge], {
+    cwd: dirs.work,
+    detached: true,
+    stdio: ["pipe", "pipe", "inherit"],
+    env: {
+      PATH: process.env.PATH,
+      HOME: dirs.home,
+      FAKE_DIR: dirs.log,
+      FAKE_MODE: "complete",
+      ...env,
+    },
+  });
+  t.after(() => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {}
+  });
+  const done = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("the bridge did not finish")), 20000);
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      const event = JSON.parse(line);
+      if (event.type !== "done") return;
+      clearTimeout(timer);
+      resolve(event);
+    });
+  });
+  child.stdin.write(
+    `${JSON.stringify({
+      type: "start",
+      provider: kind,
+      sessionId: "turn-one",
+      cwd: dirs.work,
+      prompt: "hello",
+      context: "",
+      actions: [...names, "help", "wait", "task_result", "ui_catalog"],
+      tools: declared,
+      appTools: true,
+      permissionMode: "bypass",
+      devServerRoot: join(root, "dev-servers"),
+      claudePath: runner,
+      codexPath: runner,
+      codexStorageRoot: join(root, "codex-storage"),
+      ...config,
+    })}\n`,
+  );
+  const finished = await done;
+  assert.equal(finished.status, "completed", finished.error);
+  const file = join(dirs.log, `${kind}.jsonl`);
+  const records = existsSync(file)
+    ? readFileSync(file, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+    : [];
+  if (kind === "codex") return records.find((entry) => entry.toolResult).toolResult;
+  const argv = records.find((entry) => entry.argv && entry.argv[0] !== "auth").argv;
+  return {
+    argv,
+    env: records.find((entry) => entry.argv && entry.argv[0] !== "auth").env,
+    sources: argv.find((arg) => arg.startsWith("--setting-sources="))?.split("=")[1] ?? null,
+    mcp: argv.includes("--mcp-config") ? argv[argv.indexOf("--mcp-config") + 1] : "",
+    append: records.find((entry) => entry.subtype === "initialize").append,
+    prompt: JSON.stringify(records.find((entry) => entry.input === "user").content),
+  };
+}
+
+test("a delegated bot task loads project settings and the t2e server only, never the global home", async (t) => {
+  const task = await run(t, { botTask: true, strictMcp: true });
+  assert.equal(task.sources, "project,local");
+  assert.ok(task.argv.includes("--strict-mcp-config"));
+  assert.match(task.append, /\.claude\/skills:NAME/);
+  const plain = await run(t);
+  assert.equal(plain.sources, "user,project,local");
+  assert.ok(!plain.argv.includes("--strict-mcp-config"));
+  assert.doesNotMatch(plain.append, /\.claude\/skills:NAME/);
+});
+
+test("a bot task gets only the external MCP servers its bot explicitly allows", async (t) => {
+  const setup = (dirs) => {
+    writeFileSync(
+      join(dirs.work, ".mcp.json"),
+      JSON.stringify({ mcpServers: { tracker: { command: "tracker-mcp" } } }),
+    );
+    writeFileSync(
+      join(dirs.home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: { mail: { command: "mail-mcp" }, private: { command: "private-mcp" } },
+      }),
+    );
+  };
+  const none = await run(t, { botTask: true, strictMcp: true }, setup);
+  assert.doesNotMatch(none.mcp, /tracker|mail|private/);
+  const some = await run(
+    t,
+    { botTask: true, strictMcp: true, allowedMcps: ["tracker", "mail", "missing", "t2e"] },
+    setup,
+  );
+  assert.match(some.mcp, /tracker-mcp/);
+  assert.match(some.mcp, /mail-mcp/);
+  assert.doesNotMatch(some.mcp, /private-mcp|missing/);
+});
+
+test("the fixed prefix stays under 6,000 characters with every built-in and browser tool offered", () => {
+  for (const extra of [[], ["playwright_browser"]]) {
+    offer([...names, ...extra], declared);
+    for (const config of [{}, { botTask: true, provider: "claude" }, { botChat: true }]) {
+      const fixed = [description(), ...Object.values(dedicatedDescriptions()), fixedRules(config)];
+      const size = fixed.join("\n").length;
+      assert.ok(size <= 6000, `${JSON.stringify(config)} ${extra} is ${size}`);
+    }
+  }
+});
+
+test("the rules a run cannot defer stay in the fixed prefix", () => {
+  offer(names, declared);
+  const rules = fixedRules({});
+  assert.match(rules, /~하자/);
+  assert.match(rules, /Never bypass a denied permission/);
+  assert.match(rules, /wait_for/);
+  assert.match(rules, /task_result/);
+  assert.match(description(), /never request credentials in chat/i);
+  assert.match(description(), /never automatically retry/i);
+});
+
+test("every long guide removed from the prefix is still returned by help", () => {
+  offer([...names, "playwright_browser"], declared);
+  const guides = {
+    visuals: /TodoBoard.*[\s\S]*mermaid/,
+    web: /paired extension/,
+    computer: /agent-desktop/,
+    accounts: /google-calendar/,
+    waiting: /\[깨움\]/,
+    outcome: /evidence/,
+    recovery: /virtualized table/,
+  };
+  assert.deepEqual(toolHelp().guides, Object.keys(guides));
+  for (const [name, expected] of Object.entries(guides)) {
+    assert.match(toolHelp(name).instructions, expected, name);
+    assert.ok(!isAction(name), name);
+    assert.match(description(), new RegExp(`\\b${name}\\b`));
+  }
+  assert.equal(toolHelp("desktop").guide, "computer");
+  assert.equal(toolHelp("wait_for").guide, "waiting");
+  assert.equal(toolHelp("browser").guide, "web");
+});
+
+test("the tool list and system prompt depend on the conversation kind, not on what a turn says", async (t) => {
+  const first = await run(t, { botTask: true, strictMcp: true, prompt: "fix the parser" });
+  const later = await run(t, {
+    botTask: true,
+    strictMcp: true,
+    prompt: "open the browser and the desktop app",
+    contextUpdate: "## Scripts\n- new one",
+    resume: "11111111-1111-4111-8111-111111111111",
+  });
+  assert.equal(later.append, first.append);
+  assert.doesNotMatch(later.append, /new one/);
+  assert.match(later.prompt, /new one/);
+});
+
+test("a bot chat is offered only bot chat actions from its first turn", () => {
+  offer([...names, "help"], declared, true);
+  assert.deepEqual(claudeToolNames(), ["t2e"]);
+  assert.ok(isAction("bot_run") && isAction("help"));
+  assert.ok(!isAction("terminal") && !isAction("desktop"));
+  offer(names, declared);
+  assert.ok(isAction("terminal") && isAction("desktop"));
+});
+
+test("a bot chat cannot reach a refused tool directly or through help", async (t) => {
+  for (const call of [
+    { action: "terminal", input: "{}" },
+    { action: "help", input: '{"action":"dev_servers","operation":"start"}' },
+  ]) {
+    const result = await run(t, { botChat: true }, undefined, {
+      kind: "codex",
+      env: { FAKE_TOOL_CALL: JSON.stringify(call) },
+    });
+    assert.equal(result.success, false);
+    assert.match(JSON.stringify(result.contentItems), /bot_run/);
+  }
+});
+
+test("a runner that keeps its global skills is not told they are missing", () => {
+  offer(names, declared);
+  assert.doesNotMatch(fixedRules({ botTask: true, provider: "codex" }), /skills:NAME/);
+});
+
+test("no help answer is long enough to be cut", () => {
+  offer([...names, "playwright_browser"], declared);
+  const guard = new OutputGuard();
+  for (const name of [...names, "playwright_browser", ...toolHelp().guides]) {
+    const help = toolHelp(name);
+    assert.equal(guard.limit(help), help, name);
+  }
+});
+
+test("a context update follows the user's request at the very end of the message", () => {
+  const text = contextPrompt({ prompt: "Fix the check", contextUpdate: "## Scripts\n- build" });
+  assert.ok(text.startsWith("Fix the check"));
+  assert.ok(text.endsWith("## Scripts\n- build"));
+  assert.match(text, /not a new request/);
+  assert.equal(contextPrompt({ prompt: "Fix the check" }), "Fix the check");
+  assert.equal(contextPrompt({ prompt: "/compact", contextUpdate: "x" }), "/compact");
+});
+
+test("a large app tool result is cut to its ends with a file holding the whole text", (t) => {
+  const guard = new OutputGuard();
+  t.after(() => guard.close());
+  const small = { items: ["a"], error: undefined };
+  assert.equal(guard.limit(small), small);
+  const body = `START${"x".repeat(60000)}END`;
+  const image = { mimeType: "image/png", data: "A".repeat(90000) };
+  const cut = guard.limit({ id: 7, body, image });
+  assert.equal(cut.id, 7);
+  assert.equal(cut.image, image);
+  assert.ok(cut.body.startsWith("START") && cut.body.endsWith("END"));
+  assert.ok(JSON.stringify({ ...cut, image: null }).length < 24000);
+  assert.ok(cut.outputLimit.totalChars > 60000);
+  assert.match(cut.outputLimit.next, /query|range/);
+  assert.equal(JSON.parse(readFileSync(cut.outputLimit.file, "utf8")).body, body);
+  const rows = guard.limit({
+    rows: Array.from({ length: 4000 }, (_, id) => ({ id, name: "row" })),
+  });
+  assert.equal(typeof rows.rows, "string");
+  assert.ok(JSON.stringify(rows).length < 24000);
+  guard.close();
+  assert.equal(existsSync(cut.outputLimit.file), false);
+});
+
+test("Claude's own command output is capped unless the user set a limit", async (t) => {
+  const capped = await run(t);
+  assert.ok(capped.env.includes("BASH_MAX_OUTPUT_LENGTH"));
+  assert.ok(capped.env.includes("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"));
+});

@@ -40,7 +40,11 @@ fn agent(permission: &str) -> Agent {
     Agent {
         message: "Fix the failing check".into(),
         preface: "Follow the workspace rules.".into(),
-        memory: "Workspace memory:\nnone".into(),
+        memory: vec![
+            ("bot_soul", "Plan releases".into()),
+            ("pinned_notes", "none".into()),
+            ("scripts", String::new()),
+        ],
         history: "Earlier conversation summary:\nolder".into(),
         permission: permission.into(),
         org: "personal".into(),
@@ -175,9 +179,15 @@ printf '%s\n' '{"type":"session","id":"remote-7"}' '{"type":"message","id":"a","
             serde_json::from_str(&fs::read_to_string(out.path().join("start")).unwrap()).unwrap();
         sent.push(start["contextUpdate"].clone());
     }
-    assert_eq!(sent, vec![json!("Workspace memory:\nnone"), Value::Null]);
+    assert_eq!(
+        sent,
+        vec![
+            json!("## Role and work context\nPlan releases\n\n## Pinned notes\nnone"),
+            Value::Null
+        ]
+    );
     let mut changed = agent("risky");
-    changed.memory = "Workspace memory:\nShip on Thursdays".into();
+    changed.memory[1].1 = "Ship on Thursdays".into();
     run(
         fake(out.path(), script),
         &request(&fixture, &changed, RunnerId::Codex),
@@ -188,11 +198,98 @@ printf '%s\n' '{"type":"session","id":"remote-7"}' '{"type":"message","id":"a","
         serde_json::from_str(&fs::read_to_string(out.path().join("start")).unwrap()).unwrap();
     assert_eq!(
         start["contextUpdate"],
-        "Workspace memory:\nShip on Thursdays"
+        "Only these context sections changed; each replaces its earlier version.\n\n## Pinned notes\nShip on Thursdays"
     );
     assert_eq!(start["resume"], "remote-7");
     assert_eq!(start["conversationHistory"], Value::Null);
     assert_eq!(start["permissionMode"], "guarded");
+}
+
+#[test]
+fn a_resumed_turn_gets_only_the_changed_sections_and_is_told_when_one_empties() {
+    let fixture = fixture();
+    let db = database(fixture.profile.path()).unwrap();
+    let mut current = agent("allow");
+    current.memory[2].1 = "- build".into();
+    let update = |agent: &Agent, runner, resuming| {
+        context_update(&db, &request(&fixture, agent, runner), resuming).unwrap()
+    };
+    let first = update(&current, RunnerId::Claude, false).unwrap();
+    assert!(first.contains("Plan releases") && first.contains("- build"));
+    assert_eq!(update(&current, RunnerId::Claude, true), None);
+    current.memory[2].1.clear();
+    let emptied = update(&current, RunnerId::Claude, true).unwrap();
+    assert!(emptied.ends_with("## Scripts\n(now empty)"));
+    assert!(!emptied.contains("Plan releases"));
+    assert_eq!(update(&current, RunnerId::Claude, true), None);
+    let switched = update(&current, RunnerId::Codex, false).unwrap();
+    assert!(switched.contains("Plan releases") && !switched.contains("now empty"));
+    let again = update(&current, RunnerId::Claude, false).unwrap();
+    assert!(again.contains("Plan releases"));
+}
+
+#[test]
+fn open_items_stay_within_the_project_and_are_capped() {
+    let item = |n: usize, project: Option<&str>| crate::today::open_threads::OpenThreadItem {
+        id: n.to_string(),
+        org: "personal".into(),
+        source_kind: "todo".into(),
+        source_id: n.to_string(),
+        source_ref: format!("journal:{n}"),
+        title: format!("Item {n} {}", "x".repeat(200)),
+        due_at: (n == 0).then(|| "2026-12-15".into()),
+        project_id: project.map(str::to_owned),
+        routine_id: None,
+    };
+    let mut items = vec![item(0, Some("mine")), item(1, None), item(2, Some("other"))];
+    let mine = open_items(&items, Some("mine"));
+    assert!(mine.contains("due 2026-12-15, journal:0") && mine.contains("journal:1"));
+    assert!(!mine.contains("journal:2"));
+    assert!(open_items(&items, None).contains("journal:2"));
+    items.extend((3..30).map(|n| item(n, None)));
+    let many = open_items(&items, None);
+    assert!(many.contains("20 more"));
+    assert!(many.chars().count() < 1300);
+    assert_eq!(open_items(&[], None), "");
+}
+
+#[test]
+fn a_task_handed_off_by_a_bot_starts_isolated_and_other_conversations_do_not() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let script = r#"IFS= read -r start
+printf '%s' "$start" > "$OUT/start"
+printf '%s\n' '{"type":"message","id":"a","text":"ok"}' '{"type":"done","status":"completed"}'
+"#;
+    let agent = agent("allow");
+    let started = || -> Value {
+        run(
+            fake(out.path(), script),
+            &request(&fixture, &agent, RunnerId::Claude),
+            |_, _| {},
+        )
+        .unwrap();
+        serde_json::from_str(&fs::read_to_string(out.path().join("start")).unwrap()).unwrap()
+    };
+    let plain = started();
+    assert_eq!(plain["botTask"], false);
+    assert_eq!(plain["strictMcp"], false);
+    let db = database(fixture.profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','personal');
+        INSERT INTO threads(id,space,title) VALUES('bot-chat','bot','Chat');",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO tasks(request,parent,child,prompt,state) VALUES('task-1','bot-chat',?,'Fix it','ready')",
+        [&fixture.thread],
+    )
+    .unwrap();
+    let task = started();
+    assert_eq!(task["botTask"], true);
+    assert_eq!(task["strictMcp"], true);
+    assert_eq!(task["context"], plain["context"]);
+    assert_eq!(task["actions"], plain["actions"]);
 }
 
 #[test]
@@ -632,7 +729,7 @@ fn a_compaction_clears_the_meter_and_makes_the_next_turn_resend_memory() {
     let out = tempdir().unwrap();
     let db = database(fixture.profile.path()).unwrap();
     db.execute(
-        "INSERT INTO thread_context(thread,runner,digest) VALUES(?,'claude','old')",
+        "INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,'claude','bot_soul','old')",
         [&fixture.thread],
     )
     .unwrap();
@@ -649,7 +746,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(finished.meter.used, None);
     let kept: i64 = db
         .query_row(
-            "SELECT count(*) FROM thread_context WHERE thread=?",
+            "SELECT count(*) FROM thread_context_sections WHERE thread=?",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -958,7 +1055,7 @@ fn start_message_names_the_runner_and_carries_every_runner_path() {
     let fixture = fixture();
     let agent = agent("allow");
     for id in RunnerId::ALL {
-        let start = start(&request(&fixture, &agent, id), None, None);
+        let start = start(&request(&fixture, &agent, id), None, None, false);
         assert_eq!(start["provider"], id.name());
         let keys: Vec<&String> = start
             .as_object()

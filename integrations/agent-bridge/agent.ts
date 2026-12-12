@@ -1,14 +1,15 @@
 import {answerInquiry} from './session-inquiry.ts';
 import {uiCatalog} from './agent-ui.ts';
-import {adaptiveWorkInstructions,recoveryAdvice} from './adaptive-work.ts';
-import {taskOutcome,outcomeInstructions} from './task-outcome.ts';
+import {recoveryAdvice} from './adaptive-work.ts';
+import {taskOutcome} from './task-outcome.ts';
 import {BrowserSession} from './browser-session.ts';
+import {OutputGuard} from './output-guard.ts';
 import type {AskReply, BridgeEvent, Finish, RunConfig, TaskOutcome} from './types.ts';
 const claudeQuery = query as unknown as Parameters<typeof answerInquiry>[2];
 const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
-import {waitForRecheck,continuationInstructions,newWaitBudget} from './task-wait.ts';
-import {chromeBrief, chromeInstructions as baseChromeInstructions} from './chrome-routing.ts';
+import {waitForRecheck,newWaitBudget} from './task-wait.ts';
+import {chromeInstructions as baseChromeInstructions} from './chrome-routing.ts';
 import {BrowserLearningBatch,browserLearningInstructions} from './browser-learning.ts';
 const chromeInstructions = baseChromeInstructions + '\n' + browserLearningInstructions;
 
@@ -24,9 +25,8 @@ import {runClaude} from './run-claude.ts';
 import {runCodex} from './run-codex.ts';
 import {runGemini} from './run-gemini.ts';
 import {answerLight} from './light.ts';
-import {botChatActions} from './app-tools.ts';
 import {externalSessions} from './external-sessions.ts';
-import {computerInstructions, needsAppToolApproval, browserEnvironmentError, isAction, toolHelp, sharedTodoAction, offer, onlyOffered} from './app-tools.ts';
+import {botChatActions, needsAppToolApproval, browserEnvironmentError, fixedRules, isAction, toolHelp, sharedTodoAction, offer} from './app-tools.ts';
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
@@ -38,7 +38,13 @@ const waitBudget = newWaitBudget();
 let outcome: TaskOutcome | null=null;
 const browserLearning = new BrowserLearningBatch();
 const browserSession = new BrowserSession();
+const outputGuard = new OutputGuard();
+const BOT_CHAT_REFUSAL='봇 대화에서는 이 도구를 쓰지 않아요. 폴더나 외부 작업이 필요하면 bot_run으로 범위 안 프로젝트에 맡기세요.';
 async function appTool(args: {action: string; input: string}): Promise<ToolResult>{
+ return outputGuard.limit(await runAppTool(args));
+}
+async function runAppTool(args: {action: string; input: string}): Promise<ToolResult>{
+ if(config.appTools && config.botChat && !isAction(args.action) && config.actions?.includes(args.action))return {error:BOT_CHAT_REFUSAL};
  if(!config.appTools || !isAction(args.action)) return {error:'T2E 도구를 사용할 수 없습니다.'};
  let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input은 JSON 문자열이어야 합니다.'}};
  if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
@@ -50,13 +56,13 @@ async function appTool(args: {action: string; input: string}): Promise<ToolResul
  if(args.action==="ui_catalog")return uiCatalog(parsed);
  if(args.action==="help"&&parsed.action==="session_inquiry"&&parsed.operation){args={...args,action:"session_inquiry"};}
  if(args.action==="help"&&parsed.action==="wait_for"&&parsed.kind){delete parsed.action;args={...args,action:"wait_for"};}
- if(args.action==="help")return toolHelp(parsed.action);
+ if(args.action==="help")return {...toolHelp(parsed.action)};
  args={...args,action:sharedTodoAction(args.action,parsed)};
  if(args.action==="agent_browser")args={...args,action:"playwright_browser"};
  if(args.action==='playwright_browser' && parsed.action==='learning_flush')return {error:'학습 정리는 실행이 끝나면 티투이가 자동으로 처리해요.'};
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
- if(config.botChat && !botChatActions.has(args.action))return {error:'봇 대화에서는 이 도구를 쓰지 않아요. 폴더나 외부 작업이 필요하면 bot_run으로 범위 안 프로젝트에 맡기세요.'};
+ if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
  if(config.readOnly && needsAppToolApproval(args.action,parsed))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
  if(config.permissionMode==='guarded'){
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
@@ -125,7 +131,7 @@ input.on("line", async (line) => {
     const message: Inbound = JSON.parse(line);
     if (!config && ["start", "catalog", "capabilities", "limits", "external_sessions", "session_inquiry", "light"].includes(message.type)) {
       config = message as RunConfig;
-      offer(config.actions, config.tools);
+      offer(config.actions, config.tools, Boolean(config.botChat));
       if(message.type==="light"){try{emit({type:"light",data:await answerLight(config as Parameters<typeof answerLight>[0],cleanEnv(),claudeQuery)})}catch(error){emit({type:"light",data:{error:errorText(error),code:(error as {code?: string}).code||null}})}finish("completed");return;}
       if(message.type==="session_inquiry"){emit({type:"session_inquiry",data:await answerInquiry(config,cleanEnv(),claudeQuery)});finish("completed");return;}
       if(message.type==="external_sessions"){emit({type:"external_sessions",data:await externalSessions(config)});finish("completed");return;}
@@ -167,6 +173,7 @@ input.on("close", () => {
     setTimeout(() => process.exit(0), 100);
   }
 });
+process.on("exit", () => outputGuard.close());
 process.on("SIGTERM", () => {
   stopped = true;
   runAbort.abort();
@@ -193,12 +200,7 @@ const run: {readonly [P in Provider]: (host: RunHost) => Promise<void>} = {
 };
 function fullContext() {
   if (!config.appTools || config.readOnly) return config.context ?? "";
-  const machine = isAction("desktop") || isAction("playwright_browser") ? [computerInstructions] : [];
-  const chrome = isAction("playwright_browser") ? [chromeBrief] : [];
-  const rules = config.botChat
-    ? [adaptiveWorkInstructions, outcomeInstructions]
-    : [...machine, ...chrome, continuationInstructions, adaptiveWorkInstructions, outcomeInstructions];
-  return (config.context ?? "") + "\n" + rules.map(onlyOffered).filter(Boolean).join("\n");
+  return [config.context, fixedRules(config)].filter(Boolean).join("\n");
 }
 function profileEnv(env: NodeJS.ProcessEnv, cfg?: RunConfig) {
   const dirs = cfg?.runnerProfileDirs;

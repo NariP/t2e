@@ -26,7 +26,10 @@ function claude() {
       subtype: message.request?.subtype,
       uuid: message.uuid,
       servers: message.request?.sdkMcpServers,
+      append: message.request?.appendSystemPrompt,
+      content: message.message?.content,
     });
+    if (message.type === "control_response") return;
     if (message.type === "control_request") {
       write({
         type: "control_response",
@@ -113,6 +116,14 @@ function codex() {
         notify("thread/tokenUsage/updated", {
           tokenUsage: { total: { inputTokens: 3, outputTokens: 2 } },
         });
+        if (process.env.FAKE_TOOL_CALL) {
+          write({
+            id: "tool-call",
+            method: "item/tool/call",
+            params: { tool: "t2e", arguments: JSON.parse(process.env.FAKE_TOOL_CALL) },
+          });
+          return;
+        }
         if (!hold) notify("turn/completed", { turn: { id: turn, status: "completed" } });
       });
       return { turn: { id: turn } };
@@ -126,6 +137,11 @@ function codex() {
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => {
     const message = JSON.parse(line);
+    if (message.id === "tool-call") {
+      record({ toolResult: message.result });
+      notify("turn/completed", { turn: { id: turn, status: "completed" } });
+      return;
+    }
     if (message.id === undefined || !message.method) return;
     record({ input: message.method });
     const handler = handlers[message.method];

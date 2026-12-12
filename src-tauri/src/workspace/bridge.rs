@@ -16,10 +16,12 @@ CREATE TABLE IF NOT EXISTS live_decisions(decision TEXT PRIMARY KEY REFERENCES t
 const LINE_CAP: u64 = 8 * 1024 * 1024;
 const REPLY_CAP: usize = 100_000;
 
+pub type Section = (&'static str, String);
+
 pub struct Agent {
     pub message: String,
     pub preface: String,
-    pub memory: String,
+    pub memory: Vec<Section>,
     pub history: String,
     pub permission: String,
     pub org: String,
@@ -81,12 +83,11 @@ pub fn route_git(
     Ok(routing)
 }
 
-fn organizations(root: &Path) -> Value {
-    let prefs = crate::profile::ProfileRoot(root.to_path_buf())
+fn hidden_organizations(root: &Path) -> Vec<String> {
+    crate::profile::ProfileRoot(root.to_path_buf())
         .read("preferences")
         .ok()
-        .flatten();
-    let hidden: Vec<String> = prefs
+        .flatten()
         .as_ref()
         .filter(|p| p["privacy"]["enabled"] == true)
         .and_then(|p| p["privacy"]["organizations"].as_array())
@@ -95,7 +96,11 @@ fn organizations(root: &Path) -> Value {
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn organizations(root: &Path) -> Value {
+    let hidden = hidden_organizations(root);
     let stored = std::fs::File::open(root.join("settings/organizations.json"))
         .ok()
         .and_then(|file| serde_json::from_reader::<_, Value>(file).ok());
@@ -157,33 +162,124 @@ pub struct Request<'a> {
     pub notify: &'a dyn Fn(super::tools::Effect),
 }
 
-fn fresh_memory(
+fn label(section: &str) -> &'static str {
+    match section {
+        "bot_soul" => "Role and work context",
+        "workspace_memory" => "Saved memory",
+        "pinned_notes" => "Pinned notes",
+        "scripts" => "Scripts",
+        _ => "Open items",
+    }
+}
+
+const OPEN_ITEMS: usize = 10;
+fn open_items(
+    items: &[crate::today::open_threads::OpenThreadItem],
+    project: Option<&str>,
+) -> String {
+    let mut visible = items.iter().filter(|i| {
+        project.is_none() || i.project_id.is_none() || i.project_id.as_deref() == project
+    });
+    let mut lines: Vec<String> = visible
+        .by_ref()
+        .take(OPEN_ITEMS)
+        .map(|i| {
+            let title: String = i.title.chars().take(80).collect();
+            match &i.due_at {
+                Some(due) => format!("- {title} (due {due}, {})", i.source_ref),
+                None => format!("- {title} ({})", i.source_ref),
+            }
+        })
+        .collect();
+    let more = visible.count();
+    if more > 0 {
+        lines.push(format!(
+            "- {more} more; read them with journal_list or notices."
+        ));
+    }
+    lines.join("\n")
+}
+
+fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
+    let name = "open_threads";
+    let org = &request.agent.org;
+    let hidden = hidden_organizations(request.root);
+    if hidden.contains(org) || crate::today::bots::task_bot(db, request.thread)?.is_some() {
+        return Ok((name, String::new()));
+    }
+    let project: Option<String> = db
+        .query_row(
+            "SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='project'",
+            [request.thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let items = crate::today::open_threads::list(db, org, &hidden)?;
+    Ok((name, open_items(&items, project.as_deref())))
+}
+
+fn context_update(
     db: &Connection,
     request: &Request,
     resuming: bool,
 ) -> Result<Option<String>, String> {
     use sha2::{Digest, Sha256};
-    let memory = &request.agent.memory;
-    let digest = format!("{:x}", Sha256::digest(memory.as_bytes()));
     let runner = name(request.runner);
-    let unchanged: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM thread_context WHERE thread=? AND runner=? AND digest=?)",
-            params![request.thread, runner, digest],
-            |r| r.get(0),
+    let open = open_threads(db, request)?;
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if !resuming {
+        tx.execute(
+            "DELETE FROM thread_context_sections WHERE thread=?",
+            [request.thread],
         )
         .map_err(|e| e.to_string())?;
-    if resuming && unchanged {
+    }
+    let known: HashMap<String, String> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT section,digest FROM thread_context_sections WHERE thread=? AND runner=?",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![request.thread, runner], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<rusqlite::Result<_>>()
+            .map_err(|e| e.to_string())?
+    };
+    let mut parts = vec![];
+    for (section, text) in request.agent.memory.iter().chain(std::iter::once(&open)) {
+        let text = text.trim();
+        let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
+        let before = known.get(*section);
+        if before == Some(&digest) || (before.is_none() && text.is_empty()) {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
+            params![request.thread, runner, section, digest],
+        )
+        .map_err(|e| e.to_string())?;
+        let body = if text.is_empty() { "(now empty)" } else { text };
+        parts.push(format!("## {}\n{body}", label(section)));
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    if parts.is_empty() {
         return Ok(None);
     }
-    db.execute(
-        "INSERT INTO thread_context(thread,runner,digest) VALUES(?1,?2,?3) ON CONFLICT(thread) DO UPDATE SET runner=?2,digest=?3",
-        params![request.thread, runner, digest],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(Some(memory.clone()))
+    let update = parts.join("\n\n");
+    Ok(Some(if known.is_empty() {
+        update
+    } else {
+        format!(
+            "Only these context sections changed; each replaces its earlier version.\n\n{update}"
+        )
+    }))
 }
-fn start(request: &Request, resume: Option<&str>, memory: Option<&str>) -> Value {
+fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task: bool) -> Value {
     let agent = request.agent;
     let mut profile_dirs = serde_json::Map::new();
     let mut active_profile_id = crate::onboarding::profiles::default_id(request.runner);
@@ -232,6 +328,8 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>) -> Value
         "permissionMode":mode(&agent.permission),
         "readOnly":agent.read_only,
         "botChat":agent.bot,
+        "botTask":bot_task,
+        "strictMcp":bot_task,
         "appTools":true,
         "allowActions":agent.allow,
         "attachments":request.attachments,
@@ -751,10 +849,11 @@ pub(crate) fn run_with_tool(
         child.0.stdin.take().ok_or("Runner input unavailable.")?,
     ));
     let output = child.0.stdout.take().ok_or("Runner output unavailable.")?;
-    let memory = fresh_memory(&db, request, resume.is_some())?;
+    let memory = context_update(&db, request, resume.is_some())?;
+    let bot_task = crate::today::bots::task_bot(&db, request.thread)?.is_some();
     send(
         &input,
-        &start(request, resume.as_deref(), memory.as_deref()),
+        &start(request, resume.as_deref(), memory.as_deref(), bot_task),
     )?;
     live()
         .lock()
@@ -845,7 +944,7 @@ pub(crate) fn run_with_tool(
             "compaction" => {
                 usage = Meter::default();
                 db.execute(
-                    "DELETE FROM thread_context WHERE thread=?",
+                    "DELETE FROM thread_context_sections WHERE thread=?",
                     [request.thread],
                 )
                 .map_err(|e| e.to_string())?;

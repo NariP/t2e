@@ -1,7 +1,8 @@
 
 import {questionHook} from './claude-questions.ts';
 import {managedServerHook} from './dev-servers.ts';
-import {existsSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isSupersededClaudeResult} from "./claude-result.ts";
 import {ClaudeBackgroundTasks,backgroundCompletionPrompt} from './claude-background.ts';
@@ -14,7 +15,7 @@ import {claudeLimits} from './limits.ts';
 import {claudeTools} from './app-tools.ts';
 import {claudeContent} from "./attachments.ts";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import type { EffortLevel, HookCallback, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, HookCallback, McpServerConfig, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import {execFileSync} from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type {EngineMessage, RunHost} from './run-host.ts';
@@ -32,10 +33,20 @@ const bundledHelper=fileURLToPath(new URL('./dev-servers.mjs',import.meta.url));
 const devServerHelper=existsSync(bundledHelper)?bundledHelper:fileURLToPath(new URL('./dev-servers.ts',import.meta.url));
 export const claudeBashHooks=(config: RunConfig)=>[managedServerHook(config,devServerHelper),taggedBrowserHook(config)];
 
+const outputCaps={BASH_MAX_OUTPUT_LENGTH:'16000',CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS:'15000'};
+function configuredServers(file: string): Record<string, unknown> {
+  try{return JSON.parse(readFileSync(file,'utf8')).mcpServers??{};}catch{return {};}
+}
+export function allowedServers(config: RunConfig,env: NodeJS.ProcessEnv): Record<string, McpServerConfig> {
+  const names=(config.allowedMcps??[]).filter(name=>name!=='t2e');
+  if(!names.length)return {};
+  const known={...configuredServers(join(env.CLAUDE_CONFIG_DIR||env.HOME||'','.claude.json')),...configuredServers(join(config.cwd??'','.mcp.json'))};
+  return Object.fromEntries(names.filter(name=>Object.hasOwn(known,name)).map(name=>[name,known[name] as McpServerConfig]));
+}
 export async function runClaude(host: RunHost) {
   const {emit,appTool,steerAck,finish,ask,fullContext,cleanEnv,runAbort}=host;
   const config=host.config;
-  const env = cleanEnv();
+  const env = {...outputCaps,...cleanEnv()};
   const auth = JSON.parse(
     execFileSync(config.claudePath ?? "claude", ["auth", "status", "--json"], {
       cwd: process.env.HOME || undefined,
@@ -148,12 +159,13 @@ export async function runClaude(host: RunHost) {
       extraArgs:{"no-chrome":null},
       permissionMode: !config.readOnly && config.permissionMode==="bypass" && !config.botChat ? "bypassPermissions" : "default",
       ...(!config.readOnly && config.permissionMode==="bypass" && !config.botChat ? {allowDangerouslySkipPermissions:true} : {}),
-      ...(config.appTools&&!config.readOnly ? {mcpServers:claudeTools(appTool)} : {}),
+      ...(config.appTools&&!config.readOnly ? {mcpServers:{...allowedServers(config,env),...claudeTools(appTool)}} : {}),
       ...(config.readOnly ? { tools: ["Read", "Glob", "Grep"] } : {}),
-      ...(config.botChat ? { disallowedTools: ["Bash","BashOutput","KillShell","Edit","MultiEdit","Write","NotebookEdit"], strictMcpConfig: true } : {}),
+      ...(config.botChat ? { disallowedTools: ["Bash","BashOutput","KillShell","Edit","MultiEdit","Write","NotebookEdit"] } : {}),
+      ...(config.botChat || config.botTask || config.strictMcp ? { strictMcpConfig: true } : {}),
       ...(config.model ? { model: config.model } : {}),
       ...(config.effort ? { effort: config.effort as EffortLevel } : {}),
-      settingSources: config.botChat ? [] : ["user", "project", "local"],
+      settingSources: config.botChat ? [] : config.botTask ? ["project", "local"] : ["user", "project", "local"],
       ...(config.resume ? { resume: config.resume } : {}),
       includePartialMessages: true,
       hooks: {PreToolUse:[{matcher:"Bash",hooks:claudeBashHooks(config).map(hook=>sdkHook(hook))},...(!config.readOnly&&config.permissionMode==='bypass'&&!config.botChat?[{matcher:'AskUserQuestion',timeout:86400,hooks:[sdkHook(questionHook(ask,runAbort.signal))]}]:[])]},

@@ -358,7 +358,7 @@ fn run(f: &Fixture, script: &str) -> Outcome {
     let agent = Agent {
         message: "Commit and push".into(),
         preface: String::new(),
-        memory: String::new(),
+        memory: vec![],
         history: String::new(),
         permission: "allow".into(),
         org: "work".into(),

@@ -137,6 +137,50 @@ fn approved_bot_definitions_shape_scoped_roster_reordering_memory_and_ask_rules(
 }
 
 #[test]
+fn a_failed_memory_edit_says_how_full_the_memory_is_and_how_to_succeed_next_time() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Planner','one',?)",
+        [format!(
+            "Build on Monday\nBuild on Friday\n{}",
+            "a".repeat(7900)
+        )],
+    )
+    .unwrap();
+    let mut edit = |patch: Value| {
+        act(
+            &mut db,
+            "one",
+            json!({"kind":"editMemory","bot":"b","patch":patch}),
+        )
+    };
+    let used = "Build on Monday\nBuild on Friday\n".chars().count() + 7900;
+    let full = edit(json!({"add":["b".repeat(300)]})).unwrap_err();
+    assert!(full.contains(&format!("usedChars={used}")), "{full}");
+    assert!(full.contains("maxChars=8000"), "{full}");
+    assert!(
+        full.contains(&format!("at least {} characters", used + 301 - 8000)),
+        "{full}"
+    );
+    assert!(full.contains("replace") && full.contains("remove"));
+    assert!(full.contains("Nothing was changed"));
+    assert!(full.chars().count() < 1500);
+    let missing = edit(json!({"remove":["Ship on Sunday"]})).unwrap_err();
+    assert!(
+        missing.contains("Ship on Sunday") && missing.contains("Build on Friday"),
+        "{missing}"
+    );
+    assert!(missing.contains(&format!("usedChars={used}")));
+    let many = edit(json!({"replace":[{"from":"Build on","to":"Build daily"}]})).unwrap_err();
+    assert!(
+        many.contains("Build on Monday") && many.contains("Build on Friday"),
+        "{many}"
+    );
+    edit(json!({"remove":["a".repeat(50)],"add":["b".repeat(300)]})).unwrap();
+}
+
+#[test]
 fn handoff_uses_same_organization_unique_role_match_and_model_can_only_request_changes_to_its_own_bot(
 ) {
     let root = tempfile::tempdir().unwrap();

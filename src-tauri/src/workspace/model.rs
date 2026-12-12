@@ -124,14 +124,38 @@ fn migrate_memories(db: &Connection) -> Result<()> {
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     for (name, ddl) in [
-        ("org", "ALTER TABLE memories ADD COLUMN org TEXT NOT NULL DEFAULT ''"),
-        ("scope_kind", "ALTER TABLE memories ADD COLUMN scope_kind TEXT NOT NULL DEFAULT 'project'"),
-        ("namespace", "ALTER TABLE memories ADD COLUMN namespace TEXT NOT NULL DEFAULT 'fact'"),
-        ("certainty", "ALTER TABLE memories ADD COLUMN certainty TEXT NOT NULL DEFAULT 'fact'"),
-        ("source_ref", "ALTER TABLE memories ADD COLUMN source_ref TEXT NOT NULL DEFAULT ''"),
-        ("excerpt", "ALTER TABLE memories ADD COLUMN excerpt TEXT NOT NULL DEFAULT ''"),
-        ("archived", "ALTER TABLE memories ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),
-        ("revision", "ALTER TABLE memories ADD COLUMN revision INTEGER NOT NULL DEFAULT 1"),
+        (
+            "org",
+            "ALTER TABLE memories ADD COLUMN org TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "scope_kind",
+            "ALTER TABLE memories ADD COLUMN scope_kind TEXT NOT NULL DEFAULT 'project'",
+        ),
+        (
+            "namespace",
+            "ALTER TABLE memories ADD COLUMN namespace TEXT NOT NULL DEFAULT 'fact'",
+        ),
+        (
+            "certainty",
+            "ALTER TABLE memories ADD COLUMN certainty TEXT NOT NULL DEFAULT 'fact'",
+        ),
+        (
+            "source_ref",
+            "ALTER TABLE memories ADD COLUMN source_ref TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "excerpt",
+            "ALTER TABLE memories ADD COLUMN excerpt TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "archived",
+            "ALTER TABLE memories ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "revision",
+            "ALTER TABLE memories ADD COLUMN revision INTEGER NOT NULL DEFAULT 1",
+        ),
     ] {
         let present: bool = tx
             .query_row(
@@ -673,11 +697,12 @@ pub struct RunContext {
     pub cwd: Option<String>,
     pub agent: Option<crate::workspace::bridge::Agent>,
 }
-const NOTE_BUDGET: usize = 8000;
-const NOTE_LIMIT: usize = 2000;
+const PINNED_BUDGET: usize = 1000;
+const PINNED_NOTE: usize = 200;
+const PINNED_HEAD: &str = "Key project notes (excerpt). Search the rest, saved prohibitions and run records with memory_list {query}, or read one in full with {id}.";
 fn saved_notes(db: &Connection, thread: &str) -> Result<String> {
     let mut stmt = db
-        .prepare("SELECT id,category,body FROM memories WHERE space=(SELECT space FROM threads WHERE id=?) AND category!='run' ORDER BY id")
+        .prepare("SELECT id,category,body FROM memories WHERE space=(SELECT space FROM threads WHERE id=?) AND category!='run' AND archived=0 AND namespace!='do_not' ORDER BY category='decision' DESC,id DESC LIMIT 40")
         .map_err(error)?;
     let notes = stmt
         .query_map([thread], |r| {
@@ -690,24 +715,27 @@ fn saved_notes(db: &Connection, thread: &str) -> Result<String> {
         .map_err(error)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(error)?;
-    let mut budget = NOTE_BUDGET;
-    let mut text = String::new();
-    for (id, kind, body) in notes {
-        if budget < 100 {
+    let mut text = PINNED_HEAD.to_owned();
+    let mut used = text.chars().count();
+    for (id, kind, body) in &notes {
+        let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut entry = format!("\n[{id} | {kind}] ");
+        entry.extend(body.chars().take(PINNED_NOTE));
+        if body.chars().count() > PINNED_NOTE {
+            entry.push('…');
+        }
+        let size = entry.chars().count();
+        if used + size > PINNED_BUDGET {
             break;
         }
-        let entry = format!(
-            "\n[{id} | {kind}]\n{}\n",
-            body.chars().take(NOTE_LIMIT).collect::<String>()
-        );
-        let entry: String = entry.chars().take(budget).collect();
-        budget -= entry.chars().count();
+        used += size;
         text.push_str(&entry);
     }
-    if text.is_empty() {
-        return Ok(String::new());
-    }
-    Ok(format!("Saved project notes (excerpt). Results of other conversations are not attached; read a full note or a run record with memory_list.{text}"))
+    Ok(if notes.is_empty() {
+        String::new()
+    } else {
+        text
+    })
 }
 pub const RESUME_PROMPT: &str = "앱이 다시 시작되면서 실행이 끊겼어요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 파일 상태를 확인해서 남은 일을 이어서 해 주세요.";
 const RESUME_NOTE: &str = "앱을 다시 켜서 하던 일을 이어서 진행해요.";
@@ -889,12 +917,20 @@ pub fn turn_with_options(
     let (cwd,memory):(Option<String>,String)=tx.query_row("SELECT s.path,s.memory FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.connected=1 AND t.archived=0",[&request.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?.ok_or("Conversation unavailable.")?;
     let cwd = crate::organizations::project_git::run_directory(&tx, &request.id, cwd)?;
     let project_memory = saved_notes(&tx, &request.id)?;
-    let memory = format!(
-        "{memory}\n{}\n{}\n{}",
-        crate::today::bots::prompt(&tx, &request.id)?,
-        project_memory,
-        crate::workspace::tools::script_context(&tx, &request.id)?
-    );
+    let sections: Vec<crate::workspace::bridge::Section> = vec![
+        ("bot_soul", crate::today::bots::prompt(&tx, &request.id)?),
+        ("workspace_memory", memory),
+        ("pinned_notes", project_memory),
+        (
+            "scripts",
+            crate::workspace::tools::script_context(&tx, &request.id)?,
+        ),
+    ];
+    let memory = sections
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     let compact = text == "/compact";
     let native: bool = compact
         && tx
@@ -929,7 +965,7 @@ pub fn turn_with_options(
         Some(crate::workspace::bridge::Agent {
             message: text.to_owned(),
             preface: BROWSER_HELP.to_owned(),
-            memory: format!("Workspace memory:\n{memory}"),
+            memory: sections,
             history: history.text.clone(),
             permission,
             org,
