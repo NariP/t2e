@@ -53,6 +53,34 @@ const kinds = [
   { value: "subscription", label: "이 Mac의 구독 로그인" },
 ];
 
+type VaultMode = "accounts" | "secrets";
+const draftTitles: Record<VaultMode, { add: string; edit: string }> = {
+  accounts: { add: "계정 등록", edit: "계정 수정" },
+  secrets: { add: "보관 항목 추가", edit: "보관 항목 수정" },
+};
+const serviceLabels: Record<string, { identity?: string; scope: string }> = {
+  sentry: { identity: "Sentry 조직/프로젝트 (선택)", scope: "Sentry 조직/프로젝트 (선택)" },
+  clarity: {
+    identity: "Clarity 프로젝트 ID (계정 구분용)",
+    scope: "Clarity 프로젝트 ID (계정 구분용)",
+  },
+  oci: { identity: "OCI 프로필", scope: "테넌시 또는 컴파트먼트 OCID" },
+  github: { identity: "GitHub 사용자@호스트", scope: "저장소 소유자 / 조직 (선택)" },
+  gcp: { scope: "프로젝트 ID (선택)" },
+};
+
+function defaultKind(mode: VaultMode, service: string, adapter?: string) {
+  if (mode === "secrets") return service === "saved-password" ? "password" : "api-key";
+  if (adapter === "cli" || adapter === "subscription") return adapter;
+  return "browser";
+}
+
+function emptyAccountMessage(search: string, showArchived: boolean, mode: VaultMode) {
+  if (search) return "검색 결과가 없어요.";
+  if (showArchived) return "보관한 항목이 없어요.";
+  if (mode === "secrets") return "저장한 키나 비밀번호가 없어요.";
+  return "등록된 계정이 없어요. 추가하거나 로그인 관리에서 기존 로그인을 찾아보세요.";
+}
 export function VaultPanel({
   org,
   onOpenBrowser,
@@ -216,28 +244,22 @@ export function VaultPanel({
       label: identity?.label || "",
       identity: identity?.identity || "",
       scope: identity?.scope || "",
-      kind:
-        mode === "secrets"
-          ? service === "saved-password"
-            ? "password"
-            : "api-key"
-          : ["cli", "subscription"].includes(selected.adapter)
-            ? selected.adapter
-            : "browser",
+      kind: defaultKind(mode, service, selected.adapter),
       secret: "",
     });
   }
+  const matchesView = (a: Account) =>
+    a.archived === showArchived &&
+    ["api-key", "password"].includes(a.kind) === (mode === "secrets");
   const visible = accounts.filter(
     (a) =>
+      matchesView(a) &&
       a.service === service &&
-      `${a.label} ${a.identity} ${a.scope}`.toLowerCase().includes(detailSearch.toLowerCase()) &&
-      a.archived === showArchived &&
-      ["api-key", "password"].includes(a.kind) === (mode === "secrets"),
+      `${a.label} ${a.identity} ${a.scope}`.toLowerCase().includes(detailSearch.toLowerCase()),
   );
   const accountRows = accounts.filter(
     (a) =>
-      ["api-key", "password"].includes(a.kind) === (mode === "secrets") &&
-      a.archived === showArchived &&
+      matchesView(a) &&
       `${a.label} ${a.identity} ${a.org} ${connectors.find((c) => c.id === a.service)?.name || a.service}`
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
@@ -418,6 +440,8 @@ export function VaultPanel({
       )}
     </div>
   );
+  const draftOrg = draft?.id ? accounts.find((a) => a.id === draft.id)?.org : org;
+  const labels = serviceLabels[service];
   return (
     <section className="vault-panel">
       <VaultStorage org={org} />
@@ -487,15 +511,7 @@ export function VaultPanel({
           ))}
         </div>
         {!accountRows.length && (
-          <p className="account-empty">
-            {search
-              ? "검색 결과가 없어요."
-              : showArchived
-                ? "보관한 항목이 없어요."
-                : mode === "secrets"
-                  ? "저장한 키나 비밀번호가 없어요."
-                  : "등록된 계정이 없어요. 추가하거나 로그인 관리에서 기존 로그인을 찾아보세요."}
-          </p>
+          <p className="account-empty">{emptyAccountMessage(search, showArchived, mode)}</p>
         )}
         <Dialog open={managing} onOpenChange={setManaging}>
           <DialogContent className="account-management-dialog">
@@ -541,18 +557,9 @@ export function VaultPanel({
       >
         <DialogContent className="vault-edit-dialog">
           <DialogHeader>
-            <DialogTitle>
-              {mode === "secrets"
-                ? draft?.id
-                  ? "보관 항목 수정"
-                  : "보관 항목 추가"
-                : draft?.id
-                  ? "계정 수정"
-                  : "계정 등록"}
-            </DialogTitle>
+            <DialogTitle>{draftTitles[mode][draft?.id ? "edit" : "add"]}</DialogTitle>
             <DialogDescription>
-              {selected.name} ·{" "}
-              {orgName(draft?.id ? accounts.find((a) => a.id === draft.id)?.org : org)}
+              {selected.name} · {orgName(draftOrg)}
             </DialogDescription>
           </DialogHeader>
           {draft && (
@@ -562,7 +569,7 @@ export function VaultPanel({
                 event.preventDefault();
                 const payload = {
                   ...draft,
-                  org: draft.id ? accounts.find((a) => a.id === draft.id)?.org : org,
+                  org: draftOrg,
                   secret: draft.secret || null,
                 };
                 void action(async () => {
@@ -593,14 +600,7 @@ export function VaultPanel({
                       setDraft({
                         ...draft,
                         service: id,
-                        kind:
-                          mode === "secrets"
-                            ? id === "saved-password"
-                              ? "password"
-                              : "api-key"
-                            : connector && ["cli", "subscription"].includes(connector.adapter)
-                              ? connector.adapter
-                              : "browser",
+                        kind: defaultKind(mode, id, connector?.adapter),
                       });
                     }}
                   />
@@ -630,15 +630,7 @@ export function VaultPanel({
                 />
               </div>
               <label>
-                {service === "sentry"
-                  ? "Sentry 조직/프로젝트 (선택)"
-                  : service === "clarity"
-                    ? "Clarity 프로젝트 ID (계정 구분용)"
-                    : service === "oci"
-                      ? "OCI 프로필"
-                      : service === "github"
-                        ? "GitHub 사용자@호스트"
-                        : "이메일 또는 계정 ID"}
+                {labels?.identity ?? "이메일 또는 계정 ID"}
                 <Input
                   value={draft.identity}
                   placeholder={service === "github" ? "username@github.com" : "계정 구분 정보"}
@@ -646,17 +638,7 @@ export function VaultPanel({
                 />
               </label>
               <label>
-                {service === "sentry"
-                  ? "Sentry 조직/프로젝트 (선택)"
-                  : service === "clarity"
-                    ? "Clarity 프로젝트 ID (계정 구분용)"
-                    : service === "oci"
-                      ? "테넌시 또는 컴파트먼트 OCID"
-                      : service === "gcp"
-                        ? "프로젝트 ID (선택)"
-                        : service === "github"
-                          ? "저장소 소유자 / 조직 (선택)"
-                          : "팀 또는 프로젝트 범위 (선택)"}
+                {labels?.scope ?? "팀 또는 프로젝트 범위 (선택)"}
                 <Input
                   value={draft.scope}
                   onChange={(e) => setDraft({ ...draft, scope: e.target.value })}

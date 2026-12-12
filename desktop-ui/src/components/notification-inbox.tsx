@@ -24,6 +24,27 @@ const names: Record<string, string> = {
 };
 const lowPriorityMail = (n: Notice) =>
   n.service === "gmail" && ["promotion", "spam"].includes(n.classification?.label || "");
+function matchesFilter(n: Notice, filter: string) {
+  if (filter === "archived") return n.archived;
+  if (n.archived) return false;
+  if (filter === "noise") return lowPriorityMail(n);
+  if (filter === "unread") return !n.read && !lowPriorityMail(n);
+  if (filter === "important") return n.important;
+  return true;
+}
+
+function getVisibleNotices(items: Notice[], filter: string, service: string, search: string) {
+  const query = search.trim().toLowerCase();
+  return items.filter((n) => {
+    if (service !== "all" && n.service !== service) return false;
+    if (!matchesFilter(n, filter)) return false;
+    if (!query) return true;
+    return [n.title, n.body, n.context?.sender, n.context?.location]
+      .join(" ")
+      .toLowerCase()
+      .includes(query);
+  });
+}
 export function NotificationInbox({
   org,
   onVault,
@@ -54,23 +75,8 @@ export function NotificationInbox({
       },
     );
   }
-  const rows = state.items.filter(
-    (n) =>
-      (filter === "noise"
-        ? lowPriorityMail(n)
-        : filter === "unread"
-          ? !lowPriorityMail(n)
-          : true) &&
-      (service === "all" || n.service === service) &&
-      (filter === "archived" ? n.archived : !n.archived) &&
-      (filter !== "unread" || !n.read) &&
-      (filter !== "important" || n.important) &&
-      (!search.trim() ||
-        [n.title, n.body, n.context?.sender, n.context?.location]
-          .join(" ")
-          .toLowerCase()
-          .includes(search.trim().toLowerCase())),
-  );
+  const rows = getVisibleNotices(state.items, filter, service, search);
+  const canSync = !busy && nativeWorkspace && state.sources.some((s) => s.enabled);
   return (
     <section className="notification-inbox tool-pane">
       <div className="inbox-heading">
@@ -87,7 +93,7 @@ export function NotificationInbox({
           )}
           {!remote && (
             <Button
-              disabled={busy || !nativeWorkspace || !state.sources.some((s) => s.enabled)}
+              disabled={!canSync}
               onClick={() =>
                 void act(async () => {
                   for (const source of state.sources.filter((s) => s.enabled))

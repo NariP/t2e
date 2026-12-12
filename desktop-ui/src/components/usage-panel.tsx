@@ -18,6 +18,11 @@ import { Item } from "./ui/rows";
 import { AgentMark } from "@/components/agent-mark";
 export { AgentMark } from "@/components/agent-mark";
 
+function usageMetrics(loading: boolean, available: boolean, usage: ReturnType<typeof summary>) {
+  if (loading) return { cost: "···", tokens: "기록 확인 중" };
+  if (!available) return { cost: "—", tokens: "연결 대기" };
+  return { cost: dollars(usage.cost), tokens: `${shortNumber(usage.total)} tokens` };
+}
 export function UsageCard({
   provider,
   rows,
@@ -34,6 +39,7 @@ export function UsageCard({
   const s = summary(rows.filter((r) => r.provider === provider));
   const name = providerName(provider, true);
   const share = s.total ? Math.round((s.cached / (s.input + s.cached + s.writes)) * 100) : 0;
+  const metrics = usageMetrics(loading, available, s);
   return (
     <Item
       variant="outline"
@@ -49,13 +55,11 @@ export function UsageCard({
         <ArrowUpRight size={16} className="muted" />
       </div>
       <div className={`metric ${loading ? "pulse" : ""}`}>
-        {loading ? "···" : !available ? "—" : dollars(s.cost)}
+        {metrics.cost}
         <span>API 환산액{s.unpriced > 0 ? " · 일부 모델" : ""}</span>
       </div>
       <div className="usage-bottom">
-        <span>
-          {loading ? "기록 확인 중" : available ? `${shortNumber(s.total)} tokens` : "연결 대기"}
-        </span>
+        <span>{metrics.tokens}</span>
         <span>{s.total ? `캐시 ${share}%` : "로컬 기록 기준"}</span>
       </div>
       <div className="mini-meter" aria-hidden="true">

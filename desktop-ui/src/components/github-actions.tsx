@@ -16,7 +16,7 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
-import { StatusBadge } from "./ui/status-badge";
+import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
 import "./github-actions.css";
 type Run = {
@@ -115,19 +115,83 @@ function Link({ url, children }: { url: string; children: React.ReactNode }) {
     </a>
   ) : null;
 }
+const runTones: Record<string, StatusTone> = {
+  success: "success",
+  failure: "error",
+  timed_out: "error",
+  waiting: "warning",
+  action_required: "warning",
+  in_progress: "info",
+  queued: "info",
+  pending: "info",
+  requested: "info",
+};
 function Status({ run }: { run: Run }) {
-  const v = run.conclusion || run.status;
-  const kind =
-    v === "success"
-      ? "success"
-      : ["failure", "timed_out"].includes(v)
-        ? "error"
-        : ["waiting", "action_required"].includes(v)
-          ? "warning"
-          : ["in_progress", "queued", "pending", "requested"].includes(v)
-            ? "info"
-            : "neutral";
-  return <StatusBadge tone={kind}>{labels[v] || v}</StatusBadge>;
+  const status = run.conclusion || run.status;
+  return <StatusBadge tone={runTones[status] ?? "neutral"}>{labels[status] || status}</StatusBadge>;
+}
+
+const confirmations: Record<
+  "dispatch" | "approved" | "rejected",
+  { title: string; confirm: string }
+> = {
+  dispatch: { title: "이 워크플로를 실행할까요?", confirm: "확인하고 실행" },
+  approved: { title: "이 배포를 승인할까요?", confirm: "확인하고 승인" },
+  rejected: { title: "이 배포를 거절할까요?", confirm: "확인하고 거절" },
+};
+
+function WorkflowInput({
+  field,
+  value,
+  disabled,
+  onChange,
+}: {
+  field: Schema["inputs"][number];
+  value: unknown;
+  disabled: boolean;
+  onChange: (next: string | boolean | number) => void;
+}) {
+  if (field.type === "boolean")
+    return (
+      <Select
+        label={field.name}
+        value={String(value ?? false)}
+        onValueChange={(next) => onChange(next === "true")}
+        disabled={disabled}
+        options={[
+          { value: "false", label: "아니요" },
+          { value: "true", label: "예" },
+        ]}
+      />
+    );
+  if (field.type === "choice")
+    return (
+      <Select
+        label={field.name}
+        value={String(value ?? "")}
+        onValueChange={onChange}
+        disabled={disabled}
+        options={[
+          { value: "", label: "선택해 주세요" },
+          ...(field.options || []).map((option) => ({ value: option, label: option })),
+        ]}
+      />
+    );
+  const isNumber = field.type === "number";
+  return (
+    <Input
+      aria-label={field.name}
+      type={isNumber ? "number" : "text"}
+      placeholder={field.type === "environment" ? "GitHub 환경 이름" : ""}
+      value={String(value ?? "")}
+      disabled={disabled}
+      maxLength={2000}
+      onChange={(e) => {
+        const next = e.target.value;
+        onChange(isNumber && next !== "" ? Number(next) : next);
+      }}
+    />
+  );
 }
 export function GitHubActions({
   org,
@@ -338,6 +402,13 @@ export function GitHubActions({
     );
   };
   const remaining = prepared ? Math.max(0, Math.ceil((prepared.expiresAt - clock) / 1000)) : 0;
+  const action = prepared?.action;
+  const confirmation =
+    confirmations[action === "dispatch" || action === "approved" ? action : "rejected"];
+  const canLoadSchema = !!workflow && !!reference && !busy;
+  const canReview = (environment: Env) => canExecute && !busy && environment.canApprove;
+  const canConfirm = canExecute && !!remaining && !busy;
+  const canDispatch = canExecute && !busy && schema?.canDispatch;
   return (
     <section className="github-actions build-approvals" aria-label="GitHub Actions 배포">
       <header>
@@ -445,7 +516,7 @@ export function GitHubActions({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={!workflow || !reference || !!busy}
+                    disabled={!canLoadSchema}
                     onClick={() => void getSchema()}
                   >
                     실행 옵션
@@ -466,49 +537,12 @@ export function GitHubActions({
                         {f.description || f.name}
                         {f.required ? " *" : ""}
                         {f.description && <small>{f.name}</small>}
-                        {f.type === "boolean" ? (
-                          <Select
-                            label={f.name}
-                            value={String(inputs[f.name] ?? false)}
-                            onValueChange={(value) =>
-                              setInputs((v) => ({ ...v, [f.name]: value === "true" }))
-                            }
-                            disabled={!!busy}
-                            options={[
-                              { value: "false", label: "아니요" },
-                              { value: "true", label: "예" },
-                            ]}
-                          />
-                        ) : f.type === "choice" ? (
-                          <Select
-                            label={f.name}
-                            value={String(inputs[f.name] ?? "")}
-                            onValueChange={(value) => setInputs((v) => ({ ...v, [f.name]: value }))}
-                            disabled={!!busy}
-                            options={[
-                              { value: "", label: "선택해 주세요" },
-                              ...(f.options || []).map((o) => ({ value: o, label: o })),
-                            ]}
-                          />
-                        ) : (
-                          <Input
-                            aria-label={f.name}
-                            type={f.type === "number" ? "number" : "text"}
-                            placeholder={f.type === "environment" ? "GitHub 환경 이름" : ""}
-                            value={String(inputs[f.name] ?? "")}
-                            disabled={!!busy}
-                            maxLength={2000}
-                            onChange={(e) =>
-                              setInputs((v) => ({
-                                ...v,
-                                [f.name]:
-                                  f.type === "number" && e.target.value !== ""
-                                    ? Number(e.target.value)
-                                    : e.target.value,
-                              }))
-                            }
-                          />
-                        )}
+                        <WorkflowInput
+                          field={f}
+                          value={inputs[f.name]}
+                          disabled={!!busy}
+                          onChange={(value) => setInputs((v) => ({ ...v, [f.name]: value }))}
+                        />
                       </label>
                     ))}
                     {!schema.canDispatch && (
@@ -516,7 +550,7 @@ export function GitHubActions({
                     )}
                     <Button
                       size="sm"
-                      disabled={!canExecute || !!busy || !schema.canDispatch}
+                      disabled={!canDispatch}
                       onClick={() =>
                         void review({
                           action: "dispatch",
@@ -567,7 +601,7 @@ export function GitHubActions({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={!canExecute || !!busy || !e.canApprove}
+                            disabled={!canReview(e)}
                             onClick={() =>
                               void review({
                                 action: "rejected",
@@ -580,7 +614,7 @@ export function GitHubActions({
                           </Button>
                           <Button
                             size="sm"
-                            disabled={!canExecute || !!busy || !e.canApprove}
+                            disabled={!canReview(e)}
                             onClick={() =>
                               void review({
                                 action: "approved",
@@ -642,13 +676,7 @@ export function GitHubActions({
           }}
         >
           <DialogHeader>
-            <DialogTitle>
-              {prepared?.action === "dispatch"
-                ? "이 워크플로를 실행할까요?"
-                : prepared?.action === "approved"
-                  ? "이 배포를 승인할까요?"
-                  : "이 배포를 거절할까요?"}
-            </DialogTitle>
+            <DialogTitle>{confirmation.title}</DialogTitle>
             <DialogDescription>
               실제 배포 대상은 워크플로와 입력값이 결정해요. 실행하면 변경과 비용이 발생할 수
               있어요.
@@ -716,14 +744,8 @@ export function GitHubActions({
             >
               취소
             </Button>
-            <Button disabled={!canExecute || !remaining || !!busy} onClick={() => void confirm()}>
-              {busy === "commit"
-                ? "처리 중…"
-                : prepared?.action === "dispatch"
-                  ? "확인하고 실행"
-                  : prepared?.action === "approved"
-                    ? "확인하고 승인"
-                    : "확인하고 거절"}
+            <Button disabled={!canConfirm} onClick={() => void confirm()}>
+              {busy === "commit" ? "처리 중…" : confirmation.confirm}
             </Button>
           </DialogFooter>
         </DialogContent>

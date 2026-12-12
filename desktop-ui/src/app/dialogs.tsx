@@ -176,6 +176,20 @@ export function TaskDialog({
   );
 }
 
+const connectionGuides: Record<string, string> = {
+  MiniMax:
+    "금고에 저장한 조직별 키를 각각 AI 연결로 등록하세요. 요청마다 선택한 연결의 키를 사용합니다.",
+  Tailscale:
+    "연결 및 설정에서 원격 연결을 켜고 Tailscale을 연결한 뒤, 허용할 프로젝트와 기기를 선택하세요.",
+  이메일:
+    "메일 계정을 연결하면 오늘 온 메일 중 확인할 요청만 추려 보여줍니다. 알림함에서 계정별 수집원을 설정할 수 있습니다.",
+  ComfyUI:
+    "ComfyUI 연결에 API 워크플로 JSON을 제출하고 크리에이티브에서 결과를 확인할 수 있습니다.",
+  Mureka:
+    "Mureka 키를 금고에 보관하고 AI 연결을 등록하면 음악 생성과 잔액 조회를 사용할 수 있습니다.",
+};
+const defaultGuide =
+  "커넥터에서 제공하는 연결 방식과 계정을 확인하세요. 브라우저 로그인과 API 실행은 별도입니다.";
 export function IntegrationDialog({
   name,
   onClose,
@@ -222,19 +236,7 @@ export function IntegrationDialog({
           ) : (
             <>
               <Badge variant="secondary">계정별 연결</Badge>
-              <p>
-                {name === "MiniMax"
-                  ? "금고에 저장한 조직별 키를 각각 AI 연결로 등록하세요. 요청마다 선택한 연결의 키를 사용합니다."
-                  : name === "Tailscale"
-                    ? "연결 및 설정에서 원격 연결을 켜고 Tailscale을 연결한 뒤, 허용할 프로젝트와 기기를 선택하세요."
-                    : name === "이메일"
-                      ? "메일 계정을 연결하면 오늘 온 메일 중 확인할 요청만 추려 보여줍니다. 알림함에서 계정별 수집원을 설정할 수 있습니다."
-                      : name === "ComfyUI"
-                        ? "ComfyUI 연결에 API 워크플로 JSON을 제출하고 크리에이티브에서 결과를 확인할 수 있습니다."
-                        : name === "Mureka"
-                          ? "Mureka 키를 금고에 보관하고 AI 연결을 등록하면 음악 생성과 잔액 조회를 사용할 수 있습니다."
-                          : "커넥터에서 제공하는 연결 방식과 계정을 확인하세요. 브라우저 로그인과 API 실행은 별도입니다."}
-              </p>
+              <p>{connectionGuides[name ?? ""] ?? defaultGuide}</p>
             </>
           )}
         </div>

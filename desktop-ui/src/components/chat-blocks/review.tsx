@@ -24,6 +24,11 @@ export const reviewSchema = z.object({
 });
 type Review = z.infer<typeof reviewSchema>;
 
+function reviewChip(review: Review) {
+  if (review.verdict === "pass") return { tone: "ok", label: "통과" };
+  if (review.state === "decide") return { tone: "err", label: "결정 필요" };
+  return { tone: "warn", label: `고칠 것 ${review.issues.length}` };
+}
 export function ChatReview({
   review,
   sessionId,
@@ -31,17 +36,12 @@ export function ChatReview({
   canExecute,
 }: { review: Review; sessionId: string; messageId: string; canExecute: boolean }) {
   const decide = review.state === "decide";
-  const chip =
-    review.verdict === "pass"
-      ? ["ok", "통과"]
-      : decide
-        ? ["err", "결정 필요"]
-        : ["warn", `고칠 것 ${review.issues.length}`];
+  const chip = reviewChip(review);
   const title = review.title.replace(/^.*? · /, "");
   return (
     <section className="chat-block review-card" aria-label="설계 점검 결과">
       <header>
-        <span className={`review-chip is-${chip[0]}`}>{chip[1]}</span>
+        <span className={`review-chip is-${chip.tone}`}>{chip.label}</span>
         {review.model && <span className="bot-task-model">{modelLabel(review.model)}</span>}
         <small>설계 점검 · {review.round}차</small>
       </header>

@@ -32,6 +32,10 @@ type ActiveLogin = {
   url?: string;
 };
 
+const loginMessages: Record<string, string> = {
+  starting: "로그인을 준비하고 있어요…",
+  needs_code: "브라우저에 표시된 인증 코드를 아래에 입력해 주세요.",
+};
 export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   const { status, refresh } = useRunnerProfiles();
   const hide = useHide();
@@ -343,13 +347,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
 
       {login && (
         <div className="runner-profile-login">
-          <output>
-            {login.state === "starting"
-              ? "로그인을 준비하고 있어요…"
-              : login.state === "needs_code"
-                ? "브라우저에 표시된 인증 코드를 아래에 입력해 주세요."
-                : "브라우저에서 로그인을 완료해 주세요…"}
-          </output>
+          <output>{loginMessages[login.state] ?? "브라우저에서 로그인을 완료해 주세요…"}</output>
           {login.state === "needs_code" && (
             <form
               className="runner-profile-code-form"

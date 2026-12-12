@@ -182,15 +182,19 @@ export function BotsPanel({
       </div>
     );
   }
+  function toggleManagement() {
+    if (editing) return onBot(editing);
+    onBot(botId ? `edit:${botId}` : "");
+  }
   return (
     <div className="project-shell bots-shell">
       <Timed id="bot-nav">
         <BotNavigator
           selected={editing || botId}
-          managing={!!editing || !botId}
+          managing={managing}
           proposed={proposed.length}
           onOpen={(id) => onBot(editing ? `edit:${id}` : id)}
-          onManage={() => onBot(editing ? editing : botId ? `edit:${botId}` : "")}
+          onManage={toggleManagement}
           onCreate={onCreate}
         />
       </Timed>

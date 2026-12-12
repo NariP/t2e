@@ -84,6 +84,16 @@ type PanelPrefs = {
   showBrowser: boolean;
   setShowBrowser: Dispatch<SetStateAction<boolean>>;
 };
+const nextRepeat: Record<PanelPrefs["repeat"], PanelPrefs["repeat"]> = {
+  off: "all",
+  all: "one",
+  one: "off",
+};
+
+function playbackLabel(player: Playback) {
+  if (player.ended) return "재생 완료";
+  return player.paused ? "일시정지" : "재생 중";
+}
 export function YoutubePanel(props: AddonPanelProps) {
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<"off" | "all" | "one">("off");
@@ -393,7 +403,7 @@ function YoutubePanelBody({
       return;
     }
     if (action === "repeat") {
-      setRepeat((v) => (v === "off" ? "all" : v === "all" ? "one" : "off"));
+      setRepeat((mode) => nextRepeat[mode]);
       return;
     }
     if (action === "next" || action === "previous") {
@@ -656,7 +666,76 @@ function YoutubePanelBody({
     );
   }
   const playShown = (id: string) => start(shown, id);
-  const resultsSection = active && (loading || catalog || chosen) && (
+  function renderTrackList() {
+    if (loading) return <output>곡을 찾는 중…</output>;
+    if (!shown.length) return <p className="youtube-empty">검색한 곡을 이 목록에 추가해 주세요.</p>;
+    const targetTracks = playlists.find((p) => p.id === addTo)?.tracks;
+    return (
+      <>
+        {!chosen?.tracks && (
+          <Select
+            label="곡을 추가할 재생목록"
+            value={addTo}
+            onValueChange={setAddTo}
+            options={[
+              { value: "", label: "추가할 티투이 재생목록 선택" },
+              ...playlists.filter((p) => p.tracks).map((p) => ({ value: p.id, label: p.name })),
+            ]}
+          />
+        )}
+        <div className="youtube-track-list">
+          {shown.map((track) => {
+            const saved = targetTracks?.some((t) => t.id === track.id);
+            const canAdd = !busy && !!addTo && !saved;
+            const current = player.ready && player.videoId === track.id;
+            return (
+              <div
+                className="youtube-result-row"
+                data-current={current || undefined}
+                key={track.id}
+              >
+                <TrackPlayItem track={track} current={!!current} onPlay={playShown}>
+                  <img src={track.thumbnail} alt="" />
+                  <span>
+                    <strong>{track.title}</strong>
+                    {current && (
+                      <span className="youtube-current-track">
+                        {player.paused ? <Pause size={12} /> : <AudioLines size={12} />}{" "}
+                        {playbackLabel(player)}
+                      </span>
+                    )}
+                  </span>
+                </TrackPlayItem>
+                {chosen?.tracks ? (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`${track.title} 목록에서 제거`}
+                    disabled={busy}
+                    onClick={() => void removeTrack(track)}
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={saved ? `${track.title} 추가됨` : `${track.title} 목록에 추가`}
+                    disabled={!canAdd}
+                    onClick={() => void addTrack(track)}
+                  >
+                    {saved ? <Check size={14} /> : <Plus size={14} />}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </>
+    );
+  }
+  const shouldShowResults = active && (loading || catalog || chosen);
+  const resultsSection = shouldShowResults && (
     <section className="youtube-section youtube-results">
       <div className="youtube-section-heading">
         <h3>
@@ -664,74 +743,7 @@ function YoutubePanelBody({
           {shown.length ? ` · ${shown.length}곡` : ""}
         </h3>
       </div>
-      {loading ? (
-        <output>곡을 찾는 중…</output>
-      ) : !shown.length ? (
-        <p className="youtube-empty">검색한 곡을 이 목록에 추가해 주세요.</p>
-      ) : (
-        <>
-          {!chosen?.tracks && (
-            <Select
-              label="곡을 추가할 재생목록"
-              value={addTo}
-              onValueChange={setAddTo}
-              options={[
-                { value: "", label: "추가할 티투이 재생목록 선택" },
-                ...playlists.filter((p) => p.tracks).map((p) => ({ value: p.id, label: p.name })),
-              ]}
-            />
-          )}
-          <div className="youtube-track-list">
-            {shown.map((track) => {
-              const saved = playlists
-                .find((p) => p.id === addTo)
-                ?.tracks?.some((t) => t.id === track.id);
-              const current = player.ready && player.videoId === track.id;
-              return (
-                <div
-                  className="youtube-result-row"
-                  data-current={current || undefined}
-                  key={track.id}
-                >
-                  <TrackPlayItem track={track} current={!!current} onPlay={playShown}>
-                    <img src={track.thumbnail} alt="" />
-                    <span>
-                      <strong>{track.title}</strong>
-                      {current && (
-                        <span className="youtube-current-track">
-                          {player.paused ? <Pause size={12} /> : <AudioLines size={12} />}{" "}
-                          {player.ended ? "재생 완료" : player.paused ? "일시정지" : "재생 중"}
-                        </span>
-                      )}
-                    </span>
-                  </TrackPlayItem>
-                  {chosen?.tracks ? (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`${track.title} 목록에서 제거`}
-                      disabled={busy}
-                      onClick={() => void removeTrack(track)}
-                    >
-                      <Trash2 size={14} />
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="icon-sm"
-                      aria-label={saved ? `${track.title} 추가됨` : `${track.title} 목록에 추가`}
-                      disabled={busy || !addTo || saved}
-                      onClick={() => void addTrack(track)}
-                    >
-                      {saved ? <Check size={14} /> : <Plus size={14} />}
-                    </Button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
+      {renderTrackList()}
     </section>
   );
   if (org === "all")
