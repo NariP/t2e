@@ -730,6 +730,7 @@ export function ProjectWorkspace({
         (session.status === "completed" ? " · 프로젝트 작업 기록에 저장됨" : "")
       : null;
   const sessionStatus = session?.status;
+  const compactionNotice = <CompactionNotice session={session} />;
   const transcriptMeta = useMemo(() => {
     const settings = (settingsHistory || []).filter(
       (s) => !["owned_run_stopped", "owned_run_ended", "task_outcome"].includes(s.event || ""),
@@ -1133,7 +1134,7 @@ export function ProjectWorkspace({
                           onClick={follow.latest}
                         />
                       )}
-                      <CompactionNotice session={session} />
+                      {compactionNotice}
                       {queueEdit.editing ? (
                         queueEdit.header
                       ) : (
