@@ -84,6 +84,7 @@ pub struct Report {
     pub claude_found: bool,
     pub codex_found: bool,
     pub pricing_date: String,
+    pub insights: Value,
 }
 #[derive(Clone)]
 enum Bucket {
@@ -193,7 +194,18 @@ pub fn get_usage(root: tauri::State<crate::profile::ProfileRoot>) -> Result<Repo
     report(&root.0, &home)
 }
 pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
-    let db = super::open(root)?;
+    let mut db = super::open(root)?;
+    let now = Utc::now().with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap());
+    let since = (now - Duration::days(6))
+        .date_naive()
+        .and_time(chrono::NaiveTime::MIN)
+        .and_local_timezone(*now.offset())
+        .single()
+        .ok_or("Invalid usage window")?;
+    super::logs::scan_profiles(&mut db, root, now.timestamp())?;
+    super::logs::scan(&mut db, home, now.timestamp())?;
+    let insights =
+        super::insights::analyze(&db, since.timestamp(), now.timestamp(), &Default::default())?;
     let mut stmt = db
         .prepare("SELECT DISTINCT session FROM usage_events WHERE source='app'")
         .map_err(super::err)?;
@@ -203,7 +215,7 @@ pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
         .collect::<rusqlite::Result<HashSet<_>>>()
         .map_err(super::err)?;
     let profiles = crate::onboarding::profiles::list_profiles(root)?;
-    collect_for(home, &sessions, &profiles)
+    collect_for(home, &sessions, &profiles, now, insights)
 }
 struct ScanParams<'a> {
     since: std::time::SystemTime,
@@ -382,10 +394,11 @@ fn collect_for(
     home: &Path,
     app_sessions: &HashSet<String>,
     runner_profiles: &[crate::onboarding::profiles::RunnerProfile],
+    now: DateTime<FixedOffset>,
+    insights: Value,
 ) -> Result<Report, String> {
     let claude_root = home.join(".claude/projects");
     let codex_root = home.join(".codex/sessions");
-    let now = Utc::now().with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap());
     let today = now.format("%Y-%m-%d").to_string();
     let start = (now - Duration::days(6)).format("%Y-%m-%d").to_string();
     let mut scan = ScanParams {
@@ -574,6 +587,7 @@ fn collect_for(
         claude_found,
         codex_found,
         pricing_date: "2026-10-27".into(),
+        insights,
     })
 }
 

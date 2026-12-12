@@ -4,6 +4,7 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{BufRead, BufReader, Seek, SeekFrom},
     path::PathBuf,
@@ -58,6 +59,7 @@ pub(crate) struct Cursor {
     session: String,
     model: String,
     previous: Value,
+    turns: BTreeMap<String, TurnState>,
     #[serde(default = "default_source")]
     pub(crate) source: String,
     #[serde(default)]
@@ -70,11 +72,57 @@ impl Default for Cursor {
             session: String::new(),
             model: "unknown".into(),
             previous: Value::Null,
+            turns: BTreeMap::new(),
             source: default_source(),
             profile_id: String::new(),
         }
     }
 }
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct TurnState {
+    number: u64,
+    key: Option<String>,
+    last: Option<String>,
+}
+impl TurnState {
+    fn observe(&mut self, fallback: Option<&str>) {
+        let key = self
+            .key
+            .clone()
+            .or_else(|| fallback.map(|id| format!("{:x}", Sha256::digest(id))));
+        if key.is_none() || key != self.last {
+            self.number += 1;
+            self.last = key;
+        }
+    }
+}
+
+fn signal(
+    db: &Connection,
+    provider: &str,
+    session: &str,
+    kind: &str,
+    at: i64,
+    cursor: &Cursor,
+) -> Result<()> {
+    let category = match kind {
+        "context_compacted" | "compact_boundary" | "compacted" => "compaction",
+        "retry" | "api_retry" => "retry",
+        "error" | "turn.failed" | "api_error" => "error",
+        "correction" | "user_correction" => "correction",
+        _ => return Ok(()),
+    };
+    if !session.is_empty() && session.len() <= 250 {
+        db.execute(
+            "INSERT INTO usage_signals(provider,session,at,category,position,from_app)
+             VALUES(?,?,?,?,?,?) ON CONFLICT DO UPDATE SET from_app=MAX(from_app,excluded.from_app)",
+            params![provider,session,at,category,cursor.offset as i64,cursor.source=="app"]
+        ).map_err(err)?;
+    }
+    Ok(())
+}
+
 fn file(
     db: &Connection,
     path: &Path,
@@ -115,24 +163,53 @@ pub(crate) fn codex(
     match v["type"].as_str() {
         Some("session_meta") => {
             if let Some(id) = payload["id"].as_str() {
-                c.session = id.into()
+                if id != c.session {
+                    c.previous = Value::Null;
+                    c.session = id.into();
+                }
             };
             return Ok(());
         }
         Some("turn_context") => {
+            c.turns.entry(c.session.clone()).or_default().key = payload["turn_id"]
+                .as_str()
+                .map(|id| format!("{:x}", Sha256::digest(id)));
             if let Some(id) = payload["model"].as_str() {
                 c.model = id.into()
             };
             return Ok(());
         }
         Some("event_msg") if payload["type"] == "token_count" => (),
+        Some("event_msg" | "compacted") => {
+            if let Some(at) = stamp(v).filter(|t| *t >= start && *t <= now) {
+                let kind = if v["type"] == "compacted" {
+                    "compacted"
+                } else {
+                    payload["type"].as_str().unwrap_or_default()
+                };
+                signal(db, provider, &c.session, kind, at, c)?;
+            }
+            return Ok(());
+        }
         _ => return Ok(()),
     }
-    if c.session.is_empty() {
+    if c.session.is_empty() || c.session.len() > 250 {
         return Ok(());
     }
+    let turn = c.turns.entry(c.session.clone()).or_default();
     let range = &payload["info"]["total_token_usage"];
-    let old = std::mem::replace(&mut c.previous, range.clone());
+    let tokens = Tokens::codex(range, &c.previous);
+    if range.is_object() {
+        c.previous = json!({
+            "input_tokens": n(range,"input_tokens"),
+            "output_tokens": n(range,"output_tokens"),
+            "cached_input_tokens": n(range,"cached_input_tokens"),
+            "cache_write_input_tokens": n(range,"cache_write_input_tokens")
+        });
+        if tokens.total() > 0 {
+            turn.observe(None);
+        }
+    }
     let Some(at) = stamp(v).filter(|t| *t >= start && *t <= now) else {
         return Ok(());
     };
@@ -144,7 +221,6 @@ pub(crate) fn codex(
         }
     }
     if !range.is_object() {
-        c.previous = old;
         return Ok(());
     }
     let event = format!(
@@ -168,7 +244,9 @@ pub(crate) fn codex(
             session: &c.session,
             model: &c.model,
             at,
-            tokens: Tokens::codex(range, &old),
+            tokens,
+            turn: turn.number,
+            from_log: true,
             cost: None,
         },
     )
@@ -178,12 +256,11 @@ pub(crate) fn claude(
     v: &Value,
     provider: &str,
     (start, now): (i64, i64),
-    c: &Cursor,
+    c: &mut Cursor,
 ) -> Result<()> {
-    let Some(at) = stamp(v).filter(|t| *t >= start && *t <= now) else {
-        return Ok(());
-    };
+    let at = stamp(v).filter(|t| *t >= start && *t <= now);
     if v["type"] == "rate_limit_event" {
+        let Some(at) = at else { return Ok(()) };
         let info = &v["rate_limit_info"];
         if let (Some(name), Some(used), Some(reset)) = (
             info["rateLimitType"].as_str(),
@@ -198,17 +275,42 @@ pub(crate) fn claude(
             }
         }
     }
-    if v["type"] != "assistant" {
-        return Ok(());
-    }
-    let m = &v["message"];
-    let (Some(id), Some(sid), Some(name)) = (
-        m["id"].as_str(),
-        v["sessionId"].as_str(),
-        m["model"].as_str(),
-    ) else {
+    let Some(sid) = v["sessionId"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 250)
+    else {
         return Ok(());
     };
+    let m = &v["message"];
+    if v["type"] == "user"
+        && v["toolUseResult"].is_null()
+        && !m["content"]
+            .as_array()
+            .is_some_and(|parts| parts.iter().any(|p| p["type"] == "tool_result"))
+    {
+        c.turns.entry(sid.into()).or_default().key = Some(c.offset.to_string());
+    }
+    if v["type"] != "assistant" {
+        if let Some(at) = at {
+            let kind = if v["type"] == "system" {
+                &v["subtype"]
+            } else {
+                &v["type"]
+            };
+            signal(db, provider, sid, kind.as_str().unwrap_or_default(), at, c)?;
+        }
+        return Ok(());
+    }
+    let (Some(id), Some(name)) = (m["id"].as_str(), m["model"].as_str()) else {
+        return Ok(());
+    };
+    let tokens = Tokens::claude(&m["usage"]);
+    if tokens.total() == 0 || name == "<synthetic>" || id.is_empty() {
+        return Ok(());
+    }
+    let turn = c.turns.entry(sid.into()).or_default();
+    turn.observe(Some(id));
+    let Some(at) = at else { return Ok(()) };
     let source = if c.source.is_empty() {
         "direct"
     } else {
@@ -223,7 +325,9 @@ pub(crate) fn claude(
             session: sid,
             model: name,
             at,
-            tokens: Tokens::claude(&m["usage"]),
+            tokens,
+            turn: turn.number,
+            from_log: true,
             cost: None,
         },
     )
@@ -266,7 +370,7 @@ fn scan_roots(
                 "{:x}",
                 Sha256::digest(e.path().as_os_str().as_encoded_bytes())
             );
-            let stamp = format!("{}:{}:{}", meta.ino(), meta.len(), mtime.as_nanos());
+            let stamp = format!("{}:{}:{}:turns", meta.ino(), meta.len(), mtime.as_nanos());
             let prior: Option<(String, String)> = db
                 .query_row(
                     "SELECT stamp,cursor FROM usage_cursors WHERE digest=?",
@@ -303,6 +407,17 @@ fn scan_roots(
     Ok(scanned)
 }
 
+fn prune(db: &mut Connection, since: i64) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    tx.execute("DELETE FROM usage_events WHERE at<?", [since])
+        .map_err(err)?;
+    tx.execute("DELETE FROM usage_signals WHERE at<?", [since])
+        .map_err(err)?;
+    tx.commit().map_err(err)
+}
+
 pub(super) fn scan_profiles(db: &mut Connection, root: &Path, now: i64) -> Result<Scanned> {
     let profiles = crate::onboarding::profiles::list_profiles(root)?;
     let mut roots = Vec::new();
@@ -314,8 +429,7 @@ pub(super) fn scan_profiles(db: &mut Connection, root: &Path, now: i64) -> Resul
     }
     let since = period(now)?;
     let scanned = scan_roots(db, roots, now)?;
-    db.execute("DELETE FROM usage_events WHERE at<?", [since])
-        .map_err(err)?;
+    prune(db, since)?;
     Ok(scanned)
 }
 
@@ -332,7 +446,6 @@ pub(super) fn scan(db: &mut Connection, home: &Path, now: i64) -> Result<Scanned
         })
         .collect();
     let scanned = scan_roots(db, roots, now)?;
-    db.execute("DELETE FROM usage_events WHERE at<?", [since])
-        .map_err(err)?;
+    prune(db, since)?;
     Ok(scanned)
 }
