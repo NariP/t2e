@@ -23,7 +23,7 @@ jobs:
           version: '12.15.0'
       - run: pnpm install --frozen-lockfile
       - name: Check source boundaries and verification reporting
-        run: node --test tests/factory/architecture.test.mjs tests/factory/verification.test.mjs
+        run: node --test tests/factory/architecture.test.mjs tests/factory/spec-gate.test.mjs tests/factory/verification.test.mjs
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm --filter @t2e/agent-bridge typecheck
@@ -53,7 +53,7 @@ jobs:
             quality/rust-properties
       - run: pnpm install --frozen-lockfile
       - name: Check source boundaries and verification reporting
-        run: node --test tests/factory/architecture.test.mjs tests/factory/verification.test.mjs && pnpm lint:architecture
+        run: node --test tests/factory/architecture.test.mjs tests/factory/spec-gate.test.mjs tests/factory/verification.test.mjs && pnpm lint:architecture
       - run: cargo fetch --manifest-path src-tauri/Cargo.toml --locked
       - run: cargo fetch --manifest-path integrations/chrome-host/Cargo.toml --locked
       - run: cargo fetch --manifest-path integrations/worker/Cargo.toml --locked

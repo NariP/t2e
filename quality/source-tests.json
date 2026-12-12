@@ -3723,5 +3723,37 @@
       "F01-03",
       "F01-17"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/architecture.test.mjs",
+    "name": "inspectBiomeIgnoreBudget enforces upper bound on biome-ignore directives",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/spec-gate.test.mjs",
+    "name": "inspectSpecIntegrity passes on the live repository",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/spec-gate.test.mjs",
+    "name": "inspectSpecIntegrity skips private links when SPEC.md is absent and flags drift when present",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/spec-gate.test.mjs",
+    "name": "inspectCommitGovernance enforces Spec-Ref, SPEC.md, or tests while supporting open-source mode",
+    "ids": [
+      "static-checks"
+    ]
   }
 ]

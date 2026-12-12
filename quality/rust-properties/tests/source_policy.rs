@@ -44,8 +44,12 @@ fn rust_sources_keep_only_required_attribution_comments() {
     for path in [
         "src-tauri/src",
         "src-tauri/examples",
+        "src-tauri/tests",
         "integrations/chrome-host/src",
+        "integrations/chrome-host/tests",
         "integrations/worker/src",
+        "integrations/worker/tests",
+        "quality/rust-properties/tests",
     ] {
         inspect(&root.join(path), &mut errors);
     }

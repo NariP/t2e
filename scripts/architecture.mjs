@@ -124,30 +124,66 @@ export async function inspectComments(files) {
   return issues;
 }
 
-async function filesOutsideStrictSource() {
+async function allSourceFiles() {
   const { execFileSync } = await import("node:child_process");
   return execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
     encoding: "utf8",
   })
     .split("\0")
-    .filter(
-      (name) =>
-        /\.(?:[cm]?[jt]sx?|css)$/u.test(name) &&
-        !(name.startsWith("desktop-ui/src/features/") && !name.endsWith(".css")) &&
-        !/(?:^|\/)vendor\//u.test(name),
-    );
+    .filter((name) => /\.(?:[cm]?[jt]sx?|css)$/u.test(name) && !/(?:^|\/)vendor\//u.test(name));
+}
+
+async function filesOutsideStrictSource() {
+  return (await allSourceFiles()).filter(
+    (name) => !(name.startsWith("desktop-ui/src/features/") && !name.endsWith(".css")),
+  );
+}
+
+export const MAX_BIOME_IGNORES = 68;
+
+export async function inspectBiomeIgnoreBudget(files, max = MAX_BIOME_IGNORES) {
+  const locations = [];
+  for (const name of files) {
+    const source = await readFile(name, "utf8");
+    if (name.endsWith(".css")) {
+      for (const match of source.matchAll(/\/\*[\s\S]*?\*\//gu)) {
+        if (/biome-ignore(?:-all)?\b/u.test(match[0])) {
+          const lineNumber = source.slice(0, match.index).split("\n").length;
+          locations.push(`${name}:${lineNumber}`);
+        }
+      }
+      continue;
+    }
+    const parsed = parseSync(name, source);
+    for (const comment of parsed.comments) {
+      if (/biome-ignore(?:-all)?\b/u.test(comment.value)) {
+        const lineNumber = source.slice(0, comment.start).split("\n").length;
+        locations.push(`${name}:${lineNumber}`);
+      }
+    }
+  }
+  const issues =
+    locations.length > max
+      ? [
+          `biome-ignore budget exceeded (${locations.length}/${max}; delete or refactor instead of adding suppressions):\n${locations.join("\n")}`,
+        ]
+      : [];
+  return { count: locations.length, max, locations, issues };
 }
 
 if (import.meta.main) {
+  const allFiles = await allSourceFiles();
+  const budget = await inspectBiomeIgnoreBudget(allFiles);
   const issues = [
     ...(await inspectSources(resolve("desktop-ui/src/features"))),
     ...(await inspectComments(await filesOutsideStrictSource())),
+    ...budget.issues,
   ];
   if (issues.length) {
     console.error(issues.join("\n"));
     process.exitCode = 1;
   } else
     process.stdout.write(
-      "TypeScript source boundaries, comments and runtime dependencies passed.\n",
+      `TypeScript source boundaries, comments and runtime dependencies passed. Biome suppressions: ${budget.count}/${MAX_BIOME_IGNORES}.\n`,
     );
 }

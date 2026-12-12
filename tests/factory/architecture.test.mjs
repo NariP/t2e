@@ -3,7 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { inspectComments, inspectSources } from "../../scripts/architecture.mjs";
+import {
+  inspectBiomeIgnoreBudget,
+  inspectComments,
+  inspectSources,
+} from "../../scripts/architecture.mjs";
 
 test("static checks distinguish actual runtime cycles, product SDK coupling and suppression comments from literal strings or type-only edges", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "t2e-structure-"));
@@ -138,4 +142,28 @@ test("comment check outside the strict source tree keeps only lint suppressions 
       "style.css:1 unreviewed source comment",
     ],
   );
+});
+
+test("inspectBiomeIgnoreBudget enforces upper bound on biome-ignore directives", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "t2e-biome-budget-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const first = join(dir, "one.tsx");
+  const second = join(dir, "two.ts");
+  await writeFile(
+    first,
+    "export function A() {\n  return <div>{/* biome-ignore lint/a11y/useMediaCaption: x */}</div>;\n}\n",
+  );
+  await writeFile(
+    second,
+    "// biome-ignore lint/suspicious/noExplicitAny: x\nexport const x = 1;\n",
+  );
+
+  const ok = await inspectBiomeIgnoreBudget([first, second], 2);
+  assert.equal(ok.count, 2);
+  assert.deepEqual(ok.issues, []);
+
+  const over = await inspectBiomeIgnoreBudget([first, second], 1);
+  assert.equal(over.count, 2);
+  assert.equal(over.issues.length, 1);
+  assert.match(over.issues[0], /biome-ignore budget exceeded \(2\/1/);
 });
