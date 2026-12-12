@@ -15,6 +15,7 @@ import {
 } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, refreshInbox, useInbox } from "@/lib/inbox-store";
+import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useDocumentEvent, useWindowEvent } from "@/lib/use-event";
 import { type Session, call, remoteWorkspace } from "@/lib/workspace";
 import { ArrowLeft, Bot, Settings2 } from "lucide-react";
@@ -29,6 +30,7 @@ import {
   useState,
 } from "react";
 import { BotLiveAvatar } from "./bot-roster";
+import { SoulChangeNoticeBanner, normalizeSoulChangeNotice } from "./bot-settings";
 import { BotTaskBoard } from "./bot-task-board";
 import { ChatBot } from "./chat-blocks/bot";
 import { BotFlows } from "./chat-blocks/flow";
@@ -143,11 +145,26 @@ export function BotHome({
       .catch((e) => setError(errorMessage(e, "봇 설정을 저장하지 못했어요.")));
   });
   const [seenId, setSeenId] = useState(id);
+  const [ackedSoulNotices, setAckedSoulNotices] = useState<string[]>(() =>
+    readStoredJson<string[]>("t2e.soul-change-acked", []),
+  );
   if (seenId !== id) {
     setSeenId(id);
     setChatId("");
     setError("");
   }
+  const botExtras = bot as
+    | (BotRow & { soulChangeNotice?: unknown; soul_change_notice?: unknown })
+    | undefined;
+  const soulNotice = botExtras
+    ? normalizeSoulChangeNotice(botExtras.soulChangeNotice ?? botExtras.soul_change_notice)
+    : null;
+  const soulNoticeKey = bot && soulNotice ? `${bot.id}:${soulNotice.afterRev}` : "";
+  const showSoulNotice = !!(
+    soulNotice &&
+    soulNoticeKey &&
+    !ackedSoulNotices.includes(soulNoticeKey)
+  );
   useEffect(() => {
     if (live && canExecute) openChat(id);
   }, [id, live, canExecute]);
@@ -234,6 +251,19 @@ export function BotHome({
                 </Button>
               </div>
             </div>
+            {showSoulNotice && soulNotice && (
+              <SoulChangeNoticeBanner
+                notice={soulNotice}
+                onViewDiff={() => onEdit?.()}
+                onAcknowledge={() => {
+                  const next = ackedSoulNotices.includes(soulNoticeKey)
+                    ? ackedSoulNotices
+                    : [...ackedSoulNotices, soulNoticeKey];
+                  setAckedSoulNotices(next);
+                  writeStoredJson("t2e.soul-change-acked", next);
+                }}
+              />
+            )}
             {error && (
               <p role="alert" className="workspace-error bot-home-error">
                 {error}

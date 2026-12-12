@@ -13,6 +13,11 @@ interface Row {
     options: { runner: SavedRoutine["provider"]; model: string; effort: string | null };
     prompt: string;
     thread: string | null;
+    afterRoutine?: string;
+    afterStatus?: string;
+    whenBusy?: "queue" | "skip" | "reject";
+    agentSettled?: boolean;
+    settledState?: string;
     trigger:
       | { kind: "clock"; at: number; repeat: string }
       | { kind: "after"; parent: string; on: string };
@@ -36,6 +41,9 @@ function display(row: Row) {
     location: "Mac",
     targetSessionId: spec.thread,
     targetSession: spec.thread,
+    whenBusy: spec.whenBusy ?? "queue",
+    agentSettled: spec.agentSettled,
+    settledState: spec.settledState,
     nextRun: at ? new Date(at * 1000).toISOString() : "",
     repeat: clock?.repeat ?? "once",
     afterRoutine: spec.trigger.kind === "after" ? spec.trigger.parent : null,
@@ -80,6 +88,7 @@ export async function routineCommand(command: string, args: Record<string, unkno
           effort: item.effort ?? null,
         },
         thread: item.targetSessionId ?? null,
+        whenBusy: item.whenBusy ?? previous?.spec.whenBusy ?? "queue",
         trigger,
       },
     });

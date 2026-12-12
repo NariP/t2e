@@ -10,6 +10,7 @@ import {
 import { errorMessage } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
 import { TAGS } from "@/lib/orgs";
+import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { type Project, call } from "@/lib/workspace";
 import { Pause, Play, Shuffle } from "lucide-react";
 import { useState } from "react";
@@ -39,6 +40,105 @@ export type SoulDiffProposal = {
   after: string;
   reason?: string;
 };
+export type SoulChangeNotice = {
+  id: string;
+  botId?: string;
+  beforeRev: number;
+  afterRev: number;
+  diffSummary: string;
+  updatedAt?: string;
+  beforeSoul?: string;
+  afterSoul?: string;
+  acknowledged?: boolean;
+};
+
+export function normalizeSoulChangeNotice(raw: unknown): SoulChangeNotice | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.acknowledged === true) return null;
+  const id = String(obj.id ?? "").trim();
+  const beforeRev = Number(obj.beforeRev ?? obj.before_rev ?? 0);
+  const afterRev = Number(obj.afterRev ?? obj.after_rev ?? 0);
+  const diffSummary = String(obj.diffSummary ?? obj.diff_summary ?? "").trim();
+  if (!id && !diffSummary) return null;
+  return {
+    id: id || `soul-${beforeRev}-${afterRev}`,
+    botId:
+      typeof (obj.botId ?? obj.bot_id) === "string" ? String(obj.botId ?? obj.bot_id) : undefined,
+    beforeRev: Number.isFinite(beforeRev) ? beforeRev : 0,
+    afterRev: Number.isFinite(afterRev) ? afterRev : 0,
+    diffSummary,
+    updatedAt:
+      typeof (obj.updatedAt ?? obj.updated_at) === "string"
+        ? String(obj.updatedAt ?? obj.updated_at)
+        : undefined,
+    beforeSoul:
+      typeof (obj.beforeSoul ?? obj.before_soul) === "string"
+        ? String(obj.beforeSoul ?? obj.before_soul)
+        : undefined,
+    afterSoul:
+      typeof (obj.afterSoul ?? obj.after_soul) === "string"
+        ? String(obj.afterSoul ?? obj.after_soul)
+        : undefined,
+  };
+}
+
+export function SoulChangeNoticeBanner({
+  notice,
+  busy = false,
+  onViewDiff,
+  onAcknowledge,
+}: {
+  notice: SoulChangeNotice | null;
+  busy?: boolean;
+  onViewDiff?: (notice: SoulChangeNotice) => void;
+  onAcknowledge: (notice: SoulChangeNotice) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  if (!notice) return null;
+  const diffLines =
+    notice.beforeSoul !== undefined && notice.afterSoul !== undefined
+      ? computeSoulDiffLines(notice.beforeSoul, notice.afterSoul)
+      : [];
+  return (
+    <section className="soul-change-banner" aria-label="봇 SOUL 자가 수정 알림">
+      <div className="soul-change-head">
+        <strong>봇이 SOUL을 수정했습니다</strong>
+        <StatusBadge tone="info">
+          v{notice.beforeRev} → v{notice.afterRev}
+        </StatusBadge>
+        <div className="soul-change-actions">
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={busy}
+            onClick={() => {
+              if (onViewDiff) onViewDiff(notice);
+              if (diffLines.length) setExpanded((v) => !v);
+            }}
+          >
+            변경 보기
+          </Button>
+          <Button type="button" size="xs" disabled={busy} onClick={() => onAcknowledge(notice)}>
+            확인
+          </Button>
+        </div>
+      </div>
+      {notice.diffSummary && <p className="soul-change-summary">{notice.diffSummary}</p>}
+      {expanded && diffLines.length > 0 && (
+        <ul className="soul-diff-lines">
+          {diffLines.map((line, index) => (
+            <li key={`${line.kind}-${index}`} className={`soul-diff-line is-${line.kind}`}>
+              <span>{DIFF_PREFIX[line.kind]}</span>
+              <span>{line.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 const SECTION_META: {
   key: BotMemorySlot;
@@ -262,8 +362,10 @@ export function BotSettings({
   canExecute,
   minimal = false,
   soulProposal,
+  soulChangeNotice,
   onApproveSoul,
   onRejectSoul,
+  onAcknowledgeSoulChange,
   onDone,
 }: {
   bot: BotRow;
@@ -271,13 +373,18 @@ export function BotSettings({
   canExecute: boolean;
   minimal?: boolean;
   soulProposal?: SoulDiffProposal | null;
+  soulChangeNotice?: SoulChangeNotice | null;
   onApproveSoul?: (proposal: SoulDiffProposal) => void;
   onRejectSoul?: (proposal: SoulDiffProposal) => void;
+  onAcknowledgeSoulChange?: (notice: SoulChangeNotice) => void;
   onDone: () => void;
 }) {
   const [draft, setDraft] = useState(() => draftOf(bot));
   const [memoryTab, setMemoryTab] = useState<BotMemorySlot>("soul");
   const [dismissedProposalId, setDismissedProposalId] = useState<string | null>(null);
+  const [ackedNoticeIds, setAckedNoticeIds] = useState<string[]>(() =>
+    readStoredJson<string[]>("t2e.soul-change-acked", []),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
@@ -300,6 +407,13 @@ export function BotSettings({
     soulProposal ?? (bot as BotRow & { soulProposal?: SoulDiffProposal }).soulProposal ?? null;
   const visibleProposal =
     activeProposal && activeProposal.id !== dismissedProposalId ? activeProposal : null;
+  const rawNotice =
+    soulChangeNotice ??
+    normalizeSoulChangeNotice(
+      (bot as BotRow & { soulChangeNotice?: unknown; soul_change_notice?: unknown })
+        .soulChangeNotice ?? (bot as BotRow & { soul_change_notice?: unknown }).soul_change_notice,
+    );
+  const visibleSoulNotice = rawNotice && !ackedNoticeIds.includes(rawNotice.id) ? rawNotice : null;
 
   async function run(operation: string, patch?: object) {
     if (!canExecute || busy) return;
@@ -382,6 +496,19 @@ export function BotSettings({
                 {memoryChars.toLocaleString()} / 8,000자
               </small>
             </legend>
+            {visibleSoulNotice && (
+              <SoulChangeNoticeBanner
+                notice={visibleSoulNotice}
+                busy={busy}
+                onViewDiff={() => setMemoryTab("soul")}
+                onAcknowledge={(notice) => {
+                  const next = [...new Set([...ackedNoticeIds, notice.id])];
+                  setAckedNoticeIds(next);
+                  writeStoredJson("t2e.soul-change-acked", next);
+                  onAcknowledgeSoulChange?.(notice);
+                }}
+              />
+            )}
             {visibleProposal && (
               <SoulDiffCard
                 proposal={visibleProposal}

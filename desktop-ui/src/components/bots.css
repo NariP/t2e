@@ -1780,3 +1780,79 @@
   gap: 8px;
   justify-content: flex-end;
 }
+.soul-change-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--brand-subtle-border);
+  border-radius: 10px;
+  background: var(--brand-subtle);
+  font-size: 13px;
+}
+.soul-change-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.soul-change-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.soul-change-summary {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.before-after-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.before-after-card.is-regressed {
+  border-color: var(--status-warning);
+  background: var(--status-warning-surface);
+}
+.before-after-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.before-after-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+.before-after-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--secondary);
+  font-size: 12px;
+}
+.before-after-metric span,
+.before-after-metric small {
+  color: var(--muted-foreground);
+}
+.before-after-diff {
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--background);
+  font-size: 11px;
+  overflow-x: auto;
+}
+.before-after-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}

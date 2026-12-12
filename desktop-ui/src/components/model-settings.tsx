@@ -18,6 +18,7 @@ import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { StatusBadge } from "./ui/status-badge";
 
 export type ModelSelection = { model: string; effort: string };
 export const defaultModelSelection: Record<Provider, ModelSelection> = {
@@ -60,6 +61,8 @@ export function ModelSettings({
   openRequest = 0,
   autoLabel,
   remember = true,
+  pinnedProfileId = null,
+  onSelectPinnedProfile,
   onChange,
 }: ModelSelection & {
   provider: Provider;
@@ -68,6 +71,8 @@ export function ModelSettings({
   openRequest?: number;
   autoLabel?: string;
   remember?: boolean;
+  pinnedProfileId?: string | null;
+  onSelectPinnedProfile?: (profileId: string | null) => void;
   onChange: (selection: ModelSelection) => void;
 }) {
   const [expanded, setExpanded] = useState(!!openRequest);
@@ -82,10 +87,15 @@ export function ModelSettings({
   const visibleProfiles = providerProfiles
     ? filterVisibleProfiles(providerProfiles.profiles, hide)
     : [];
+  const pinnedProfile = pinnedProfileId
+    ? (visibleProfiles.find((item) => item.id === pinnedProfileId) ?? null)
+    : null;
   const activeProfile =
+    pinnedProfile ??
     visibleProfiles.find(
       (item) => item.id === providerProfiles?.activeProfileId || item.isActive,
-    ) ?? null;
+    ) ??
+    null;
   const activeDisplay = activeProfile ? displayProfileMeta(activeProfile, hide) : null;
   const activeProfileKey = activeProfile?.id ?? "";
   const [switchingProfile, setSwitchingProfile] = useState(false);
@@ -286,7 +296,13 @@ export function ModelSettings({
               label={`${providerName(provider, true)} 프로필`}
               value={activeProfile?.id ?? providerProfiles.activeProfileId}
               disabled={disabled || switchingProfile}
-              onValueChange={(value) => void handleProfileSwitch(value)}
+              onValueChange={(value) => {
+                if (onSelectPinnedProfile) {
+                  onSelectPinnedProfile(value === providerProfiles.activeProfileId ? null : value);
+                  return;
+                }
+                void handleProfileSwitch(value);
+              }}
               options={visibleProfiles.map((item) => {
                 const shown = displayProfileMeta(item, hide);
                 return {
@@ -295,6 +311,10 @@ export function ModelSettings({
                 };
               })}
             />
+            {pinnedProfile && <StatusBadge tone="info">고정 프로필 적용 중</StatusBadge>}
+            <p className="composer-profile-hint">
+              전역 기본 프로필 변경은 새 실행부터 적용되며 실행 중인 세션은 중단되지 않아요.
+            </p>
           </div>
         )}
         <div className="composer-settings-labels">

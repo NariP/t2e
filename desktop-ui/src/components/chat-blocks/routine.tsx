@@ -18,6 +18,9 @@ type RoutineCard = {
   lastStatus?: string;
   lastSuccess?: string;
   pendingBatches?: number;
+  whenBusy?: "queue" | "skip" | "reject";
+  agentSettled?: boolean;
+  settledState?: string;
 };
 const labels: Record<string, string> = {
   success: "완료",
@@ -130,6 +133,12 @@ export function ChatRoutine({
     weekly: "매주",
   };
   const status = item?.lastStatus;
+  const whenBusyLabel =
+    item?.whenBusy === "skip"
+      ? "바쁘면 건너뛰기"
+      : item?.whenBusy === "reject"
+        ? "바쁘면 거절"
+        : "바쁘면 대기열";
   return (
     <section className="chat-block chat-routine" aria-label="루틴" aria-busy={busy}>
       <header>
@@ -138,9 +147,15 @@ export function ChatRoutine({
           <strong>{item?.name || "루틴"}</strong>
         </div>
         {item && (
-          <StatusBadge tone={item.enabled ? "success" : "neutral"}>
-            {item.enabled ? "예약 켜짐" : "예약 꺼짐"}
-          </StatusBadge>
+          <div>
+            {item.whenBusy && <StatusBadge tone="neutral">{whenBusyLabel}</StatusBadge>}
+            {(item.agentSettled || item.settledState === "settled") && (
+              <StatusBadge tone="success">agent_settled</StatusBadge>
+            )}
+            <StatusBadge tone={item.enabled ? "success" : "neutral"}>
+              {item.enabled ? "예약 켜짐" : "예약 꺼짐"}
+            </StatusBadge>
+          </div>
         )}
       </header>
       {item && (

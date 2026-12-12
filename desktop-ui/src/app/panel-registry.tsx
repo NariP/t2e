@@ -7,6 +7,7 @@ import {
   EnvImport,
   FigmaConnectionPanel,
   GoogleConnect,
+  InsightsPanel,
   McpPanel,
   PolishPanel,
   ProjectContextPanel,
@@ -178,6 +179,9 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
     />
   ),
   agents: (p) => <AgentActivity org={p.org} onProject={p.openProject} />,
+  insights: (p) => (
+    <InsightsPanel org={p.org} report={p.usage.report} onOpenSession={p.openProject} />
+  ),
   status: usagePane,
   usage: usagePane,
 };
