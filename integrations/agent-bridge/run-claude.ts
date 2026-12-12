@@ -5,7 +5,7 @@ import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isSupersededClaudeResult} from "./claude-result.ts";
-import {ClaudeBackgroundTasks,backgroundCompletionPrompt} from './claude-background.ts';
+import {ClaudeBackgroundTasks,ClaudeSubagents,backgroundCompletionPrompt} from './claude-background.ts';
 import {taggedBrowserHook} from './chrome-routing.ts';
 import {claudeContext} from './context-meter.ts';
 import {classifyClaudeTool} from './risk.ts';
@@ -33,6 +33,8 @@ const bundledHelper=fileURLToPath(new URL('./dev-servers.mjs',import.meta.url));
 const devServerHelper=existsSync(bundledHelper)?bundledHelper:fileURLToPath(new URL('./dev-servers.ts',import.meta.url));
 export const claudeBashHooks=(config: RunConfig)=>[managedServerHook(config,devServerHelper),taggedBrowserHook(config)];
 
+const CODE_MODE='CLAUDE_CODE_EXPERIMENTAL_CODE_MODE';
+const STOP_CHILDREN_MS=800;
 const outputCaps={BASH_MAX_OUTPUT_LENGTH:'16000',CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS:'15000'};
 function configuredServers(file: string): Record<string, unknown> {
   try{return JSON.parse(readFileSync(file,'utf8')).mcpServers??{};}catch{return {};}
@@ -46,7 +48,8 @@ export function allowedServers(config: RunConfig,env: NodeJS.ProcessEnv): Record
 export async function runClaude(host: RunHost) {
   const {emit,appTool,steerAck,finish,ask,fullContext,cleanEnv,runAbort}=host;
   const config=host.config;
-  const env = {...outputCaps,...cleanEnv()};
+  const env: NodeJS.ProcessEnv = {...outputCaps,...cleanEnv()};
+  delete env[CODE_MODE];
   const auth = JSON.parse(
     execFileSync(config.claudePath ?? "claude", ["auth", "status", "--json"], {
       cwd: process.env.HOME || undefined,
@@ -124,6 +127,7 @@ export async function runClaude(host: RunHost) {
     finish("completed");
     return;
   }
+  if(config.enableCodeMode===true&&!config.readOnly&&!config.botChat)env[CODE_MODE]='1';
   emit({type:"context_policy",revision:config.contextRevision,injectedChars:(config.contextUpdate||"").length});
   const initialInputId=randomUUID();
   const prompt=config.prompt ?? "";
@@ -134,6 +138,7 @@ export async function runClaude(host: RunHost) {
   const submitted=new Set<string>([initialInputId]);
   const internalInputs=new Set<string>([initialInputId]);
   const background=new ClaudeBackgroundTasks();
+  const subagents=new ClaudeSubagents(config.runId??config.sessionId??'',emit);
   async function* prompts(): AsyncGenerator<ClaudeInput>{
     while(!host.finished&&!host.stopped){
       const next=inputs.shift();
@@ -208,6 +213,12 @@ export async function runClaude(host: RunHost) {
       stderr: (text) => emit({ type: "diagnostic", text: text.slice(-2000) }),
     },
   });
+  host.stopAgent=()=>{
+    const children=subagents.cancel();
+    if(!children.length)return controller.abort();
+    const timer=setTimeout(()=>controller.abort(),STOP_CHILDREN_MS);
+    void Promise.allSettled(children.map(id=>q.stopTask(id))).then(()=>{clearTimeout(timer);controller.abort();});
+  };
   let lastContextMessage = null;
   let contextModels = {};
   let compacting = false;
@@ -216,9 +227,11 @@ export async function runClaude(host: RunHost) {
   let streamText = "",
     streamId = "",
     lastEmit = 0;
+  try {
   for await (const message of q as AsyncIterable<EngineMessage>) {
     clearTimeout(endingTimer);
     background.observe(message);
+    subagents.observe(message);
     if(!host.stopped && background.takeContinuation()) {
       if(!awaiting.size) {
         const uuid=randomUUID();
@@ -296,12 +309,16 @@ export async function runClaude(host: RunHost) {
         emit({type:'activity',text:`백그라운드 작업 ${background.tasks.size}개 진행 중`,detail:'t2e:background:waiting'});
         continue;
       }
+      subagents.cancel();
       if (message.result) emit({ type: "result", text: message.result });
       finish(
         host.stopped ? "stopped" : message.is_error ? "failed" : "completed",
         message.errors?.join("\n") || (message.is_error && typeof message.result === "string" ? message.result : undefined),
       );
     }
+  }
+  } finally {
+    if (!host.finished) subagents.cancel();
   }
   if (!host.finished)
     finish(

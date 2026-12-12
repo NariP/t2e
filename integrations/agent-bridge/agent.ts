@@ -24,6 +24,7 @@ import type {Inbound, RunHost, ToolResult} from './run-host.ts';
 import {runClaude} from './run-claude.ts';
 import {runCodex} from './run-codex.ts';
 import {runGemini} from './run-gemini.ts';
+import {runApi} from './run-api.ts';
 import {answerLight} from './light.ts';
 import {externalSessions} from './external-sessions.ts';
 import {botChatActions, needsAppToolApproval, browserEnvironmentError, fixedRules, isAction, toolHelp, sharedTodoAction, offer} from './app-tools.ts';
@@ -138,7 +139,7 @@ input.on("line", async (line) => {
       config.catalog = message.type === "catalog";
       config.capabilities = message.type === "capabilities";
       config.limits = message.type === "limits";
-      await run[config.provider as Provider](host);
+      await (message.type === "start" && config.api ? runApi : run[config.provider as Provider])(host);
     } else if (message.type === "steer") {
       if(!steer||finished||stopped)steerAck(message.id,"defer");
       else try{outcome=null;await steer(message)}catch{steerAck(message.id,"uncertain")}

@@ -6,7 +6,19 @@ export type ToolDeclaration = {
   botChat?: boolean;
 };
 
+export type ApiProtocol = 'openai-compatible' | 'anthropic-api';
+export interface ApiConfig {
+  protocol: ApiProtocol;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  effort?: string;
+  maxTokens?: number;
+}
+export interface ApiUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
+
 export interface RunConfig {
+  api?: ApiConfig;
   cwd?: string;
   prompt?: string;
   context?: string;
@@ -19,6 +31,7 @@ export interface RunConfig {
   readOnly?: boolean;
   botChat?: boolean;
   botTask?: boolean;
+  enableCodeMode?: boolean;
   strictMcp?: boolean;
   allowedSkills?: string[];
   allowedMcps?: string[];
@@ -28,6 +41,7 @@ export interface RunConfig {
   agyPath?: string;
   scriptsPath?: string;
   sessionId?: string;
+  runId?: string;
   devServerRoot?: string;
   org?: string;
   claudePath?: string;
@@ -49,6 +63,13 @@ export interface RunConfig {
 export interface BridgeEvent {
   type: string;
   [key: string]: unknown;
+}
+export interface SubagentEvent extends BridgeEvent {
+  type: 'subagent_started' | 'subagent_progress' | 'subagent_finished' | 'subagent_cancelled';
+  parentRunId: string;
+  subagentId: string;
+  role: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
 }
 export type Emit = (event: BridgeEvent) => void;
 export type Finish = (status: 'completed' | 'failed' | 'stopped', error?: string) => void;
