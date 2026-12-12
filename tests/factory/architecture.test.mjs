@@ -86,7 +86,7 @@ test("domain policies reject ambiguous nested selections and the type gate rejec
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /noNestedTernary/);
   const ui = await lint("desktop-ui/src/features/workspace/Thread.tsx", input);
-  assert.equal(ui.status, 0);
+  assert.equal(ui.status, 1);
   assert.match(ui.stderr, /noNestedTernary/);
   await writeFile(
     join(dir, "tsconfig.json"),
