@@ -27,7 +27,8 @@ import {runGemini} from './run-gemini.ts';
 import {runApi} from './run-api.ts';
 import {answerLight} from './light.ts';
 import {externalSessions} from './external-sessions.ts';
-import {botChatActions, needsAppToolApproval, browserEnvironmentError, fixedRules, isAction, toolHelp, sharedTodoAction, offer} from './app-tools.ts';
+import {composeFullContext} from './context.ts';
+import {botChatActions, needsAppToolApproval, browserEnvironmentError, isAction, toolHelp, sharedTodoAction, offer} from './app-tools.ts';
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
@@ -200,8 +201,7 @@ const run: {readonly [P in Provider]: (host: RunHost) => Promise<void>} = {
   gemini: runGemini,
 };
 function fullContext() {
-  if (!config.appTools || config.readOnly) return config.context ?? "";
-  return [config.context, fixedRules(config)].filter(Boolean).join("\n");
+  return composeFullContext(config);
 }
 function profileEnv(env: NodeJS.ProcessEnv, cfg?: RunConfig) {
   const dirs = cfg?.runnerProfileDirs;

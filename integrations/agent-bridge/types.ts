@@ -14,6 +14,7 @@ export interface ApiConfig {
   apiKey?: string;
   effort?: string;
   maxTokens?: number;
+  systemHint?: string;
 }
 export interface ApiUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 
@@ -22,6 +23,7 @@ export interface RunConfig {
   cwd?: string;
   prompt?: string;
   context?: string;
+  systemHint?: string;
   attachments?: Attachment[];
   provider?: string;
   model?: string | null;
