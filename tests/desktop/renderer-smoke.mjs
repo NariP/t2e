@@ -24,6 +24,9 @@ try {
     viewport: { width: 1380, height: 920 },
     serviceWorkers: "block",
   });
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`console: ${message.text()}`);
+  });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
@@ -56,6 +59,8 @@ try {
       await route.fulfill({ status: 404, body: "" });
     }
   });
+  const workbench = page.locator("#workbench-panel");
+  const browserWorkspace = workbench.locator(".browser-workspace");
   const routes = [
     "projects",
     "bots",
@@ -76,13 +81,7 @@ try {
   for (const route of routes) {
     if (route === "browser") {
       await page.getByRole("button", { name: "브라우저", exact: true }).click();
-      await page
-        .getByText("탭 추가", { exact: true })
-        .first()
-        .waitFor({ state: "attached", timeout: 3000 })
-        .catch(async () => {
-          await page.locator(".browser-workspace").first().waitFor({ state: "attached" });
-        });
+      await browserWorkspace.waitFor();
       assert.deepEqual(errors, [], route);
       console.log(`${route} OK`);
       continue;
@@ -125,9 +124,11 @@ try {
       [...document.querySelectorAll(".sidebar .nav-item")]
         .filter((item) => item.getBoundingClientRect().width > 0)
         .filter((item) => {
-          const icon = item.querySelector("svg");
-          const box = icon?.getBoundingClientRect();
-          return !box || box.width === 0 || box.height === 0;
+          const icon = item.querySelector("svg.sidebar-icon-front, :scope > svg");
+          if (!icon?.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+            return true;
+          const box = icon.getBoundingClientRect();
+          return box.width === 0 || box.height === 0;
         })
         .map((item) => item.getAttribute("aria-label") || item.textContent.trim()),
     );
@@ -135,6 +136,26 @@ try {
     assert.deepEqual(errors, [], route);
     console.log(`${route} OK`);
   }
+  await page.goto(`${origin}/#today`);
+  const input = page.getByRole("textbox", { name: "T2E에게 요청" });
+  const menu = page.getByRole("listbox", { name: "명령어 선택" });
+  for (const [panel, name] of [
+    ["swarm", "협업 보드"],
+    ["insights", "로컬 인사이트"],
+  ]) {
+    await input.fill(`/${panel}`);
+    await menu.getByText(`/${panel}`, { exact: true }).click();
+    await workbench
+      .locator(`.${panel}-panel`)
+      .getByRole("heading", { name, exact: true })
+      .waitFor();
+    assert.deepEqual(errors, [], panel);
+    console.log(`/${panel} OK`);
+  }
+  await page.goto(`${origin}/#browser`);
+  await browserWorkspace.waitFor();
+  assert.deepEqual(errors, [], "#browser");
+  console.log("#browser OK");
 } finally {
   await browser.close();
 }
