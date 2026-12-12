@@ -111,27 +111,41 @@ test("settings keep custom providers with their capability limits, and refuse an
       name: el.querySelector("strong").textContent,
       text: el.textContent,
     }));
-  assert.match(registry().textContent, /등록된 커스텀 제공자가 없어요/);
+  await until(
+    () => /등록된 커스텀 제공자가 없어요/.test(registry().textContent),
+    "empty custom providers",
+  );
   assert.match(registry().textContent, /평문 대신 금고\(Vault\) 별칭/);
   submit();
   await until(() => registry().querySelector('[role="alert"]'), "missing name");
   assert.match(registry().querySelector('[role="alert"]').textContent, /이름을 입력/);
   assert.deepEqual(rows(), []);
 
-  const add = async (protocol, name, model) => {
+  const add = async (protocol, name, model, baseUrl, vaultAlias = "") => {
     const offered = await pick(ui, "커스텀 제공자 프로토콜", protocol, registry);
-    assert.deepEqual(offered, ["OpenAI-Compatible", "Anthropic API", "Ollama / LM Studio"]);
+    assert.deepEqual(offered, ["OpenAI-Compatible", "Anthropic API", "Ollama", "LM Studio"]);
     ui.type(field("표시 이름"), name);
+    if (baseUrl) ui.type(field("Base URL"), baseUrl);
     ui.type(field("모델 ID"), model);
+    if (vaultAlias) ui.type(field("Vault 키 별칭 (로컬은 선택)"), vaultAlias);
     await until(() => field("모델 ID").value === model, "model typed");
     submit();
     await until(() => rows().some((row) => row.name === name), `${name} listed`);
   };
-  await add("Ollama / LM Studio", "Sample Local", "sample-small");
-  await add("Anthropic API", "Sample Cloud", "sample-large");
+  await add("Ollama", "Sample Local", "sample-small");
+  await add(
+    "Anthropic API",
+    "Sample Cloud",
+    "sample-large",
+    "https://api.example.invalid/v1",
+    "anthropic.sample.key",
+  );
   const check = () => {
-    const [local, cloud] = rows();
-    assert.match(local.text, /Ollama \/ LM Studio.*sample-small/);
+    const local = rows().find((row) => row.name === "Sample Local");
+    const cloud = rows().find((row) => row.name === "Sample Cloud");
+    assert.ok(local, "Sample Local row");
+    assert.ok(cloud, "Sample Cloud row");
+    assert.match(local.text, /Ollama.*sample-small/);
     assert.match(local.text, /Code Mode 미지원 · 채팅\/도구 제한 모드/);
     assert.match(cloud.text, /Tools.*Vision.*Code Mode/);
     assert.doesNotMatch(cloud.text, /미지원/);
@@ -142,6 +156,7 @@ test("settings keep custom providers with their capability limits, and refuse an
   await until(() => !registry(), "another settings tab");
   await open();
   await until(registry, "registry reopened");
+  await until(() => rows().length === 2, "reopened custom providers");
   check();
   (await ui.button("Sample Local 삭제")).click();
   await until(() => rows().length === 1, "provider removed");

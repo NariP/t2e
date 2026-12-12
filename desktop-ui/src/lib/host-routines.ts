@@ -85,7 +85,7 @@ export async function routineCommand(command: string, args: Record<string, unkno
           ...previous?.spec.options,
           runner: item.provider,
           model: item.model ?? "",
-          effort: item.effort ?? null,
+          effort: item.effort || null,
         },
         thread: item.targetSessionId ?? null,
         whenBusy: item.whenBusy ?? previous?.spec.whenBusy ?? "queue",

@@ -698,7 +698,30 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::workspace::tools::addon_drafts::addon_draft_review,
             t2e::workspace::tools::addon_drafts::addon_draft_decide,
             update_fixture::release_status,
-            update_fixture::release_install
+            update_fixture::release_install,
+            t2e::p2_commands::custom_providers_list,
+            t2e::p2_commands::custom_provider_register,
+            t2e::p2_commands::custom_provider_delete,
+            t2e::p2_commands::custom_provider_profiles_list,
+            t2e::p2_commands::custom_provider_profile_add,
+            t2e::p2_commands::custom_provider_profile_switch,
+            t2e::p2_commands::custom_provider_profile_delete,
+            t2e::p2_commands::custom_provider_check_capabilities,
+            t2e::p2_commands::workspace_build_lock_status,
+            t2e::p2_commands::jobs_interrupted_work_list,
+            t2e::p2_commands::jobs_interrupted_work_ack,
+            t2e::p2_commands::skill_improvement_score_candidates,
+            t2e::p2_commands::skill_improvement_observe,
+            t2e::p2_commands::skill_improvement_proposals,
+            t2e::p2_commands::skill_improvement_verify,
+            t2e::p2_commands::swarm_board_create,
+            t2e::p2_commands::swarm_board_create_task,
+            t2e::p2_commands::swarm_board_claim_task,
+            t2e::p2_commands::swarm_board_complete_task,
+            t2e::p2_commands::swarm_board_post_message,
+            t2e::p2_commands::swarm_board_unread_mentions,
+            t2e::p2_commands::swarm_board_ack_mentions,
+            t2e::p2_commands::codemode_batch_preflight
         ])
         .build(mock_context(noop_assets()))
         .map_err(|e| e.to_string())?;

@@ -60,6 +60,7 @@ pub(crate) struct BatchReceipt {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(crate) enum BatchDecision {
     Executed(BatchReceipt),
+    #[serde(rename_all = "camelCase")]
     NeedsApproval {
         blocked_step_id: String,
         tool_name: String,
