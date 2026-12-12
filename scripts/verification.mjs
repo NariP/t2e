@@ -28,17 +28,16 @@ export function checkObservation(file, argv, exit, durationMs) {
     replay: command,
   };
 }
+function nodeStatus(type, data) {
+  if (data.skip !== undefined) return "skipped";
+  if (data.todo !== undefined) return "todo";
+  return type === "test:pass" ? "passed" : "failed";
+}
+
 export function nodeObservation({ type, data }) {
   if (!["test:pass", "test:fail"].includes(type) || !data.file) return null;
   const file = pathInRepo(data.file);
-  const status =
-    data.skip !== undefined
-      ? "skipped"
-      : data.todo !== undefined
-        ? "todo"
-        : type === "test:pass"
-          ? "passed"
-          : "failed";
+  const status = nodeStatus(type, data);
   const row = {
     suite: "node",
     file,
@@ -72,6 +71,13 @@ export function nodeObservation({ type, data }) {
   if (status === "skipped" || status === "todo") row.reason = String(data.skip ?? data.todo);
   return row;
 }
+function rustSelector(entry) {
+  if (entry.startsWith("tests/")) return ["--test", basename(entry, ".rs")];
+  if (entry === "src/lib.rs") return ["--lib"];
+  if (entry.startsWith("src/bin/")) return ["--bin", basename(entry, ".rs")];
+  return [];
+}
+
 export function rustObservations(manifest, output) {
   let target = null;
   let depth = 0;
@@ -82,14 +88,7 @@ export function rustObservations(manifest, output) {
     if (start) {
       const entry = start[1];
       const file = join(dirname(manifest), entry);
-      const selector = entry.startsWith("tests/")
-        ? ["--test", basename(entry, ".rs")]
-        : entry === "src/lib.rs"
-          ? ["--lib"]
-          : entry.startsWith("src/bin/")
-            ? ["--bin", basename(entry, ".rs")]
-            : [];
-      target = { file, selector };
+      target = { file, selector: rustSelector(entry) };
       depth = 0;
       diagnostic = false;
       continue;
@@ -141,6 +140,14 @@ export function rustObservations(manifest, output) {
   return rows;
 }
 const key = (row) => JSON.stringify([row.suite, row.file, row.name]);
+function aggregateStatus(tests) {
+  if (!tests.length) return "unmapped";
+  if (tests.some((t) => t.status === "failed")) return "failed";
+  if (tests.some((t) => t.status === "not-run")) return "not-run";
+  if (tests.some((t) => t.status !== "passed")) return "skipped";
+  return "passed";
+}
+
 export function evaluate(ids, plan, rows) {
   const seen = new Map();
   for (const row of rows) {
@@ -177,16 +184,7 @@ export function evaluate(ids, plan, rows) {
   }
   return ids.map((id) => {
     const tests = grouped.get(id) ?? [];
-    const status = !tests.length
-      ? "unmapped"
-      : tests.some((t) => t.status === "failed")
-        ? "failed"
-        : tests.some((t) => t.status === "not-run")
-          ? "not-run"
-          : tests.some((t) => t.status !== "passed")
-            ? "skipped"
-            : "passed";
-    return { id, status, tests };
+    return { id, status: aggregateStatus(tests), tests };
   });
 }
 export async function openRun({ fresh = false } = {}) {

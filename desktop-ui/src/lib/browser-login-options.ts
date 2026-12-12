@@ -2,6 +2,12 @@ import { TAGS, tagLabel } from "./orgs.ts";
 export type BrowserLoginSpace = { id: string; label: string };
 export type BrowserLoginState = { selected: string; spaces: BrowserLoginSpace[] };
 export { TAGS as browserTags };
+function loginLabel(space: BrowserLoginSpace, org: string) {
+  if (space.id === org) return `${tagLabel(org)} · 기본 로그인`;
+  if (space.label.endsWith(" · 공용")) return space.label;
+  return `${space.label} · ${org}`;
+}
+
 export function browserLoginOptions(groups: { org: string; spaces: BrowserLoginSpace[] }[]) {
   const seen = new Set<string>();
   return groups.flatMap(({ org, spaces }) =>
@@ -14,12 +20,7 @@ export function browserLoginOptions(groups: { org: string; spaces: BrowserLoginS
       .map((space) => ({
         value: space.id,
         org,
-        label:
-          space.id === org
-            ? `${tagLabel(org)} · 기본 로그인`
-            : space.label.endsWith(" · 공용")
-              ? space.label
-              : `${space.label} · ${org}`,
+        label: loginLabel(space, org),
       })),
   );
 }

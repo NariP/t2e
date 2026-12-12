@@ -272,6 +272,16 @@ const HINTS: [RegExp, Copy][] = [
 const RETRY: Copy = { ko: "잠시 후 다시 시도해 주세요.", en: "Try again in a moment." };
 const FAILED: Copy = { ko: "작업을 마치지 못했어요.", en: "That didn't finish." };
 
+function hintLanguage(failed: Copy, lang: Language): Language {
+  if (typeof failed !== "string") return lang;
+  return /[가-힣]/u.test(failed) ? "ko" : "en";
+}
+
+function withHint(lead: string, hint: Copy, lang: Language) {
+  if (/[.!?]\s+\S/u.test(lead)) return lead;
+  return `${lead} ${copy(hint, lang)}`;
+}
+
 export function errorText(
   error: unknown,
   failed: Copy = FAILED,
@@ -290,16 +300,12 @@ export function errorText(
   const detailLines = rawDetail ? cleaned(rawDetail) : lines;
   const detail = maskSecrets(detailLines.join("\n")) || undefined;
   const first = lines[0] ?? "";
-  const hintLang = typeof failed === "string" ? (/[가-힣]/u.test(failed) ? "ko" : "en") : lang;
+  const hintLang = hintLanguage(failed, lang);
   const matchedHint = HINTS.find(([pattern]) => pattern.test(raw))?.[1];
   const hint = (explicitCode ? CODE_MESSAGES[explicitCode] : undefined) ?? matchedHint ?? RETRY;
   const lead = copy(failed, lang);
-  const text =
-    !explicitCode && lines.length === 1 && readable(first, lang)
-      ? first
-      : /[.!?]\s+\S/u.test(lead)
-        ? lead
-        : `${lead} ${copy(hint, hintLang)}`;
+  const canShowOriginal = !explicitCode && lines.length === 1 && readable(first, lang);
+  const text = canShowOriginal ? first : withHint(lead, hint, hintLang);
   return detail && detail !== text ? { text, detail } : { text };
 }
 

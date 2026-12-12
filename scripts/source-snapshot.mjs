@@ -3,6 +3,18 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+function sourceKind(stat) {
+  if (stat.isSymbolicLink()) return "link";
+  if (!stat.isFile()) return "directory";
+  return stat.mode & 0o111 ? "executable" : "file";
+}
+
+async function sourceContents(path, kind) {
+  if (kind === "link") return readlink(path);
+  if (kind === "directory") return "directory";
+  return readFile(path);
+}
+
 export async function sourceStamp() {
   const git = (args) => spawnSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   const revision = git(["rev-parse", "--verify", "HEAD"]);
@@ -14,19 +26,8 @@ export async function sourceStamp() {
     let digest;
     let kind = "missing";
     try {
-      const stat = await lstat(path);
-      kind = stat.isSymbolicLink()
-        ? "link"
-        : stat.isFile()
-          ? stat.mode & 0o111
-            ? "executable"
-            : "file"
-          : "directory";
-      const contents = stat.isSymbolicLink()
-        ? await readlink(path)
-        : stat.isFile()
-          ? await readFile(path)
-          : "directory";
+      kind = sourceKind(await lstat(path));
+      const contents = await sourceContents(path, kind);
       digest = createHash("sha256").update(contents).digest("hex");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;

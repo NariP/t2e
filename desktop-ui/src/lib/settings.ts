@@ -73,6 +73,12 @@ function readHide(text: string) {
     return false;
   }
 }
+function requestedProvider(raw: string) {
+  if (/코덱스|codex/i.test(raw)) return "codex";
+  if (/클로드|클코|claude/i.test(raw)) return "claude";
+  return null;
+}
+
 export function settingRequest(text: string): Preference[] | null {
   const raw = text.trim();
   if (
@@ -87,11 +93,7 @@ export function settingRequest(text: string): Preference[] | null {
   else if (/라이트|밝게/.test(raw)) put("my-agent.theme", "light");
   if (/사이드바.*접/.test(raw)) put("my-agent.sidebar-collapsed", "true");
   if (/사이드바.*펼/.test(raw)) put("my-agent.sidebar-collapsed", "false");
-  const provider = /코덱스|codex/i.test(raw)
-    ? "codex"
-    : /클로드|클코|claude/i.test(raw)
-      ? "claude"
-      : null;
+  const provider = requestedProvider(raw);
   if (provider) {
     if (provider === "claude" && /오푸스|opus/i.test(raw))
       put(`my-agent.model.${provider}`, "opus");

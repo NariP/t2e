@@ -35,6 +35,9 @@
     "enabled": true,
     "rules": {
       "recommended": true,
+      "nursery": {
+        "noNestedTernary": "error"
+      },
       "style": {
         "noNonNullAssertion": "error"
       },
@@ -78,26 +81,6 @@
     "useIgnoreFile": true
   },
   "overrides": [
-    {
-      "include": ["desktop-ui/src/**/*.tsx", "addons/**/*.tsx", "tests/**", "desktop-ui/tests/**"],
-      "linter": {
-        "rules": {
-          "nursery": {
-            "noNestedTernary": "error"
-          }
-        }
-      }
-    },
-    {
-      "include": ["desktop-ui/src/features/**/policy.ts", "desktop-ui/src/features/**/*-policy.ts"],
-      "linter": {
-        "rules": {
-          "nursery": {
-            "noNestedTernary": "error"
-          }
-        }
-      }
-    },
     {
       "include": ["desktop-ui/tests/**", "addons/*/tests/**"],
       "linter": {

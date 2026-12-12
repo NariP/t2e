@@ -70,6 +70,10 @@ function slot(key: string) {
     return { runner: b as RunnerId, tier: a as Tier, field: c as "effort" | "model" };
   return { runner: a as RunnerId, tier: null, field: prefix as "effort" | "model" };
 }
+function otherReviewer(reviewer: Preferences["firstReviewer"]) {
+  return reviewer === "codex" ? "claude" : "codex";
+}
+
 export function preferenceValue(s: Preferences, key: string): string {
   if (!preferenceNames().includes(key)) throw Error("Unknown preference.");
   if (key in booleans) return String(s[booleans[key as keyof typeof booleans]]);
@@ -83,16 +87,12 @@ export function preferenceValue(s: Preferences, key: string): string {
     case "review.first":
       return s.firstReviewer;
     case "review.second":
-      return s.firstReviewer === "codex" ? "claude" : "codex";
+      return otherReviewer(s.firstReviewer);
   }
   const { runner, tier, field } = slot(key);
-  return (
-    (tier
-      ? s.tiers[tier]?.[runner]?.[field]
-      : field === "model"
-        ? s.models[runner]
-        : s.efforts[runner]) || "default"
-  );
+  if (tier) return s.tiers[tier]?.[runner]?.[field] || "default";
+  const values = field === "model" ? s.models : s.efforts;
+  return values[runner] || "default";
 }
 export function setPreferenceValue(s: Preferences, key: string, raw: string): Preferences {
   if (!preferenceNames().includes(key)) throw Error("Unknown preference.");
@@ -112,7 +112,7 @@ export function setPreferenceValue(s: Preferences, key: string, raw: string): Pr
       if (raw === "claude" || raw === "codex")
         return {
           ...s,
-          firstReviewer: key === "review.first" ? raw : raw === "codex" ? "claude" : "codex",
+          firstReviewer: key === "review.first" ? raw : otherReviewer(raw),
         };
       throw Error("Choose claude or codex.");
   }

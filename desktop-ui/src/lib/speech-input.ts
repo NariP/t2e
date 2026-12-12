@@ -203,5 +203,8 @@ export const speechDriver: SpeechDriver = {
 
 export function appendDictation(draft: string, transcript: string) {
   const text = transcript.trim();
-  return !text ? draft : !draft ? text : draft + (/\s$/.test(draft) ? "" : " ") + text;
+  if (!text) return draft;
+  if (!draft) return text;
+  const separator = /\s$/.test(draft) ? "" : " ";
+  return draft + separator + text;
 }

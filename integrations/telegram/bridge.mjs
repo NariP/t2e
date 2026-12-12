@@ -3,6 +3,12 @@ import { LogLevel } from "telegram/extensions/Logger.js";
 import { StringSession } from "telegram/sessions/index.js";
 import { collectUnread } from "./collect.mjs";
 
+function dialogType(entity) {
+  if (entity instanceof Api.User) return "user";
+  if (entity instanceof Api.Channel) return "channel";
+  return "chat";
+}
+
 async function handle(data) {
   const c = data.connection;
   if (!Number.isSafeInteger(c.apiId) || c.apiId <= 0 || !/^[a-f0-9]{32}$/i.test(c.apiHash))
@@ -52,7 +58,7 @@ async function handle(data) {
         const e = d.entity;
         return {
           id: String(e.id),
-          type: e instanceof Api.User ? "user" : e instanceof Api.Channel ? "channel" : "chat",
+          type: dialogType(e),
           bot: !!e.bot,
           self: !!e.self,
           title: String(d.title ?? ""),

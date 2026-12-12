@@ -15,6 +15,16 @@ export async function lastChatModel(id: string) {
   return lastRun;
 }
 
+function conversationSpace(assistant: boolean, args: Record<string, unknown>) {
+  if (!assistant) return args.projectId;
+  return args.org === "all" ? "today" : `today:${args.org}`;
+}
+
+function threadPermission(mode: unknown) {
+  if (mode === "bypass") return "allow";
+  return mode === "ask" ? "ask" : "risky";
+}
+
 export async function startConversation(assistant: boolean, args: Record<string, unknown>) {
   const runner = args.provider;
   const files = Array.isArray(args.attachments) && args.attachments.length > 0;
@@ -32,7 +42,7 @@ export async function startConversation(assistant: boolean, args: Record<string,
     throw Error("대화 요청을 확인해 주세요.");
   if (assistant && args.org !== "all" && !ORGS.some((o) => o.id === args.org))
     throw Error("사용할 수 있는 조직을 선택해 주세요.");
-  const space = assistant ? (args.org === "all" ? "today" : `today:${args.org}`) : args.projectId;
+  const space = conversationSpace(assistant, args);
   const id =
     typeof args.sessionId === "string"
       ? args.sessionId
@@ -41,8 +51,7 @@ export async function startConversation(assistant: boolean, args: Record<string,
             request: { kind: "submissionThread", space, request, title: text.trim().slice(0, 80) },
           })
         ).id;
-  const mode =
-    args.permissionMode === "bypass" ? "allow" : args.permissionMode === "ask" ? "ask" : "risky";
+  const mode = threadPermission(args.permissionMode);
   await invoke("workspace_mutate", { request: { kind: "permission", id, mode } });
   const attachments = await selectedFiles(id, args.attachments);
   await invoke("workspace_run", {

@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 
 type Row = { name: string; scope: string; folder: string; enabled: boolean; editable: boolean };
+function skillOperation(command: string, args: Record<string, unknown>) {
+  if (command === "read_skill") return "read";
+  if (args.previousEnabled === args.enabled) return "save";
+  return args.enabled ? "enable" : "disable";
+}
+
 export async function skillCommand(command: string, args: Record<string, unknown>) {
   const target = { project: args.projectId || null, runner: args.provider };
   if (command === "list_skills") {
@@ -17,14 +23,7 @@ export async function skillCommand(command: string, args: Record<string, unknown
       ...target,
       change: { op: "create", scope, folder: args.name, content: args.content },
     });
-  const op =
-    command === "read_skill"
-      ? "read"
-      : args.previousEnabled === args.enabled
-        ? "save"
-        : args.enabled
-          ? "enable"
-          : "disable";
+  const op = skillOperation(command, args);
   return invoke("runner_skill_change", {
     ...target,
     change: {

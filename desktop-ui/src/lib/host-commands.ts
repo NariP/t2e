@@ -17,6 +17,26 @@ import type { Memory } from "./workspace";
 import type { SyncRequest } from "./workspace-sync";
 
 const mutate = (request: Record<string, unknown>) => invoke("workspace_mutate", { request });
+function inquiryStatus(state: string) {
+  if (state === "running") return "answering";
+  return state === "cancelled" ? "cancelled" : "pending";
+}
+
+function followupOperation(command: string, args: Record<string, unknown>) {
+  switch (command) {
+    case "edit_followup":
+      return "edit";
+    case "hold_followup":
+      return args.hold ? "hold" : "release";
+    case "delete_followup":
+      return "delete";
+    case "prioritize_followup":
+      return "first";
+    default:
+      return "retry";
+  }
+}
+
 export async function hostCommand(command: string, args: Record<string, unknown> = {}) {
   switch (command) {
     case "bot_suggestions":
@@ -132,8 +152,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           targetTitle: r.title,
           question: r.instruction,
           targetBusy: r.state === "running",
-          status:
-            r.state === "running" ? "answering" : r.state === "cancelled" ? "cancelled" : "pending",
+          status: inquiryStatus(r.state),
         }));
     }
     case "subscription_limits": {
@@ -153,18 +172,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     case "delete_followup":
     case "prioritize_followup":
     case "retry_followup": {
-      const op =
-        command === "edit_followup"
-          ? "edit"
-          : command === "hold_followup"
-            ? args.hold
-              ? "hold"
-              : "release"
-            : command === "delete_followup"
-              ? "delete"
-              : command === "prioritize_followup"
-                ? "first"
-                : "retry";
+      const op = followupOperation(command, args);
       const result = await mutate({
         kind: "queueControl",
         thread: args.sessionId,

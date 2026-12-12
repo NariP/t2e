@@ -298,19 +298,15 @@ const busy = (s?: Session) => !!s && ["running", "queued"].includes(s.status);
 export function scopeProjects(bot: Pick<BotRow, "scope" | "projectId">, projects: Project[]) {
   const own = projects.filter((p) => !p.assistant);
   const scope = bot.scope ?? { kind: "projects", ids: [bot.projectId] };
-  return scope.kind === "all"
-    ? own
-    : scope.kind === "orgs"
-      ? own.filter((p) => scope.orgs.includes(p.org))
-      : own.filter((p) => scope.ids.includes(p.id));
+  if (scope.kind === "all") return own;
+  if (scope.kind === "orgs") return own.filter((p) => scope.orgs.includes(p.org));
+  return own.filter((p) => scope.ids.includes(p.id));
 }
 export function scopeLabel(bot: Pick<BotRow, "scope" | "projectId">, projects: Project[]) {
   const scope = bot.scope ?? { kind: "projects", ids: [bot.projectId] };
-  return scope.kind === "all"
-    ? "전체 프로젝트"
-    : scope.kind === "orgs"
-      ? scope.orgs.join(", ")
-      : [...new Set(scopeProjects(bot, projects).map((p) => p.org))].join(", ") || "프로젝트 없음";
+  if (scope.kind === "all") return "전체 프로젝트";
+  if (scope.kind === "orgs") return scope.orgs.join(", ");
+  return [...new Set(scopeProjects(bot, projects).map((p) => p.org))].join(", ") || "프로젝트 없음";
 }
 export function taskSessions(bot: BotRow, sessions: Session[]) {
   const index = sessionIndex(sessions);
@@ -431,7 +427,10 @@ export function botTasks(
   limit = 20,
   now = Date.now(),
 ): BotTask[] {
-  const rank = (s: Session) => (busy(s) ? 0 : s.status === "waiting" ? 1 : 2);
+  function rank(s: Session) {
+    if (busy(s)) return 0;
+    return s.status === "waiting" ? 1 : 2;
+  }
   return taskSessions(bot, sessions)
     .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, limit)
@@ -463,7 +462,9 @@ export function relativeTime(at: string, now = Date.now()) {
 }
 export function duration(ms: number) {
   const m = Math.round(ms / 60000);
-  return m < 1 ? "1분 미만" : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`;
+  if (m < 1) return "1분 미만";
+  if (m < 60) return `${m}분`;
+  return `${Math.floor(m / 60)}시간 ${m % 60}분`;
 }
 export const taskStatusLabel: Record<string, string> = {
   completed: "완료",

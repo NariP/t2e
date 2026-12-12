@@ -127,6 +127,14 @@ function domSize() {
   };
   return domLast;
 }
+function latencyBucket(ms: number) {
+  if (ms < 16) return 0;
+  if (ms < 50) return 1;
+  if (ms < 100) return 2;
+  if (ms < 250) return 3;
+  return 4;
+}
+
 export function startJankProbe(save: (value: unknown) => void): () => void {
   if (started || typeof window === "undefined") return () => {};
   started = true;
@@ -202,7 +210,7 @@ export function startJankProbe(save: (value: unknown) => void): () => void {
           keys.count++;
           keys.total += ms;
           keys.worst = Math.max(keys.worst, Math.round(ms));
-          const bucket = ms < 16 ? 0 : ms < 50 ? 1 : ms < 100 ? 2 : ms < 250 ? 3 : 4;
+          const bucket = latencyBucket(ms);
           keys.buckets[bucket] = (keys.buckets[bucket] ?? 0) + 1;
           if (ms >= 100) keys.slow++;
           dirty = true;

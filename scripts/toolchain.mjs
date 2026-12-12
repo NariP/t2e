@@ -70,6 +70,17 @@ const checks =
       ]
     : [];
 const record = ["verify", "test-records"].includes(command);
+function cargoFailure(exit, signal, out) {
+  if (signal) return String(signal);
+  if (!exit) return null;
+  return (
+    out
+      .split("\n")
+      .find((line) => line.startsWith("error:"))
+      ?.slice(0, 1024) ?? "Cargo tests failed"
+  );
+}
+
 async function rustTests(manifest, verification) {
   const args = [
     "test",
@@ -101,14 +112,7 @@ async function rustTests(manifest, verification) {
     `rust-${manifest.split("/").slice(0, -1).join("-")}`,
     exit ?? 1,
     rows,
-    signal
-      ? String(signal)
-      : exit
-        ? (out
-            .split("\n")
-            .find((line) => line.startsWith("error:"))
-            ?.slice(0, 1024) ?? "Cargo tests failed")
-        : null,
+    cargoFailure(exit, signal, out),
   );
   return exit ?? 1;
 }

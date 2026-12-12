@@ -8,21 +8,25 @@ const readable = (value: string) =>
     .replace(/\s*·\s*$/, "")
     .trim();
 
+function slackTitle(title: string, sender?: string) {
+  if (!/\b[UWDCGB][A-Z0-9]{8,}\b/.test(title)) return title;
+  return sender ? `${sender} 메시지` : "Slack 새 메시지";
+}
+
+function slackContext(context: Notice["context"]) {
+  if (!context) return undefined;
+  return {
+    ...context,
+    sender: readable(context.sender),
+    location: context.kind === "dm" ? "" : readable(context.location),
+  };
+}
+
 export function noticeDisplay(notice: Notice) {
   if (notice.service !== "slack")
     return { title: notice.title, body: notice.body, context: notice.context };
-  const context = notice.context
-    ? {
-        ...notice.context,
-        sender: readable(notice.context.sender),
-        location: notice.context.kind === "dm" ? "" : readable(notice.context.location),
-      }
-    : undefined;
-  const title = /\b[UWDCGB][A-Z0-9]{8,}\b/.test(notice.title)
-    ? context?.sender
-      ? `${context.sender} 메시지`
-      : "Slack 새 메시지"
-    : notice.title;
+  const context = slackContext(notice.context);
+  const title = slackTitle(notice.title, context?.sender);
   const body = notice.body
     .replace(/<@[UW][A-Z0-9]{8,}(?:\|([^>]+))?>/g, (_match, name: string | undefined) =>
       name ? ` @${name} ` : "",

@@ -3,13 +3,11 @@ import { join } from "node:path";
 import { transformAsync } from "@babel/core";
 
 const files = (dir) =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory()
-      ? files(join(dir, e.name))
-      : /\.tsx?$/.test(e.name) && !/\.test\./.test(e.name)
-        ? [join(dir, e.name)]
-        : [],
-  );
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.isDirectory()) return files(join(dir, e.name));
+    if (/\.tsx?$/.test(e.name) && !/\.test\./.test(e.name)) return [join(dir, e.name)];
+    return [];
+  });
 const skipped = [];
 let compiled = 0;
 for (const file of files("src")) {

@@ -48,12 +48,11 @@ export function orgScope(org: string, data: Workspace): OrgScope {
 }
 export const currentOrgScope = (org: string) => orgScope(org, currentWorkspace());
 export type SessionSource = "projects" | "assistant" | "both";
-const sessionsOf = (scope: OrgScope, from: SessionSource) =>
-  from === "projects"
-    ? scope.sessions
-    : from === "assistant"
-      ? scope.assistantSessions
-      : [...scope.sessions, ...scope.assistantSessions];
+function sessionsOf(scope: OrgScope, from: SessionSource) {
+  if (from === "projects") return scope.sessions;
+  if (from === "assistant") return scope.assistantSessions;
+  return [...scope.sessions, ...scope.assistantSessions];
+}
 export function useOrgSessionRows<T extends object>(
   org: string,
   row: (session: Session) => T | undefined,

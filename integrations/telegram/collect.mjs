@@ -1,3 +1,10 @@
+function unreadKind(dialog, consent, isWatched) {
+  if (isWatched) return "watched";
+  if (!consent.direct) return null;
+  if (dialog.type === "user" && !dialog.bot) return "dm";
+  return dialog.mentions ? "mention" : null;
+}
+
 export async function collectUnread(dialogs, consent, read) {
   const items = [];
   const watched = new Set(consent.peers);
@@ -5,15 +12,7 @@ export async function collectUnread(dialogs, consent, read) {
     if (items.length >= 120) break;
     if (dialog.self || !dialog.unread) continue;
     const peer = `${dialog.type}:${dialog.id}`;
-    const kind = watched.has(peer)
-      ? "watched"
-      : !consent.direct
-        ? null
-        : dialog.type === "user" && !dialog.bot
-          ? "dm"
-          : dialog.mentions
-            ? "mention"
-            : null;
+    const kind = unreadKind(dialog, consent, watched.has(peer));
     if (!kind) continue;
     const limit = Math.min(kind === "watched" ? 50 : 5, dialog.unread);
     for (const row of await read(dialog, limit)) {

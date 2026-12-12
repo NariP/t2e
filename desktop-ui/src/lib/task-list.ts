@@ -79,8 +79,11 @@ export function stateOf(s: Session, info?: Info): TaskState {
     (s.status !== "running" && s.followUps?.length)
   )
     return "wait";
-  if (s.status === "running")
-    return info?.tier === "design" ? "analyze" : info?.tier === "review" ? "review" : "run";
+  if (s.status === "running") {
+    if (info?.tier === "design") return "analyze";
+    if (info?.tier === "review") return "review";
+    return "run";
+  }
   return s.status === "completed" ? "done" : "stopped";
 }
 
@@ -211,16 +214,13 @@ export function taskRows(bot: BotLike, sessions: Session[]): { open: TaskRow[]; 
     const p = r.parentId && openIds.has(r.parentId) ? r.parentId : "";
     kids.set(p, [...(kids.get(p) || []), r]);
   }
-  const byTime = (a: TaskRow, b: TaskRow) =>
-    !a.createdAt
-      ? 1
-      : !b.createdAt
-        ? -1
-        : a.createdAt < b.createdAt
-          ? -1
-          : a.createdAt > b.createdAt
-            ? 1
-            : 0;
+  function byTime(a: TaskRow, b: TaskRow) {
+    if (!a.createdAt) return 1;
+    if (!b.createdAt) return -1;
+    if (a.createdAt < b.createdAt) return -1;
+    if (a.createdAt > b.createdAt) return 1;
+    return 0;
+  }
   const ordered: TaskRow[] = [];
   const walk = (p: string, depth: number) => {
     for (const r of (kids.get(p) || []).sort(byTime)) {
@@ -234,6 +234,24 @@ export function taskRows(bot: BotLike, sessions: Session[]): { open: TaskRow[]; 
     .filter((r) => !isOpen(r.state))
     .sort((a, b) => (b.endedAt || "").localeCompare(a.endedAt || ""));
   return { open: ordered, done };
+}
+
+function trailMark(state: TaskState) {
+  switch (state) {
+    case "done":
+      return " ✓";
+    case "warn":
+      return " !";
+    case "fail":
+      return " ✕";
+    default:
+      return isOpen(state) && state !== "wait" ? " ◐" : "";
+  }
+}
+
+function trailLabel(row: TaskRow) {
+  const stage = row.stage === "설계 점검" ? "점검" : row.stage || row.title;
+  return `${stage}${trailMark(row.state)}`;
 }
 
 export function trail(row: TaskRow, all: TaskRow[]): string {
@@ -252,22 +270,7 @@ export function trail(row: TaskRow, all: TaskRow[]): string {
     child = all.find((x) => x.parentId === parent);
   }
   if (chain.length < 2) return "";
-  const mark = (s: TaskState) =>
-    s === "done"
-      ? " ✓"
-      : s === "warn"
-        ? " !"
-        : s === "fail"
-          ? " ✕"
-          : isOpen(s) && s !== "wait"
-            ? " ◐"
-            : "";
-  return chain
-    .map(
-      (r) =>
-        `${r.stage && r.stage !== "설계 점검" ? r.stage : r.stage === "설계 점검" ? "점검" : r.title}${mark(r.state)}`,
-    )
-    .join(" → ");
+  return chain.map(trailLabel).join(" → ");
 }
 
 export function dayBucket(at: string | undefined, now = new Date()): string {

@@ -127,6 +127,16 @@ const taskStatus: Record<string, string> = {
   archived: "completed",
   cancelled: "stopped",
 };
+function sessionKind(spaceKind: string, botId: string | undefined): Session["kind"] {
+  if (spaceKind === "bot") return "bot-chat";
+  return botId ? "bot-task" : "";
+}
+
+function permissionMode(permission: Thread["permission"]): Session["permissionMode"] {
+  if (permission === "allow") return "bypass";
+  return permission === "ask" ? "ask" : "guarded";
+}
+
 function session(row: Thread, lineage?: Lineage): Session {
   const botId =
     row.spaceKind === "bot" ? row.projectId : (row.botId ?? lineage?.get(row.id)?.bot ?? undefined);
@@ -139,12 +149,11 @@ function session(row: Thread, lineage?: Lineage): Session {
     model: row.model,
     effort: row.effort,
     botId,
-    kind: row.spaceKind === "bot" ? "bot-chat" : botId ? "bot-task" : "",
+    kind: sessionKind(row.spaceKind, botId),
     status: taskStatus[row.status ?? ""] ?? row.status ?? "idle",
     runId: row.runId,
     updatedAt: row.updatedAt ?? "",
-    permissionMode:
-      row.permission === "allow" ? "bypass" : row.permission === "ask" ? "ask" : "guarded",
+    permissionMode: permissionMode(row.permission),
     summaryOnly: true,
     settingsHistory: [],
     messages: [],
@@ -157,6 +166,11 @@ function session(row: Thread, lineage?: Lineage): Session {
     error: null,
   };
 }
+function botStatus(row: NativeBot): BotRow["status"] {
+  if (row.paused) return "paused";
+  return row.status === "proposed" ? "proposed" : "active";
+}
+
 function bot(row: NativeBot, sessions: Session[], order: number, lineage?: Lineage): BotRow {
   const chats = sessions.filter((s) => s.kind === "bot-chat");
   const tasks = sessions.filter((s) => s.kind === "bot-task");
@@ -171,7 +185,7 @@ function bot(row: NativeBot, sessions: Session[], order: number, lineage?: Linea
       ? { kind: "projects", ids: row.definition.projects }
       : { kind: "orgs", orgs: [row.org] },
     memory: row.memory,
-    status: row.paused ? "paused" : row.status === "proposed" ? "proposed" : "active",
+    status: botStatus(row),
     responsibility: row.definition?.duty ?? "",
     reason: "",
     skills: row.definition?.skills ?? [],
@@ -208,18 +222,16 @@ function approvalText(kind: string, prompt: string) {
   const [title = "", ...rest] = prompt.split("\n");
   return { title, details: rest.join("\n").trim() };
 }
+function feedCursor(history: History, cursor: Page["cursor"]) {
+  const oldest = history.messages.length ? Number(history.messages[0]?.id) : undefined;
+  return { cursor, oldest };
+}
+
 async function readDetail(metadata: Session, reset: boolean, metaChanged: boolean) {
   const id = metadata.id;
   const prior = reset ? undefined : histories.get(id);
   const read = (args: Record<string, unknown>) => query<Page>({ kind: "messageFeed", id, ...args });
-  const pageRequest = read(
-    prior
-      ? {
-          cursor: prior.cursor,
-          oldest: prior.messages.length ? Number(prior.messages[0]?.id) : undefined,
-        }
-      : {},
-  );
+  const pageRequest = read(prior ? feedCursor(prior, prior.cursor) : {});
   const [firstPage, queue, decisions, reported] = await Promise.all([
     pageRequest,
     query<{ id: number; text: string; state: string; error: string; request?: string | null }[]>({
@@ -283,14 +295,7 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
   let cursor = page.cursor;
   const chunks = [page.messages];
   while (page.more && page.messages.length) {
-    page = await read(
-      prior
-        ? {
-            cursor: page.cursor,
-            oldest: prior.messages.length ? Number(prior.messages[0]?.id) : undefined,
-          }
-        : { before: page.messages[0]?.id },
-    );
+    page = await read(prior ? feedCursor(prior, page.cursor) : { before: page.messages[0]?.id });
     if (prior) {
       cursor = page.cursor;
       chunks.push(page.messages);
@@ -436,14 +441,17 @@ export async function workspaceSnapshot() {
 export const visibleOrganizations = () =>
   ORGS.filter((row) => currentOrg === "all" || row.id === currentOrg);
 
+function spaceOwner(space: string) {
+  if (space === "today") return "personal";
+  if (space.startsWith("today:")) return space.slice(6);
+  return (
+    index.projects.find((project) => project.id === space)?.org ??
+    index.bots.find((bot) => bot.id === space)?.org
+  );
+}
+
 export function botOwner(space: string) {
-  const owner =
-    space === "today"
-      ? "personal"
-      : space.startsWith("today:")
-        ? space.slice(6)
-        : (index.projects.find((project) => project.id === space)?.org ??
-          index.bots.find((bot) => bot.id === space)?.org);
+  const owner = spaceOwner(space);
   if (!owner || !ORGS.some((org) => org.id === owner)) throw Error("이 조직의 봇을 열 수 없어요.");
   return owner;
 }

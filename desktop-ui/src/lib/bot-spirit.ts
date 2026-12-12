@@ -168,7 +168,11 @@ export type SpiritPose = {
 
 const sin = Math.sin;
 const TAU = Math.PI * 2;
-export const smoothstep = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+export const smoothstep = (x: number) => {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  return x * x * (3 - 2 * x);
+};
 const blink = (t: number, every = 3.4) => {
   const p = t % every;
   const d = 0.22;
@@ -361,11 +365,18 @@ export function spiritPose(state: SpiritState, t: number): SpiritPose {
 
 const wrap = (angle: number) => {
   const r = angle % TAU;
-  return r > Math.PI ? r - TAU : r < -Math.PI ? r + TAU : r;
+  if (r > Math.PI) return r - TAU;
+  if (r < -Math.PI) return r + TAU;
+  return r;
 };
+function transitionLid(a: SpiritPose, b: SpiritPose, f: number) {
+  if (f < 0.5) return a.lid + (1 - a.lid) * f * 2;
+  const target = b.closed ? 1 : b.lid;
+  return 1 + (target - 1) * (f - 0.5) * 2;
+}
+
 export function morphPose(a: SpiritPose, b: SpiritPose, f: number): SpiritPose {
   const L = (x: number, y: number) => x + (y - x) * f;
-  const lidOf = (q: SpiritPose) => (q.closed ? 1 : q.lid);
   const changing = a.closed !== b.closed;
   return {
     dx: L(a.dx, b.dx),
@@ -375,12 +386,8 @@ export function morphPose(a: SpiritPose, b: SpiritPose, f: number): SpiritPose {
     sy: L(a.sy, b.sy),
     wag: L(a.wag, b.wag),
     look: [L(a.look[0], b.look[0]), L(a.look[1], b.look[1])],
-    lid: changing
-      ? f < 0.5
-        ? a.lid + (1 - a.lid) * f * 2
-        : 1 + (lidOf(b) - 1) * (f - 0.5) * 2
-      : L(a.lid, b.lid),
-    closed: changing ? (f < 0.5 ? a.closed : b.closed) : b.closed,
+    lid: changing ? transitionLid(a, b, f) : L(a.lid, b.lid),
+    closed: changing && f < 0.5 ? a.closed : b.closed,
     pupil: L(a.pupil, b.pupil),
     pop: L(a.pop, b.pop),
     fx: f < 0.5 ? a.fx : b.fx,

@@ -47,11 +47,9 @@ export function periodRange(date: string, period: JournalPeriod) {
   return { start: dateKey(start), end: dateKey(end) };
 }
 export function todoStatus(entry: JournalEntry): TodoStatus {
-  return entry.done
-    ? "done"
-    : entry.status === "in-progress" || entry.status === "waiting"
-      ? entry.status
-      : "todo";
+  if (entry.done) return "done";
+  if (entry.status === "in-progress" || entry.status === "waiting") return entry.status;
+  return "todo";
 }
 export function inPeriod(entry: JournalEntry, range: { start: string; end: string }) {
   const completed = entry.completedAt || entry.completion?.at;
@@ -64,21 +62,24 @@ export function inPeriod(entry: JournalEntry, range: { start: string; end: strin
       : entry.date;
   return date <= range.end && (date >= range.start || (entry.kind === "todo" && !entry.done));
 }
+function todoCompletion(
+  entry: JournalEntry,
+  status: TodoStatus,
+  now: string,
+  evidence?: string,
+): JournalEntry["completion"] {
+  if (status !== "done") return undefined;
+  if (evidence) return { evidence, at: now };
+  return entry.done ? entry.completion : undefined;
+}
+
 export function setTodoStatus(
   entry: JournalEntry,
   status: TodoStatus,
   now = new Date().toISOString(),
   evidence?: string,
 ): JournalEntry {
-  const note = evidence?.trim();
-  const completion =
-    status === "done"
-      ? note
-        ? { evidence: note, at: now }
-        : entry.done
-          ? entry.completion
-          : undefined
-      : undefined;
+  const completion = todoCompletion(entry, status, now, evidence?.trim());
   return {
     ...entry,
     status,
