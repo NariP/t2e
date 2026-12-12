@@ -12,6 +12,7 @@ import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { useLeadLabel } from "./bot-chat-model";
+import { BotTasksPopover } from "./bot-tasks-popover";
 import { ConnectProjectDialog } from "./connect-project-dialog";
 import { CompactionNotice, ContextIndicator } from "./context-indicator";
 import { deferred } from "./deferred";
@@ -1116,6 +1117,7 @@ export function ProjectWorkspace({
                         onDone={() => setPendingSettings(null)}
                       />
                     )}
+                    {session?.kind === "bot-chat" && <BotTasksPopover sessionId={session.id} />}
                     <form
                       ref={editForm}
                       className={`work-compose ${inputGroup} ${attachment.dragging ? "attachment-dragging" : ""}`}

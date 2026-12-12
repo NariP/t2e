@@ -1,0 +1,45 @@
+.bot-tasks-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto 6px;
+  flex-shrink: 0;
+}
+.page-projects .bot-tasks-bar + .work-compose {
+  margin-top: 0;
+}
+.page-projects .bot-tasks-bar + .work-compose::before {
+  content: none;
+}
+.bot-tasks-bar button {
+  max-width: 100%;
+}
+.bot-tasks-bar button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-tasks-popover {
+  z-index: 90;
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: var(--shadow-canvas);
+}
+.bot-tasks-popover .bot-tasklist {
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+.bot-tasks-popover .bot-tasklist-empty {
+  padding: 8px 14px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
