@@ -31,6 +31,14 @@ pub enum Condition {
     Failure,
     Always,
 }
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WhenBusy {
+    #[default]
+    Queue,
+    Skip,
+    Reject,
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Definition {
@@ -40,6 +48,8 @@ pub struct Definition {
     pub prompt: String,
     pub thread: Option<String>,
     pub trigger: Trigger,
+    #[serde(default)]
+    pub when_busy: WhenBusy,
     pub artifact_ref: Option<Reference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
@@ -51,7 +61,7 @@ pub struct Dispatch {
     pub turn: Turn,
 }
 
-pub(crate) const LIST: &str = "SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('status',status,'detail',detail,'thread',thread,'at',due) FROM routine_runs WHERE routine=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id";
+pub(crate) const LIST: &str = "SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('status',status,'reason',CASE WHEN detail='target_busy' THEN detail END,'detail',detail,'thread',thread,'at',due) FROM routine_runs WHERE routine=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id";
 pub fn install(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY,org TEXT NOT NULL,definition TEXT NOT NULL,enabled INTEGER NOT NULL,next_at INTEGER, parent TEXT REFERENCES routines(id) DEFERRABLE INITIALLY DEFERRED); CREATE INDEX IF NOT EXISTS routines_by_org ON routines(org); CREATE INDEX IF NOT EXISTS routines_due ON routines(next_at) WHERE enabled=1 AND next_at IS NOT NULL; CREATE INDEX IF NOT EXISTS routines_after ON routines(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS routine_runs(id TEXT PRIMARY KEY,routine TEXT NOT NULL REFERENCES routines(id),cause TEXT NOT NULL,due INTEGER NOT NULL,thread TEXT,status TEXT NOT NULL,detail TEXT,UNIQUE(routine,cause)); CREATE INDEX IF NOT EXISTS routine_pending ON routine_runs(status,due);").map_err(err)
 }
@@ -282,7 +292,54 @@ fn enqueue(db: &Connection, id: &str, cause: &str, time: i64) -> Result<()> {
     .map_err(err)?;
     Ok(())
 }
+pub(crate) fn agent_settled(db: &Connection, thread: &str) -> Result<bool> {
+    let busy:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread=?1 AND state='submitted')
+        OR EXISTS(SELECT 1 FROM thread_decisions WHERE thread=?1 AND state='pending')
+        OR EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state IN ('ready','running','sending'))",[thread],|r|r.get(0)).map_err(err)?;
+    if busy {
+        return Ok(false);
+    }
+    for (table, condition) in [
+        (
+            "run_jobs",
+            "json_extract(record,'$.state') IN ('queued','running','waiting')",
+        ),
+        ("tickets", "state='pending' AND expires>unixepoch()"),
+        ("routine_runs", "status IN ('submitted','waiting')"),
+    ] {
+        let installed: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name='thread')",
+                [table],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if installed
+            && db
+                .query_row(
+                    &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE thread=? AND {condition})"),
+                    [thread],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(err)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+#[cfg(test)]
 pub fn claim(db: &mut Connection, now: i64) -> Result<Option<Dispatch>> {
+    Ok(claim_due(db, now)?.0)
+}
+#[derive(Serialize)]
+pub struct BusyOutcome {
+    pub routine: String,
+    pub status: &'static str,
+    pub reason: &'static str,
+}
+
+pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec<BusyOutcome>)> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -313,9 +370,57 @@ pub fn claim(db: &mut Connection, now: i64) -> Result<Option<Dispatch>> {
             .map_err(err)?;
         }
     }
-    let row=tx.query_row("SELECT q.id,q.routine,r.org,r.definition FROM routine_runs q JOIN routines r ON r.id=q.routine WHERE q.status='ready' ORDER BY q.due,q.rowid LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional().map_err(err)?;
-    let dispatch = if let Some((request, routine, org, raw)) = row {
+    let ready = tx
+        .prepare(
+            "SELECT q.id,q.routine,r.org,r.definition,parent.thread FROM routine_runs q
+        JOIN routines r ON r.id=q.routine LEFT JOIN routine_runs parent ON parent.id=q.cause
+        WHERE q.status='ready' ORDER BY q.due,q.rowid",
+        )
+        .map_err(err)?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut dispatch = None;
+    let mut changed = Vec::new();
+    for (request, routine, org, raw, parent) in ready {
         let spec: Definition = serde_json::from_str(&raw).map_err(err)?;
+        let settled = |id: &str| agent_settled(&tx, id);
+        let parent = parent.filter(|id| Some(id) != spec.thread.as_ref());
+        if spec.thread.as_deref().map(settled).transpose()? == Some(false)
+            || parent.as_deref().map(settled).transpose()? == Some(false)
+        {
+            let status = match spec.when_busy {
+                WhenBusy::Reject => "rejected",
+                WhenBusy::Skip => "skipped",
+                WhenBusy::Queue => "ready",
+            };
+            let outcome = BusyOutcome {
+                routine,
+                status,
+                reason: "target_busy",
+            };
+            tx.execute(
+                "UPDATE routine_runs SET status=?,detail=?,thread=? WHERE id=?",
+                params![outcome.status, outcome.reason, spec.thread, request],
+            )
+            .map_err(err)?;
+            if status != "ready" {
+                changed.push(outcome)
+            }
+            continue;
+        }
+        if dispatch.is_some() {
+            continue;
+        }
         let thread = if let Some(id) = &spec.thread {
             id.clone()
         } else {
@@ -328,11 +433,11 @@ pub fn claim(db: &mut Connection, now: i64) -> Result<Option<Dispatch>> {
             id
         };
         tx.execute(
-            "UPDATE routine_runs SET status='submitted',thread=? WHERE id=?",
+            "UPDATE routine_runs SET status='submitted',detail=NULL,thread=? WHERE id=?",
             params![thread, request],
         )
         .map_err(err)?;
-        Some(Dispatch {
+        dispatch = Some(Dispatch {
             routine,
             org,
             turn: Turn {
@@ -341,12 +446,10 @@ pub fn claim(db: &mut Connection, now: i64) -> Result<Option<Dispatch>> {
                 text: spec.prompt.clone(),
             },
             spec,
-        })
-    } else {
-        None
-    };
+        });
+    }
     tx.commit().map_err(err)?;
-    Ok(dispatch)
+    Ok((dispatch, changed))
 }
 fn complete(db: &Connection, request: &str, state: &str, detail: &str, at: i64) -> Result<()> {
     let changed=db.execute("UPDATE routine_runs SET status=?,detail=? WHERE id=? AND status IN ('submitted','waiting')",params![state,detail,request]).map_err(err)?;
@@ -453,5 +556,67 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
     tx.commit().map_err(err)
 }
 pub fn next(db: &Connection, now: i64) -> Result<Option<i64>> {
-    db.query_row("SELECT min(at) FROM (SELECT min(next_at) AS at FROM routines WHERE enabled=1 UNION ALL SELECT min(CASE WHEN status='ready' THEN ?1 ELSE ?1+5 END) FROM routine_runs WHERE status IN ('ready','submitted','waiting'))",[now],|r|r.get(0)).map_err(err)
+    db.query_row("SELECT min(at) FROM (SELECT min(next_at) AS at FROM routines WHERE enabled=1 UNION ALL SELECT min(CASE WHEN status='ready' AND coalesce(detail,'')!='target_busy' THEN ?1 ELSE ?1+5 END) FROM routine_runs WHERE status IN ('ready','submitted','waiting'))",[now],|r|r.get(0)).map_err(err)
+}
+
+pub fn promote_weekly_memories(
+    db: &mut Connection,
+    org: &str,
+    project: &str,
+    now: i64,
+) -> Result<Value> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let allowed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND org=? AND kind='project' AND connected=1)",params![project,org],|r|r.get(0)).map_err(err)?;
+    if !allowed {
+        return Err("Choose a project in this organization.".into());
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS weekly_memory_candidates(
+        org_scope TEXT NOT NULL,project TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+        scope_kind TEXT NOT NULL,kind TEXT NOT NULL,pattern TEXT NOT NULL,example TEXT NOT NULL,
+        promoted_from_ids TEXT NOT NULL,PRIMARY KEY(org_scope,project,scope_kind,kind,pattern))",
+    )
+    .map_err(err)?;
+    tx.execute(
+        "DELETE FROM weekly_memory_candidates WHERE org_scope=? AND project=?",
+        params![org, project],
+    )
+    .map_err(err)?;
+    tx.execute("INSERT INTO weekly_memory_candidates
+        SELECT ?1,?2,m.scope_kind,CASE WHEN m.namespace='fact' THEN 'semantic' ELSE 'procedural' END,
+            trim(substr(m.body,1,instr(m.body||char(10),char(10))-1)),max(m.body),json_group_array(m.id ORDER BY m.id)
+        FROM automatic_run_records a JOIN memories m ON m.id=a.memory
+        JOIN deliveries d ON d.request=a.request AND d.state='done'
+        JOIN threads t ON t.id=d.thread AND t.space=m.space
+        WHERE m.space=?2 AND coalesce(nullif(m.org,''),?1)=?1 AND m.scope_kind IN ('project','org')
+          AND m.category='run' AND m.archived=0 AND m.namespace!='do_not' AND m.certainty='fact'
+          AND a.created_at BETWEEN ?3-604800 AND ?3
+        GROUP BY 3,4,5 HAVING count(*)>=2 AND length(trim(m.body))>0",params![org,project,now]).map_err(err)?;
+    let rows = tx
+        .prepare(
+            "SELECT scope_kind,kind,pattern,example,promoted_from_ids FROM weekly_memory_candidates
+        WHERE org_scope=? AND project=? AND pattern!='' ORDER BY scope_kind,kind,pattern",
+        )
+        .map_err(err)?
+        .query_map(params![org, project], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut candidates = Vec::new();
+    for (scope, kind, pattern, example, ids) in rows {
+        candidates.push(json!({"org_scope":org,"project":project,"scope_kind":scope,"kind":kind,"pattern":pattern,
+            "example":example,"state":"candidate","promoted_from_ids":serde_json::from_str::<Vec<i64>>(&ids).map_err(err)?}));
+    }
+    tx.commit().map_err(err)?;
+    Ok(Value::Array(candidates))
 }

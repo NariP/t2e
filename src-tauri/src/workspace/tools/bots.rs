@@ -3,8 +3,10 @@ use crate::workspace::model::delegation;
 use serde_json::{json, Value};
 pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
-    let mut stmt = ctx
-        .db
+    install_profiles(ctx.db)?;
+    let tx = rusqlite::Transaction::new_unchecked(ctx.db, rusqlite::TransactionBehavior::Deferred)
+        .map_err(error)?;
+    let mut stmt = tx
         .prepare(
             "SELECT id FROM spaces WHERE kind='bot' AND org=? AND connected=1 ORDER BY name,id",
         )
@@ -14,11 +16,19 @@ pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
         .map_err(error)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(error)?;
+    drop(stmt);
     let rows = ids
         .iter()
         .filter(|id| !hidden.iter().any(|h| h == *id))
-        .map(|id| crate::today::bots::calls::summary(ctx.db, &scope.org, id))
+        .map(|id| {
+            let mut row = crate::today::bots::calls::summary(&tx, &scope.org, id)?;
+            row["profile"] = json!(Profile::parse(row["memory"].as_str().unwrap_or_default()));
+            row["revision"] = json!(revision(&tx, id)?);
+            row["soul_change_notices"] = json!(notices(&tx, &scope.org, id)?);
+            Ok(row)
+        })
         .collect::<Result<Vec<_>>>()?;
+    tx.commit().map_err(error)?;
     Ok(json!({"bots":rows}))
 }
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
@@ -64,4 +74,129 @@ pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
     let dropped = delegation::stop(ctx.db, ctx.thread, child)?;
     let _ = crate::workspace::cancel::stop_work(child.to_owned());
     Ok(json!({"droppedQueued":dropped,"sessionId":child,"stopped":true}))
+}
+
+pub(super) fn install_profiles(db: &rusqlite::Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS bot_profile_revisions(
+        bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,revision INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS bot_memory_revision AFTER UPDATE OF memory ON spaces
+        WHEN new.kind='bot' AND new.memory!=old.memory BEGIN
+          INSERT INTO bot_profile_revisions VALUES(new.id,1)
+            ON CONFLICT(bot) DO UPDATE SET revision=revision+1;
+        END;
+        CREATE TABLE IF NOT EXISTS soul_change_notice(
+          id INTEGER PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+          org TEXT NOT NULL,before_rev INTEGER NOT NULL,after_rev INTEGER NOT NULL,
+          diff_summary TEXT NOT NULL,acknowledged INTEGER NOT NULL DEFAULT 0,
+          message INTEGER NOT NULL,UNIQUE(bot,after_rev))",
+    )
+    .map_err(error)
+}
+
+pub(super) fn revision(db: &rusqlite::Connection, bot: &str) -> Result<i64> {
+    db.query_row(
+        "SELECT coalesce((SELECT revision FROM bot_profile_revisions WHERE bot=?),0)",
+        [bot],
+        |r| r.get(0),
+    )
+    .map_err(error)
+}
+
+pub(super) fn notices(db: &rusqlite::Connection, org: &str, bot: &str) -> Result<Vec<Value>> {
+    let mut stmt = db
+        .prepare(
+            "SELECT id,before_rev,after_rev,diff_summary FROM soul_change_notice
+        WHERE org=? AND bot=? AND acknowledged=0 ORDER BY after_rev",
+        )
+        .map_err(error)?;
+    let rows = stmt
+        .query_map([org, bot], |r| {
+            Ok(
+                json!({"id":r.get::<_,i64>(0)?,"before_rev":r.get::<_,i64>(1)?,
+        "after_rev":r.get::<_,i64>(2)?,"diff_summary":r.get::<_,String>(3)?,"acknowledged":false}),
+            )
+        })
+        .map_err(error)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
+}
+
+#[derive(Default, PartialEq, serde::Serialize)]
+pub(super) struct Profile {
+    pub soul: String,
+    identity: String,
+    user_context: String,
+    memory_notes: String,
+    #[serde(skip)]
+    rules: String,
+    #[serde(skip)]
+    open_threads: String,
+}
+
+impl Profile {
+    pub fn parse(memory: &str) -> Self {
+        let mut profile = Self::default();
+        let mut section = "memory_notes";
+        for line in memory.trim().lines() {
+            let heading = line
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            let facts = matches!(section, "identity" | "user_context" | "memory_notes");
+            section = match heading.as_str() {
+                "## soul" => "soul",
+                "## curated facts" | "## facts" => "memory_notes",
+                "## do-not rules" | "## do-not" | "## donot" => "rules",
+                "## open threads" => "open_threads",
+                "### identity" if facts => "identity",
+                "### user context" if facts => "user_context",
+                "### memory notes" if facts => "memory_notes",
+                _ => {
+                    let target = match section {
+                        "soul" => &mut profile.soul,
+                        "identity" => &mut profile.identity,
+                        "user_context" => &mut profile.user_context,
+                        "rules" => &mut profile.rules,
+                        "open_threads" => &mut profile.open_threads,
+                        _ => &mut profile.memory_notes,
+                    };
+                    target.push_str(line);
+                    target.push('\n');
+                    continue;
+                }
+            }
+        }
+        for value in [
+            &mut profile.soul,
+            &mut profile.identity,
+            &mut profile.user_context,
+            &mut profile.memory_notes,
+            &mut profile.rules,
+            &mut profile.open_threads,
+        ] {
+            *value = value.trim().to_owned();
+        }
+        profile
+    }
+
+    pub fn edit(&mut self, layer: &str, value: &str) -> Result<String> {
+        let target = match layer {
+            "soul" => &mut self.soul,
+            "identity" => &mut self.identity,
+            "user_context" => &mut self.user_context,
+            "memory_notes" => &mut self.memory_notes,
+            _ => return Err("Choose soul, identity, user_context or memory_notes.".into()),
+        };
+        *target = value.trim().to_owned();
+        let updated=format!("## SOUL\n{}\n\n## Curated Facts\n### Identity\n{}\n### User Context\n{}\n### Memory Notes\n{}\n\n## Do-Not Rules\n{}\n\n## Open Threads\n{}",self.soul,self.identity,self.user_context,self.memory_notes,self.rules,self.open_threads);
+        if updated.chars().count() > 8000 {
+            return Err("Bot memory must fit within 8000 characters.".into());
+        }
+        let parsed = Self::parse(&updated);
+        if parsed != *self {
+            return Err("Do not include profile section headings in a layer.".into());
+        }
+        Ok(updated)
+    }
 }

@@ -171,19 +171,121 @@ fn propose(ctx: &Context, args: &Value) -> Result<Value> {
     )
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LayerEdit {
+    #[serde(rename = "id")]
+    _id: String,
+    layer: String,
+    value: String,
+    expected_revision: i64,
+}
+
+fn soul_diff(before: &str, after: &str) -> String {
+    let common = before
+        .chars()
+        .zip(after.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let excerpt = |s: &str| {
+        s.chars()
+            .skip(common.saturating_sub(16))
+            .take(120)
+            .collect::<String>()
+    };
+    format!("- {}\n+ {}", excerpt(before), excerpt(after))
+}
+
 fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
-    let (bot, org) = calls::remembering_bot(db, thread)?
+    use super::bots::{install_profiles, notices, revision, Profile};
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let (bot, org) = calls::remembering_bot(&tx, thread)?
         .ok_or("only a bot conversation or a task it handed off can use this tool.")?;
     if args["id"].as_str() != Some(bot.as_str()) {
         return Err(format!("id must be this conversation's bot ({bot})."));
     }
-    let mut patch = args.clone();
-    patch
-        .as_object_mut()
-        .ok_or("the arguments must be an object.")?
-        .remove("id");
-    calls::remember(db, &org, &bot, patch)
-        .map_err(|e| format!("{e} Use add, remove or replace:[{{from,to}}]."))
+    install_profiles(&tx)?;
+    if let Some(id) = args.get("acknowledge") {
+        own_bot(&tx, thread, args)?;
+        user_turn(&tx, thread)?;
+        let n=tx.execute("UPDATE soul_change_notice SET acknowledged=1
+            WHERE id=? AND bot=? AND org=? AND acknowledged=0 AND EXISTS(
+                SELECT 1 FROM messages m WHERE m.thread=? AND m.request=? AND m.role='user' AND m.id>soul_change_notice.message)",
+            params![id.as_i64().ok_or("Choose a notice id.")?,bot,org,thread,current_request(&tx,thread)?]).map_err(error)?;
+        if n != 1 {
+            return Err("Choose a pending notice from a later user turn.".into());
+        }
+        tx.commit().map_err(error)?;
+        return Ok(json!({"id":id,"acknowledged":true}));
+    }
+    let memory: String = tx
+        .query_row(
+            "SELECT memory FROM spaces WHERE id=? AND org=? AND kind='bot' AND connected=1",
+            params![bot, org],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let before_rev = revision(&tx, &bot)?;
+    let mut profile = Profile::parse(&memory);
+    let old_soul = profile.soul.clone();
+    let mut result = if args.get("layer").is_some() {
+        own_bot(&tx, thread, args)?;
+        let edit: LayerEdit = parse(args)?;
+        if edit.expected_revision != before_rev {
+            return Err("Bot memory changed. Read the current revision before editing.".into());
+        }
+        let updated = profile.edit(&edit.layer, &edit.value)?;
+        tx.execute(
+            "UPDATE spaces SET memory=? WHERE id=? AND org=?",
+            params![updated, bot, org],
+        )
+        .map_err(error)?;
+        json!({"memory":updated})
+    } else {
+        let mut patch = args.clone();
+        patch
+            .as_object_mut()
+            .ok_or("the arguments must be an object.")?
+            .remove("id");
+        let result = calls::remember(&tx, &org, &bot, patch)
+            .map_err(|e| format!("{e} Use add, remove or replace:[{{from,to}}]."))?;
+        profile = Profile::parse(result["memory"].as_str().unwrap_or_default());
+        result
+    };
+    let after_rev = revision(&tx, &bot)?;
+    if old_soul != profile.soul {
+        own_bot(&tx, thread, args)?;
+        let diff = soul_diff(&old_soul, &profile.soul);
+        tx.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
+            params![
+                thread,
+                format!("봇이 SOUL을 수정했어요 (v{before_rev} → v{after_rev}).\n{diff}")
+            ],
+        )
+        .map_err(error)?;
+        tx.execute(
+            "INSERT INTO soul_change_notice(bot,org,before_rev,after_rev,diff_summary,message)
+            VALUES(?,?,?,?,?,?)",
+            params![
+                bot,
+                org,
+                before_rev,
+                after_rev,
+                diff,
+                tx.last_insert_rowid()
+            ],
+        )
+        .map_err(error)?;
+        result["soul_change_notice"] = notices(&tx, &org, &bot)?
+            .pop()
+            .ok_or("Could not save the SOUL change notice.")?;
+    }
+    result["profile"] = json!(profile);
+    result["revision"] = json!(after_rev);
+    tx.commit().map_err(error)?;
+    Ok(result)
 }
 
 #[derive(Deserialize)]

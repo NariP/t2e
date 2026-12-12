@@ -559,3 +559,75 @@ fn a_bot_proposed_from_all_of_today_can_belong_to_another_organization() {
     assert!(card.is_object());
     assert_eq!(latest(&db).1, "one");
 }
+
+#[test]
+fn profile_revisions_and_mandatory_soul_notices_cover_structured_and_legacy_edits() {
+    let f = fixture();
+    let change = |layer: &str, value: &str, rev: i64| {
+        call(
+            &f.db,
+            "chat",
+            "bot_remember",
+            json!({"id":"b","layer":layer,"value":value,"expectedRevision":rev}),
+        )
+    };
+    for (rev, field) in ["identity", "user_context", "memory_notes", "soul"]
+        .into_iter()
+        .enumerate()
+    {
+        let result = change(field, &format!("content {field}"), rev as i64);
+        assert_eq!(result["revision"], rev + 1, "{result}");
+        assert_eq!(result["profile"][field], format!("content {field}"));
+        assert_eq!(result["soul_change_notice"].is_object(), field == "soul");
+    }
+    refused(&change("soul", "stale", 3));
+    let list = || call(&f.db, "chat", "bots", json!({}))["bots"][0].clone();
+    let row = list();
+    assert_eq!(row["profile"]["identity"], "content identity");
+    assert_eq!(row["profile"]["memory_notes"], "content memory_notes");
+    let notice = &row["soul_change_notices"][0];
+    assert_eq!(notice["before_rev"], 3);
+    assert_eq!(notice["after_rev"], 4);
+    assert_eq!(notice["acknowledged"], false);
+    assert!(!notice["diff_summary"].as_str().unwrap().is_empty());
+    let ack = json!({"id":"b","acknowledge":notice["id"]});
+    refused(&call(&f.db, "elsewhere", "bot_remember", ack.clone()));
+    refused(&call(&f.db, "chat", "bot_remember", ack.clone()));
+    f.db.execute_batch("INSERT INTO thread_run_settings VALUES('chat','user-turn','{}');
+        INSERT INTO messages(thread,role,body,request) VALUES('chat','user','Acknowledge the change','user-turn');").unwrap();
+    assert_eq!(
+        call(&f.db, "chat", "bot_remember", ack)["acknowledged"],
+        true
+    );
+    assert_eq!(list()["soul_change_notices"], json!([]));
+    let edited = call(
+        &f.db,
+        "chat",
+        "bot_remember",
+        json!({"id":"b","replace":[{"from":"content soul","to":"new tone"}]}),
+    );
+    assert_eq!(edited["soul_change_notice"]["after_rev"], 5, "{edited}");
+    assert_eq!(list()["profile"]["soul"], "new tone");
+    assert_eq!(list()["soul_change_notices"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_layer_edit_preserves_legacy_sections_and_cannot_smuggle_a_soul_heading() {
+    let f = fixture();
+    f.db.execute("UPDATE spaces SET memory=? WHERE id='b'",["## SOUL\nSteady\n## Curated Facts\nKeep facts\n## Do-Not Rules\nNo sending\n## Open Threads\nReview"]).unwrap();
+    let edit = |value: &str| {
+        call(
+            &f.db,
+            "chat",
+            "bot_remember",
+            json!({"id":"b","layer":"identity","value":value,"expectedRevision":0}),
+        )
+    };
+    refused(&edit("Name\n## SOUL\nOverwrite"));
+    let row = edit("Name");
+    assert_eq!(row["profile"]["soul"], "Steady");
+    assert_eq!(row["profile"]["memory_notes"], "Keep facts");
+    assert!(row["memory"].as_str().unwrap().contains("No sending"));
+    assert!(row["memory"].as_str().unwrap().contains("Review"));
+    assert!(row["soul_change_notice"].is_null());
+}

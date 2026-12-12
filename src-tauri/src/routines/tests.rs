@@ -221,3 +221,166 @@ fn listing_an_organization_routines_uses_the_organization_index() {
         .iter()
         .any(|s| s.contains("USING INDEX routines_by_org")));
 }
+
+#[test]
+fn busy_rejection_is_terminal_and_does_not_starve_an_idle_target() {
+    let (_root, mut db) = setup();
+    db.execute_batch(
+        "CREATE TABLE run_jobs(id TEXT PRIMARY KEY,thread TEXT,record TEXT);
+        INSERT INTO run_jobs VALUES('user','thread','{\"state\":\"running\"}');",
+    )
+    .unwrap();
+    let mut raw = serde_json::to_value(spec("Busy", clock(10))).unwrap();
+    raw["whenBusy"] = json!("reject");
+    save(
+        &mut db,
+        "org",
+        None,
+        serde_json::from_value(raw).unwrap(),
+        true,
+    )
+    .unwrap();
+    let mut idle = spec("Idle", clock(11));
+    idle.thread = None;
+    let id = save(&mut db, "org", None, idle, true).unwrap();
+    assert_eq!(claim(&mut db, 11).unwrap().unwrap().routine, id);
+    let last = list(&db, "org").unwrap()[0]["last"].clone();
+    assert_eq!(last["status"], "rejected");
+    assert_eq!(last["reason"], "target_busy");
+    db.execute("DELETE FROM run_jobs", []).unwrap();
+    assert!(claim(&mut db, 12).unwrap().is_none());
+}
+
+#[test]
+fn delayed_work_does_not_dispatch_over_approvals_or_followups() {
+    let (_root, mut db) = setup();
+    let parent = save(&mut db, "org", None, spec("Start", clock(1)), true).unwrap();
+    let then = save(
+        &mut db,
+        "org",
+        None,
+        spec("Next", after(&parent, "success")),
+        true,
+    )
+    .unwrap();
+    let first = claim(&mut db, 1).unwrap().unwrap();
+    finish(&mut db, &first.turn.request, "succeeded", "", 2).unwrap();
+    db.execute_batch(
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+        VALUES('d','thread','r','r','question','Continue?','[]','{}')",
+    )
+    .unwrap();
+    assert!(claim(&mut db, 3).unwrap().is_none());
+    assert!(next(&db, 3).unwrap().unwrap() > 3);
+    db.execute_batch(
+        "UPDATE thread_decisions SET state='answered';
+        INSERT INTO followups(thread,text,options,rank) VALUES('thread','Wait','{}',0)",
+    )
+    .unwrap();
+    assert!(claim(&mut db, 10).unwrap().is_none());
+    db.execute("UPDATE followups SET state='done'", []).unwrap();
+    assert_eq!(claim(&mut db, 20).unwrap().unwrap().routine, then);
+}
+
+#[test]
+fn weekly_candidates_trace_only_verified_recent_episodes_in_the_same_scope() {
+    let (root, db) = setup();
+    db.execute_batch("INSERT INTO memories(id,space,org,scope_kind,category,body) VALUES
+        (1,'p','org','project','run','Review build'),(2,'p','org','project','run','Review build'),
+        (3,'p','org','project','run','Review build'),(4,'other','other','project','run','Review build'),
+        (5,'p','org','project','run','Review build'),(6,'p','org','project','run','Review build'),
+        (7,'p','org','org','run','Save log'),(8,'p','org','org','run','Save log'),
+        (9,'p','other','org','run','Save log'),(10,'p','org','personal','run','Save log');
+        UPDATE memories SET namespace='procedure' WHERE id BETWEEN 7 AND 10;
+        UPDATE memories SET certainty='inferred' WHERE id=3;
+        INSERT INTO automatic_run_records SELECT id,'automatic','run-'||id,unixepoch() FROM memories;
+        UPDATE automatic_run_records SET created_at=unixepoch()-604801 WHERE memory=5;
+        INSERT INTO deliveries SELECT request,'thread','Review build',CASE WHEN memory=6 THEN 'failed' ELSE 'done' END FROM automatic_run_records;").unwrap();
+    let run = |org| {
+        super::control(
+            root.path(),
+            org,
+            serde_json::from_value(json!({"kind":"promoteWeeklyMemories","project":"p"})).unwrap(),
+        )
+    };
+    let rows = run("org").unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert_eq!(rows[0]["org_scope"], "org");
+    assert_eq!(rows[0]["scope_kind"], "org");
+    assert_eq!(rows[0]["kind"], "procedural");
+    assert_eq!(rows[0]["promoted_from_ids"], json!([7, 8]));
+    assert_eq!(rows[1]["kind"], "semantic");
+    assert_eq!(rows[1]["promoted_from_ids"], json!([1, 2]));
+    assert_eq!(run("org").unwrap(), rows);
+    assert!(run("personal").is_err());
+    assert!(run("other").is_err());
+}
+
+#[test]
+fn a_waiting_parent_defers_followups_even_when_their_own_target_is_new() {
+    let (_root, mut db) = setup();
+    let parent = save(&mut db, "org", None, spec("Start", clock(1)), true).unwrap();
+    let mut child = spec("Continue", after(&parent, "success"));
+    child.thread = None;
+    let id = save(&mut db, "org", None, child, true).unwrap();
+    let start = claim(&mut db, 1).unwrap().unwrap();
+    finish(&mut db, &start.turn.request, "succeeded", "", 2).unwrap();
+    db.execute(
+        "INSERT INTO deliveries VALUES ('busy','thread','Review','submitted')",
+        [],
+    )
+    .unwrap();
+    assert!(claim(&mut db, 3).unwrap().is_none());
+    db.execute("UPDATE deliveries SET state='done'", [])
+        .unwrap();
+    assert_eq!(claim(&mut db, 4).unwrap().unwrap().routine, id);
+}
+
+#[test]
+fn a_rejection_refreshes_the_routine_even_without_another_dispatch() {
+    let (root, mut db) = setup();
+    let mut busy = spec("Busy", clock(1));
+    busy.when_busy = serde_json::from_value(json!("reject")).unwrap();
+    let id = save(&mut db, "org", None, busy, true).unwrap();
+    db.execute(
+        "INSERT INTO deliveries VALUES('chat','thread','Question','submitted')",
+        [],
+    )
+    .unwrap();
+    let mut notified = Vec::new();
+    assert!(!super::dispatch_due(
+        &mut db,
+        root.path(),
+        || 2,
+        |id| notified.push(id.to_string()),
+        |_, _| panic!()
+    )
+    .unwrap());
+    assert_eq!(notified, vec![id]);
+    assert_eq!(
+        list(&db, "org").unwrap()[0]["last"]["reason"],
+        "target_busy"
+    );
+}
+
+#[test]
+fn skipped_and_rejected_occurrences_report_their_final_outcome() {
+    let (_root, mut db) = setup();
+    db.execute(
+        "INSERT INTO deliveries VALUES('chat','thread','Question','submitted')",
+        [],
+    )
+    .unwrap();
+    for (i, mode) in ["skip", "reject"].iter().enumerate() {
+        let mut busy = spec(mode, clock(i as i64));
+        busy.when_busy = serde_json::from_value(json!(mode)).unwrap();
+        save(&mut db, "org", None, busy, true).unwrap();
+    }
+    let (dispatch, changes) = claim_due(&mut db, 2).unwrap();
+    assert!(dispatch.is_none());
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].status, "skipped");
+    assert_eq!(changes[1].status, "rejected");
+    assert_eq!(changes[1].reason, "target_busy");
+    assert!(claim_due(&mut db, 3).unwrap().1.is_empty());
+}

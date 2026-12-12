@@ -15,6 +15,26 @@ fn runner(ctx: &Context, args: &Value) -> Result<String> {
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let action = args["action"].as_str().unwrap_or("list");
+    if matches!(action, "observe" | "proposals" | "verify" | "rank") {
+        if matches!(action, "observe" | "verify") {
+            if ctx.read_only {
+                return Err("Read-only conversations cannot change proposals.".into());
+            }
+            super::bot_calls::writable(ctx.db, ctx.thread)?;
+        }
+        if scope.org.is_empty()
+            || crate::today::dialogue::privacy(ctx.root, &scope.org)?.contains(&scope.space)
+        {
+            return Err("Choose a visible organization and conversation.".into());
+        }
+        return crate::skill_delivery::improvement::handle(
+            ctx.db,
+            &scope.org,
+            &scope.space,
+            ctx.thread,
+            args,
+        );
+    }
     let runner = runner(ctx, args)?;
     let profile = ProfileRoot(ctx.root.to_path_buf());
     let project = scope.project.then(|| scope.space.clone());
@@ -33,7 +53,7 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         return Ok(json!({"runner": runner, "skills": rows}));
     }
     if !matches!(action, "read" | "create" | "save" | "enable" | "disable") {
-        return Err("skills action is list, read, create, save, enable or disable.".into());
+        return Err("skills action is list, read, create, save, enable, disable, observe, proposals, verify or rank.".into());
     }
     if action != "read" && ctx.read_only {
         return Err("This conversation is read-only; it can only list and read skills.".into());

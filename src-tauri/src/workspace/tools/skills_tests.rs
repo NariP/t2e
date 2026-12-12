@@ -76,3 +76,91 @@ fn skills_are_listed_and_read_directly_and_changes_stay_in_scope() {
     );
     assert!(unknown["error"].is_string());
 }
+
+#[test]
+fn user_messages_are_observed_once_in_their_own_project() {
+    let root = tempfile::tempdir().unwrap();
+    let db = database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','project','One','one'),('b','project','Two','two');
+        INSERT INTO threads(id,space,title) VALUES('t','a','test'),('x','b','foreign');
+        INSERT INTO messages(thread,role,body) VALUES('t','user','Run checks'),('t','user','Run  checks'),
+            ('t','assistant','Run checks'),('x','user','Run checks'),('t','user','Run checks');").unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    let run = |thread: &str, args: Value, read_only: bool| {
+        super::super::call(
+            &Context {
+                db: &db,
+                root: root.path(),
+                thread,
+                options: &opts,
+                notify: &|_| {},
+                read_only,
+            },
+            "skills",
+            &args,
+        )
+    };
+    let observe = |id| run("t", json!({"action":"observe","messageId":id}), false);
+    assert!(run("t", json!({"action":"observe","messageId":1}), true)["error"].is_string());
+    assert!(observe(3)["error"].is_string());
+    assert!(observe(4)["error"].is_string());
+    assert_eq!(observe(1)["samples"], 1);
+    assert_eq!(observe(1)["samples"], 1);
+    assert!(observe(2)["proposal"].is_null());
+    let proposal = observe(5)["proposal"].clone();
+    assert_eq!(proposal["org_scope"], "one");
+    assert_eq!(proposal["target"], "skill");
+    assert_eq!(proposal["state"], "proposed");
+    assert_eq!(
+        run("x", json!({"action":"proposals"}), true)["proposals"],
+        json!([])
+    );
+    assert!(run("x",json!({"action":"verify","id":proposal["id"],"beforeSamples":10,"beforeSuccesses":9,"afterSamples":10,"afterSuccesses":5}),false)["error"].is_string());
+}
+
+#[test]
+fn corrections_create_scoped_proposals_and_regressions_recommend_rollback() {
+    let root = tempfile::tempdir().unwrap();
+    let db = database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','One','one');
+        INSERT INTO threads(id,space,title) VALUES('t','b','test');
+        INSERT INTO messages(thread,role,body) VALUES('t','user','Keep responses brief'),('t','user','Check the results');").unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    let run = |args: Value| {
+        super::super::call(
+            &Context {
+                db: &db,
+                root: root.path(),
+                thread: "t",
+                options: &opts,
+                notify: &|_| {},
+                read_only: false,
+            },
+            "skills",
+            &args,
+        )
+    };
+    assert_eq!(run(json!({"action":"observe","messageId":1}))["samples"], 1);
+    let p = run(json!({"action":"observe","messageId":1,"correction":true,"target":"soul"}))
+        ["proposal"]
+        .clone();
+    assert_eq!(p["target"], "soul");
+    assert_eq!(p["org_scope"], "one");
+    assert!(p["patch"].as_str().unwrap().contains("brief"));
+    let verify = |n| {
+        run(
+            json!({"action":"verify","id":p["id"],"beforeSamples":10,"beforeSuccesses":9,"afterSamples":5,"afterSuccesses":n}),
+        )
+    };
+    assert!(verify(6)["error"].is_string());
+    let verified = verify(3);
+    assert_eq!(verified["rollback_recommended"], true);
+    assert_eq!(verified["before_rate"], 0.9);
+    assert_eq!(verified["after_rate"], 0.6);
+    assert_eq!(verified["after_samples"], 5);
+    run(json!({"action":"observe","messageId":2,"correction":true,"target":"skill"}));
+    let ranked = run(json!({"action":"rank"}));
+    assert_eq!(ranked["proposals"][0]["target"], "skill");
+    assert_eq!(ranked["proposals"][1]["verification"], verified);
+    assert_eq!(verify(5)["rollback_recommended"], false);
+}

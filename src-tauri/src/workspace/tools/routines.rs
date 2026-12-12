@@ -55,6 +55,7 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             "purpose":args["purpose"].as_str().filter(|p| !p.is_empty()),
             "thread":args["targetSessionId"].as_str().filter(|id| !id.is_empty()),
             "trigger":trigger,
+            "whenBusy":args.get("whenBusy").cloned().unwrap_or(json!("queue")),
         },
     }))
     .map_err(|_| "The routine has a field t2e does not accept.".to_owned())?;

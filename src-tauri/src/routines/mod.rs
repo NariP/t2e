@@ -25,6 +25,9 @@ use tauri::{AppHandle, Emitter, State};
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     List,
+    PromoteWeeklyMemories {
+        project: String,
+    },
     CompareToggle {
         id: String,
         expected: bool,
@@ -68,6 +71,9 @@ pub fn control(root: &Path, organization: &str, action: Action) -> Result<Value>
     model::install(&db)?;
     match action {
         Action::List => (),
+        Action::PromoteWeeklyMemories { project } => {
+            return model::promote_weekly_memories(&mut db, organization, &project, now())
+        }
         Action::CompareToggle {
             id,
             expected,
@@ -102,10 +108,14 @@ pub fn dispatch_due(
     db: &mut rusqlite::Connection,
     root: &Path,
     clock: impl Fn() -> i64,
-    on_claim: impl FnOnce(&str),
+    mut on_claim: impl FnMut(&str),
     run: impl FnOnce(&crate::workspace::model::Turn, workspace::Options) -> Result<()>,
 ) -> Result<bool> {
-    let Some(task) = model::claim(db, clock())? else {
+    let (task, changed) = model::claim_due(db, clock())?;
+    for outcome in changed {
+        on_claim(&outcome.routine);
+    }
+    let Some(task) = task else {
         return Ok(false);
     };
     let id = task.turn.request.clone();
