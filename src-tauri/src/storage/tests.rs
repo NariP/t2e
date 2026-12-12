@@ -1,6 +1,6 @@
 use super::disk::*;
 use super::power::*;
-use super::release::*;
+use super::release::secure_url;
 use std::{
     fs,
     io::Write,
@@ -149,78 +149,18 @@ fn crossing_midnight_keeps_union_of_schedule_and_local_jobs() {
     .valid());
 }
 #[test]
-fn release_compares_semver_and_checks_product_hash_and_https_before_install() {
-    let mut offer = Release {
-        product: "t2e".into(),
-        version: "0.10.0".into(),
-        url: "https://example.test/release.pkg".into(),
-        sha256: "ab".repeat(32),
-    };
-    assert!(offer.newer_than("0.2.0").unwrap());
-    assert!(!offer.newer_than("0.10.0").unwrap());
-    offer.url = "file:///tmp/foreign.pkg".into();
-    assert!(offer.newer_than("0.2.0").is_err());
-    offer.url = "https://example.test/release.pkg".into();
-    offer.product = "different".into();
-    assert!(offer.newer_than("0.2.0").is_err());
-}
-
-#[derive(Default)]
-struct FakeDistribution {
-    signatures: u32,
-    approvals: u32,
-    starts: u32,
-    trusted: bool,
-    hash_ok: bool,
-}
-impl Delivery for FakeDistribution {
-    type Package = ();
-    fn verified_manifest(&mut self) -> std::result::Result<Release, String> {
-        self.signatures += 1;
-        if !self.trusted {
-            return Err("signature rejected".into());
-        }
-        Ok(Release {
-            product: "t2e".into(),
-            version: "0.2.0".into(),
-            url: "https://example.test/update.pkg".into(),
-            sha256: "ab".repeat(32),
-        })
+fn update_feed_requires_https_without_credentials_or_ambiguous_hosts() {
+    assert!(secure_url("https://updates.example.test/latest.json"));
+    for address in [
+        "http://updates.example.test/latest.json",
+        "file:///tmp/latest.json",
+        "https:///latest.json",
+        "https://user@updates.example.test/latest.json",
+        "https://updates.example.test\\bad/latest.json",
+        "https://updates.example.test/bad path",
+    ] {
+        assert!(!secure_url(address), "{address}");
     }
-    fn verify_package(&mut self, _: &Release) -> std::result::Result<(), String> {
-        self.approvals += 1;
-        if self.hash_ok {
-            Ok(())
-        } else {
-            Err("wrong package digest".into())
-        }
-    }
-    fn start(&mut self, _: ()) -> std::result::Result<(), String> {
-        self.starts += 1;
-        Ok(())
-    }
-}
-#[test]
-fn update_rechecks_authenticated_release_only_on_click() {
-    let mut fake = FakeDistribution {
-        trusted: true,
-        ..Default::default()
-    };
-    assert_eq!(
-        available(&mut fake, "0.1.0").unwrap().as_deref(),
-        Some("0.2.0")
-    );
-    assert_eq!(available(&mut fake, "0.2.0").unwrap(), None);
-    assert_eq!((fake.approvals, fake.starts), (0, 0));
-    assert!(install(&mut fake, "0.1.0", "0.3.0").is_err());
-    assert!(install(&mut fake, "0.1.0", "0.2.0").is_err());
-    assert_eq!(fake.starts, 0);
-    fake.hash_ok = true;
-    install(&mut fake, "0.1.0", "0.2.0").unwrap();
-    assert_eq!(fake.starts, 1);
-    fake.trusted = false;
-    assert!(available(&mut fake, "0.1.0").is_err());
-    assert_eq!(fake.starts, 1);
 }
 
 #[test]

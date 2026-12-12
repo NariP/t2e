@@ -581,16 +581,16 @@
   },
   {
     "suite": "node",
-    "file": "tests/storage/first-install.test.mjs",
-    "name": "first-install candidate requires the product's signed app and expected team before packaging for Applications",
+    "file": "tests/desktop/app-update.test.mjs",
+    "name": "the macOS release bundles the app and DMG with updater artifacts",
     "ids": [
       "F17-02"
     ]
   },
   {
     "suite": "node",
-    "file": "tests/storage/update-feed.test.mjs",
-    "name": "release job creates a signed static feed without sending an update",
+    "file": "tests/storage/tauri-update-manifest.test.mjs",
+    "name": "a static feed combines inline and file signatures without publishing the path",
     "ids": [
       "N-13"
     ]
@@ -1247,7 +1247,16 @@
   {
     "suite": "node",
     "file": "tests/desktop/app-update.test.mjs",
-    "name": "a published v0.2.0 shows one update button that keeps the app usable, starts the installer on one click and disappears after reopening on v0.2.0",
+    "name": "a changed offer or tampered archive leaves the installed app untouched",
+    "ids": [
+      "AC-41",
+      "N-13"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/app-update.test.mjs",
+    "name": "a published v0.2.0 shows one update button that keeps the app usable, applies the archive on one click and disappears after reopening on v0.2.0",
     "ids": [
       "AC-41",
       "N-13"

@@ -4,12 +4,6 @@ use tauri::{AppHandle, Emitter, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 #[derive(Debug, PartialEq)]
-pub(super) enum UpdateChannel {
-    MacDistribution,
-    TauriUpdater(TauriUpdaterConfig),
-}
-
-#[derive(Debug, PartialEq)]
 pub(super) struct TauriUpdaterConfig {
     feed: String,
     pubkey: String,
@@ -18,23 +12,22 @@ pub(super) struct TauriUpdaterConfig {
 pub(super) fn classify_channel(
     feed: Option<&str>,
     key: Option<&str>,
-) -> Result<Option<UpdateChannel>, String> {
-    match (feed, key) {
+) -> Result<Option<TauriUpdaterConfig>, String> {
+    match (feed, key.map(str::trim)) {
         (None, None) => Ok(None),
-        (Some(feed), Some(key)) if release::secure_url(feed) && !key.trim().is_empty() => {
-            if key.starts_with("-----BEGIN PUBLIC KEY-----") {
-                return Ok(Some(UpdateChannel::MacDistribution));
-            }
-            Ok(Some(UpdateChannel::TauriUpdater(TauriUpdaterConfig {
+        (Some(feed), Some(key))
+            if release::secure_url(feed) && !key.is_empty() && !key.starts_with("-----BEGIN ") =>
+        {
+            Ok(Some(TauriUpdaterConfig {
                 feed: feed.into(),
-                pubkey: key.trim().into(),
-            })))
+                pubkey: key.into(),
+            }))
         }
         _ => Err("The update channel is misconfigured".into()),
     }
 }
 
-pub(super) fn configured() -> Result<Option<UpdateChannel>, String> {
+pub(super) fn configured() -> Result<Option<TauriUpdaterConfig>, String> {
     classify_channel(
         option_env!("T2E_UPDATE_FEED"),
         option_env!("T2E_UPDATE_PUBLIC_KEY"),
@@ -126,7 +119,7 @@ mod tests {
     }
 
     #[test]
-    fn channel_requires_https_and_both_settings_and_distinguishes_keys() {
+    fn channel_requires_https_and_both_settings_and_rejects_pem_keys() {
         let feed = "https://updates.example.invalid/latest.json";
         assert_eq!(classify_channel(None, None), Ok(None));
         for (address, key) in [
@@ -135,6 +128,12 @@ mod tests {
             (Some("http://example.invalid"), Some("key")),
             (Some(""), Some("key")),
             (Some(feed), Some("  ")),
+            (Some(feed), Some("-----BEGIN PUBLIC KEY-----\nfixture")),
+            (
+                Some(feed),
+                Some("  -----BEGIN RSA PUBLIC KEY-----\nfixture"),
+            ),
+            (Some(feed), Some("\n-----BEGIN EC PUBLIC KEY-----\nfixture")),
         ] {
             assert_eq!(
                 classify_channel(address, key),
@@ -142,15 +141,11 @@ mod tests {
             );
         }
         assert_eq!(
-            classify_channel(Some(feed), Some("-----BEGIN PUBLIC KEY-----\nfixture")),
-            Ok(Some(UpdateChannel::MacDistribution))
-        );
-        assert_eq!(
             classify_channel(Some(feed), Some("  public-test-value\n")),
-            Ok(Some(UpdateChannel::TauriUpdater(TauriUpdaterConfig {
+            Ok(Some(TauriUpdaterConfig {
                 feed: feed.into(),
                 pubkey: "public-test-value".into()
-            })))
+            }))
         );
     }
 
