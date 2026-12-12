@@ -324,6 +324,14 @@ fn report_breaks_down_isolated_profiles_separately_from_direct_terminal_usage() 
     let report = super::renderer_report::report(root.path(), home.path()).unwrap();
     let json_report = serde_json::to_value(&report).unwrap();
     let profiles = json_report["profiles"].as_array().unwrap();
+    assert_eq!(
+        json_report["insights"]["hotspots"]["runner"][0]["inputTokens"],
+        1400
+    );
+    assert_eq!(
+        json_report["insights"]["hotspots"]["runner"][1]["inputTokens"],
+        500
+    );
 
     assert!(profiles.iter().any(|p| {
         p["kind"] == "profile"
@@ -352,6 +360,19 @@ fn report_breaks_down_isolated_profiles_separately_from_direct_terminal_usage() 
     assert_eq!(claude_row["tokens"]["input"], 1400);
     assert_eq!(claude_row["appTokens"]["input"], 1000);
 
+    let app_only = super::read(root.path(), None, now.timestamp()).unwrap();
+    assert!(!app_only["insights"]
+        .to_string()
+        .contains("terminal-only-sess"));
+    assert_eq!(
+        app_only["insights"]["hotspots"]["runner"][0]["inputTokens"],
+        1000
+    );
+    assert!(app_only["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["source"] == "app"));
     let db_report = super::read(root.path(), Some(home.path()), now.timestamp()).unwrap();
     let db_rows = db_report["rows"].as_array().unwrap();
     assert!(db_rows
@@ -360,4 +381,317 @@ fn report_breaks_down_isolated_profiles_separately_from_direct_terminal_usage() 
     assert!(db_rows
         .iter()
         .any(|r| r["provider"] == "claude" && r["source"] == "direct" && r["tokens"] == 500));
+}
+
+#[test]
+fn insights_use_disjoint_input_buckets_and_ignore_duplicate_receipts() {
+    let profile = tempfile::tempdir().unwrap();
+    let db = open(profile.path()).unwrap();
+    let raw = [
+        json!({"type":"thread.started","thread_id":"s1"}),
+        json!({"type":"turn.completed","usage":{"input_tokens":50000,"cached_input_tokens":30000,"cache_write_input_tokens":5000,"output_tokens":700}}),
+        json!({"type":"turn.completed","usage":{"input_tokens":10000,"cached_input_tokens":9000,"output_tokens":300}}),
+    ].map(|v| v.to_string()).join("\n");
+    for _ in 0..2 {
+        record_app(&db, RunnerId::Codex, "gpt-6-astra", &raw, 1_900_000_000).unwrap();
+    }
+    let result = report(&db, 1_900_000_000).unwrap();
+    let insights = &result["insights"];
+    assert_eq!(insights["cacheHitRate"], 0.65);
+    let top = &insights["hotspots"]["runner"][0];
+    assert_eq!(top["targetId"], "codex");
+    assert_eq!(top["inputTokens"], 16000);
+    assert_eq!(top["cacheReadTokens"], 39000);
+    assert_eq!(top["cacheWriteTokens"], 5000);
+    assert_eq!(top["outputTokens"], 1000);
+    assert_eq!(top["sharePct"], 100.0);
+    assert_eq!(top["turns"], 2);
+    assert_eq!(insights["turn1Alerts"][0]["totalInputTokens"], 50000);
+    assert_eq!(insights["turn1Alerts"][0]["inputTokens"], 15000);
+    assert_eq!(insights["cacheAlerts"], json!([]));
+}
+
+fn receipt(db: &Connection, session: &str, at: i64, turns: &[(u64, u64, u64)]) {
+    let mut raw = json!({"type":"thread.started","thread_id":session}).to_string();
+    for (input, read, write) in turns {
+        raw.push('\n');
+        raw.push_str(
+            &json!({"type":"turn.completed","usage":{
+                "input_tokens":input,"cached_input_tokens":read,"cache_write_input_tokens":write
+            }})
+            .to_string(),
+        );
+    }
+    record_app(db, RunnerId::Codex, "gpt-6-astra", &raw, at).unwrap();
+}
+
+#[test]
+fn insights_detect_low_hits_and_consecutive_writes_only_within_one_session() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(root.path()).unwrap();
+    let at = 1_900_000_000;
+    let burst = (10000, 7500, 2500);
+    let hit = (10000, 10000, 0);
+    receipt(&db, "bust", at, &[burst, burst]);
+    receipt(&db, "low", at, &[(100, 64, 0); 3]);
+    receipt(&db, "boundary", at, &[(100, 65, 0); 3]);
+    receipt(&db, "short", at, &[(100, 0, 0); 2]);
+    receipt(&db, "gap", at, &[burst, hit, burst]);
+    receipt(&db, "other", at, &[burst]);
+    let result = report(&db, at).unwrap();
+    let insights = &result["insights"];
+    let alerts = insights["cacheAlerts"].as_array().unwrap();
+    let sessions: Vec<_> = alerts
+        .iter()
+        .filter(|a| a["entity"] == "sessionId")
+        .collect();
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0]["targetId"], "bust");
+    assert_eq!(sessions[0]["reason"], "writeBurst");
+    assert_eq!(sessions[1]["targetId"], "low");
+    assert_eq!(sessions[1]["reason"], "lowHitRate");
+    assert_eq!(sessions[1]["cacheHitRate"], 0.64);
+    assert!(insights["recommendations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["targetId"] == "bust"
+            && r["category"] == "writeBurst"
+            && r["severity"] == "warning"
+            && r["message"].is_string()));
+    assert_eq!(*insights, report(&db, at).unwrap()["insights"]);
+}
+
+#[test]
+fn insights_attribute_delegated_sessions_and_count_explicit_log_signals_once() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut db = open(root.path()).unwrap();
+    db.execute_batch("
+        INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','fixture','org'),('p','project','fixture','org');
+        INSERT INTO threads(id,space,title) VALUES('parent','b','fixture'),('child','p','fixture');
+        INSERT INTO tasks(request,parent,child,prompt) VALUES('req','parent','child','private fixture');
+        INSERT INTO thread_sessions(thread,runner,remote) VALUES('child','codex','linked');
+    ").unwrap();
+    let dir = home.path().join(".codex/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let now = chrono::Utc::now();
+    let mut lines = vec![json!({"type":"session_meta","payload":{"id":"linked"}})];
+    for kind in [
+        "token_count",
+        "retry",
+        "error",
+        "user_correction",
+        "context_compacted",
+        "token_count",
+    ] {
+        let count = lines.len() as u64 * 50000;
+        lines.push(json!({"type":"event_msg","timestamp":now.to_rfc3339(),"payload":{
+            "type":kind,"message":"private fixture","info":{"total_token_usage":{"input_tokens":count}}
+        }}));
+    }
+    let data = lines
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(dir.join("run.jsonl"), &data).unwrap();
+    fs::write(dir.join("copy.jsonl"), &data).unwrap();
+    scan(&mut db, home.path(), now.timestamp()).unwrap();
+    let result = report(&db, now.timestamp()).unwrap();
+    let insights = &result["insights"];
+    for (kind, id) in [
+        ("botId", "b"),
+        ("projectId", "p"),
+        ("sessionId", "linked"),
+        ("runner", "codex"),
+    ] {
+        let row = &insights["hotspots"][kind][0];
+        assert_eq!(row["targetId"], id);
+        assert_eq!(row["turns"], 2);
+        assert_eq!(row["inputTokens"], 300000);
+        assert_eq!(row["retries"], 1);
+        assert_eq!(row["errors"], 1);
+        assert_eq!(row["corrections"], 1);
+        assert!(insights["compactionStats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["entity"] == kind
+                && s["targetId"] == id
+                && s["compactions"] == 1
+                && s["perTurn"] == 0.5));
+    }
+    assert_eq!(insights["turn1Alerts"].as_array().unwrap().len(), 1);
+    assert_eq!(insights["turn1Alerts"][0]["botId"], "b");
+    assert!(!insights.to_string().contains("private fixture"));
+}
+
+#[test]
+fn insights_rank_before_limiting_and_keep_both_window_boundaries() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(root.path()).unwrap();
+    receipt(&db, "old", 9, &[(90000, 0, 0)]);
+    receipt(&db, "a", 10, &[(40000, 0, 0)]);
+    receipt(&db, "b", 12, &[(40000, 20000, 0)]);
+    receipt(&db, "new", 13, &[(90000, 0, 0)]);
+    let config = insights::Config {
+        top_n: 1,
+        min_turns: 1,
+        cache_threshold: 0.5,
+        turn1_threshold: 39999,
+        ..Default::default()
+    };
+    db.pragma_update(None, "query_only", true).unwrap();
+    let result = insights::analyze(&db, 10, 12, &config).unwrap();
+    assert_eq!(result["cacheHitRate"], 0.25);
+    let sessions = result["hotspots"]["sessionId"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["targetId"], "a");
+    assert_eq!(sessions[0]["sharePct"], 50.0);
+    assert_eq!(sessions[0]["estimatedUsd"], 0.4);
+    assert_eq!(result["turn1Alerts"].as_array().unwrap().len(), 2);
+    assert_eq!(result["cacheAlerts"].as_array().unwrap().len(), 2);
+    let default = insights::analyze(&db, 10, 12, &Default::default()).unwrap();
+    assert_eq!(default["turn1Alerts"], json!([]));
+    let empty = insights::analyze(&db, 14, 15, &config).unwrap();
+    assert_eq!(empty["cacheHitRate"], Value::Null);
+    assert_eq!(empty["hotspots"]["runner"], json!([]));
+    assert_eq!(empty["recommendations"], json!([]));
+    assert!(insights::analyze(&db, 15, 14, &config).is_err());
+}
+
+#[test]
+fn insights_keep_claude_sessions_separate_and_prefer_log_turns_to_receipts() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut db = open(root.path()).unwrap();
+    let now = chrono::Utc::now();
+    let dir = home.path().join(".claude/projects");
+    fs::create_dir_all(&dir).unwrap();
+    let assistant = |sid: &str, id: &str, input: u64| {
+        json!({
+            "type":"assistant","timestamp":now.to_rfc3339(),"sessionId":sid,
+            "message":{"id":id,"model":"fixture","usage":{
+                "input_tokens":input,"cache_read_input_tokens":10000,
+                "cache_creation_input_tokens":5000,"cache_creation":{"ephemeral_1h_input_tokens":3000}
+            }}
+        })
+    };
+    let log = [
+        assistant("a","first",1),
+        assistant("a","first",1),
+        assistant("b","second",30000),
+        json!({"type":"system","subtype":"compact_boundary","sessionId":"b","timestamp":now.to_rfc3339()}),
+    ].map(|v|v.to_string()).join("\n");
+    fs::write(dir.join("messages.jsonl"), log).unwrap();
+    let receipt = json!({"session_id":"a","usage":{"input_tokens":50000}});
+    record_app(
+        &db,
+        RunnerId::Claude,
+        "fixture",
+        &receipt.to_string(),
+        now.timestamp(),
+    )
+    .unwrap();
+    scan(&mut db, home.path(), now.timestamp()).unwrap();
+    let result = report(&db, now.timestamp()).unwrap();
+    let insights = &result["insights"];
+    let runner = &insights["hotspots"]["runner"][0];
+    assert_eq!(runner["turns"], 2);
+    assert_eq!(runner["inputTokens"], 30001);
+    assert_eq!(runner["cacheWriteTokens"], 10000);
+    assert_eq!(runner["cacheReadTokens"], 20000);
+    assert_eq!(runner["compactions"], 1);
+    assert!(runner["estimatedUsd"].is_null());
+    assert_eq!(insights["turn1Alerts"][0]["sessionId"], "b");
+    assert_eq!(insights["turn1Alerts"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn insights_keep_turn_numbers_across_window_and_group_codex_updates() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut db = open(root.path()).unwrap();
+    let now = chrono::Utc::now();
+    let dir = home.path().join(".codex/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let count = |at: chrono::DateTime<chrono::Utc>, input: u64| {
+        json!({
+            "type":"event_msg","timestamp":at.to_rfc3339(),
+            "payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":input}}}
+        })
+    };
+    let data = [
+        json!({"type":"session_meta","payload":{"id":"active"}}),
+        json!({"type":"turn_context","payload":{"turn_id":"first"}}),
+        count(now - chrono::Duration::days(9), 10000),
+        json!({"type":"turn_context","payload":{"turn_id":"second"}}),
+        count(now, 70000),
+        count(now, 80000),
+    ]
+    .map(|v| v.to_string())
+    .join("\n");
+    fs::write(dir.join("turns.jsonl"), data).unwrap();
+    scan(&mut db, home.path(), now.timestamp()).unwrap();
+    let result = report(&db, now.timestamp()).unwrap();
+    let insights = &result["insights"];
+    assert_eq!(insights["turn1Alerts"], json!([]));
+    let top = &insights["hotspots"]["runner"][0];
+    assert_eq!(top["turns"], 1);
+    assert_eq!(top["inputTokens"], 70000);
+}
+
+#[test]
+fn insights_require_detail_and_rollback_incomplete_receipts() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(root.path()).unwrap();
+    db.execute_batch(
+        "
+        INSERT INTO usage_events VALUES('codex','app','legacy:0','legacy','fixture',10,80000,NULL);
+        CREATE TEMP TRIGGER reject_detail BEFORE INSERT ON usage_details
+        BEGIN SELECT RAISE(ABORT,'fixture'); END;
+    ",
+    )
+    .unwrap();
+    let raw = json!({"session_id":"fresh","usage":{"input_tokens":90000}});
+    assert!(record_app(&db, RunnerId::Claude, "fixture", &raw.to_string(), 10).is_err());
+    let events: i64 = db
+        .query_row("SELECT COUNT(*) FROM usage_events", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(events, 1);
+    let result = insights::analyze(&db, 10, 10, &Default::default()).unwrap();
+    assert!(result["cacheHitRate"].is_null());
+    assert_eq!(result["turn1Alerts"], json!([]));
+    db.execute_batch("DROP TRIGGER reject_detail").unwrap();
+    receipt(&db, "legacy", 10, &[(80000, 72000, 0)]);
+    let recovered = insights::analyze(&db, 10, 10, &Default::default()).unwrap();
+    assert_eq!(recovered["cacheHitRate"], 0.9);
+    assert_eq!(recovered["hotspots"]["runner"][0]["inputTokens"], 8000);
+}
+
+#[test]
+fn insights_keep_failures_without_tokens_out_of_cache_and_app_metrics() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut db = open(root.path()).unwrap();
+    let now = chrono::Utc::now();
+    let dir = home.path().join(".codex/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let data = [
+        json!({"type":"session_meta","payload":{"id":"failed"}}),
+        json!({"type":"event_msg","timestamp":now.to_rfc3339(),"payload":{"type":"error","message":"fixture text"}}),
+    ].map(|v|v.to_string()).join("\n");
+    fs::write(dir.join("error.jsonl"), data).unwrap();
+    scan(&mut db, home.path(), now.timestamp()).unwrap();
+    let result = report(&db, now.timestamp()).unwrap();
+    let insights = &result["insights"];
+    assert!(insights["cacheHitRate"].is_null());
+    assert_eq!(insights["cacheAlerts"], json!([]));
+    assert_eq!(insights["hotspots"]["runner"], json!([]));
+    assert_eq!(insights["recommendations"][0]["category"], "reliability");
+    assert_eq!(insights["recommendations"][0]["targetId"], "failed");
+    assert!(!result.to_string().contains("fixture text"));
+    let app_only = read(root.path(), None, now.timestamp()).unwrap();
+    assert_eq!(app_only["insights"]["recommendations"], json!([]));
 }
