@@ -1265,7 +1265,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/first-run.test.mjs",
-    "name": "skipping import on a Mac with existing agent and Git app data keeps only what the user sets on the new profile across a reopen",
+    "name": "first run offers no migration UI or commands and retains only user settings after reopening",
     "ids": [
       "AC-31",
       "N-01"
@@ -1274,7 +1274,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/migration.test.mjs",
-    "name": "a backup preview maps hobby to Personal and each company to its own organization, keeps one editable shared account, and copies conversations with an ID report",
+    "name": "migration_preview and migration_apply preserve reviewed account scopes, conversations and the ID report",
     "ids": [
       "N-15"
     ]
@@ -1282,7 +1282,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/migration-screens.test.mjs",
-    "name": "after a backup is copied, adding the project's folder again opens its old conversation, and its bot, paused routine and finished todo are on their screens",
+    "name": "after migration_apply, reconnecting the folder restores conversations, bot, paused routine and finished todo",
     "ids": [
       "N-15",
       "AC-25"

@@ -3,6 +3,10 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import {
+  acceptDirectory,
+  initialAccountScope,
+} from "../../desktop-ui/src/features/onboarding/mapping.ts";
 import { ask, conversationApp, dom, nextFolder, problems, until } from "./conversation-helpers.mjs";
 import { cleanup } from "./fixture-host.mjs";
 import { fullBackup } from "./legacy-backup.mjs";
@@ -15,21 +19,9 @@ async function migrated(t) {
   cleanup(t, () => rm(home, { recursive: true, force: true }));
   const backup = await fullBackup(t, home);
   const source = await readFile(join(backup, "workspace.sqlite"));
-  const app = await conversationApp(
-    t,
-    { onboarding: { runner: "codex", language: "ko", guideFinished: false, chrome: {} } },
-    { env: { T2E_FIXTURE_BACKUP: backup } },
-  );
-  const first = app.view;
-  const guide = await first.find(() => first.doc.querySelector(".connection-guide"), "guide");
-  await first.click("백업 가져오기");
-  await first.find(() => guide.textContent.includes("이 백업에서 복사할"), "preview");
-  const counts = Object.fromEntries(
-    [...guide.querySelectorAll("dl > div")].map((row) => [
-      row.querySelector("dt").textContent,
-      Number(row.querySelector("dd").textContent),
-    ]),
-  );
+  const app = await conversationApp(t, {}, { env: { T2E_FIXTURE_BACKUP: backup } });
+  const preview = await app.backend.invoke("migration_preview");
+  const { counts, ticket, accounts } = preview;
   assert.deepEqual(counts, {
     account: 1,
     attachmentReference: 1,
@@ -40,33 +32,27 @@ async function migrated(t) {
     routine: 1,
     session: 1,
   });
-  assert.match(guide.textContent, /루틴은 모두 일시정지 상태로 복사합니다/);
-  assert.match(guide.textContent, /메시지 1건의 첨부 파일도 함께 복사합니다/);
-  assert.match(
-    guide.textContent,
-    /프로젝트 → 프로젝트 추가에서 가져온 프로젝트의 원래 폴더를 선택하세요/,
-    "the guide names the screen path that reconnects a copied project",
-  );
-  await first.click("조직 및 계정 설정 등록");
-  await first.click("작업 공간 복사");
-  const result = await first.find(
-    () =>
-      [...guide.querySelectorAll("output")].find((n) => n.textContent.includes("새로 복사한 항목")),
-    "copy result",
-  );
-  for (const kind of Object.keys(counts).filter((kind) => kind !== "account"))
-    assert.match(result.textContent, new RegExp(`${kind} ${counts[kind]}`), kind);
-  const state = await app.backend.invoke("read_profile_section", { section: "onboarding" });
+  assert.equal(preview.attachedMessages, 1);
+  assert.deepEqual(preview.organizations, ["hobby"]);
+  const organizations = { hobby: "personal" };
+  const reviewed = accounts.map((item) => ({
+    ...item,
+    ...initialAccountScope(item, organizations),
+  }));
   await app.backend.invoke("write_profile_section", {
-    section: "onboarding",
-    value: { ...state, guideFinished: true },
+    section: "organizations",
+    value: acceptDirectory(await directory(app), [], organizations, reviewed),
   });
+  const added = await app.backend.invoke("migration_apply", { ticket, organizations });
+  for (const [kind, count] of Object.entries(counts)) {
+    if (kind !== "account") assert.equal(added[kind], count, kind);
+  }
   const view = await app.restart();
   assert.deepEqual(await readFile(join(backup, "workspace.sqlite")), source, "source unchanged");
   return { app, view, ui: dom(view), home };
 }
 
-test("after a backup is copied, adding the project's folder again opens its old conversation, and its bot, paused routine and finished todo are on their screens", async (t) => {
+test("after migration_apply, reconnecting the folder restores conversations, bot, paused routine and finished todo", async (t) => {
   const { app, view, ui, home } = await migrated(t);
   await ui.openProjects();
   assert.deepEqual(await ask(app, { kind: "projects" }), [], "the project waits for its folder");

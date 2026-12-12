@@ -2,85 +2,55 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import {
+  acceptDirectory,
+  initialAccountScope,
+} from "../../desktop-ui/src/features/onboarding/mapping.ts";
+import { emptyDirectory } from "../../desktop-ui/src/features/organizations/policy.ts";
 import { openApp } from "./app.mjs";
 import { legacyBackup } from "./legacy-backup.mjs";
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
-const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
-const field = (root, name) =>
-  [...root.querySelectorAll('[role="combobox"]')].find(
-    (n) => n.getAttribute("aria-label") === name,
-  );
-const accountRow = (root, legend) =>
-  [...root.querySelectorAll("fieldset")].find(
-    (n) => n.querySelector("legend")?.textContent === legend,
-  );
-const checkbox = (row, org) =>
-  [...row.querySelectorAll("label")]
-    .find((n) => n.textContent.trim() === org)
-    ?.querySelector('[role="checkbox"]');
-
 async function directory(app) {
   return app.backend.invoke("read_profile_section", { section: "organizations" });
 }
 
-test("a backup preview maps hobby to Personal and each company to its own organization, keeps one editable shared account, and copies conversations with an ID report", async (t) => {
+test("migration_preview and migration_apply preserve reviewed account scopes, conversations and the ID report", async (t) => {
   const backup = await legacyBackup(t);
   const workspace = await readFile(join(backup, "workspace.sqlite"));
   const app = await openApp(t, {
     env: { T2E_FIXTURE_BACKUP: backup },
-    sections: { onboarding: { runner: "codex", language: "ko", guideFinished: false, chrome: {} } },
+    language: "ko",
   });
-  const view = app.view;
-  const guide = await view.find(() => view.doc.querySelector(".connection-guide"), "guide");
-  await view.click("백업 가져오기");
-  await view.find(() => guide.textContent.includes("이 백업에서 복사할"), "preview");
-  const counts = Object.fromEntries(
-    [...guide.querySelectorAll("dl > div")].map((row) => [
-      row.querySelector("dt").textContent,
-      Number(row.querySelector("dd").textContent),
-    ]),
-  );
-  assert.deepEqual(counts, { account: 4, message: 3, project: 3, session: 2 });
-  assert.ok(
-    guide.textContent.includes("app-youtube-playlists-hobby.json"),
-    "playlists stay in the backup and are named as not imported",
-  );
-  assert.equal(field(guide, "hobby").textContent, "Personal");
-  assert.equal(field(guide, "atlas").textContent, "atlas");
-  assert.equal(field(guide, "studio").textContent, "studio");
-  assert.equal(field(guide, "shared"), undefined, "shared is not an organization");
-  const legends = [...guide.querySelectorAll("fieldset legend")].map((n) => n.textContent);
-  assert.equal(legends.filter((name) => name.startsWith("Shared video")).length, 1);
-  const shared = accountRow(guide, "Shared video · youtube");
-  for (const org of ["Personal", "atlas", "studio"])
-    assert.equal(checkbox(shared, org).getAttribute("aria-checked"), "true", org);
-  for (const [legend, org] of [
-    ["Atlas Vercel · vercel", "atlas"],
-    ["Studio GitHub · github", "studio"],
-    ["Home GitHub · github", "Personal"],
-  ]) {
-    const row = accountRow(guide, legend);
-    const checked = [...row.querySelectorAll('[role="checkbox"]')]
-      .filter((n) => n.getAttribute("aria-checked") === "true")
-      .map((n) => n.closest("label").textContent.trim());
-    assert.deepEqual(checked, [org], legend);
-  }
-  checkbox(shared, "studio").click();
-  await view.find(
-    () => checkbox(shared, "studio").getAttribute("aria-checked") === "false",
-    "scope edit",
-  );
-  await view.click("조직 및 계정 설정 등록");
-  await view.click("작업 공간 복사");
-  const result = await view.find(
-    () =>
-      [...guide.querySelectorAll("output")].find((n) => n.textContent.includes("새로 복사한 항목")),
-    "copy result",
-  );
-  assert.match(result.textContent, /project 3/);
-  assert.match(result.textContent, /session 2/);
-  assert.match(result.textContent, /message 3/);
+  const preview = await app.backend.invoke("migration_preview");
+  assert.deepEqual(preview.counts, { account: 4, message: 3, project: 3, session: 2 });
+  assert.ok(preview.deferred.some((item) => item.startsWith("app-youtube-playlists-hobby.json")));
+  assert.deepEqual([...preview.organizations].sort(), ["atlas", "hobby", "studio"]);
+  const organizations = { hobby: "personal", atlas: "org-atlas", studio: "org-studio" };
+  const proposals = ["atlas", "studio"].map((name) => ({ name, id: organizations[name] }));
+  const reviewed = preview.accounts.map((item) => ({
+    ...item,
+    ...initialAccountScope(item, organizations),
+  }));
+  const shared = reviewed.filter((item) => item.sourceOrg === "shared");
+  assert.equal(shared.length, 1);
+  assert.equal(shared[0].label, "Shared video");
+  assert.deepEqual(shared[0].scope.sort(), ["org-atlas", "org-studio", "personal"]);
+  shared[0].scope = ["personal", "org-atlas"];
+  const before = (await directory(app)) ?? emptyDirectory();
+  await app.backend.invoke("write_profile_section", {
+    section: "organizations",
+    value: acceptDirectory(before, proposals, organizations, reviewed),
+  });
+  const added = await app.backend.invoke("migration_apply", {
+    ticket: preview.ticket,
+    organizations,
+  });
+  assert.deepEqual(added, { project: 3, session: 2, message: 3 });
+  const report = await app.backend.invoke("migration_last_report");
+  assert.deepEqual(report.counts, preview.counts);
+  assert.deepEqual(report.added, added);
+  assert.deepEqual(report.deferred, preview.deferred);
   const saved = await directory(app);
   const orgs = Object.fromEntries(saved.organizations.map((o) => [o.name, o.id]));
   assert.ok(orgs.Personal && orgs.atlas && orgs.studio);
@@ -135,5 +105,4 @@ test("a backup preview maps hobby to Personal and each company to its own organi
     assert.deepEqual(plain(rows.map((row) => row.text)), texts);
   }
   assert.deepEqual(await readFile(join(backup, "workspace.sqlite")), workspace, "source unchanged");
-  await pause();
 });
