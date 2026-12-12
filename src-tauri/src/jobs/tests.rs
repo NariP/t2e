@@ -912,3 +912,237 @@ fn a_long_run_that_keeps_working_is_not_marked_stalled() {
     assert_eq!(stalled("busy-long"), false);
     assert_eq!(stalled("quiet-long"), true);
 }
+#[test]
+fn array_wait_all_settled_waits_for_every_target_and_wakes_with_summary() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let mut make_thread = |title: &str| {
+        crate::workspace::model::mutate(
+            &mut db,
+            crate::workspace::model::Mutation::NewThread {
+                space: "today".into(),
+                title: title.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let owner = make_thread("Owner");
+    let first = make_thread("First");
+    let second = make_thread("Second");
+    init(&db).unwrap();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let group = WaitFor::Group {
+        policy: WaitPolicy::AllSettled,
+        targets: vec![
+            WaitFor::Conversation { id: first.clone() },
+            WaitFor::Conversation { id: second.clone() },
+        ],
+    };
+    park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
+    signal(
+        &mut db,
+        &WaitFor::Conversation { id: first },
+        "First done",
+        110,
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, 111).unwrap(), 0);
+    signal(
+        &mut db,
+        &WaitFor::Conversation { id: second },
+        "Second done",
+        120,
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, 121).unwrap(), 1);
+    let wake_msg: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread=? AND role='system' ORDER BY id DESC LIMIT 1",
+            [&owner],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(wake_msg.contains("First done"));
+    assert!(wake_msg.contains("Second done"));
+}
+#[test]
+fn array_wait_fail_fast_wakes_immediately_on_first_failure() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let mut make_thread = |title: &str| {
+        crate::workspace::model::mutate(
+            &mut db,
+            crate::workspace::model::Mutation::NewThread {
+                space: "today".into(),
+                title: title.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let owner = make_thread("Owner");
+    let first = make_thread("First");
+    let second = make_thread("Second");
+    init(&db).unwrap();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let group = WaitFor::Group {
+        policy: WaitPolicy::FailFast,
+        targets: vec![
+            WaitFor::Conversation { id: first.clone() },
+            WaitFor::Conversation { id: second },
+        ],
+    };
+    park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
+    signal(
+        &mut db,
+        &WaitFor::Conversation { id: first },
+        "Conversation run failed",
+        110,
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, 111).unwrap(), 1);
+    let wake_msg: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread=? AND role='system' ORDER BY id DESC LIMIT 1",
+            [&owner],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(wake_msg.contains("failed"));
+}
+#[test]
+fn array_wait_any_wakes_on_first_completion() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let mut make_thread = |title: &str| {
+        crate::workspace::model::mutate(
+            &mut db,
+            crate::workspace::model::Mutation::NewThread {
+                space: "today".into(),
+                title: title.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let owner = make_thread("Owner");
+    let first = make_thread("First");
+    let second = make_thread("Second");
+    init(&db).unwrap();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let group = WaitFor::Group {
+        policy: WaitPolicy::Any,
+        targets: vec![
+            WaitFor::Conversation { id: first.clone() },
+            WaitFor::Conversation { id: second },
+        ],
+    };
+    park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
+    signal(
+        &mut db,
+        &WaitFor::Conversation { id: first },
+        "Winner branch ready",
+        110,
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, 111).unwrap(), 1);
+}
+#[test]
+fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let owner = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Owner".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    init(&db).unwrap();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let start = 1_000_000;
+    let three_days_later = start + 3 * 86_400;
+    park_until(
+        &mut db,
+        &owner,
+        &WaitFor::Timer {
+            at: three_days_later,
+        },
+        None,
+        Some(three_days_later),
+        &options,
+        start,
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, three_days_later - 1).unwrap(), 0);
+    assert_eq!(wake(&mut db, three_days_later).unwrap(), 1);
+
+    let too_far = start + 91 * 86_400;
+    assert!(park_until(
+        &mut db,
+        &owner,
+        &WaitFor::Timer { at: too_far },
+        None,
+        Some(too_far),
+        &options,
+        start,
+    )
+    .is_err());
+    assert!(park(
+        &mut db,
+        &owner,
+        &WaitFor::Timer { at: start + 721 * 60 },
+        Some(721),
+        &options,
+        start,
+    )
+    .is_err());
+}
+#[test]
+fn interrupted_work_notice_lists_app_restarted_jobs_and_acknowledges_once() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let owner = crate::workspace::model::mutate(
+        &mut db,
+        crate::workspace::model::Mutation::NewThread {
+            space: "today".into(),
+            title: "Owner".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    init(&db).unwrap();
+    let turn = Turn {
+        id: owner.clone(),
+        request: "req-interrupted-1".into(),
+        text: "Run full verify".into(),
+    };
+    enroll(&mut db, &turn, Claude, true, 10).unwrap();
+    admit(&mut db, "req-interrupted-1", 10).unwrap().unwrap();
+    close_left_running(&db).unwrap();
+    let items = interrupted_work_for_thread(&db, &owner).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].job_id, "req-interrupted-1");
+    let notice = format_interrupted_notice(&items).unwrap();
+    assert!(notice.contains("req-interrupted-1"));
+    assert!(notice.contains("app_restarted"));
+    acknowledge_interrupted_work(&db, &items).unwrap();
+    assert!(interrupted_work_for_thread(&db, &owner).unwrap().is_empty());
+}

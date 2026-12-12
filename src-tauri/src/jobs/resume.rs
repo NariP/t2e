@@ -9,7 +9,27 @@ const READY:&str="SELECT j.id,g.state FROM run_jobs j JOIN creative_jobs g ON g.
 const BACKGROUND:&str="SELECT j.id,b.state,b.code FROM run_jobs j JOIN background_commands b ON b.id=json_extract(j.subject,'$.id') JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space JOIN threads target ON target.id=b.thread JOIN spaces p ON p.id=target.space AND p.org=s.org WHERE j.subject IS NOT NULL AND json_extract(j.subject,'$.kind')='background' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND p.connected=1";
 const PENDING:&str="SELECT w.followup,w.lease,f.thread FROM wait_resumes w JOIN followups f ON f.id=w.followup JOIN threads t ON t.id=f.thread JOIN spaces s ON s.id=t.space WHERE f.state IN ('ready','running') AND t.archived=0 AND s.connected=1";
 pub(super) fn init(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS wait_resumes(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,options TEXT NOT NULL,followup INTEGER UNIQUE,lease INTEGER NOT NULL DEFAULT 0)").map_err(err)
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS wait_resumes(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,options TEXT NOT NULL,followup INTEGER UNIQUE,lease INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS wait_group_items(job TEXT NOT NULL REFERENCES run_jobs(id) ON DELETE CASCADE,idx INTEGER NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',outcome TEXT,PRIMARY KEY(job,idx));",
+    )
+    .map_err(err)
+}
+pub(super) fn seed_group(
+    db: &Connection,
+    job: &str,
+    targets: &[super::core::WaitFor],
+) -> Result<()> {
+    db.execute("DELETE FROM wait_group_items WHERE job=?", [job])
+        .map_err(err)?;
+    for (idx, target) in targets.iter().enumerate() {
+        db.execute(
+            "INSERT INTO wait_group_items(job,idx,target,state,outcome) VALUES(?,?,?,'pending',NULL)",
+            params![job, idx as i64, serde_json::to_string(target).map_err(err)?],
+        )
+        .map_err(err)?;
+    }
+    Ok(())
 }
 pub(super) fn remember(db: &Connection, job: &str, options: &Options) -> Result<()> {
     db.execute(
@@ -83,16 +103,147 @@ pub(super) fn next(db: &Connection) -> Result<Option<i64>> {
             r.get::<_, Option<i64>>(0)
         })
         .map_err(err)?;
-    Ok(background.into_iter().chain(resume).min())
+    let group_timer = if exists(db, "run_jobs")? && exists(db, "wait_group_items")? {
+        db.query_row(
+            "SELECT MIN(CAST(json_extract(i.target,'$.at') AS INTEGER)) FROM wait_group_items i JOIN run_jobs j ON j.id=i.job WHERE i.state='pending' AND j.result IS NULL AND json_extract(i.target,'$.kind')='timer'",
+            [],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .map_err(err)?
+    } else {
+        None
+    };
+    let group_bg = if exists(db, "run_jobs")?
+        && exists(db, "wait_group_items")?
+        && exists(db, "background_commands")?
+    {
+        db.query_row(
+            "SELECT MIN(CASE WHEN b.state IN ('complete','failed','interrupted') THEN 0 ELSE ? END) FROM wait_group_items i JOIN run_jobs j ON j.id=i.job JOIN background_commands b ON b.id=json_extract(i.target,'$.id') WHERE i.state='pending' AND j.result IS NULL AND json_extract(i.target,'$.kind')='background'",
+            [super::core::now() + 2],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .map_err(err)?
+    } else {
+        None
+    };
+    let group_gen = if exists(db, "run_jobs")?
+        && exists(db, "wait_group_items")?
+        && exists(db, "creative_jobs")?
+    {
+        let ready: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM wait_group_items i JOIN run_jobs j ON j.id=i.job JOIN creative_jobs g ON g.id=json_extract(i.target,'$.id') WHERE i.state='pending' AND j.result IS NULL AND json_extract(i.target,'$.kind')='generation' AND g.state IN ('done','failed','cancelled','uncertain','blocked'))",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        ready.then_some(0)
+    } else {
+        None
+    };
+    Ok(background
+        .into_iter()
+        .chain(resume)
+        .chain(group_timer)
+        .chain(group_bg)
+        .chain(group_gen)
+        .min())
 }
 pub(super) fn collect(db: &Connection, now: i64) -> Result<()> {
     if exists(db, "background_commands")? {
         db.execute(&format!("WITH completed AS MATERIALIZED (SELECT * FROM ({BACKGROUND}) WHERE state IN ('complete','failed','interrupted')) UPDATE run_jobs SET result=(SELECT 'Background '||state||COALESCE(', exit '||code,'') FROM completed WHERE completed.id=run_jobs.id),record=json_set(record,'$.nextAt',?1) WHERE id IN (SELECT id FROM completed) AND deadline>?1"),[now]).map_err(err)?;
     }
-    if !exists(db, "creative_jobs")? {
+    if exists(db, "creative_jobs")? {
+        db.execute(&format!("WITH completed AS MATERIALIZED ({READY}) UPDATE run_jobs SET result='Generation '||(SELECT state FROM completed WHERE completed.id=run_jobs.id), record=json_set(record,'$.nextAt',?1) WHERE id IN (SELECT id FROM completed) AND deadline>?1"),[now]).map_err(err)?;
+    }
+    collect_groups(db, now)?;
+    Ok(())
+}
+fn collect_groups(db: &Connection, now: i64) -> Result<()> {
+    if !exists(db, "wait_group_items")? {
         return Ok(());
     }
-    db.execute(&format!("WITH completed AS MATERIALIZED ({READY}) UPDATE run_jobs SET result='Generation '||(SELECT state FROM completed WHERE completed.id=run_jobs.id), record=json_set(record,'$.nextAt',?1) WHERE id IN (SELECT id FROM completed) AND deadline>?1"),[now]).map_err(err)?;
+    let mut touched = Vec::new();
+    if exists(db, "background_commands")? {
+        let mut st = db
+            .prepare("SELECT i.job,i.idx,b.state,b.code FROM wait_group_items i JOIN run_jobs j ON j.id=i.job JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space JOIN background_commands b ON b.id=json_extract(i.target,'$.id') JOIN threads target ON target.id=b.thread JOIN spaces p ON p.id=target.space AND p.org=s.org WHERE i.state='pending' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND p.connected=1 AND j.deadline>?1 AND b.state IN ('complete','failed','interrupted')")
+            .map_err(err)?;
+        let rows = st
+            .query_map([now], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                ))
+            })
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        drop(st);
+        for (job, idx, state, code) in rows {
+            let outcome = match code {
+                Some(c) => format!("Background {state}, exit {c}"),
+                None => format!("Background {state}"),
+            };
+            let item_state = if state == "complete" { "done" } else { "failed" };
+            db.execute(
+                "UPDATE wait_group_items SET state=?,outcome=? WHERE job=? AND idx=? AND state='pending'",
+                params![item_state, outcome, job, idx],
+            )
+            .map_err(err)?;
+            touched.push(job);
+        }
+    }
+    if exists(db, "creative_jobs")? {
+        let mut st = db
+            .prepare("SELECT i.job,i.idx,g.state FROM wait_group_items i JOIN run_jobs j ON j.id=i.job JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space JOIN creative_jobs g ON g.id=json_extract(i.target,'$.id') AND g.org=s.org WHERE i.state='pending' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND j.deadline>?1 AND g.state IN ('done','failed','cancelled','uncertain','blocked')")
+            .map_err(err)?;
+        let rows = st
+            .query_map([now], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        drop(st);
+        for (job, idx, state) in rows {
+            let outcome = format!("Generation {state}");
+            let item_state = if state == "done" { "done" } else { "failed" };
+            db.execute(
+                "UPDATE wait_group_items SET state=?,outcome=? WHERE job=? AND idx=? AND state='pending'",
+                params![item_state, outcome, job, idx],
+            )
+            .map_err(err)?;
+            touched.push(job);
+        }
+    }
+    let mut timer_st = db
+        .prepare("SELECT i.job,i.idx FROM wait_group_items i JOIN run_jobs j ON j.id=i.job WHERE i.state='pending' AND j.result IS NULL AND j.deadline>?1 AND json_extract(i.target,'$.kind')='timer' AND CAST(json_extract(i.target,'$.at') AS INTEGER)<=?1")
+        .map_err(err)?;
+    let timers = timer_st
+        .query_map([now], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(timer_st);
+    for (job, idx) in timers {
+        db.execute(
+            "UPDATE wait_group_items SET state='done',outcome='Scheduled time reached' WHERE job=? AND idx=? AND state='pending'",
+            params![job, idx],
+        )
+        .map_err(err)?;
+        touched.push(job);
+    }
+    touched.sort();
+    touched.dedup();
+    for job in touched {
+        super::core::evaluate_group(db, &job, now)?;
+    }
     Ok(())
 }
 pub(super) fn dispatchable(db: &mut Connection, now: i64) -> Result<Vec<String>> {
