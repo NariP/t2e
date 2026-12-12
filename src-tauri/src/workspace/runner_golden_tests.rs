@@ -66,10 +66,9 @@ fn each_runner_print_command_arguments_and_reply_stay_the_same() {
         let mut cmd = Command::new(&program);
         cmd.env_clear().env("PATH", "/usr/bin:/bin");
         let options = Options {
-            attachments: vec![],
-            runner,
             model: "m-1".into(),
             effort: Some(Effort::High),
+            ..Options::builtin(runner)
         };
         let ctx = RunContext {
             prompt: "golden prompt".into(),
@@ -97,12 +96,7 @@ fn each_runner_without_effort_sends_no_effort_arguments() {
     let temp = tempdir().unwrap();
     let program = fake(temp.path());
     for runner in RUNNERS {
-        let options = Options {
-            attachments: vec![],
-            runner,
-            model: String::new(),
-            effort: None,
-        };
+        let options = Options::builtin(runner);
         let ctx = RunContext {
             prompt: "p".into(),
             cwd: Some(temp.path().to_string_lossy().into_owned()),

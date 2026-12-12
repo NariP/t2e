@@ -239,14 +239,13 @@ pub async fn workspace_review(
         ];
         run(&root, request, |turn, ctx, runner| {
             let options = super::Options {
-                attachments: vec![],
-                runner,
                 model: models
                     .iter()
                     .find(|(id, _)| *id == runner)
                     .map(|(_, model)| model.clone())
                     .unwrap_or_default(),
                 effort: Some(super::Effort::High),
+                ..super::Options::builtin(runner)
             };
             let mut answer = None;
             crate::jobs::with_slot(&root, &turn, runner, false, || {

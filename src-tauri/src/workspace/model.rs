@@ -816,6 +816,9 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
             "runner":saved["runner"],
             "model":saved["model"].as_str().unwrap_or(""),
             "effort":saved["effort"],
+            "customProviderId":saved["customProviderId"],
+            "customProfileId":saved["customProfileId"],
+            "enableCodeMode":saved["enableCodeMode"],
         })) {
             Ok(options) => options,
             Err(_) => continue,
@@ -871,12 +874,7 @@ pub fn turn(
     request: &Turn,
     run: impl FnOnce(RunContext) -> Result<String>,
 ) -> Result<()> {
-    let options = super::Options {
-        attachments: vec![],
-        runner: crate::onboarding::RunnerId::Codex,
-        model: String::new(),
-        effort: None,
-    };
+    let options = super::Options::builtin(crate::onboarding::RunnerId::Codex);
     turn_with_options(db, request, &options, run)
 }
 pub fn turn_with_options(
@@ -987,7 +985,16 @@ pub fn turn_with_options(
         params![request.request, request.id, text],
     )
     .map_err(error)?;
-    let settings = json!({"request":request.request,"runner":options.runner,"model":options.model,"effort":options.effort});
+    let mut settings = serde_json::to_value(options).map_err(error)?;
+    settings
+        .as_object_mut()
+        .ok_or("Invalid run options.")?
+        .remove("attachments");
+    settings["request"] = json!(request.request);
+    if options.custom_provider_id.is_some() {
+        tx.execute("DELETE FROM thread_sessions WHERE thread=?", [&request.id])
+            .map_err(error)?;
+    }
     tx.execute("INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET request=excluded.request,settings=excluded.settings",params![request.id,request.request,settings.to_string()]).map_err(error)?;
     let switched = fallback::root(&tx, &request.id, &request.request)?;
     let mut sent = None;
@@ -1033,10 +1040,11 @@ pub fn turn_with_options(
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     let root = switched.unwrap_or(decisions::root_request(&tx, &request.id, &request.request)?);
-    let fallback = if result
-        .as_ref()
-        .err()
-        .is_some_and(|message| message == crate::workspace::USAGE_LIMIT)
+    let fallback = if options.custom_provider_id.is_none()
+        && result
+            .as_ref()
+            .err()
+            .is_some_and(|message| message == crate::workspace::USAGE_LIMIT)
     {
         fallback::plan(&tx, request, &root, options)?
     } else {

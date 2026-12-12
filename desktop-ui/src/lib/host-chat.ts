@@ -1,6 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ORGS } from "./orgs";
 import { isProvider } from "./providers";
+export async function lastChatModel(id: string) {
+  const { lastRun } = await invoke<{
+    lastRun?: {
+      runner: string;
+      model: string;
+      effort?: string | null;
+      customProviderId?: string;
+      customProfileId?: string;
+      enableCodeMode?: boolean;
+    } | null;
+  }>("workspace_query", { request: { kind: "thread", id } });
+  return lastRun;
+}
+
 export async function startConversation(assistant: boolean, args: Record<string, unknown>) {
   const runner = args.provider;
   const files = Array.isArray(args.attachments) && args.attachments.length > 0;
@@ -33,7 +47,15 @@ export async function startConversation(assistant: boolean, args: Record<string,
   const attachments = await selectedFiles(id, args.attachments);
   await invoke("workspace_run", {
     request: { id, text, request },
-    options: { runner, model: args.model ?? "", effort: args.effort ?? null, attachments },
+    options: {
+      runner,
+      model: args.model ?? "",
+      effort: args.effort || null,
+      attachments,
+      ...(typeof args.customProviderId === "string" && { customProviderId: args.customProviderId }),
+      ...(typeof args.customProfileId === "string" && { customProfileId: args.customProfileId }),
+      ...(typeof args.enableCodeMode === "boolean" && { enableCodeMode: args.enableCodeMode }),
+    },
   });
   return id;
 }

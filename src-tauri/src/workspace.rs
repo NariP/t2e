@@ -133,13 +133,19 @@ pub async fn workspace_pick_folder() -> Result<Option<String>, String> {
         .map(|f| f.path().to_string_lossy().into_owned()))
 }
 #[derive(Deserialize, Serialize, Clone)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Options {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<crate::storage::runner_files::Selected>,
     pub(crate) runner: RunnerId,
     model: String,
     effort: Option<Effort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom_provider_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom_profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    enable_code_mode: Option<bool>,
 }
 #[derive(Deserialize, Serialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
@@ -162,16 +168,49 @@ impl Options {
     pub(crate) fn effort_name(&self) -> Option<&'static str> {
         self.effort.map(Effort::arg)
     }
-    pub(crate) fn fresh(&self) -> Self {
+    fn builtin(runner: RunnerId) -> Self {
         Self {
             attachments: vec![],
-            runner: self.runner,
+            runner,
             model: String::new(),
             effort: None,
+            custom_provider_id: None,
+            custom_profile_id: None,
+            enable_code_mode: None,
         }
     }
+    pub(crate) fn fresh(&self) -> Self {
+        Self::builtin(self.runner)
+    }
+    fn pin_for_run(mut self, db: &rusqlite::Connection, thread: &str) -> Result<Self, String> {
+        use rusqlite::OptionalExtension;
+        let prior = db.query_row(
+            "SELECT coalesce(json_extract(settings,'$.enableCodeMode'),0) FROM thread_run_settings WHERE thread=?",
+            [thread], |row| row.get::<_,bool>(0),
+        ).optional().map_err(|e| e.to_string())?;
+        self.enable_code_mode = prior.or(self.enable_code_mode);
+        if let Some(id) = &self.custom_provider_id {
+            let org: String = db
+                .query_row(
+                    "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?",
+                    [thread],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let profile = crate::runners::custom::resolve_profile_for_run(
+                db,
+                id,
+                self.custom_profile_id.as_deref(),
+                Some(&org),
+            )?;
+            self.custom_profile_id = Some(profile.id);
+        } else if self.custom_profile_id.is_some() {
+            return Err("A custom profile requires a custom provider.".into());
+        }
+        Ok(self)
+    }
     pub(crate) fn with_tier(mut self, root: &Path, tier: &str) -> Self {
-        if !self.model.is_empty() {
+        if self.custom_provider_id.is_some() || !self.model.is_empty() {
             return self;
         }
         let preferences = ProfileRoot(root.to_owned())
@@ -239,17 +278,21 @@ pub(crate) fn execute(
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
     let _run = cancel::Run::begin(&turn.id)?;
-    let _profile_run = crate::onboarding::profiles::begin_run(options.runner);
-    let executable = options.runner.executable()?;
+    let custom = options.custom_provider_id.is_some();
+    let _profile_run = (!custom).then(|| crate::onboarding::profiles::begin_run(options.runner));
+    let executable = (!custom).then(|| options.runner.executable()).transpose()?;
     let send = |reset: bool, text: &str| {
         crate::renderer::replies::update(app, &turn.id, &turn.request, reset, text, false);
         let _=app.emit_to("main","t2e:reply",serde_json::json!({"thread":turn.id,"request":turn.request,"reset":reset,"text":text,"done":false}));
     };
     let reply = (|| {
-        validate_model(&options.model)?;
+        if !custom {
+            validate_model(&options.model)?;
+        }
         if let Some(agent) = ctx.agent.as_ref() {
             return execute_agent(root, &ctx, agent, &options, app, turn, send);
         }
+        let executable = executable.ok_or("This command requires a built-in runner.")?;
         if options.runner.adapter().app_server() {
             if let Some(reply) =
                 codex_stream::try_private(root, &executable, &ctx, &options, &turn.id, send)?
@@ -588,6 +631,7 @@ fn run_locked(
         },
     )?;
     model::recover_interrupted(&mut db, &request.id)?;
+    let options = options.pin_for_run(&db, &request.id)?;
     let result = crate::jobs::with_options(root, request, &options.clone(), delegated, || {
         let _guard = crate::storage::local_work(app);
         model::turn_with_options(&mut db, request, &options.clone(), |ctx| {
