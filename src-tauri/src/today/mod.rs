@@ -1,4 +1,5 @@
 pub(crate) mod bots;
+pub mod open_threads;
 pub mod overview;
 pub use bots::autonomy::dispatch as dispatch_bot_task;
 pub(crate) mod proposals;

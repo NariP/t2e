@@ -75,6 +75,7 @@ pub fn database(root: &Path) -> Result<Connection> {
     crate::onboarding::profiles::ensure_schema(&db)?;
     feed::migrate(&db)?;
     add_message_request(&db)?;
+    migrate_memories(&db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL,row_id INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS thread_activity(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,updated TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS renderer_thread_created AFTER INSERT ON threads BEGIN
@@ -108,6 +109,61 @@ fn add_message_request(db: &Connection) -> Result<()> {
     let present: bool = tx.query_row(sql, [], |r| r.get(0)).map_err(error)?;
     if !present {
         tx.execute_batch("ALTER TABLE messages ADD COLUMN request TEXT")
+            .map_err(error)?;
+    }
+    tx.commit().map_err(error)
+}
+fn migrate_memories(db: &Connection) -> Result<()> {
+    let had_fts: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='memories_fts')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    for (name, ddl) in [
+        ("org", "ALTER TABLE memories ADD COLUMN org TEXT NOT NULL DEFAULT ''"),
+        ("scope_kind", "ALTER TABLE memories ADD COLUMN scope_kind TEXT NOT NULL DEFAULT 'project'"),
+        ("namespace", "ALTER TABLE memories ADD COLUMN namespace TEXT NOT NULL DEFAULT 'fact'"),
+        ("certainty", "ALTER TABLE memories ADD COLUMN certainty TEXT NOT NULL DEFAULT 'fact'"),
+        ("source_ref", "ALTER TABLE memories ADD COLUMN source_ref TEXT NOT NULL DEFAULT ''"),
+        ("excerpt", "ALTER TABLE memories ADD COLUMN excerpt TEXT NOT NULL DEFAULT ''"),
+        ("archived", "ALTER TABLE memories ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),
+        ("revision", "ALTER TABLE memories ADD COLUMN revision INTEGER NOT NULL DEFAULT 1"),
+    ] {
+        let present: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('memories') WHERE name=?)",
+                [name],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if !present {
+            tx.execute_batch(ddl).map_err(error)?;
+        }
+    }
+    tx.execute_batch(
+        "UPDATE memories SET org=coalesce((SELECT s.org FROM spaces s WHERE s.id=memories.space),'') WHERE org='';
+        UPDATE memories SET scope_kind=coalesce((SELECT CASE WHEN s.kind='project' THEN 'project' WHEN s.kind='today' THEN 'personal' ELSE 'org' END FROM spaces s WHERE s.id=memories.space),'project') WHERE scope_kind='project' AND space IN (SELECT id FROM spaces WHERE kind!='project');
+        UPDATE memories SET excerpt=substr(body,1,120) WHERE excerpt='' AND body!='';
+        CREATE INDEX IF NOT EXISTS memories_by_org_scope ON memories(org,scope_kind,archived,id);
+        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(body,excerpt,content='memories',content_rowid='id',tokenize='unicode61');
+        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+            INSERT INTO memories_fts(rowid,body,excerpt) VALUES(new.id,new.body,new.excerpt);
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts,rowid,body,excerpt) VALUES('delete',old.id,old.body,old.excerpt);
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts,rowid,body,excerpt) VALUES('delete',old.id,old.body,old.excerpt);
+            INSERT INTO memories_fts(rowid,body,excerpt) VALUES(new.id,new.body,new.excerpt);
+        END;",
+    )
+    .map_err(error)?;
+    if !had_fts {
+        tx.execute_batch("INSERT INTO memories_fts(memories_fts) VALUES('rebuild');")
             .map_err(error)?;
     }
     tx.commit().map_err(error)

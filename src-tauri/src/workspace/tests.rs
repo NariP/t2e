@@ -1494,3 +1494,114 @@ fn calendar_request_does_not_inject_t2e_calendar_block_instructions() {
     )
     .unwrap();
 }
+#[test]
+fn p0_foundation_migrates_memories_fts5_context_sections_and_open_threads() {
+    let root = tempdir().unwrap();
+    {
+        let db = rusqlite::Connection::open(root.path().join("workspace.sqlite3")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
+            CREATE TABLE threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE memories(id INTEGER PRIMARY KEY,space TEXT NOT NULL REFERENCES spaces(id), category TEXT NOT NULL CHECK(category IN ('note','run','decision','observation')),body TEXT NOT NULL);
+            INSERT INTO spaces(id,kind,name,org) VALUES('proj-1','project','DemoProject','personal');
+            INSERT INTO threads(id,space,title) VALUES('t-1','proj-1','First');
+            INSERT INTO memories(id,space,category,body) VALUES(1,'proj-1','decision','Prefer billing refund verification before automatic cancellation for monthly plans.');",
+        )
+        .unwrap();
+    }
+    let db = database(root.path()).unwrap();
+    let cols: Vec<String> = {
+        let mut stmt = db.prepare("SELECT name FROM pragma_table_info('memories')").unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    for required in [
+        "org",
+        "scope_kind",
+        "namespace",
+        "certainty",
+        "source_ref",
+        "excerpt",
+        "archived",
+        "revision",
+    ] {
+        assert!(cols.iter().any(|c| c == required), "missing column {required}");
+    }
+    let (org, scope_kind, namespace, certainty, excerpt, archived, revision): (
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+    ) = db
+        .query_row(
+            "SELECT org, scope_kind, namespace, certainty, excerpt, archived, revision FROM memories WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+        )
+        .unwrap();
+    assert_eq!(org, "personal");
+    assert_eq!(scope_kind, "project");
+    assert_eq!(namespace, "fact");
+    assert_eq!(certainty, "fact");
+    assert!(!excerpt.is_empty());
+    assert_eq!(archived, 0);
+    assert_eq!(revision, 1);
+
+    let fts_hits: i64 = db
+        .query_row(
+            "SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'refund'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_hits, 1);
+
+    db.execute(
+        "INSERT INTO memories(space,category,body,org,scope_kind,namespace,certainty,source_ref,excerpt) VALUES('proj-1','note','Do not force push main branch directly','personal','project','do_not','fact','msg:#42','Do not force push main branch')",
+        [],
+    )
+    .unwrap();
+    let fts_new: i64 = db
+        .query_row(
+            "SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'branch'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_new, 1);
+    db.execute(
+        "UPDATE memories SET body='Never force push main branch' WHERE source_ref='msg:#42'",
+        [],
+    )
+    .unwrap();
+    let fts_after_update: i64 = db
+        .query_row(
+            "SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'Never'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_after_update, 1);
+
+    db.execute(
+        "INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES('t-1','claude','bot_soul','abc123')",
+        [],
+    )
+    .unwrap();
+    let section_digest: String = db
+        .query_row(
+            "SELECT digest FROM thread_context_sections WHERE thread='t-1' AND runner='claude' AND section='bot_soul'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(section_digest, "abc123");
+
+    let items = crate::today::open_threads::list(&db, "personal", &[]).unwrap();
+    assert!(items.is_empty());
+}

@@ -18,6 +18,10 @@ export interface RunConfig {
   permissionMode?: 'bypass' | 'guarded' | 'ask' | string;
   readOnly?: boolean;
   botChat?: boolean;
+  botTask?: boolean;
+  strictMcp?: boolean;
+  allowedSkills?: string[];
+  allowedMcps?: string[];
   appTools?: boolean;
   actions?: string[];
   tools?: ToolDeclaration[];
