@@ -12,14 +12,35 @@
 
 ### Install on macOS (Beta)
 
-1. Download the signed and notarized `.dmg` from Releases and drag `t2e.app` into `/Applications`.
-2. Launch **t2e** and complete onboarding with an isolated CLI profile (or add a custom API provider in Settings).
-3. Built-in in-app updates via `tauri-plugin-updater` verify release signatures before replacing the app and restarting.
-4. *(Optional)* Grant **Accessibility** access under **System Settings → Privacy & Security → Accessibility** if you use native desktop controls.
+Download the signed and notarized `.dmg` from [GitHub Releases](https://github.com/NariP/t2e/releases), drag `t2e.app` into `/Applications`, and open it. The connection guide takes you through three steps.
+
+1. **Connect AI**\
+   Select a CLI runner and connect a profile. If the guide detects an existing sign-in, you can continue with it.
+2. **Display language**\
+   Select English or Korean.
+3. **Connect Chrome (optional)**\
+   Pair a Chrome profile for browser tasks or choose **Maybe later**.
+
+For a custom model, add a provider under **Settings → AI · Profiles**, then select it in the chat composer's model settings. For native desktop controls, grant t2e access under **System Settings → Privacy & Security → Accessibility**. In-app updates use `tauri-plugin-updater` to verify the release signature before installation.
+
+### Install optional connectors
+
+Open **Settings → Add-ons → Recommended**, refresh the list, and select a connector. Review its source, commit, and actions, choose the organization that will use it, then select **Install**.
+
+The app includes Mixpanel templates. The six connectors below install separately for each organization. [The catalog](marketplace/recommended.json) pins each package ID and subdirectory to a reviewed commit of [NariP/t2e-registry](https://github.com/NariP/t2e-registry/tree/80fff4c4892685cb80c75b75694864e1909ce325/packages).
+
+| Connector | Registry subdirectory |
+| --- | --- |
+| BytePlus video | `packages/byteplus-video` |
+| MiniMax image and video | `packages/minimax-creative` |
+| Gemini text editing | `packages/gemini-polish` |
+| Mureka music | `packages/mureka-music` |
+| Seedance video | `packages/seedance-video` |
+| Open-Meteo forecast | `packages/weather-forecast` |
 
 ### Run from Source
 
-Requires **macOS 14+**, **Node.js `>=24.12.0`**, **`pnpm@12.15.0`**, **Rust / Cargo**, and **Xcode Command Line Tools** (`swiftc`).
+On macOS 14+ (Apple Silicon), install **Node.js `>=24.12.0`**, **`pnpm@12.15.0`**, **Rust / Cargo**, and **Xcode Command Line Tools** (`swiftc`). Run these commands from the repository root.
 
 ```sh
 pnpm install
@@ -27,27 +48,34 @@ pnpm build
 pnpm dev:profile
 ```
 
-> `pnpm dev:profile` launches an isolated temporary profile that cleans up on exit without touching your main workspace.
+`pnpm build` checks types, builds the UI, and prepares the bridges and app resources. `pnpm dev:profile` launches Tauri with an isolated temporary profile. Personal CLI sign-in is disabled in this profile, and the profile is removed on exit.
 
 ---
 
 ## Supported Runners & Models
 
-| Type | Supported Integrations | Capabilities |
+| Type | Options | How they run |
 | --- | --- | --- |
-| **CLI Runners** | **Claude Code**, **Codex**, **Gemini** | Multiple isolated profiles per runner, per-session pinning |
-| **Custom Providers** | **OpenAI-compatible**, **Anthropic API**, **Ollama**, **LM Studio** | Keychain-protected Vault credentials, prompt-cache-safe behavioral hints |
+| CLI | Claude Code (`claude`), Codex (`codex`), Gemini via Antigravity (`agy`) | Keep multiple profiles separate from your terminal login and pin a profile to a session. |
+| Custom API | OpenAI-compatible endpoints, Anthropic API | The chat's organization determines which provider and Vault key alias the runner can use. |
+| Local model server | Ollama, LM Studio | Use the OpenAI-compatible interface and supply a Vault alias if the server requires a key. |
 
 ---
 
 ## Highlights
 
-- **Multi-Agent Orchestration & Swarm Board (`/swarm`)**: Run parallel sessions, propose or refine autonomous bots, approve managed project workspaces, and hand off tasks across sessions.
-- **Project Memory & Token Insights (`/insights`)**: SQLite FTS5 indexing (`fact` / `preference` / `do_not`), delta context syncing, and real-time token & cache-hit (`cacheHitRate`) tracking.
-- **Local-First Security & Approval Cards**: macOS Keychain-wrapped Vault encryption, strict organization scoping, and single-use approval tokens bound to sensitive writes, sends, and updates.
-- **Integrated Daily Workbench**: Unified views for Today, Journal & To-dos, Inbox, Routines, Embedded Browser & Chrome pairing, Connectors & Add-ons Studio, and an optional Desktop Pet.
-- **Cloud Server Workers (`t2e-worker`)**: Bind routines and always-on add-ons to GCP, OCI, AWS connectors, or custom SSH hosts so scheduled work continues while your Mac sleeps.
-- **Native macOS Experience**: Seamless macOS overlay titlebar, signed/notarized `.dmg` distribution, and cryptographic in-app auto-updates.
+- **Today and bot chats**\
+  Open the Today briefing popover above the composer to see pending confirmations, running work, and open threads. In a bot chat, open the Tasks popover in the same place to check progress or expand the full task panel.
+- **macOS layout**\
+  The 40px overlay header aligns the window controls with the 32px action buttons. The right panel starts just below the header.
+- **Parallel agents**\
+  Use `/swarm` to coordinate sessions and hand work between agents. Manage routines, inbox items, journal entries, and to-dos in the same workbench.
+- **Project memory and usage**\
+  Search facts, preferences, and constraints with SQLite FTS5. Send context changes incrementally and inspect token use and cache hit rates with `/insights`.
+- **Approvals and credentials**\
+  The local Vault uses macOS Keychain and scopes credentials by organization. Approval cards bind a single-use token to a specific sensitive action, such as a send, write, or update.
+- **Cloud workers**\
+  Run scheduled routines and always-on add-ons with `t2e-worker` on GCP, OCI, AWS, or a custom SSH host while your Mac sleeps.
 
 ---
 
@@ -61,7 +89,7 @@ flowchart LR
     Host --> Vault["Vault + macOS Keychain"]
     Host --> Bridge["Agent Bridge"]
     Bridge --> Runners["Claude Code, Codex, Gemini"]
-    Bridge --> Models["OpenAI / Anthropic / Ollama"]
+    Bridge --> Models["OpenAI-compatible / Anthropic API / Ollama / LM Studio"]
     Bridge -->|Tool Request| Host
     Host -->|Approval Card| UI
     Host --> Native["Browser, Simulator & Controls"]
@@ -70,25 +98,35 @@ flowchart LR
 
 | Path | Responsibility |
 | --- | --- |
-| `desktop-ui/` | React 19 + React Compiler workbench UI, panels, and approval cards |
-| `src-tauri/` | Rust Tauri v2 host, SQLite storage, Keychain vault, permissions, and updater |
-| `integrations/agent-bridge/` | Prompt composition, model hints, tool dispatch, and runner event adapter |
-| `integrations/worker/` | Remote `t2e-worker` runtime for scheduled routines and add-ons |
-| `integrations/chrome-host/` | Native messaging bridge for paired Chrome profiles |
-| `integrations/simulator/` | iOS & Android simulator control integration |
-| `connectors/` & `addons/` | Built-in service templates, studio add-ons, and desktop pet |
-| `vendor/` | Pinned agent, UI, mobile, and task-queue kits |
+| [`desktop-ui/`](desktop-ui/) | React 19 workbench, connection guide, composer popovers, and approval cards |
+| [`src-tauri/`](src-tauri/) | Tauri v2 Rust host, SQLite storage, Keychain-backed Vault, permissions, and updater |
+| [`connectors/`](connectors/) | Bundled Mixpanel and Mixpanel export templates in `templates/` |
+| [`marketplace/recommended.json`](marketplace/recommended.json) | Reviewed commit, package IDs, and subdirectories for six optional connectors installed per organization from `NariP/t2e-registry` |
+| [`addons/`](addons/) | Bundled add-ons including Creative Studio, native controls, and the desktop pet |
+| [`integrations/agent-bridge/`](integrations/agent-bridge/) | CLI and API routing, prompt composition, model hints, tool dispatch, and runner events |
+| [`integrations/agent-desktop/`](integrations/agent-desktop/README.md) | Mac app controls via Accessibility |
+| [`integrations/worker/`](integrations/worker/README.md) | Linux worker for scheduled routines and add-ons over SSH |
+| [`integrations/remote-client/`](integrations/remote-client/README.md) | Device pairing for remote access |
+| [`integrations/chrome-extension/`](integrations/chrome-extension/) | Chrome extension paired with the native messaging host in `integrations/chrome-host/` |
+| [`integrations/simulator/`](integrations/simulator/) | iOS and Android simulator controls |
+| [`integrations/mobile/`](integrations/mobile/) | Mobile web app |
+| [`integrations/telegram/`](integrations/telegram/) | Telegram bridge |
+| [`integrations/webview/`](integrations/webview/) | Login and contact form scripts |
+| [`vendor/`](vendor/) | Pinned agent, UI, mobile, and task queue kits |
 
 ### Verification & Packaging
 
 | Command | Purpose |
 | --- | --- |
-| `pnpm lint` | Biome check (`noNestedTernary` enforced), architecture boundaries, and UI guards |
-| `pnpm typecheck` | TypeScript checks across root and `desktop-ui` |
-| `pnpm test:renderer` | Command contracts, renderer actions, and UI unit tests under `network-guard` |
-| `pnpm check` | Full lint, typecheck, React Compiler report, and offline test suite |
-| `pnpm package:desktop` | Build local signed/unsigned `.app` bundle |
-| `pnpm package:release` | Build release `.app`, `.dmg`, and signed updater archive artifacts |
+| `pnpm lint` | Biome, architecture boundaries, UI guards, and spec checks |
+| `pnpm typecheck` | TypeScript checks for the root project and `desktop-ui` |
+| `pnpm test:renderer` | Command contracts, renderer actions, and UI tests under `network-guard` |
+| `pnpm check` | Lint, type checks, React Compiler report, and offline tests |
+| `pnpm package:desktop` | Build a local `.app` bundle |
+| `pnpm package:release` | Build the release `.app`, `.dmg`, and updater artifacts with signing configured |
+| `pnpm release:macos --repo NariP/t2e` | Prepare a signed, notarized macOS release and updater metadata with release credentials |
+
+The GitHub Actions workflow [`release.yml`](.github/workflows/release.yml) starts on a `v*` tag push or a manual run.
 
 </details>
 
