@@ -2,7 +2,12 @@ use super::*;
 use serde_json::json;
 use std::cell::RefCell;
 
-const GEMINI: &str = include_str!("../../../integrations/gemini-polish/artifact.json");
+fn gemini_text() -> Value {
+    json!({"schemaVersion":1,"packageId":"test-polish","name":"Fixture editor","version":"1.0.0",
+        "kind":"connector","provider":"geminiText","baseUrl":"https://generativelanguage.googleapis.com",
+        "requiresAuth":true,"auth":{"header":"x-goog-api-key"},
+        "actions":[{"id":"polish","title":"Edit","operation":"create","path":"/v1beta/models/gemini-3.8-flash:generateContent"}]})
+}
 
 fn figma() -> Value {
     json!({"schemaVersion":1,"packageId":"figma","name":"Figma","version":"1.0.0","kind":"connector",
@@ -59,7 +64,7 @@ fn credential_line(root: &Path, item: &Value, action: &str, body: Value, reply: 
 fn gemini_text_and_figma_send_the_header_their_manifest_declares_and_undeclared_ones_use_bearer() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let gemini: Value = serde_json::from_str(GEMINI).unwrap();
+    let gemini: Value = gemini_text();
     assert_eq!(gemini["auth"], json!({"header":"x-goog-api-key"}));
     let polish = (
         "polish",
@@ -193,7 +198,7 @@ fn installed_figma_and_gemini_text_connectors_gain_their_credential_header_exact
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     assert_eq!(declare_credential_headers(root).unwrap(), 0);
-    let gemini = without_auth(serde_json::from_str(GEMINI).unwrap());
+    let gemini = without_auth(gemini_text());
     let plain = json!({"schemaVersion":1,"packageId":"plain","name":"Plain","version":"1.0.0",
         "kind":"connector","baseUrl":"https://api.figma.com","requiresAuth":true,
         "actions":[{"id":"files","title":"Files","operation":"read","path":"/v1/files"}]});

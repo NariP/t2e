@@ -633,7 +633,10 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
                 return Err("Choose a valid package source".into());
             }
             for rec in &records {
-                if rec.meta.origin.as_ref() != Some(&origin) {
+                if rec.meta.origin.as_ref() != Some(&origin)
+                    || (matches!(bundle.manifest.content, Content::Connector { .. })
+                        && !rec.meta.owns(ctx))
+                {
                     continue;
                 }
                 let old = read_bundle(&rec.path)?;

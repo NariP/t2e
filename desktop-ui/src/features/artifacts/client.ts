@@ -3,7 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Artifact, ArtifactContext, Bundle } from "./author";
 export type Catalog = {
   name: string;
-  packages: { packageId: string; name: string; repository: string; commit: string }[];
+  packages: {
+    packageId: string;
+    name: string;
+    repository: string;
+    commit: string;
+    path?: string;
+  }[];
 };
 export const recommendedList = () =>
   invoke<Catalog>("artifact_market", { request: { op: "recommended" } });

@@ -110,19 +110,45 @@ fn document<T: DeserializeOwned>(
     serde_json::from_slice(&git(repo, &["cat-file", "blob", oid])?)
         .map_err(|e| format!("{path}: {e}"))
 }
+pub fn validate_subpath(raw: &str) -> Result<String, String> {
+    if raw.len() > 256
+        || raw.split('/').any(|part| {
+            matches!(part, "" | "." | "..")
+                || !part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+    {
+        return Err("Invalid package subpath.".into());
+    }
+    Ok(raw.to_owned())
+}
 pub fn at_commit(repo: &Path, commit: &str) -> Result<Bundle, String> {
+    at_commit_at(repo, commit, None)
+}
+pub fn at_commit_at(repo: &Path, commit: &str, subpath: Option<&str>) -> Result<Bundle, String> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Expected a Git commit ID".into());
     }
+    let prefix = subpath
+        .map(validate_subpath)
+        .transpose()?
+        .map(|path| format!("{path}/"))
+        .unwrap_or_default();
     let mut remaining = 1_000_000;
-    let manifest: Manifest = document(repo, commit, "artifact.json", &mut remaining)?;
+    let manifest: Manifest = document(
+        repo,
+        commit,
+        &format!("{prefix}artifact.json"),
+        &mut remaining,
+    )?;
     manifest.validate()?;
     let mut files = BTreeMap::new();
     for path in manifest.references() {
         if !files.contains_key(path) {
             files.insert(
                 path.to_owned(),
-                document(repo, commit, path, &mut remaining)?,
+                document(repo, commit, &format!("{prefix}{path}"), &mut remaining)?,
             );
         }
     }
@@ -134,6 +160,16 @@ pub fn preview(raw: &str) -> Result<InstallPreview, String> {
     preview_ref(raw, None)
 }
 pub fn preview_ref(raw: &str, revision: Option<&str>) -> Result<InstallPreview, String> {
+    preview_ref_at(raw, revision, None)
+}
+pub fn preview_ref_at(
+    raw: &str,
+    revision: Option<&str>,
+    subpath: Option<&str>,
+) -> Result<InstallPreview, String> {
+    if let Some(path) = subpath {
+        validate_subpath(path)?;
+    }
     if revision
         .is_some_and(|s| !matches!(s.len(), 40 | 64) || !s.bytes().all(|b| b.is_ascii_hexdigit()))
     {
@@ -181,7 +217,7 @@ pub fn preview_ref(raw: &str, revision: Option<&str>) -> Result<InstallPreview, 
     )?
     .trim()
     .to_owned();
-    let bundle = at_commit(folder.path(), &commit)?;
+    let bundle = at_commit_at(folder.path(), &commit, subpath)?;
     Ok(InstallPreview {
         origin: format!("git:{url}"),
         bundle,

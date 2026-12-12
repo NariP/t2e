@@ -35,6 +35,8 @@ struct Package {
     name: String,
     repository: String,
     commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
 }
 fn title(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 180 && !s.chars().any(char::is_control)
@@ -42,7 +44,7 @@ fn title(s: &str) -> bool {
 pub fn handle(
     req: Market,
     read: impl FnOnce(&Url) -> Result<Value, String>,
-    checkout: impl FnOnce(&str, &str) -> Result<git::InstallPreview, String>,
+    checkout: impl FnOnce(&str, &str, Option<&str>) -> Result<git::InstallPreview, String>,
 ) -> Result<Value, String> {
     handle_with_recommended(
         req,
@@ -58,7 +60,7 @@ pub fn handle_with_recommended(
     req: Market,
     read: impl FnOnce(&Url) -> Result<Value, String>,
     recommended: impl FnOnce() -> Result<Value, String>,
-    checkout: impl FnOnce(&str, &str) -> Result<git::InstallPreview, String>,
+    checkout: impl FnOnce(&str, &str, Option<&str>) -> Result<git::InstallPreview, String>,
 ) -> Result<Value, String> {
     let (raw, origin) = match &req {
         Market::List { url } | Market::Preview { url, .. } => {
@@ -78,7 +80,11 @@ pub fn handle_with_recommended(
         .iter()
         .find(|p| p.package_id == package_id)
         .ok_or("Package unavailable in this marketplace.")?;
-    let release = checkout(&package.repository, &package.commit)?;
+    let release = checkout(
+        &package.repository,
+        &package.commit,
+        package.path.as_deref(),
+    )?;
     if release.commit.as_ref() != Some(&package.commit)
         || release.bundle.manifest.package_id != package.package_id
     {
@@ -99,6 +105,9 @@ fn validate(raw: Value) -> Result<Catalog, String> {
                 || !title(&p.name)
                 || !ids.insert(&p.package_id)
                 || git::remote(&p.repository).is_err()
+                || p.path
+                    .as_deref()
+                    .is_some_and(|sub| git::validate_subpath(sub).is_err())
                 || !matches!(p.commit.len(), 40 | 64)
                 || !p.commit.bytes().all(|c| c.is_ascii_hexdigit())
         })
@@ -119,8 +128,8 @@ pub fn review_file(
     use std::io::Write;
     let origin = git::remote(url)?;
     let bundle = git::at_commit(repository, commit)?;
-    if bundle.manifest.folder() != "addons" {
-        return Err("Only reviewed add-ons belong in this catalog.".into());
+    if !matches!(bundle.manifest.folder(), "addons" | "connectors") {
+        return Err("Only reviewed add-ons and connectors belong in this catalog.".into());
     }
     let payload = json!({"repository":origin,"commit":commit,"bundle":bundle});
     let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
@@ -155,7 +164,7 @@ pub fn review_file(
     let raw = match std::fs::read(output) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "Invalid existing catalog")?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            json!({"schemaVersion":1,"name":"Recommended add-ons","packages":[]})
+            json!({"schemaVersion":1,"name":"Recommended packages","packages":[]})
         }
         Err(e) => return Err(e.to_string()),
     };
@@ -165,6 +174,7 @@ pub fn review_file(
         name: bundle.manifest.name,
         repository: origin,
         commit: commit.to_owned(),
+        path: None,
     };
     if let Some(prior) = catalog
         .packages
@@ -215,7 +225,7 @@ pub async fn artifact_market(request: Market) -> Result<Value, String> {
                     None,
                 )
             },
-            |repo, commit| git::preview_ref(repo, Some(commit)),
+            |repo, commit, path| git::preview_ref_at(repo, Some(commit), path),
         )
     })
     .await

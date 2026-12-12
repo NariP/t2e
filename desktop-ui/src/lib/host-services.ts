@@ -1,25 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import polish from "../../../integrations/gemini-polish/artifact.json";
-import type { Manifest } from "../features/artifacts/author";
 import { library } from "../features/artifacts/client";
-import { type InstalledBundle, reviewedAddon } from "../features/artifacts/reviewed";
 import { bindConnector } from "../features/organizations/connector-policy";
 import { readDirectory, updateDirectory } from "../features/organizations/store";
 import { displayLanguage } from "./error-text";
 import { ORGS, PERSONAL, currentOrg } from "./orgs";
 
-type Installed = InstalledBundle & { id: string; revision: string };
-const isPolish = reviewedAddon(polish, {});
-const installPolish = (org: string) =>
-  library.install(
-    {
-      origin: `local:gemini-text/${org}`,
-      commit: null,
-      bundle: { manifest: polish as Manifest, files: {} },
-    },
-    { organization: org },
-  );
-async function bindPolish(connectorId: string, org: string, account: unknown) {
+async function bindPolish(connectorId: string, org: string, origin: string, account: unknown) {
   const dir = await readDirectory();
   const service = dir.accounts.find((a) => a.id === account)?.service;
   if (
@@ -29,8 +15,10 @@ async function bindPolish(connectorId: string, org: string, account: unknown) {
     )
   )
     return;
+  if (new URL(origin).origin !== "https://generativelanguage.googleapis.com")
+    throw Error("커넥터 자격 설정에서 이 주소에 사용할 계정을 먼저 연결해 주세요.");
   await updateDirectory((s) =>
-    bindConnector(s, { connectorId, organization: org, origin: polish.baseUrl }, service),
+    bindConnector(s, { connectorId, organization: org, origin }, service),
   );
 }
 async function weatherCommand(command: string, args: Record<string, unknown>) {
@@ -52,12 +40,21 @@ async function weatherCommand(command: string, args: Record<string, unknown>) {
 export async function serviceCommand(command: string, args: Record<string, unknown>) {
   if (command.startsWith("weather_")) return weatherCommand(command, args);
   const org = args.org ?? (currentOrg === "all" ? PERSONAL : currentOrg);
-  if (!ORGS.some((row) => row.id === org)) throw Error("사용할 조직을 선택해 주세요.");
+  if (typeof org !== "string" || !ORGS.some((row) => row.id === org))
+    throw Error("사용할 조직을 선택해 주세요.");
   const context = { organization: org };
-  const rows = await invoke<Installed[]>("artifact_library", { request: { op: "list", context } });
-  const item = rows.find(isPolish) ?? (await installPolish(String(org)));
-  if (item) await bindPolish(item.id, String(org), args.accountId);
-  if (!item) throw Error("이 조직에 Gemini 글 다듬기 커넥터를 설치해 주세요.");
+  const connectors = (await library.list(context)).filter(
+    (item) => item.origin && item.bundle.manifest.kind === "connector",
+  );
+  const item =
+    connectors.find(({ bundle }) => bundle.manifest.provider === "geminiText") ??
+    connectors.find(({ bundle }) =>
+      bundle.manifest.actions?.some((action) => action.id === "polish"),
+    );
+  const origin = item?.bundle.manifest.baseUrl;
+  if (!item || !origin)
+    throw Error("이 조직에 Gemini 글 다듬기 커넥터를 추천 목록에서 설치해 주세요.");
+  await bindPolish(item.id, org, origin, args.accountId);
   const r = await invoke<{ text: string; model: string; tokens: number | null }>(
     "run_artifact_action",
     {
