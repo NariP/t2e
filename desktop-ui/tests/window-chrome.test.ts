@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { applyWindowChrome, isMacDesktopOverlay } from "../src/lib/window-chrome.ts";
@@ -29,4 +30,80 @@ test("applying and clearing window chrome updates only the root overlay attribut
   applyWindowChrome(document, false);
   assert.equal(root.hasAttribute("data-window-chrome"), false);
   assert.equal(root.dataset.theme, "dark");
+});
+
+const layout = readFileSync(new URL("../src/shell-layout.css", import.meta.url), "utf8");
+const { window } = new JSDOM(`<style>${layout}</style>`);
+const rules = Array.from(window.document.styleSheets[0].cssRules);
+const desktop = "(min-width: 701px)";
+const narrow = "(max-width: 700px)";
+const overlay = ':root[data-window-chrome="macos-overlay"]';
+const topbar = ".compact-shell .main-shell > .topbar";
+const panel = ".workbench:has(.compact-shell) > .workbench-panel";
+
+function style(selector: string, media?: string) {
+  const scoped = media
+    ? rules.flatMap((rule) => {
+        if (rule instanceof window.CSSMediaRule && rule.conditionText === media)
+          return Array.from(rule.cssRules);
+        return [];
+      })
+    : rules;
+  const match = scoped.find(
+    (rule) =>
+      rule instanceof window.CSSStyleRule &&
+      rule.selectorText.split(",").some((part) => part.trim() === selector),
+  );
+  assert.ok(
+    match instanceof window.CSSStyleRule,
+    `Missing ${selector} in ${media ?? "base styles"}`,
+  );
+  return match.style;
+}
+
+test("macOS traffic lights are centered on the 40px overlay header", () => {
+  const source = readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8");
+  assert.match(source, /\.traffic_light_position\(tauri::LogicalPosition::new\(14\.0, 20\.0\)\)/u);
+});
+
+test("the compact topbar fits 32px actions and reserves space for reopening the panel", () => {
+  const bar = style(topbar);
+  assert.equal(bar.height, "40px");
+  assert.equal(bar.minHeight, "40px");
+  const reopen = style(".workbench:has(.compact-shell) > .panel-reopen");
+  assert.equal(reopen.top, "4px");
+  assert.equal(reopen.right, "8px");
+  assert.equal(reopen.width, "32px");
+  assert.equal(reopen.height, "32px");
+  assert.equal(style(`.workbench:has(> .panel-reopen) ${topbar}`).paddingRight, "44px");
+  for (const selector of [
+    ".compact-shell .topbar-right > button",
+    ".compact-shell .topbar-right .energy-trigger",
+  ]) {
+    const action = style(selector);
+    assert.equal(action.width, "32px");
+    assert.equal(action.height, "32px");
+    assert.equal(action.padding, "6px");
+  }
+});
+
+test("the desktop rail and both panel modes start below the same 40px header", () => {
+  assert.equal(style(`${overlay} .workbench .compact-shell .sidebar`, desktop).paddingTop, "40px");
+  assert.equal(style(`${overlay} .compact-shell .sidebar-heading::before`, desktop).height, "40px");
+  assert.equal(style(`${overlay} ${topbar}`, desktop).paddingLeft, "36px");
+  for (const selector of [
+    panel,
+    ".workbench.panel-expanded:has(.compact-shell) > .workbench-panel",
+  ]) {
+    const pane = style(selector, desktop);
+    assert.equal(pane.marginTop, "40px");
+    assert.equal(pane.height, "calc(100dvh - 44px)");
+  }
+});
+
+test("narrow windows clear the traffic lights and use the remaining height for the panel", () => {
+  assert.equal(style(`${overlay} ${topbar}`, narrow).paddingLeft, "80px");
+  const pane = style(panel, narrow);
+  assert.equal(pane.top, "40px");
+  assert.equal(pane.height, "calc(100dvh - 40px)");
 });

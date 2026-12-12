@@ -17,8 +17,8 @@
   background: transparent;
 }
 .compact-shell .main-shell > .topbar {
-  height: 48px;
-  min-height: 48px;
+  height: 40px;
+  min-height: 40px;
   flex: none;
   padding: 0 8px 0 14px;
   border: 0;
@@ -43,14 +43,14 @@
   gap: 2px;
 }
 .workbench:has(> .panel-reopen) .compact-shell .main-shell > .topbar {
-  padding-right: 52px;
+  padding-right: 44px;
 }
 .workbench:has(.compact-shell) > .panel-reopen {
   z-index: 46;
   top: 4px;
   right: 8px;
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -63,9 +63,9 @@
 }
 .compact-shell .topbar-right > button,
 .compact-shell .topbar-right .energy-trigger {
-  width: 40px;
-  height: 40px;
-  padding: 10px;
+  width: 32px;
+  height: 32px;
+  padding: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -168,13 +168,13 @@
 }
 @media (min-width: 701px) {
   :root[data-window-chrome="macos-overlay"] .workbench .compact-shell .sidebar {
-    padding-top: 48px;
+    padding-top: 40px;
   }
   :root[data-window-chrome="macos-overlay"] .compact-shell .sidebar-heading::before {
     content: "";
     position: absolute;
     inset: 0 0 auto;
-    height: 48px;
+    height: 40px;
   }
   :root[data-window-chrome="macos-overlay"] .compact-shell .main-shell > .topbar {
     padding-left: 36px;
@@ -209,8 +209,8 @@
     --sidebar-size: 52px;
   }
   .workbench:has(.compact-shell) > .workbench-panel {
-    margin: 48px 4px 4px 0;
-    height: calc(100dvh - 52px);
+    margin: 40px 4px 4px 0;
+    height: calc(100dvh - 44px);
     border: 1px solid var(--canvas-border);
     border-radius: 14px;
     box-shadow: var(--shadow-canvas);
@@ -224,8 +224,8 @@
     border-radius: 0 0 14px 14px;
   }
   .workbench.panel-expanded:has(.compact-shell) > .workbench-panel {
-    margin: 48px 4px 4px 8px;
-    height: calc(100dvh - 52px);
+    margin: 40px 4px 4px 8px;
+    height: calc(100dvh - 44px);
     width: calc(100% - 12px);
   }
 }
@@ -238,7 +238,7 @@
     padding: 0 6px;
   }
   :root[data-window-chrome="macos-overlay"] .compact-shell .main-shell > .topbar {
-    padding-left: 84px;
+    padding-left: 80px;
   }
   .compact-shell .sidebar.open {
     background: var(--canvas);
@@ -250,8 +250,8 @@
 
 @media (max-width: 700px) {
   .workbench:has(.compact-shell) > .workbench-panel {
-    top: 48px;
-    height: calc(100dvh - 48px);
+    top: 40px;
+    height: calc(100dvh - 40px);
   }
 }
 
