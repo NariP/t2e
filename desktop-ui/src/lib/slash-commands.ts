@@ -60,6 +60,12 @@ export const slashCommands = [
   { name: "memory", label: "메모리", description: "프로젝트 메모리 보기", panel: "memory" },
   { name: "changes", label: "변경 파일", description: "프로젝트 변경 사항 보기", panel: "changes" },
   { name: "artifacts", label: "결과물", description: "생성한 파일 모아 보기", panel: "artifacts" },
+  {
+    name: "swarm",
+    label: "협업 보드",
+    description: "프로젝트 태스크 점유·완료와 인계 멘션 확인",
+    panel: "swarm",
+  },
   { name: "review", label: "상호 리뷰", description: "Claude·Codex 리뷰 도구", panel: "review" },
   { name: "skills", label: "스킬", description: "전역·프로젝트 스킬 관리", panel: "skills" },
   { name: "agents", label: "실행 현황", description: "에이전트 작업 상태", panel: "agents" },
