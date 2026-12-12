@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { inspectCommitGovernance, inspectSpecIntegrity } from "../../scripts/spec-gate.mjs";
 
 async function seedFixture(root, { includeSpec = true, docsLink = "../SPEC.md" } = {}) {
@@ -135,4 +137,146 @@ test("inspectCommitGovernance enforces Spec-Ref, SPEC.md, or tests while support
     }).errors,
     [],
   );
+});
+
+const gate = fileURLToPath(new URL("../../scripts/spec-gate.mjs", import.meta.url));
+
+const shards = {
+  "README.md": "# Spec\n\n- [One](01-one.md): N-01\n- [Two](./02-two.md#rows)\n",
+  "01-one.md": "## One\n\n| ID | Name |\n|---|---|\n| N-01 | One |\n\nChecked by AC-01.\n",
+  "02-two.md": "## Two\n\n| `F01-01` | Two |\n\n### 5.x Excluded\n\n| N-98 | Deferred |\n",
+};
+
+async function seedShards(
+  t,
+  { files = {}, includeSpec = false, docsLink = "spec/README.md" } = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), "t2e-spec-shards-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await seedFixture(root, { includeSpec, docsLink });
+  await mkdir(join(root, "docs/spec"));
+  for (const [name, text] of Object.entries({ ...shards, ...files }))
+    if (text !== null) await writeFile(join(root, "docs/spec", name), text);
+  return root;
+}
+
+test("a spec split into docs/spec shards passes without SPEC.md and counts as a present spec", async (t) => {
+  const root = await seedShards(t);
+  const result = await inspectSpecIntegrity(root);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.hasSpec, true);
+  const cli = spawnSync(process.execPath, [gate], { cwd: root, encoding: "utf8" });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /spec=split/);
+  await rm(join(root, "docs/spec/01-one.md"));
+  const broken = spawnSync(process.execPath, [gate], { cwd: root, encoding: "utf8" });
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /broken link target: 01-one\.md/);
+});
+
+test("split shards report missing, unknown and repeated IDs with the files that hold them", async (t) => {
+  const missing = await inspectSpecIntegrity(
+    await seedShards(t, { files: { "01-one.md": "## One\n\nOnly mentions N-01 and AC-010.\n" } }),
+  );
+  assert.deepEqual(missing.errors, [
+    'release-scope.json feature "N-01" is missing from docs/spec active tables',
+    'release-scope.json acceptance "AC-01" is missing from docs/spec',
+  ]);
+  const extra = await inspectSpecIntegrity(
+    await seedShards(t, {
+      files: { "02-two.md": "| F01-01 | Two |\n| N-01 | Again |\n| F09-09 | Extra |\n" },
+    }),
+  );
+  assert.deepEqual(extra.errors, [
+    'docs/spec active feature "F09-09" is missing from release-scope.json',
+    'docs/spec defines "N-01" more than once: 01-one.md, 02-two.md',
+  ]);
+  const twice = await inspectSpecIntegrity(
+    await seedShards(t, {
+      files: { "01-one.md": "| N-01 | One |\n| AC-01 | a |\n| AC-01 | b |\n" },
+    }),
+  );
+  assert.deepEqual(twice.errors, [
+    'docs/spec defines "AC-01" more than once: 01-one.md, 01-one.md',
+  ]);
+});
+
+test("IDs in code samples, the excluded section or the index do not count as shard definitions", async (t) => {
+  const result = await inspectSpecIntegrity(
+    await seedShards(t, {
+      files: {
+        "01-one.md":
+          "```md\n| N-01 | Sample |\n```\n\n### 5.x Excluded\n\nAC-01\n\n## Next\n\ntext\n",
+        "README.md": "| N-01 | [One](01-one.md) |\n\nAC-01 [Two](02-two.md)\n",
+      },
+    }),
+  );
+  assert.deepEqual(result.errors, [
+    'release-scope.json feature "N-01" is missing from docs/spec active tables',
+    'release-scope.json acceptance "AC-01" is missing from docs/spec',
+  ]);
+});
+
+test("the shard index must exist, link every shard and have no broken or missing private links", async (t) => {
+  const noIndex = await inspectSpecIntegrity(await seedShards(t, { files: { "README.md": null } }));
+  assert.ok(noIndex.errors.includes("docs/spec/README.md index is missing"));
+  const links = await inspectSpecIntegrity(
+    await seedShards(t, {
+      files: { "README.md": "[One](01-one.md) [Gone](03-gone.md) [Plan](../../plans/goal.md)\n" },
+    }),
+  );
+  assert.deepEqual(links.errors, [
+    "docs/spec/README.md has broken link target: 03-gone.md",
+    "docs/spec/README.md has broken link target: ../../plans/goal.md",
+    "docs/spec/README.md does not link shard: 02-two.md",
+  ]);
+});
+
+test("shard file names outside ASCII are matched whether the link is encoded or not", async (t) => {
+  for (const link of ["03-\uac1c\uc694.md", encodeURI("03-\uac1c\uc694.md")]) {
+    const root = await seedShards(t, {
+      files: {
+        "03-\uac1c\uc694.md": "## More\n",
+        "README.md": `${shards["README.md"]}- [More](${link})\n`,
+      },
+    });
+    assert.deepEqual((await inspectSpecIntegrity(root)).errors, []);
+  }
+});
+
+test("without any spec, links to the private shards are skipped and an empty docs/spec is not a spec", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "t2e-spec-none-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await seedFixture(root, { includeSpec: false, docsLink: "spec/README.md" });
+  await mkdir(join(root, "docs/spec"));
+  const result = await inspectSpecIntegrity(root);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.hasSpec, false);
+  const cli = spawnSync(process.execPath, [gate], { cwd: root, encoding: "utf8" });
+  assert.match(cli.stdout, /spec=open-source/);
+});
+
+test("when both layouts exist each one is checked", async (t) => {
+  const root = await seedShards(t, { includeSpec: true });
+  assert.deepEqual((await inspectSpecIntegrity(root)).errors, []);
+  const text = await readFile(join(root, "SPEC.md"), "utf8");
+  await writeFile(join(root, "SPEC.md"), text.replace("| N-01 | One |\n", ""));
+  await writeFile(join(root, "docs/spec/02-two.md"), "## Two\n");
+  assert.deepEqual((await inspectSpecIntegrity(root)).errors, [
+    'release-scope.json feature "N-01" is missing from SPEC.md active tables',
+    'release-scope.json feature "F01-01" is missing from docs/spec active tables',
+  ]);
+});
+
+test("a staged spec shard satisfies the commit rule like SPEC.md does", () => {
+  for (const type of ["Feat", "Fix"])
+    assert.deepEqual(
+      inspectCommitGovernance({
+        stagedFiles: ["desktop-ui/src/app.tsx", "docs/spec/01-one.md"],
+        message: `${type}: Change\n`,
+        scopeIds: new Set(["N-01"]),
+        hasSpec: true,
+      }).errors,
+      [],
+    );
 });
