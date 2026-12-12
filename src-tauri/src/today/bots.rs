@@ -441,6 +441,26 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
     tx.commit().map_err(err)?;
     Ok(result)
 }
+pub(crate) fn include_project(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    org: &str,
+    project: &str,
+) -> Result<()> {
+    let mut d = definition(tx, org, id)?;
+    if d.projects.is_empty() || d.projects.iter().any(|p| p == project) {
+        return Ok(());
+    }
+    d.projects.push(project.to_owned());
+    let raw = serde_json::to_string(&d).map_err(err)?;
+    tx.execute(
+        "UPDATE bot_config SET definition=?, revision=revision+1 WHERE bot=?",
+        params![raw, id],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
 pub fn covers(db: &Connection, id: &str, org: &str, project: &str) -> Result<bool> {
     let d = definition(db, org, id)?;
     Ok(d.projects.is_empty() || d.projects.iter().any(|x| x == project))
@@ -479,7 +499,7 @@ pub fn prompt(db: &Connection, thread: &str) -> Result<String> {
         };
     };
     let d = definition(db, &org, &id)?;
-    let base = format!("Bot role and allowed project scope (user-approved): {}. Use read-only and built-in T2E actions. Everything you ask of T2E goes through T2E tools; T2E never acts on code blocks in your answer. Read your definition, memory, allowed projects and tasks with bots. Edit memory lines with bot_remember. Propose a change to your own responsibility, skills, scope or runner with bot_suggest_change; the user must approve it. For ordered multi-step work call flow_propose and put its returned show block in your answer; the user approves the draft before any step runs. Split a large job with bot_plan before bot_run. Never approve a proposal on behalf of the user.",json!(d));
+    let base = format!("Bot role and allowed project scope (user-approved): {}. Use read-only and built-in T2E actions. Everything you ask of T2E goes through T2E tools; T2E never acts on code blocks in your answer. Read your definition, memory, allowed projects and tasks with bots. Edit memory lines with bot_remember. Propose a change to your own responsibility, skills, scope or runner with bot_suggest_change; the user must approve it. For ordered multi-step work call flow_propose and put its returned show block in your answer; the user approves the draft before any step runs. If no allowed project is connected, ask for approval with start_project {{action:\"create\",name}}, then use created.id with bot_run. Split a large job with bot_plan before bot_run. Never approve a proposal on behalf of the user.",json!(d));
     Ok(format!("{base}\n{}", autonomy_rule(db, &id)?))
 }
 fn autonomy_rule(db: &Connection, bot: &str) -> Result<&'static str> {

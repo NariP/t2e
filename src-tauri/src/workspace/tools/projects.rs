@@ -3,17 +3,25 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
+mod managed;
+
 const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS project_manage_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM project_manage_approvals WHERE expires<unixepoch()";
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start or manage projects.".into());
     }
-    match word(args, "action").as_str() {
+    let action = word(args, "action");
+    let bot = crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?;
+    if bot.is_some() && action != "create" {
+        return Err("Bot chats can only create managed projects. Use bot_run to delegate work; connecting or disconnecting folders is unavailable.".into());
+    }
+    match action.as_str() {
+        "create" => managed::create(ctx, scope, args, bot.as_ref().map(|(id, _)| id.as_str())),
         "" | "start" => start(ctx, scope, args),
         "connect" => connect(ctx, scope, args),
         "disconnect" => disconnect(ctx, scope, args),
-        _ => Err("Choose action: start, connect or disconnect.".into()),
+        _ => Err("Choose action: start, create, connect or disconnect.".into()),
     }
 }
 
@@ -198,6 +206,36 @@ fn start(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     }))
 }
 
+fn approval(
+    ctx: &Context,
+    args: &Value,
+    call_key: &str,
+    title: String,
+    details: String,
+    operation: &str,
+) -> Result<Option<Value>> {
+    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
+    if let Some(value) = args.get("confirmToken").filter(|v| !v.is_null()) {
+        let token = value.as_str().ok_or("Invalid approval token.")?;
+        let used = ctx.db.execute(
+            "DELETE FROM project_manage_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch()",
+            params![token, ctx.thread, call_key],
+        ).map_err(error)?;
+        if used != 1 {
+            return Err("This approval expired or does not match the request. Ask again.".into());
+        }
+        return Ok(None);
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    ctx.db.execute(
+        "INSERT INTO project_manage_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
+        params![token, ctx.thread, call_key],
+    ).map_err(error)?;
+    Ok(Some(json!({"approvalRequired": {
+        "title": title, "details": details, "operation": operation, "token": token,
+    }})))
+}
+
 fn connect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let org = organization(ctx.root, scope, args)?;
     let raw_path = args["path"]
@@ -236,7 +274,6 @@ fn connect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if other_org {
         return Err("Folder already belongs to another organization.".into());
     }
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
     let call_key = json!({
         "action": "connect",
         "org": org,
@@ -244,57 +281,38 @@ fn connect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         "name": custom_name,
     })
     .to_string();
-    if let Some(token) = args["confirmToken"].as_str() {
-        let used: Option<String> = ctx
-            .db
-            .query_row(
-                "DELETE FROM project_manage_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                params![token, ctx.thread, call_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        if used.is_none() {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
-        let connected =
-            crate::workspace::model::imported_folders::connect(ctx.db, &org, canonical, None)?;
-        let id = connected["id"]
-            .as_str()
-            .ok_or("Failed to connect project.")?
-            .to_owned();
-        if let Some(name) = &custom_name {
-            ctx.db
-                .execute("UPDATE spaces SET name=? WHERE id=?", params![name, id])
-                .map_err(error)?;
-        }
-        let saved_name: String = ctx
-            .db
-            .query_row("SELECT name FROM spaces WHERE id=?", [&id], |r| r.get(0))
-            .map_err(error)?;
-        return Ok(json!({
-            "connected": {
-                "id": id,
-                "name": saved_name,
-                "org": org,
-                "path": canonical,
-            }
-        }));
-    }
     let display_name = custom_name.as_deref().unwrap_or(default_name);
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
-        .execute(
-            "INSERT INTO project_manage_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, call_key],
-        )
+    if let Some(card) = approval(
+        ctx,
+        args,
+        &call_key,
+        format!("프로젝트 연결 · {display_name}"),
+        format!("조직: {org}\n폴더: {canonical}"),
+        "create",
+    )? {
+        return Ok(card);
+    }
+    let connected =
+        crate::workspace::model::imported_folders::connect(ctx.db, &org, canonical, None)?;
+    let id = connected["id"]
+        .as_str()
+        .ok_or("Failed to connect project.")?
+        .to_owned();
+    if let Some(name) = &custom_name {
+        ctx.db
+            .execute("UPDATE spaces SET name=? WHERE id=?", params![name, id])
+            .map_err(error)?;
+    }
+    let saved_name: String = ctx
+        .db
+        .query_row("SELECT name FROM spaces WHERE id=?", [&id], |r| r.get(0))
         .map_err(error)?;
     Ok(json!({
-        "approvalRequired": {
-            "title": format!("프로젝트 연결 · {display_name}"),
-            "details": format!("조직: {org}\n폴더: {canonical}"),
-            "operation": "create",
-            "token": token,
+        "connected": {
+            "id": id,
+            "name": saved_name,
+            "org": org,
+            "path": canonical,
         }
     }))
 }
@@ -333,63 +351,43 @@ fn disconnect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
                 .into(),
         );
     }
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
     let call_key = json!({
         "action": "disconnect",
         "projectId": project_id,
         "org": project_org,
     })
     .to_string();
-    if let Some(token) = args["confirmToken"].as_str() {
-        let used: Option<String> = ctx
-            .db
-            .query_row(
-                "DELETE FROM project_manage_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                params![token, ctx.thread, call_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        if used.is_none() {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
-        if project_busy(ctx.db, project_id)? {
-            return Err(
-                "This project has an active running conversation. Wait for it to finish before disconnecting."
-                    .into(),
-            );
-        }
-        let changed = ctx
-            .db
-            .execute(
-                "UPDATE spaces SET connected=0 WHERE id=? AND kind='project' AND connected=1",
-                [project_id],
-            )
-            .map_err(error)?;
-        if changed != 1 {
-            return Err("Project is unavailable or already disconnected.".into());
-        }
-        return Ok(json!({
-            "disconnected": {
-                "id": project_id,
-                "name": name,
-                "org": project_org,
-            }
-        }));
+    if let Some(card) = approval(
+        ctx,
+        args,
+        &call_key,
+        format!("프로젝트 연결 해제 · {name}"),
+        format!("조직: {project_org}\n폴더: {path}"),
+        "delete",
+    )? {
+        return Ok(card);
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
+    if project_busy(ctx.db, project_id)? {
+        return Err(
+            "This project has an active running conversation. Wait for it to finish before disconnecting."
+                .into(),
+        );
+    }
+    let changed = ctx
+        .db
         .execute(
-            "INSERT INTO project_manage_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, call_key],
+            "UPDATE spaces SET connected=0 WHERE id=? AND kind='project' AND connected=1",
+            [project_id],
         )
         .map_err(error)?;
+    if changed != 1 {
+        return Err("Project is unavailable or already disconnected.".into());
+    }
     Ok(json!({
-        "approvalRequired": {
-            "title": format!("프로젝트 연결 해제 · {name}"),
-            "details": format!("조직: {project_org}\n폴더: {path}"),
-            "operation": "delete",
-            "token": token,
+        "disconnected": {
+            "id": project_id,
+            "name": name,
+            "org": project_org,
         }
     }))
 }

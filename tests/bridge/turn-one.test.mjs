@@ -20,6 +20,7 @@ import {
   description,
   fixedRules,
   isAction,
+  needsAppToolApproval,
   offer,
   toolHelp,
 } from "../../integrations/agent-bridge/app-tools.ts";
@@ -33,7 +34,7 @@ const declared = JSON.parse(
 );
 const names = declared.map((tool) => tool.name);
 
-async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {} } = {}) {
+async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {}, respond } = {}) {
   const root = mkdtempSync(join(tmpdir(), "t2e-turn-one-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dirs = Object.fromEntries(["home", "work", "log"].map((name) => [name, join(root, name)]));
@@ -64,6 +65,8 @@ async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {}
     const timer = setTimeout(() => reject(Error("the bridge did not finish")), 20000);
     createInterface({ input: child.stdout }).on("line", (line) => {
       const event = JSON.parse(line);
+      const reply = respond?.(event);
+      if (reply) child.stdin.write(`${JSON.stringify(reply)}\n`);
       if (event.type !== "done") return;
       clearTimeout(timer);
       resolve(event);
@@ -207,9 +210,49 @@ test("a bot chat is offered only bot chat actions from its first turn", () => {
   offer([...names, "help"], declared, true);
   assert.deepEqual(claudeToolNames(), ["t2e"]);
   assert.ok(isAction("bot_run") && isAction("help"));
+  assert.ok(isAction("start_project"));
+  assert.equal(needsAppToolApproval("start_project", { action: "create" }), false);
+  assert.equal(needsAppToolApproval("start_project", { action: "start" }), true);
   assert.ok(!isAction("terminal") && !isAction("desktop"));
   offer(names, declared);
   assert.ok(isAction("terminal") && isAction("desktop"));
+});
+
+test("a bot gets one managed project card and only approval forwards its token", async (t) => {
+  const args = { action: "create", name: "Research" };
+  const card = {
+    title: "작업용 프로젝트 만들기 · Research",
+    details: "조직: work",
+    operation: "create",
+    token: "one-time",
+  };
+  for (const allow of [true, false]) {
+    const calls = [];
+    const approvals = [];
+    await run(t, { botChat: true, permissionMode: "guarded" }, undefined, {
+      kind: "codex",
+      env: {
+        FAKE_TOOL_CALL: JSON.stringify({ action: "start_project", input: JSON.stringify(args) }),
+      },
+      respond(event) {
+        if (event.type === "approval") {
+          approvals.push([event.title, event.details, event.operation]);
+          return { type: "answer", id: event.id, allow };
+        }
+        if (event.type === "app_tool") {
+          calls.push([event.action, event.args]);
+          const result = event.args.confirmToken
+            ? { created: { id: "new" } }
+            : { approvalRequired: card };
+          return { type: "tool_result", id: event.id, result };
+        }
+      },
+    });
+    assert.deepEqual(approvals, [[card.title, card.details, card.operation]]);
+    const expected = [["start_project", args]];
+    if (allow) expected.push(["start_project", { ...args, confirmToken: card.token }]);
+    assert.deepEqual(calls, expected);
+  }
 });
 
 test("a bot chat cannot reach a refused tool directly or through help", async (t) => {

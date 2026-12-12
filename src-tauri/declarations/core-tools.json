@@ -526,10 +526,12 @@
   },
   {
     "name": "start_project",
+    "botChat": true,
     "batch": {"safety": "approval_required"},
     "mutating": true,
-    "description": "start_project:{action?:start|connect|disconnect,projectId?,provider?:claude|codex|gemini,prompt?,sessionId?,model?,effort?,path?,name?,org?,confirmToken?} starts work in a visible connected project or connects/disconnects a workspace folder after user approval.",
+    "description": "start_project:{action?:start|create|connect|disconnect,projectId?,provider?:claude|codex|gemini,prompt?,sessionId?,model?,effort?,path?,name?,org?,confirmToken?} starts work or manages folders with approval. Bot chats allow only create (name) to create and connect a managed folder with user approval.",
     "readOnlyActions": [
+      "create",
       "connect",
       "disconnect"
     ]
