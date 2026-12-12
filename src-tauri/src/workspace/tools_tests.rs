@@ -1320,3 +1320,101 @@ fn adding_a_tool_means_declaring_it_and_giving_it_one_dispatch_arm() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn codemode_batch_chains_real_scoped_reads_and_stops_on_a_tool_error() {
+    let f = fixture();
+    let declared = declared()
+        .unwrap()
+        .iter()
+        .find(|t| t.name == "codemode_batch")
+        .unwrap();
+    assert!(!declared.mutating);
+    let plan = json!({"steps":[
+        {"id":"matches","tool":"sessions","args":{"query":"contract"}},
+        {"id":"history","tool":"conversation_history","args":{"sessionId":"$prev.matches.sessions.0.id","latest":true,"limit":1}},
+        {"id":"blocked","tool":"session_messages","args":{"sessionId":f.foreign}},
+        {"id":"later","tool":"memory_list","args":{}}
+    ]});
+    let result = call_as(
+        &f.db,
+        &f.thread,
+        "codemode_batch",
+        &plan,
+        &|_| panic!("unexpected effect"),
+        true,
+    );
+    assert_eq!(result["status"], "executed", "{result}");
+    assert_eq!(
+        result["completed"][1]["output"]["messages"][0]["text"],
+        "Two clauses need a second look"
+    );
+    assert_eq!(result["failedStepId"], "blocked");
+    assert!(result["completed"][2]["error"].is_string());
+    assert_eq!(result["skippedStepIds"], json!(["later"]));
+    assert!(!result.to_string().contains("Keep this elsewhere"));
+}
+
+#[test]
+fn codemode_batch_preflights_the_whole_plan_even_in_writable_conversations() {
+    let f = fixture();
+    for (tool, args, class) in [
+        (
+            "memory_save",
+            json!({"title":"blocked","content":"fixture"}),
+            "write",
+        ),
+        (
+            "send_session",
+            json!({"targetId":f.sibling,"instruction":"fixture"}),
+            "external_send",
+        ),
+        ("inbox_reply", json!({}), "external_send"),
+        (
+            "wait_for",
+            json!({"kind":"time","reason":"fixture","timeoutMinutes":1}),
+            "wait",
+        ),
+        ("bot_propose", json!({}), "approval_required"),
+        ("codemode_batch", json!({"steps":[]}), "approval_required"),
+        ("terminal", json!({"action":"write"}), "write"),
+        ("skills", json!({"action":"$prev.first.action"}), "write"),
+        ("git", json!({"operation":"push"}), "external_send"),
+        ("generate", json!({}), "approval_required"),
+        ("session_manage", json!({}), "approval_required"),
+        ("github_actions", json!({"request":{}}), "approval_required"),
+        ("unknown", json!({}), "approval_required"),
+    ] {
+        let changes = f.db.total_changes();
+        let result = call_noting(
+            &f.db,
+            &f.thread,
+            "codemode_batch",
+            &json!({"steps":[
+                {"id":"first","tool":"sessions","args":{"query":"$prev.missing.id"}},
+                {"id":"unsafe","tool":tool,"args":args}
+            ]}),
+            &|_| panic!("unexpected effect"),
+        );
+        assert_eq!(result["status"], "needs_approval", "{tool}: {result}");
+        assert_eq!(result["blockedStepId"], "unsafe");
+        assert_eq!(result["safetyClass"], class, "{tool}");
+        assert_eq!(f.db.total_changes(), changes);
+    }
+}
+
+#[test]
+fn codemode_batch_accepts_only_static_read_actions_on_mixed_tools() {
+    let f = fixture();
+    let result = call(
+        &f.db,
+        &f.thread,
+        "codemode_batch",
+        &json!({"steps":[
+            {"id":"list","tool":"terminal","args":{"action":"list"}},
+            {"id":"sessions","tool":"sessions","args":{"projectId":"$prev.list.projectId"}}
+        ]}),
+    );
+    assert_eq!(result["status"], "executed", "{result}");
+    assert_eq!(result["completed"][1]["output"]["total"], 2);
+}

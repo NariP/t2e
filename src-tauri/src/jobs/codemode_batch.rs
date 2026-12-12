@@ -69,31 +69,86 @@ pub(crate) enum BatchDecision {
     },
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct BatchPolicy {
+    safety: Option<ToolSafetyClass>,
+    actions: Vec<String>,
+    operations: Vec<String>,
+    sends: Vec<String>,
+    without: Vec<String>,
+}
+
+fn declaration(name: &str) -> Option<&'static crate::workspace::tools::Declaration> {
+    crate::workspace::tools::declared()
+        .ok()?
+        .iter()
+        .find(|tool| tool.name == name)
+}
+
 pub(crate) fn classify_tool_safety(tool_name: &str) -> ToolSafetyClass {
+    if let Some(tool) = declaration(tool_name) {
+        return tool.batch.safety.unwrap_or(if tool.mutating {
+            ToolSafetyClass::Write
+        } else {
+            ToolSafetyClass::ApprovalRequired
+        });
+    }
     match tool_name {
-        "memory_list"
-        | "memory_get"
-        | "memory_search"
-        | "today_overview"
-        | "file_read"
-        | "list_files"
-        | "search_files"
-        | "git_status"
-        | "git_diff"
-        | "git_log"
-        | "bots"
-        | "routines_list"
-        | "inbox_list"
-        | "calendar_today"
-        | "open_threads" => ToolSafetyClass::ReadOnly,
-        "wait_for" | "short_wait" | "park_conversation" => ToolSafetyClass::Wait,
-        "inbox_reply" | "email_send" | "telegram_send" | "git_push" | "deploy_promote" => {
+        "memory_get" | "memory_search" | "today_overview" | "file_read" | "list_files"
+        | "search_files" | "git_status" | "git_diff" | "git_log" | "routines_list"
+        | "inbox_list" | "calendar_today" | "open_threads" => ToolSafetyClass::ReadOnly,
+        "wait" | "short_wait" | "park_conversation" => ToolSafetyClass::Wait,
+        "email_send" | "telegram_send" | "git_push" | "deploy_promote" => {
             ToolSafetyClass::ExternalSend
         }
-        "file_write" | "file_edit" | "file_delete" | "memory_save" | "bot_remember"
-        | "terminal_run" | "git_commit" => ToolSafetyClass::Write,
+        "file_write" | "file_edit" | "file_delete" | "terminal_run" | "git_commit" => {
+            ToolSafetyClass::Write
+        }
         _ => ToolSafetyClass::ApprovalRequired,
     }
+}
+
+fn step_safety(name: &str, args: &Value, requested: ToolSafetyClass) -> ToolSafetyClass {
+    use ToolSafetyClass::*;
+    if name == "codemode_batch" || args.get("confirmToken").is_some() {
+        return ApprovalRequired;
+    }
+    let fallback = classify_tool_safety(name);
+    if requested != ReadOnly && requested != fallback {
+        return requested;
+    }
+    let Some(tool) = declaration(name) else {
+        return fallback;
+    };
+    let rule = &tool.batch;
+    if !args.is_object() {
+        return fallback;
+    }
+    let matches = |key: &str, values: &[String]| {
+        let selector = match args.get(key) {
+            None => "",
+            Some(Value::String(value)) => value.as_str(),
+            _ => return false,
+        };
+        values.iter().any(|value| value == selector)
+    };
+    if matches("operation", &rule.sends) {
+        return ExternalSend;
+    }
+    if rule.actions.is_empty() && rule.operations.is_empty() && rule.without.is_empty() {
+        return fallback;
+    }
+    if (!rule.actions.is_empty() && !matches("action", &rule.actions))
+        || (!rule.operations.is_empty() && !matches("operation", &rule.operations))
+        || rule.without.iter().any(|key| {
+            args.get(key)
+                .is_some_and(|value| key != "refresh" || value != false)
+        })
+    {
+        return fallback;
+    }
+    ReadOnly
 }
 
 fn resolve_prev_string(raw: &str, outputs: &HashMap<String, Value>) -> Result<Value> {
@@ -109,9 +164,15 @@ fn resolve_prev_string(raw: &str, outputs: &HashMap<String, Value>) -> Result<Va
         .get(step_id)
         .ok_or_else(|| format!("Referenced prior step output '{step_id}' not found."))?;
     for key in parts {
-        cursor = cursor
-            .get(key)
-            .ok_or_else(|| format!("Field '{key}' not found in output of step '{step_id}'."))?;
+        cursor = match cursor {
+            Value::Array(items) => key
+                .parse::<usize>()
+                .ok()
+                .filter(|index| index.to_string() == key)
+                .and_then(|index| items.get(index)),
+            _ => cursor.get(key),
+        }
+        .ok_or_else(|| format!("Field '{key}' not found in output of step '{step_id}'."))?;
     }
     Ok(cursor.clone())
 }
@@ -165,7 +226,7 @@ where
     }
 
     for step in steps {
-        let safety_class = classifier(&step.tool);
+        let safety_class = step_safety(&step.tool, &step.args, classifier(&step.tool));
         if safety_class != ToolSafetyClass::ReadOnly {
             return Ok(BatchDecision::NeedsApproval {
                 blocked_step_id: step.id.clone(),
@@ -420,10 +481,110 @@ mod tests {
             BatchDecision::Executed(receipt) => {
                 assert_eq!(receipt.completed.len(), 2);
                 assert_eq!(receipt.failed_step_id.as_deref(), Some("step2"));
-                assert_eq!(receipt.completed[1].error.as_deref(), Some("disk read error"));
+                assert_eq!(
+                    receipt.completed[1].error.as_deref(),
+                    Some("disk read error")
+                );
                 assert_eq!(receipt.skipped_step_ids, vec!["step3"]);
             }
             BatchDecision::NeedsApproval { .. } => panic!("expected Executed with failure receipt"),
+        }
+    }
+
+    #[test]
+    fn live_tool_classes_are_conservative_without_step_arguments() {
+        use ToolSafetyClass::*;
+        for name in [
+            "sessions",
+            "conversation_history",
+            "session_messages",
+            "journal_list",
+            "routines",
+            "briefing",
+            "background_tasks",
+            "flows",
+            "script_list",
+            "notices",
+            "ticket",
+            "generation_status",
+            "system_status",
+        ] {
+            assert_eq!(classify_tool_safety(name), ReadOnly, "{name}");
+        }
+        for name in [
+            "codemode_batch",
+            "wait",
+            "wait_for",
+            "generate",
+            "flow_propose",
+            "bot_run",
+            "bot_plan",
+            "session_manage",
+            "terminal",
+            "git",
+            "open_panel",
+        ] {
+            assert_ne!(classify_tool_safety(name), ReadOnly, "{name}");
+        }
+        assert_eq!(classify_tool_safety("send_session"), ExternalSend);
+        assert_eq!(classify_tool_safety("journal_save"), Write);
+    }
+
+    #[test]
+    fn declared_batch_rules_allow_only_reviewed_selectors_and_no_refresh() {
+        use ToolSafetyClass::*;
+        assert_eq!(step_safety("memory_save", &json!({}), ReadOnly), Write);
+        let check = |name: &str, args: Value| step_safety(name, &args, classify_tool_safety(name));
+        for tool in crate::workspace::tools::declared().unwrap() {
+            let name = &tool.name;
+            if tool.mutating {
+                assert_ne!(classify_tool_safety(name), ReadOnly, "{name}");
+            }
+            for action in &tool.batch.actions {
+                assert!(
+                    !tool.mutating || tool.read_only_actions.contains(action),
+                    "{name}"
+                );
+                assert_eq!(check(name, json!({"action":action})), ReadOnly, "{name}");
+            }
+            for operation in &tool.batch.operations {
+                assert_eq!(
+                    check(name, json!({"operation":operation})),
+                    ReadOnly,
+                    "{name}"
+                );
+            }
+            for operation in &tool.batch.sends {
+                assert_eq!(
+                    check(name, json!({"operation":operation})),
+                    ExternalSend,
+                    "{name}"
+                );
+            }
+            for key in &tool.batch.without {
+                assert_ne!(
+                    check(name, json!({(key):"$prev.s.field"})),
+                    ReadOnly,
+                    "{name}"
+                );
+            }
+            for action in &tool.read_only_actions {
+                if !tool.batch.actions.contains(action) {
+                    assert_ne!(check(name, json!({"action":action})), ReadOnly, "{name}");
+                }
+            }
+        }
+        for name in ["usage", "deployments"] {
+            assert_eq!(
+                check(name, json!({"action":"limits","refresh":false})),
+                ReadOnly
+            );
+            for refresh in [json!(true), json!("$prev.s.field")] {
+                assert_ne!(
+                    check(name, json!({"action":"limits","refresh":refresh})),
+                    ReadOnly
+                );
+            }
         }
     }
 }

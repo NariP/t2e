@@ -1,3 +1,4 @@
+use crate::jobs::codemode_batch as batch;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 pub mod addon_drafts;
@@ -146,6 +147,8 @@ pub fn script_context(db: &Connection, thread: &str) -> Result<String> {
 pub struct Declaration {
     pub name: String,
     pub description: String,
+    #[serde(default, skip_serializing)]
+    pub(crate) batch: batch::BatchPolicy,
     #[serde(default)]
     pub mutating: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -178,6 +181,34 @@ pub fn offered() -> Vec<&'static str> {
     names.extend(IN_BRIDGE);
     names
 }
+fn codemode_batch(ctx: &Context, args: &Value) -> Result<Value> {
+    let steps: Vec<batch::BatchStep> =
+        serde_json::from_value(args["steps"].clone()).map_err(error)?;
+    let read_only = Context {
+        read_only: true,
+        ..*ctx
+    };
+    let decision = batch::run_read_only_batch(
+        &steps,
+        batch::BatchLimits::default(),
+        |name| {
+            let safety = batch::classify_tool_safety(name);
+            if safety == batch::ToolSafetyClass::ReadOnly && !is_available(name) {
+                return batch::ToolSafetyClass::ApprovalRequired;
+            }
+            safety
+        },
+        |tool, input| {
+            let result = call(&read_only, tool, input);
+            if let Some(message) = result["error"].as_str() {
+                return Err(message.to_owned());
+            }
+            Ok(result)
+        },
+    )?;
+    serde_json::to_value(decision).map_err(error)
+}
+
 macro_rules! dispatch {
     ($ctx:ident, $scope:ident, $action:ident, $args:ident; $($($name:literal)|+ => $run:expr,)+) => {
         #[cfg(test)]
@@ -191,6 +222,7 @@ macro_rules! dispatch {
     };
 }
 dispatch! { ctx, scope, action, args;
+    "codemode_batch" => codemode_batch(ctx, args),
     "sessions" => conversations::sessions(ctx.db, scope, args),
     "conversation_history" | "session_messages" => conversations::history(ctx.db, scope, ctx.thread, args),
     "memory_list" => memory::memory_list(ctx, scope, args),
