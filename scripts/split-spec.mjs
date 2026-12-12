@@ -49,21 +49,39 @@ function indexOf(shards) {
   ].join("\n");
 }
 
-export function planSplit(text) {
+function sections(text, headings) {
   const parts = [];
   for (const { line, code } of markdownLines(text)) {
-    const heading = code ? null : line.match(/^#{1,2}(?:[ \t]+(.*))?$/mu);
+    const heading = code ? null : line.match(headings);
     if (heading && parts.at(-1)?.title !== undefined) parts.push({ lines: [] });
     if (parts.length === 0) parts.push({ lines: [] });
     const part = parts.at(-1);
     if (heading) part.title = (heading[1] ?? "").trim();
     part.lines.push(line);
   }
+  return parts.map(({ title = "", lines }) => ({ title, text: lines.join("") }));
+}
+
+export function planSplit(text, { append = [], maxSectionBytes } = {}) {
+  if (
+    maxSectionBytes !== undefined &&
+    (!Number.isSafeInteger(maxSectionBytes) || maxSectionBytes < 1)
+  )
+    throw Error("--max-section-bytes must be a positive safe integer");
+  const headings = /^#{1,2}(?:[ \t]+(.*))?$/mu;
+  const parts = [text, ...append].flatMap((source) => {
+    if (maxSectionBytes === undefined) return sections(source, headings);
+    return sections(source, /^#(?:[ \t]+(.*))?$/mu).flatMap((domain) =>
+      !domain.title || Buffer.byteLength(domain.text) > maxSectionBytes
+        ? sections(domain.text, headings)
+        : [domain],
+    );
+  });
   const width = Math.max(2, String(parts.length).length);
-  const shards = parts.map(({ title = "", lines }, index) => ({
+  const shards = parts.map(({ title, text }, index) => ({
     file: `${String(index + 1).padStart(width, "0")}-${slug(title)}.md`,
     title,
-    text: lines.join(""),
+    text,
   }));
   return { shards, index: indexOf(shards) };
 }
@@ -90,18 +108,30 @@ async function runCli() {
   const { values } = parseArgs({
     options: {
       input: { type: "string", default: "SPEC.md" },
+      append: { type: "string", multiple: true, default: [] },
+      "max-section-bytes": { type: "string" },
       output: { type: "string", default: "docs/spec" },
       scope: { type: "string", default: "quality/release-scope.json" },
       "dry-run": { type: "boolean", default: false },
       check: { type: "boolean", default: false },
     },
   });
-  const source = await readFile(resolve(values.input));
-  const text = source.toString("utf8");
-  if (!text.trim()) throw Error(`${values.input} is empty`);
-  const { shards, index } = planSplit(text);
+  const limit = values["max-section-bytes"];
+  const maxSectionBytes = limit === undefined ? undefined : Number(limit);
+  if (limit !== undefined && !/^\d+$/u.test(limit))
+    throw Error("--max-section-bytes must be a positive safe integer");
+  const paths = [values.input, ...values.append];
+  const buffers = await Promise.all(paths.map((path) => readFile(resolve(path))));
+  const [text, ...append] = buffers.map((buffer, i) => {
+    const decoded = buffer.toString("utf8");
+    if (!decoded.trim()) throw Error(`${paths[i]} is empty`);
+    if (!Buffer.from(decoded).equals(buffer)) throw Error(`${paths[i]} must be saved as UTF-8`);
+    return decoded;
+  });
+  const source = Buffer.concat(buffers);
+  const { shards, index } = planSplit(text, { append, maxSectionBytes });
   if (!Buffer.from(shards.map((shard) => shard.text).join("")).equals(source))
-    throw Error(`${values.input} cannot be split without changing its bytes; save it as UTF-8`);
+    throw Error(`${paths.join(" + ")} cannot be split without changing its bytes`);
 
   if (values["dry-run"]) {
     for (const shard of shards)
@@ -110,7 +140,7 @@ async function runCli() {
   }
   if (values.check) {
     const scope = JSON.parse(await readFile(resolve(values.scope), "utf8"));
-    const errors = inspectShardIds(shards, scope, values.input);
+    const errors = inspectShardIds(shards, scope, paths.join(" + "));
     if (errors.length > 0) throw Error(errors.join("\n"));
     const count = (scope.features?.length ?? 0) + (scope.acceptance?.length ?? 0);
     process.stdout.write(`Split check passed (${shards.length} shards, ${count} scope IDs).\n`);

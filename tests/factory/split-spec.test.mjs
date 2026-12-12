@@ -191,3 +191,67 @@ test("wrong arguments and unreadable files end with a reason and exit code 1", a
   }
   assert.equal(existsSync(out), false);
 });
+
+test("--append checks all inputs together in order, including a boundary without a newline", async (t) => {
+  const inputs = [
+    "# Main\r\n| N-01 | One |",
+    "# More\n| F01-01 | Two |\n",
+    "## 확인\n| F01-02 | Three |\n| AC-01 | Check |",
+  ];
+  const { root, run, out } = await seed(t, inputs[0]);
+  await mkdir(join(root, "plans"));
+  await writeFile(join(root, "second.md"), inputs[1]);
+  await writeFile(join(root, "plans/ac.md"), inputs[2]);
+  const args = ["--append", "second.md", "--append", "plans/ac.md", "--max-section-bytes", "200"];
+  const check = run(...args, "--check", "--dry-run");
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /3 shards, 4 scope IDs/);
+  assert.ok(check.stdout.includes(`${Buffer.byteLength(inputs.join(""))} bytes`));
+  assert.equal(existsSync(out), false);
+  assert.equal(run(...args).status, 0);
+  const files = (await readdir(out)).sort().filter((name) => name !== "README.md");
+  assert.deepEqual(files, ["01-main.md", "02-more.md", "03-확인.md"]);
+  const parts = await Promise.all(files.map((name) => readFile(join(out, name))));
+  assert.deepEqual(Buffer.concat(parts), Buffer.from(inputs.join("")));
+  await writeFile(join(root, "duplicate.md"), "| F01-01 | Duplicate |");
+  const duplicate = run(...args, "--append", "duplicate.md", "--check");
+  assert.equal(duplicate.status, 1);
+  assert.match(duplicate.stderr, /F01-01.*more than once/);
+});
+
+test("--max-section-bytes splits only oversized domains at actual level-two headings", async (t) => {
+  const small = "# Small\r\n## One\r\n한글\r\n";
+  const big = "# Large\r\n## First\r\n```md\r\n## fake\r\n```\r\n## Second\r\n### Detail\r\n끝";
+  const { run, out } = await seed(t, small + big);
+  const limit = Buffer.byteLength(small);
+  const result = run("--max-section-bytes", String(limit));
+  assert.equal(result.status, 0, result.stderr);
+  const files = (await readdir(out)).sort().filter((name) => name !== "README.md");
+  assert.deepEqual(files, ["01-small.md", "02-large.md", "03-first.md", "04-second.md"]);
+  const parts = await Promise.all(files.map((name) => readFile(join(out, name), "utf8")));
+  assert.equal(parts[0], small);
+  assert.equal(parts.join(""), small + big);
+  assert.ok(parts[2].includes("## fake"));
+  const unicode = "# A\n## B\n가나다";
+  assert.equal(planSplit(unicode, { maxSectionBytes: unicode.length }).shards.length, 2);
+  assert.equal(
+    planSplit(unicode, { maxSectionBytes: Buffer.byteLength(unicode) }).shards.length,
+    1,
+  );
+});
+
+test("bad byte limits and invalid appended inputs fail before writing", async (t) => {
+  const { root, run, out } = await seed(t);
+  for (const limit of ["0", "-3", "1.2", "NaN", "9007199254740992"]) {
+    const bad = run(`--max-section-bytes=${limit}`);
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /max-section-bytes.*positive/i);
+  }
+  for (const extra of ["  ", Buffer.from([255])]) {
+    await writeFile(join(root, "bad.md"), extra);
+    const bad = run("--append", "bad.md");
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /bad\.md/);
+  }
+  assert.equal(existsSync(out), false);
+});

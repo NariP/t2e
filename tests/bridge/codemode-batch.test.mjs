@@ -6,6 +6,9 @@ import {
   runReadOnlyBatch,
 } from "../../integrations/agent-bridge/codemode-batch.ts";
 
+const declared = JSON.parse(
+  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
+);
 const rust = readFileSync(
   new URL("../../src-tauri/src/jobs/codemode_batch.rs", import.meta.url),
   "utf8",
@@ -37,8 +40,22 @@ test("every tool has the same safety class as in the app and anything else needs
   const expected = arms.flatMap(([, names, kind]) =>
     [...names.matchAll(/"(\w+)"/g)].map(([, name]) => [name, classes[kind]]),
   );
-  assert.equal(expected.length, 30);
-  assert.equal(expected.filter(([, kind]) => kind === "read_only").length, 15);
+  assert.equal(expected.length, 25);
+  for (const { name, mutating, batch, readOnlyActions } of declared) {
+    const baseline = batch?.safety ?? (mutating ? "write" : "approval_required");
+    expected.push([name, baseline]);
+    if (mutating || name === "codemode_batch") assert.notEqual(baseline, "read_only", name);
+    for (const action of batch?.actions ?? []) {
+      if (mutating) assert.ok(readOnlyActions.includes(action), name);
+      assert.equal(classifyToolSafety(name, { action }), "read_only", name);
+    }
+    for (const operation of batch?.operations ?? [])
+      assert.equal(classifyToolSafety(name, { operation }), "read_only", name);
+    for (const operation of batch?.sends ?? [])
+      assert.equal(classifyToolSafety(name, { operation }), "external_send", name);
+  }
+  assert.ok(declared.some((t) => t.name === "codemode_batch" && !t.mutating));
+  assert.equal(new Set(expected.map(([name]) => name)).size, expected.length);
   assert.deepEqual(
     expected.map(([name]) => [name, classifyToolSafety(name)]),
     expected,
@@ -183,7 +200,9 @@ test("a reference to a missing step or field fails without running that step", a
     ["$prev.", /Invalid \$prev reference/],
     ["$prev.later.id", /'later' not found/],
     ["$prev.a.missing", /Field 'missing' not found in output of step 'a'/],
-    ["$prev.a.rows.0", /Field '0' not found/],
+    ["$prev.a.rows.1", /Field '1' not found/],
+    ["$prev.a.rows.length", /Field 'length' not found/],
+    ["$prev.a.rows.00", /Field '00' not found/],
     ["$prev.a.constructor", /Field 'constructor' not found/],
   ]) {
     const { calls, dispatch } = recorder(() => ({ rows: [1] }));
@@ -204,4 +223,79 @@ test("text returned by a tool is never read as a reference, and a tool cannot re
   );
   assert.equal(calls[1][1].text, "$prev.a.secret");
   assert.equal(result.completed[0].output.note, "$prev.a.secret");
+});
+
+test("live tools chain session results and dispatch only literal read actions", async () => {
+  const { calls, dispatch } = recorder((tool) =>
+    tool === "sessions" ? { sessions: [{ id: "fixture" }] } : { ok: true },
+  );
+  const result = await run(
+    [
+      step("s", "sessions"),
+      step("h", "conversation_history", { sessionId: "$prev.s.sessions.0.id" }),
+      step("t", "terminal", { action: "list" }),
+      step("g", "git", { operation: "diff" }),
+      step("r", "notice_rules", {}),
+      step("b", "briefing"),
+    ],
+    dispatch,
+  );
+  assert.equal(result.status, "executed");
+  assert.equal(calls.length, 6);
+  assert.deepEqual(calls[1], ["conversation_history", { sessionId: "fixture" }]);
+});
+
+test("mixed tools, indirect writes, approval actions and recursion never dispatch a prefix", async () => {
+  for (const [tool, args] of [
+    ["codemode_batch", { steps: [] }],
+    ["bot_run", {}],
+    ["flow_cancel", {}],
+    ["generate", {}],
+    ["session_manage", {}],
+    ["session_inquiry", { operation: "notify" }],
+    ["terminal", { action: "write" }],
+    ["git", { operation: "push" }],
+    ["skills", { action: "$prev.s.value" }],
+    ["skills", "$prev.s"],
+    ["connector", { connectorId: "fixture", action: "send" }],
+    ["storage", { action: "preview" }],
+    ["github_actions", { request: {} }],
+    ["cloud_builds", { request: null }],
+    ["cloud_releases", { request: "$prev.s" }],
+    ["preview_share", { action: "share" }],
+    ["project_outputs", { action: "trash" }],
+    ["migration", { action: "apply" }],
+    ["browser", { action: "captcha_click" }],
+    ["app_update", { action: "install" }],
+    ["external_sessions", { action: "import" }],
+    ["mutual_review", { action: "start" }],
+    ["usage", { action: "limits", refresh: "$prev.s.value" }],
+    ["start_project", { action: "connect" }],
+    ["journal_save", {}],
+    ["send_session", {}],
+    ["wait", {}],
+  ]) {
+    const { calls, dispatch } = recorder();
+    const result = await run([step("s"), step("blocked", tool, args)], dispatch);
+    assert.equal(result.status, "needs_approval", tool);
+    assert.equal(result.blockedStepId, "blocked", tool);
+    assert.deepEqual(calls, [], tool);
+  }
+});
+
+test("only a literal false can opt out of refresh and callbacks cannot authorize a write", async () => {
+  for (const name of ["usage", "deployments"]) {
+    assert.equal(classifyToolSafety(name, { action: "limits", refresh: false }), "read_only");
+    for (const refresh of [true, "$prev.first.value"])
+      assert.notEqual(classifyToolSafety(name, { action: "limits", refresh }), "read_only");
+  }
+  const { calls, dispatch } = recorder();
+  const blocked = await runReadOnlyBatch(
+    [step("a"), step("b", "memory_save")],
+    {},
+    () => "read_only",
+    dispatch,
+  );
+  assert.equal(blocked.status, "needs_approval");
+  assert.deepEqual(calls, []);
 });
