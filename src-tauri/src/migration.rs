@@ -12,6 +12,8 @@ pub(crate) mod report;
 mod tests;
 mod workspace;
 
+pub use workspace::Preview;
+
 static SELECTION: Mutex<Option<workspace::Staged>> = Mutex::new(None);
 
 #[tauri::command]
@@ -47,7 +49,7 @@ pub fn preview_selected(
     Ok(report)
 }
 
-pub(crate) fn apply_selected(
+pub fn apply_selected(
     target: &std::path::Path,
     ticket: &str,
     organizations: &BTreeMap<String, String>,

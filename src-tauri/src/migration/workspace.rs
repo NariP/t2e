@@ -482,7 +482,10 @@ pub fn apply(
                 "session" => {
                     let target = target_id(kind, id);
                     let parent = if body["kind"].as_str() == Some("bot-chat") {
-                        mapped_id(&tx, "bot", field(&body, "botId")?)?
+                        match mapped_id(&tx, "bot", field(&body, "botId")?) {
+                            Ok(bot_space) => bot_space,
+                            Err(_) => mapped_id(&tx, "project", field(&body, "projectId")?)?,
+                        }
                     } else {
                         mapped_id(&tx, "project", field(&body, "projectId")?)?
                     };
