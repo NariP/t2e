@@ -1043,17 +1043,41 @@ fn a_run_gets_saved_notes_within_budget_and_no_run_records() {
         )
         .unwrap();
     }
+    for (namespace, archived, body) in [
+        ("do_not", 0, "Never deploy on Fridays"),
+        ("fact", 1, "Old archived decision"),
+    ] {
+        db.execute(
+            "INSERT INTO memories(space,category,body,namespace,archived) VALUES(?,'decision',?,?,?)",
+            params![project, body, namespace, archived],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO memories(space,category,body) VALUES(?,'note','Newest note')",
+        [&project],
+    )
+    .unwrap();
     let request = Turn {
         id: thread,
         request: "55555555-5555-4555-8555-555555555555".into(),
         text: "What did we decide?".into(),
     };
     turn(&mut db, &request, |ctx| {
-        let memory = &ctx.agent.as_ref().unwrap().memory;
+        let sections = &ctx.agent.as_ref().unwrap().memory;
+        let memory = &sections
+            .iter()
+            .find(|(name, _)| *name == "pinned_notes")
+            .unwrap()
+            .1;
+        assert!(memory.chars().count() <= 1000);
         assert!(memory.contains("Ship on Thursdays"));
-        assert!(!memory.contains("Run record"));
-        assert!(memory.chars().count() < 9000);
-        assert!(!memory.contains(&"x".repeat(2001)));
+        assert!(memory.find("Ship on Thursdays") < memory.find("Newest note"));
+        assert!(memory.contains("Newest note"));
+        assert!(memory.contains("memory_list"));
+        for absent in ["Run record", "Never deploy", "Old archived"] {
+            assert!(!memory.contains(absent), "{absent}");
+        }
         Ok("Thursdays.".into())
     })
     .unwrap();
@@ -1511,7 +1535,9 @@ fn p0_foundation_migrates_memories_fts5_context_sections_and_open_threads() {
     }
     let db = database(root.path()).unwrap();
     let cols: Vec<String> = {
-        let mut stmt = db.prepare("SELECT name FROM pragma_table_info('memories')").unwrap();
+        let mut stmt = db
+            .prepare("SELECT name FROM pragma_table_info('memories')")
+            .unwrap();
         stmt.query_map([], |r| r.get::<_, String>(0))
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
@@ -1527,7 +1553,10 @@ fn p0_foundation_migrates_memories_fts5_context_sections_and_open_threads() {
         "archived",
         "revision",
     ] {
-        assert!(cols.iter().any(|c| c == required), "missing column {required}");
+        assert!(
+            cols.iter().any(|c| c == required),
+            "missing column {required}"
+        );
     }
     let (org, scope_kind, namespace, certainty, excerpt, archived, revision): (
         String,
