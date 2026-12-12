@@ -108,3 +108,6 @@ export const NotificationInbox = deferred<
 export const InsightsPanel = deferred<
   React.ComponentProps<typeof import("@/components/insights-panel")["InsightsPanel"]>
 >(() => import("@/components/insights-panel").then((m) => ({ default: m.InsightsPanel })));
+export const SwarmBoardPanel = deferred<
+  React.ComponentProps<typeof import("@/components/swarm-board-panel")["SwarmBoardPanel"]>
+>(() => import("@/components/swarm-board-panel").then((m) => ({ default: m.SwarmBoardPanel })));

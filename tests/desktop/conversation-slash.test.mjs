@@ -40,6 +40,7 @@ const panels = {
   journal: "일지",
   create: "생성 요청",
   insights: "인사이트",
+  swarm: "협업 보드",
 };
 const pages = {
   connectors: "connectors",
@@ -76,7 +77,7 @@ test("typing / lists every built-in command and each one opens its panel, page o
     return names.length >= expected.length ? names : null;
   }, "slash menu");
   assert.deepEqual([...listed].sort(), [...expected].sort());
-  assert.equal(builtIn.length, 38);
+  assert.equal(builtIn.length, 39);
   ui.type(box, "");
 
   const tab = () =>
@@ -193,7 +194,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
     ["/release-notes", "스킬"],
     ["/security-review", "실행기 명령"],
   ]);
-  assert.equal(options().length, 47, "38 T2E commands, 2 skills, and 7 runner commands");
+  assert.equal(options().length, 48, "39 T2E commands, 2 skills, and 7 runner commands");
 
   ui.type(box, "/check-api");
   const customOption = await until(() => {
@@ -276,4 +277,53 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
   );
   assert.equal(codexPrompt.options.runner, "codex");
   assert.deepEqual(problems(app), []);
+});
+
+test("/swarm passes the active project thread to the local board commands", async (t) => {
+  const app = await conversationApp(t);
+  await projectWith(app);
+  const view = await app.restart();
+  const ui = dom(view);
+  await ui.openProjects();
+  await ui.click("sample-app");
+  await ui.send("Start");
+  await ui.shows("Local runner response");
+  await ui.send("/swarm");
+  const clickAction = async (name) => {
+    const button = await until(
+      () =>
+        ui
+          .all(".swarm-panel button")
+          .find((el) => ui.label(el) === name && !el.matches(":disabled")),
+      name,
+    );
+    button.click();
+  };
+  await view.field("보드 ID", "release");
+  await view.field("보드 이름", "배포 준비");
+  await clickAction("보드 만들기");
+  await view.field("태스크 제목", "결과 확인");
+  await clickAction("태스크 추가");
+  await clickAction("작업 점유");
+  await view.field("완료 요약", "검토 완료");
+  await view.field("완료 결과물 경로", "out/check.md");
+  await clickAction("완료 보고");
+  await ui.shows("out/check.md");
+  const thread = app.backend.calls.find((call) => call.command === "swarm_board_create").args
+    .thread;
+  await view.field("인계 내용", `@${thread} 확인해 주세요`);
+  await clickAction("메시지 보내기");
+  const mention = await until(
+    () => view.doc.querySelector('.swarm-panel [role="checkbox"]'),
+    "local unread mention",
+  );
+  mention.click();
+  await clickAction("선택한 멘션 확인");
+  await until(() => !mention.isConnected, "acknowledged mention");
+  const commands = app.backend.calls.filter((call) => call.command.startsWith("swarm_board_"));
+  assert.equal(new Set(commands.map((call) => call.command)).size, 7);
+  assert.ok(
+    commands.every((call) => call.args.thread === thread && call.args.boardId === "release"),
+  );
+  assert.equal((await runs(app)).length, 1);
 });

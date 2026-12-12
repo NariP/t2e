@@ -1,0 +1,157 @@
+.tool-pane.swarm-panel {
+  container-type: inline-size;
+  gap: 14px;
+  padding: 16px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.swarm-panel header,
+.swarm-panel fieldset,
+.swarm-panel form,
+.swarm-task,
+.swarm-message {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.swarm-panel fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  gap: 10px;
+}
+.swarm-panel fieldset:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+.swarm-panel :is(h2, h3) {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-weight: 600;
+  margin: 0;
+}
+.swarm-panel h2 {
+  font-size: 16px;
+}
+.swarm-panel h3 {
+  font-size: 14px;
+}
+.swarm-panel :is(h2, h3) svg {
+  width: 17px;
+  height: 17px;
+  color: var(--muted-foreground);
+}
+.swarm-panel code {
+  font-size: 12px;
+  user-select: text;
+}
+.swarm-repo {
+  padding: 5px 8px;
+  background: var(--secondary);
+  border-radius: 6px;
+}
+.swarm-row,
+.swarm-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.swarm-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.swarm-inline > label {
+  flex-shrink: 0;
+}
+.swarm-inline > input[type="number"] {
+  max-width: 110px;
+  font-variant-numeric: tabular-nums;
+}
+.swarm-panel label {
+  font-weight: 500;
+}
+.swarm-current small,
+.swarm-body {
+  display: block;
+}
+.swarm-panel .swarm-card {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.swarm-panel form:not(:first-child) {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.swarm-panel :is(p, .swarm-body) {
+  white-space: pre-wrap;
+  margin: 0;
+}
+.swarm-panel [role="alert"] {
+  color: var(--status-error);
+}
+.swarm-panel button {
+  max-width: 100%;
+}
+.swarm-panel fieldset > button {
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+}
+.swarm-list,
+.swarm-paths {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+.swarm-list:empty {
+  display: none;
+}
+.swarm-task,
+.swarm-message {
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--secondary);
+}
+.swarm-paths {
+  gap: 4px;
+  color: var(--muted-foreground);
+}
+.swarm-task > button {
+  justify-self: start;
+}
+@container (max-width: 280px) {
+  .swarm-inline {
+    flex-wrap: wrap;
+  }
+  .swarm-inline > button {
+    width: 100%;
+  }
+}
+.swarm-peers {
+  max-height: 170px;
+  overflow: auto;
+}
+.swarm-peers summary {
+  cursor: pointer;
+  color: var(--muted-foreground);
+}
+.swarm-peers button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 40px;
+  height: auto;
+  justify-content: start;
+  text-align: left;
+  white-space: normal;
+}
+.swarm-peers code {
+  color: var(--muted-foreground);
+}

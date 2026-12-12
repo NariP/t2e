@@ -39,6 +39,7 @@ export const panelCatalog = {
   settings: { title: "설정", agent: true },
   bot: { title: "봇 일", agent: true },
   tasks: { title: "task", agent: true },
+  swarm: { title: "협업 보드", agent: true },
   insights: { title: "인사이트", agent: true },
 } as const satisfies Record<string, PanelMeta>;
 

@@ -81,8 +81,14 @@ export type Proposal = {
   verification: Metrics | null;
   state: "proposed" | "verified";
 };
-type Board = { id: string; orgId: string; repoRoot: string; title: string; createdAt: number };
-type Task = {
+export type Board = {
+  id: string;
+  orgId: string;
+  repoRoot: string;
+  title: string;
+  createdAt: number;
+};
+export type Task = {
   id: string;
   boardId: string;
   title: string;
@@ -93,7 +99,7 @@ type Task = {
   artifacts: string[];
   updatedAt: number;
 };
-type BoardMessage = {
+export type BoardMessage = {
   id: string;
   boardId: string;
   author: string;
@@ -102,7 +108,7 @@ type BoardMessage = {
   artifactPaths: string[];
   createdAt: number;
 };
-type BoardRef = { thread: string; boardId: string };
+export type BoardRef = { thread: string; boardId: string };
 type TaskRef = BoardRef & { taskId: string };
 export type BatchStep = { id: string; tool: string; args: unknown };
 type Preflight = {
@@ -184,6 +190,8 @@ export const p2 = {
     request<Metrics>("skill_improvement_verify", { thread, record }),
   swarmBoardCreate: (args: BoardRef & { title: string }) =>
     request<Board>("swarm_board_create", args),
+  swarmBoardCreateTask: (args: TaskRef & { title: string }) =>
+    request<Task>("swarm_board_create_task", args),
   swarmBoardClaimTask: (args: TaskRef & { leaseSeconds: number }) =>
     request<Task>("swarm_board_claim_task", args),
   swarmBoardCompleteTask: (args: TaskRef & { summary: string; artifacts?: string[] }) =>
@@ -198,6 +206,8 @@ export const p2 = {
   ) => request<BoardMessage>("swarm_board_post_message", args),
   swarmBoardUnreadMentions: (args: BoardRef) =>
     request<BoardMessage[]>("swarm_board_unread_mentions", args),
+  swarmBoardAckMentions: (args: BoardRef & { mentionHandle: string; messageIds: string[] }) =>
+    request<number>("swarm_board_ack_mentions", args),
   codemodeBatchPreflight: (steps: BatchStep[]) =>
     request<Preflight>("codemode_batch_preflight", { steps }),
 };
