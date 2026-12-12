@@ -36,6 +36,14 @@ type WindowState = {
 };
 const known = (id: string): id is PanelId => isBuiltinPanel(id) || isAddonPanel(id);
 const initial = (): WindowState => ({ tabs: [], active: null, width: 440 });
+function restoreLastActive(
+  saved: WindowState["lastActive"],
+  active: WindowState["active"],
+  tabs: PanelId[],
+) {
+  if (saved && known(saved)) return saved;
+  return active ?? tabs.at(-1) ?? null;
+}
 function savedWindows(): Record<string, WindowState> {
   try {
     const raw = readStoredJson<Record<string, unknown>>("t2e.panels", {});
@@ -45,12 +53,8 @@ function savedWindows(): Record<string, WindowState> {
         .map(([k, value]) => {
           const v = value as WindowState;
           const tabs = (Array.isArray(v.tabs) ? v.tabs : []).filter(known);
-          const lastActive =
-            v.lastActive && known(v.lastActive)
-              ? v.lastActive
-              : tabs.includes(v.active as PanelId)
-                ? v.active
-                : tabs.at(-1) || null;
+          const active = tabs.includes(v.active as PanelId) ? v.active : null;
+          const lastActive = restoreLastActive(v.lastActive, active, tabs);
           const orgs = Object.fromEntries(
             Object.entries(v.orgs || {}).filter(
               ([id, org]) =>
@@ -63,7 +67,7 @@ function savedWindows(): Record<string, WindowState> {
               tabs,
               orgs,
               lastActive,
-              active: tabs.includes(v.active as PanelId) ? v.active : null,
+              active,
               width: Math.max(320, Number.isFinite(v.width) ? v.width : 440),
             },
           ];

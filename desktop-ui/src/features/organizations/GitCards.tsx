@@ -45,6 +45,22 @@ const names = {
   pull: "풀",
   restack: "스택 재정렬",
 };
+const gitLabels: Record<Language, { conflict: string; push: string; base: string }> = {
+  ko: {
+    conflict: "충돌이 발생했어요. 파일을 해결하고 계속하거나 작업을 취소하세요.",
+    push: "현재 원격 커밋이 다음 값이면 교체",
+    base: "이전 기준 커밋",
+  },
+  en: {
+    conflict: "Resolve conflicting files and continue, or abort the rebase.",
+    push: "Replace remote head only if it still equals",
+    base: "Prior base commit",
+  },
+};
+function receiptText(language: Language, operation: Operation, conflict: boolean) {
+  if (conflict) return gitLabels[language].conflict;
+  return language === "ko" ? `${names[operation]} 완료` : `Completed ${operation}`;
+}
 function invokeGit<T>(thread: string, action: Record<string, unknown>) {
   return invoke<T>("project_git_action", { thread, action });
 }
@@ -127,15 +143,7 @@ function Operations({ thread, language }: { thread: string; language: Language }
         token: card.token,
       });
       setDone(r);
-      setReceipt(
-        r.conflict
-          ? ko
-            ? "충돌이 발생했어요. 파일을 해결하고 계속하거나 작업을 취소하세요."
-            : "Resolve conflicting files and continue, or abort the rebase."
-          : ko
-            ? `${names[r.operation]} 완료`
-            : `Completed ${r.operation}`,
-      );
+      setReceipt(receiptText(language, r.operation, r.conflict));
       update(await invokeGit(thread, { kind: "overview" }));
     });
   }
@@ -212,14 +220,8 @@ function Operations({ thread, language }: { thread: string; language: Language }
             )}
             {card.subject.upstream && (
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                {card.subject.operation === "push"
-                  ? ko
-                    ? "현재 원격 커밋이 다음 값이면 교체"
-                    : "Replace remote head only if it still equals"
-                  : ko
-                    ? "이전 기준 커밋"
-                    : "Prior base commit"}{" "}
-                · {card.subject.upstream}
+                {gitLabels[language][card.subject.operation === "push" ? "push" : "base"]} ·{" "}
+                {card.subject.upstream}
               </p>
             )}
             {card.subject.message && (

@@ -22,6 +22,44 @@ const skippedText = {
   binary: "바이너리 파일이라 내용을 보여 주지 않아요.",
   "too-large": "파일이 너무 커서 보여 주지 않아요.",
 };
+function ChangeSummary({ file: f }: { file: ChangedFile }) {
+  if (f.status === "untracked") return "new";
+  if (f.status === "deleted") return "deleted";
+  return (
+    <>
+      {!!f.added && <span className="code-view-add">+{f.added}</span>}{" "}
+      {!!f.deleted && <span className="code-view-del">−{f.deleted}</span>}
+    </>
+  );
+}
+
+function ChangeList({
+  changes,
+  path,
+  pick,
+}: { changes: Changes | null; path: string; pick: (path: string) => void }) {
+  if (!changes) return <output>불러오는 중…</output>;
+  if (!changes.files.length) return <p>바뀐 파일이 없어요.</p>;
+  return (
+    <ul className="code-view-list">
+      {changes.files.map((f) => (
+        <li key={f.path}>
+          <MenuButton
+            type="button"
+            aria-current={f.path === path || undefined}
+            title={f.path}
+            onClick={() => pick(f.path)}
+          >
+            <span className="code-view-name">{f.path.split("/").pop()}</span>
+            <small>
+              <ChangeSummary file={f} />
+            </small>
+          </MenuButton>
+        </li>
+      ))}
+    </ul>
+  );
+}
 export function CodeViewPanel({ projectId }: { projectId: string }) {
   const target = useCodeTarget();
   const where = useMemo(
@@ -132,7 +170,23 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
     setLine(undefined);
     setWhole(false);
   };
-  const skipped = pair?.after.skipped || pair?.before?.skipped;
+  function renderEditor() {
+    if (!path) return null;
+    if (!pair) return <output>불러오는 중…</output>;
+    const skipped = pair.after.skipped || pair.before?.skipped;
+    if (skipped) return <p>{skippedText[skipped]}</p>;
+    return (
+      <Suspense fallback={<output>코드 화면 준비 중…</output>}>
+        <CodeEditor
+          path={path}
+          after={pair.after.text || ""}
+          before={asDiff ? pair.before?.text || "" : undefined}
+          mode={mode}
+          line={line}
+        />
+      </Suspense>
+    );
+  }
   return (
     <div className="code-view">
       <aside className="code-view-side">
@@ -152,38 +206,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
                 <RefreshCw />
               </Button>
             </p>
-            {!changes ? (
-              <output>불러오는 중…</output>
-            ) : changes.files.length ? (
-              <ul className="code-view-list">
-                {changes.files.map((f) => (
-                  <li key={f.path}>
-                    <MenuButton
-                      type="button"
-                      aria-current={f.path === path || undefined}
-                      title={f.path}
-                      onClick={() => pick(f.path)}
-                    >
-                      <span className="code-view-name">{f.path.split("/").pop()}</span>
-                      <small>
-                        {f.status === "untracked" ? (
-                          "new"
-                        ) : f.status === "deleted" ? (
-                          "deleted"
-                        ) : (
-                          <>
-                            {!!f.added && <span className="code-view-add">+{f.added}</span>}{" "}
-                            {!!f.deleted && <span className="code-view-del">−{f.deleted}</span>}
-                          </>
-                        )}
-                      </small>
-                    </MenuButton>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>바뀐 파일이 없어요.</p>
-            )}
+            <ChangeList changes={changes} path={path} pick={pick} />
           </>
         ) : (
           <>
@@ -256,21 +279,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
           )}
         </header>
         {error && <p role="alert">{error}</p>}
-        {!path ? null : !pair ? (
-          <output>불러오는 중…</output>
-        ) : skipped ? (
-          <p>{skippedText[skipped]}</p>
-        ) : (
-          <Suspense fallback={<output>코드 화면 준비 중…</output>}>
-            <CodeEditor
-              path={path}
-              after={pair.after.text || ""}
-              before={asDiff ? pair.before?.text || "" : undefined}
-              mode={mode}
-              line={line}
-            />
-          </Suspense>
-        )}
+        {renderEditor()}
       </section>
     </div>
   );

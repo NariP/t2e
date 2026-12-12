@@ -326,6 +326,12 @@ export function SoulDiffCard({
   );
 }
 
+function switchScope(kind: string, scope: BotScope, projectId: string): BotScope {
+  if (kind === "all") return { kind };
+  if (kind === "orgs") return { kind, orgs: scope.kind === "orgs" ? scope.orgs : [] };
+  const ids = scope.kind === "projects" ? scope.ids : [projectId].filter(Boolean);
+  return { kind: "projects", ids };
+}
 type Draft = {
   name: string;
   responsibility: string;
@@ -554,20 +560,7 @@ export function BotSettings({
               label="범위"
               value={scope.kind}
               disabled={!canExecute}
-              onValueChange={(kind) =>
-                set(
-                  "scope",
-                  kind === "all"
-                    ? { kind }
-                    : kind === "orgs"
-                      ? { kind, orgs: scope.kind === "orgs" ? scope.orgs : [] }
-                      : {
-                          kind: "projects",
-                          ids:
-                            scope.kind === "projects" ? scope.ids : [bot.projectId].filter(Boolean),
-                        },
-                )
-              }
+              onValueChange={(kind) => set("scope", switchScope(kind, scope, bot.projectId))}
             >
               {(
                 [

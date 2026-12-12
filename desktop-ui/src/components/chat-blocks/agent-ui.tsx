@@ -43,6 +43,22 @@ const View = createContext({
   fields: {} as Record<string, { label: string; value: string }>,
   setField: (_name: string, _label: string, _value: string) => {},
 });
+function cellClass(value: unknown, align: string) {
+  const rightAlign = typeof value === "number" && align === "left";
+  return `align-${rightAlign ? "right" : align}`;
+}
+function formatCell(value: unknown) {
+  if (value === undefined) return "";
+  if (typeof value === "number") return value.toLocaleString("ko-KR");
+  return String(value);
+}
+const stepStates: Record<"done" | "current" | "todo" | "failed", { label: string; mark?: string }> =
+  {
+    done: { label: "완료", mark: "✓" },
+    current: { label: "진행 중" },
+    todo: { label: "예정" },
+    failed: { label: "실패", mark: "!" },
+  };
 const { registry } = defineRegistry(agentUiCatalog, {
   components: {
     Stack: ({ props, children }) => (
@@ -155,10 +171,7 @@ const { registry } = defineRegistry(agentUiCatalog, {
           <thead>
             <tr>
               {props.columns.map((c) => (
-                <th
-                  key={c.key}
-                  className={`align-${typeof props.rows[0]?.[c.key] === "number" && c.align === "left" ? "right" : c.align}`}
-                >
+                <th key={c.key} className={cellClass(props.rows[0]?.[c.key], c.align)}>
                   {c.label}
                 </th>
               ))}
@@ -168,15 +181,8 @@ const { registry } = defineRegistry(agentUiCatalog, {
             {withKeys(props.rows, (r) => JSON.stringify(r)).map(({ key, item: r }) => (
               <tr key={key}>
                 {props.columns.map((c) => (
-                  <td
-                    key={c.key}
-                    className={`align-${typeof r[c.key] === "number" && c.align === "left" ? "right" : c.align}`}
-                  >
-                    {r[c.key] === undefined
-                      ? ""
-                      : typeof r[c.key] === "number"
-                        ? (r[c.key] as number).toLocaleString("ko-KR")
-                        : String(r[c.key])}
+                  <td key={c.key} className={cellClass(r[c.key], c.align)}>
+                    {formatCell(r[c.key])}
                   </td>
                 ))}
               </tr>
@@ -231,19 +237,13 @@ const { registry } = defineRegistry(agentUiCatalog, {
         {withKeys(props.items, (it) => it.title).map(({ key, item: it }, i) => (
           <li key={key} className={it.status}>
             <span className="agent-ui-step-mark" aria-hidden="true">
-              {it.status === "done" ? "✓" : it.status === "failed" ? "!" : i + 1}
+              {stepStates[it.status].mark ?? i + 1}
             </span>
             <div>
               <strong>{it.title}</strong>
               {it.detail && <small>{it.detail}</small>}
             </div>
-            <span className="sr-only">
-              {
-                ({ done: "완료", current: "진행 중", todo: "예정", failed: "실패" } as const)[
-                  it.status
-                ]
-              }
-            </span>
+            <span className="sr-only">{stepStates[it.status].label}</span>
           </li>
         ))}
       </ol>

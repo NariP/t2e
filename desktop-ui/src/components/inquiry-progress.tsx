@@ -11,6 +11,21 @@ type Item = {
   createdAt: string;
   error?: string | null;
 };
+function inquiryStatus(i: Item) {
+  const who = i.targetTitle || "다른 대화";
+  if (i.status === "answering") return { Icon: Loader2, text: `"${who}" 기록에서 답을 찾는 중…` };
+  if (i.status === "pending")
+    return {
+      Icon: Hourglass,
+      text: i.targetBusy
+        ? `"${who}" 대화가 일하는 중이라, 끝나면 물어볼게요`
+        : `"${who}"에 물어볼 차례를 기다리는 중`,
+    };
+  return {
+    Icon: CircleSlash,
+    text: `"${who}"에 보낸 문의가 취소됐어요${i.error ? ` · ${i.error}` : ""}`,
+  };
+}
 export function InquiryProgress({ sessionId }: { sessionId?: string }) {
   const [items, setItems] = useState<Item[]>([]);
   const [shownFor, setShownFor] = useState(sessionId);
@@ -39,18 +54,7 @@ export function InquiryProgress({ sessionId }: { sessionId?: string }) {
   return (
     <output data-block="div" className="inquiry-progress" aria-live="polite">
       {items.map((i) => {
-        const who = i.targetTitle || "다른 대화";
-        const [Icon, text] =
-          i.status === "answering"
-            ? [Loader2, `"${who}" 기록에서 답을 찾는 중…`]
-            : i.status === "pending"
-              ? [
-                  Hourglass,
-                  i.targetBusy
-                    ? `"${who}" 대화가 일하는 중이라, 끝나면 물어볼게요`
-                    : `"${who}"에 물어볼 차례를 기다리는 중`,
-                ]
-              : [CircleSlash, `"${who}"에 보낸 문의가 취소됐어요${i.error ? ` · ${i.error}` : ""}`];
+        const { Icon, text } = inquiryStatus(i);
         return (
           <div key={i.id} className={`inquiry-progress-row is-${i.status}`} title={i.question}>
             <Icon size={13} className={i.status === "answering" ? "spin" : undefined} />

@@ -61,19 +61,67 @@ type Job = {
   archived?: boolean;
 };
 const isVisible = (scope: string, org: string) => visibleIn(org, scope);
-const stage = (j: Job) =>
-  ["failed", "error", "cancelled", "canceled", "expired", "timeouted"].includes(
-    (j.status || "").toLowerCase(),
-  )
-    ? "failed"
-    : j.url ||
-        j.urls?.length ||
-        j.outputs?.length ||
-        ["success", "succeeded", "completed", "finished"].includes((j.status || "").toLowerCase())
-      ? "done"
-      : ["unknown", "submitting"].includes(j.status) || !j.taskId
-        ? "unknown"
-        : "running";
+type JobStage = "failed" | "done" | "unknown" | "running";
+const stageLabels: Record<JobStage, string> = {
+  running: "대기·생성 중",
+  done: "완료",
+  failed: "실패",
+  unknown: "확인 필요",
+};
+function stage(job: Job): JobStage {
+  const status = (job.status || "").toLowerCase();
+  if (["failed", "error", "cancelled", "canceled", "expired", "timeouted"].includes(status))
+    return "failed";
+  const hasOutput = job.url || job.urls?.length || job.outputs?.length;
+  if (hasOutput || ["success", "succeeded", "completed", "finished"].includes(status))
+    return "done";
+  if (["unknown", "submitting"].includes(job.status) || !job.taskId) return "unknown";
+  return "running";
+}
+
+function getJobOutputs(job: Job) {
+  if (job.outputs?.length) return job.outputs;
+  if (job.urls?.length) return job.urls.map((url) => ({ url, kind: job.kind }));
+  return job.url ? [{ url: job.url, kind: job.kind }] : [];
+}
+
+function getMediaKind(kind?: string) {
+  if (kind === "audio") return "audio";
+  if (kind === "image" || kind === "comfyui") return "image";
+  return "video";
+}
+
+function JobOutputs({ job }: { job: Job }) {
+  const outputs = getJobOutputs(job);
+  if (!outputs.length && stage(job) === "done")
+    return <p>완료 상태이지만 결과 주소를 받지 못했어요.</p>;
+  return outputs.map(({ url: remoteUrl, kind }) => {
+    const local = job.localOutputs?.find((v) => v.url === remoteUrl);
+    const url = local && isTauri() ? convertFileSrc(local.path) : remoteUrl;
+    const mediaKind = getMediaKind(kind);
+    return (
+      <div key={remoteUrl}>
+        <MediaPreviewButton
+          item={{
+            id: `${job.id}:${remoteUrl}`,
+            name: job.prompt.slice(0, 100) || "생성 결과",
+            kind: mediaKind,
+            url,
+            org: job.org,
+            source: "API 생성",
+          }}
+        >
+          {mediaKind === "image" ? (
+            <img loading="lazy" src={url} alt="생성 결과" style={{ maxWidth: "100%" }} />
+          ) : (
+            <span>{mediaKind === "audio" ? "음악" : "영상"} 미리보기</span>
+          )}
+        </MediaPreviewButton>
+        {local && <small>로컬 보관됨</small>}
+      </div>
+    );
+  });
+}
 const kinds: Record<string, string> = {
   video: "영상",
   audio: "음악",
@@ -687,10 +735,10 @@ export function CreativePanel({ org }: { org: string }) {
         items={(
           [
             ["all", "전체"],
-            ["running", "대기·생성 중"],
-            ["done", "완료"],
-            ["failed", "실패"],
-            ["unknown", "확인 필요"],
+            ["running", stageLabels.running],
+            ["done", stageLabels.done],
+            ["failed", stageLabels.failed],
+            ["unknown", stageLabels.unknown],
           ] as const
         ).map(([id, label]) => ({
           id,
@@ -708,54 +756,9 @@ export function CreativePanel({ org }: { org: string }) {
             <small>
               {providers.find((p) => p.id === job.providerId)?.label || "AI 생성"} · {job.org}
             </small>
-            <strong>
-              {
-                { running: "대기·생성 중", done: "완료", failed: "실패", unknown: "확인 필요" }[
-                  stage(job)
-                ]
-              }
-            </strong>
+            <strong>{stageLabels[stage(job)]}</strong>
             <p>{job.prompt}</p>
-            {(job.outputs?.length
-              ? job.outputs
-              : (job.urls?.length ? job.urls : job.url ? [job.url] : []).map((url) => ({
-                  url,
-                  kind: job.kind,
-                }))
-            ).map(({ url: remoteUrl, kind }) => {
-              const local = job.localOutputs?.find((v) => v.url === remoteUrl);
-              const url = local && isTauri() ? convertFileSrc(local.path) : remoteUrl;
-              const mediaKind =
-                kind === "audio"
-                  ? "audio"
-                  : kind === "image" || kind === "comfyui"
-                    ? "image"
-                    : "video";
-              return (
-                <div key={remoteUrl}>
-                  <MediaPreviewButton
-                    item={{
-                      id: `${job.id}:${remoteUrl}`,
-                      name: job.prompt.slice(0, 100) || "생성 결과",
-                      kind: mediaKind,
-                      url,
-                      org: job.org,
-                      source: "API 생성",
-                    }}
-                  >
-                    {mediaKind === "image" ? (
-                      <img loading="lazy" src={url} alt="생성 결과" style={{ maxWidth: "100%" }} />
-                    ) : (
-                      <span>{mediaKind === "audio" ? "음악" : "영상"} 미리보기</span>
-                    )}
-                  </MediaPreviewButton>
-                  {local && <small>로컬 보관됨</small>}
-                </div>
-              );
-            })}
-            {stage(job) === "done" && !job.url && !job.urls?.length && !job.outputs?.length && (
-              <p>완료 상태이지만 결과 주소를 받지 못했어요.</p>
-            )}
+            <JobOutputs job={job} />
             {job.storageErrors?.length ? (
               <output>
                 일부 결과를 로컬에 보관하지 못했어요. 새로고침으로 다시 시도할 수 있어요.

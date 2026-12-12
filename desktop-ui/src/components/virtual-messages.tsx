@@ -364,6 +364,56 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   }, [rows, session.id, virtual]);
   signals.captureSource.useOn(() => scrollToCaptureSource(rows, session.id, virtual));
   const thinking = session.status === "running" && messages.at(-1)?.role === "user";
+  function renderRow(row: Row) {
+    if ("divider" in row)
+      return (
+        <p className="transcript-day">
+          <span>{row.divider}</span>
+        </p>
+      );
+    if ("group" in row)
+      return <NoticePlatformGroup group={row.group} readOnly={!canExecute} chronological />;
+    if (row.from)
+      return (
+        <MessageRow
+          bot={botOf(row.message)}
+          onFeedback={noFeedback}
+          sessionId={row.from.id}
+          message={row.message}
+          projectId={row.from.projectId}
+          name={name}
+          variant={variant}
+          canExecute={canExecute}
+        />
+      );
+    return (
+      <>
+        {row.index === replyIndex && beforeReply}
+        <MessageRow
+          bot={botOf(row.message)}
+          feedback={feedback.find((f) => f.messageId === row.message.id)}
+          onFeedback={setFeedback}
+          sessionId={session.id}
+          message={row.message}
+          projectId={projectId}
+          name={replyName(row.index)}
+          variant={variant}
+          canExecute={canExecute}
+        />
+        {row.message.role === "user" && (
+          <CaptureReceipts
+            entries={captures.entries}
+            routines={captures.routines}
+            sessionId={session.id}
+            messageId={row.message.id}
+            activities={session.activities}
+            running={session.status === "running" && row.index === lastUser}
+            readOnly={!canExecute}
+          />
+        )}
+      </>
+    );
+  }
   return (
     <>
       <div
@@ -375,66 +425,21 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
         {virtual.getVirtualItems().map((item) => {
           const row = rows[item.index];
           if (!row) return null;
+          const isStreaming =
+            "message" in row &&
+            !row.from &&
+            session.status === "running" &&
+            row.index === messages.length - 1 &&
+            row.message.role === "assistant";
           return (
             <div
               key={item.key}
               ref={virtual.measureElement}
               data-index={item.index}
-              className={
-                "message" in row &&
-                !row.from &&
-                session.status === "running" &&
-                row.index === messages.length - 1 &&
-                row.message.role === "assistant"
-                  ? "virtual-message is-streaming"
-                  : "virtual-message"
-              }
+              className={isStreaming ? "virtual-message is-streaming" : "virtual-message"}
               style={{ transform: `translateY(${item.start - margin}px)` }}
             >
-              {"divider" in row ? (
-                <p className="transcript-day">
-                  <span>{row.divider}</span>
-                </p>
-              ) : "group" in row ? (
-                <NoticePlatformGroup group={row.group} readOnly={!canExecute} chronological />
-              ) : row.from ? (
-                <MessageRow
-                  bot={botOf(row.message)}
-                  onFeedback={noFeedback}
-                  sessionId={row.from.id}
-                  message={row.message}
-                  projectId={row.from.projectId}
-                  name={name}
-                  variant={variant}
-                  canExecute={canExecute}
-                />
-              ) : (
-                <>
-                  {row.index === replyIndex && beforeReply}
-                  <MessageRow
-                    bot={botOf(row.message)}
-                    feedback={feedback.find((f) => f.messageId === row.message.id)}
-                    onFeedback={setFeedback}
-                    sessionId={session.id}
-                    message={row.message}
-                    projectId={projectId}
-                    name={replyName(row.index)}
-                    variant={variant}
-                    canExecute={canExecute}
-                  />
-                  {row.message.role === "user" && (
-                    <CaptureReceipts
-                      entries={captures.entries}
-                      routines={captures.routines}
-                      sessionId={session.id}
-                      messageId={row.message.id}
-                      activities={session.activities}
-                      running={session.status === "running" && row.index === lastUser}
-                      readOnly={!canExecute}
-                    />
-                  )}
-                </>
-              )}
+              {renderRow(row)}
             </div>
           );
         })}

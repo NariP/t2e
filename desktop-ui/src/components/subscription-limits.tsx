@@ -30,6 +30,27 @@ type Limits = {
   rateLimitsByLimitId?: Record<string, Snapshot>;
 };
 
+function getBuckets(data: Limits | null, provider: Provider): [string, Snapshot][] {
+  if (data?.rateLimitsByLimitId) return Object.entries(data.rateLimitsByLimitId);
+  if (data?.rateLimits) return [[provider, data.rateLimits]];
+  return [];
+}
+
+function windowLabel(minutes: number | null) {
+  if (!minutes) return "구독 한도";
+  if (minutes >= 1440) return `${Math.round(minutes / 1440)}일`;
+  return `${Math.round(minutes / 60)}시간`;
+}
+
+function isValidWindow(w: LimitWindow | null | undefined): w is LimitWindow {
+  return !!w && typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent);
+}
+
+function emptyLimitsMessage(busy: boolean) {
+  if (busy) return "사용량을 확인하고 있어요.";
+  if (nativeWorkspace) return "조회된 구독 한도가 없어요.";
+  return "Mac 앱에서 구독 사용량을 확인할 수 있어요.";
+}
 function LimitCard({ provider }: { provider: Provider }) {
   const [data, setData] = useState<Limits | null>(null);
   const [busy, setBusy] = useState<boolean>(nativeWorkspace);
@@ -89,11 +110,7 @@ function LimitCard({ provider }: { provider: Provider }) {
   const accountText = profileLabel
     ? `프로필: ${profileLabel}${accountHint ? ` (${accountHint})` : ""}`
     : "티투이 전용 구독 프로필";
-  const buckets = data?.rateLimitsByLimitId
-    ? Object.entries(data.rateLimitsByLimitId)
-    : data?.rateLimits
-      ? [[provider, data.rateLimits] as const]
-      : [];
+  const buckets = getBuckets(data, provider);
   return (
     <section className="subscription-card" aria-label={`${name} 구독 사용량`}>
       <header className="subscription-card-heading">
@@ -124,52 +141,37 @@ function LimitCard({ provider }: { provider: Provider }) {
           return (
             <div className="quota-bucket" key={key}>
               {showLabel && <h4>{label}</h4>}
-              {[b.primary, b.secondary]
-                .filter(
-                  (w): w is LimitWindow =>
-                    !!w && typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent),
-                )
-                .map((w) => {
-                  const used = Math.max(0, Math.min(100, w.usedPercent));
-                  const windowName = !w.windowDurationMins
-                    ? "구독 한도"
-                    : w.windowDurationMins >= 1440
-                      ? `${Math.round(w.windowDurationMins / 1440)}일`
-                      : `${Math.round(w.windowDurationMins / 60)}시간`;
-                  return (
-                    <div className="quota-window" key={windowName}>
-                      <div className="quota-window-heading">
-                        <span>{windowName}</span>
-                        <strong>{(100 - used).toFixed(0)}% 남음</strong>
-                      </div>
-                      <progress
-                        max={100}
-                        value={used}
-                        aria-label={`${name} ${label} ${windowName} 사용률`}
-                      />
-                      <div className="quota-window-meta">
-                        <span>{used.toFixed(0)}% 사용</span>
-                        <span>
-                          {typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt)
-                            ? `${new Date(w.resetsAt * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} 초기화`
-                            : "초기화 시각 미제공"}
-                        </span>
-                      </div>
+              {[b.primary, b.secondary].filter(isValidWindow).map((w) => {
+                const used = Math.max(0, Math.min(100, w.usedPercent));
+                const windowName = windowLabel(w.windowDurationMins);
+                return (
+                  <div className="quota-window" key={windowName}>
+                    <div className="quota-window-heading">
+                      <span>{windowName}</span>
+                      <strong>{(100 - used).toFixed(0)}% 남음</strong>
                     </div>
-                  );
-                })}
+                    <progress
+                      max={100}
+                      value={used}
+                      aria-label={`${name} ${label} ${windowName} 사용률`}
+                    />
+                    <div className="quota-window-meta">
+                      <span>{used.toFixed(0)}% 사용</span>
+                      <span>
+                        {typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt)
+                          ? `${new Date(w.resetsAt * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} 초기화`
+                          : "초기화 시각 미제공"}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           );
         })}
       </div>
       {!buckets.length && (
-        <output className="subscription-empty">
-          {busy
-            ? "사용량을 확인하고 있어요."
-            : nativeWorkspace
-              ? "조회된 구독 한도가 없어요."
-              : "Mac 앱에서 구독 사용량을 확인할 수 있어요."}
-        </output>
+        <output className="subscription-empty">{emptyLimitsMessage(busy)}</output>
       )}
     </section>
   );

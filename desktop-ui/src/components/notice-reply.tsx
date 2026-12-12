@@ -19,6 +19,10 @@ type Draft = {
   url: string;
   error?: string;
 };
+function replyActionLabel(busy: boolean, draft: Draft | null) {
+  if (busy) return "처리 중";
+  return draft ? "확인 후 전송" : "답장 검토";
+}
 export function NoticeReply({ notice }: { notice: Notice }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -143,7 +147,7 @@ export function NoticeReply({ notice }: { notice: Notice }) {
             {(!draft || draft.status === "draft") && (
               <Button type="button" disabled={busy || !body.trim()} onClick={() => void send()}>
                 <Send size={14} />
-                {busy ? "처리 중" : draft ? "확인 후 전송" : "답장 검토"}
+                {replyActionLabel(busy, draft)}
               </Button>
             )}
           </div>

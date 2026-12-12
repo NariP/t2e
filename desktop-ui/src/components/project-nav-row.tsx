@@ -27,6 +27,28 @@ const archiveSession = (id: string, archived: boolean, onError: (text: string) =
       onError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
     },
   );
+function SessionAction({ row: s, onError }: { row: NavRow; onError: (text: string) => void }) {
+  switch (s.status) {
+    case "queued":
+      return <Clock3 size={13} aria-label="실행 대기" />;
+    case "running":
+      return <LoaderCircle className="session-spinner" size={13} aria-label="실행 중" />;
+    case "waiting":
+      return <i className="session-waiting" aria-label="확인 필요" />;
+    default:
+      return (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="session-archive"
+          aria-label={s.archived ? `${s.title} 보관 해제` : `${s.title} 보관`}
+          onClick={() => void archiveSession(s.id, !s.archived, onError)}
+        >
+          {s.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+        </Button>
+      );
+  }
+}
 export const NavSessionRow = memo(function NavSessionRow({
   row: s,
   current,
@@ -89,23 +111,7 @@ export const NavSessionRow = memo(function NavSessionRow({
           />
         )}
       </MenuButton>
-      {s.status === "queued" ? (
-        <Clock3 size={13} aria-label="실행 대기" />
-      ) : s.status === "running" ? (
-        <LoaderCircle className="session-spinner" size={13} aria-label="실행 중" />
-      ) : s.status === "waiting" ? (
-        <i className="session-waiting" aria-label="확인 필요" />
-      ) : (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="session-archive"
-          aria-label={s.archived ? `${s.title} 보관 해제` : `${s.title} 보관`}
-          onClick={() => void archiveSession(s.id, !s.archived, onError)}
-        >
-          {s.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
-        </Button>
-      )}
+      <SessionAction row={s} onError={onError} />
     </div>
   );
 });

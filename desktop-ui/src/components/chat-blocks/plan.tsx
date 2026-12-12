@@ -150,10 +150,12 @@ export function ChatPlan({
     </section>
   );
 }
+const prStates: Record<string, string> = { MERGED: "머지됨", CLOSED: "닫힘" };
+function pullRequestLabel(pr: BranchNode["pr"]) {
+  if (!pr) return "";
+  return ` · PR #${pr.number} ${prStates[pr.state] ?? "열림"}`;
+}
 function Branch({ node }: { node: BranchNode }) {
-  const pr = node.pr
-    ? ` · PR #${node.pr.number} ${node.pr.state === "MERGED" ? "머지됨" : node.pr.state === "CLOSED" ? "닫힘" : "열림"}`
-    : "";
   return (
     <div className="plan-branch" style={{ paddingLeft: node.depth ? 14 : 0 }}>
       <span className="plan-branch-name">
@@ -161,7 +163,7 @@ function Branch({ node }: { node: BranchNode }) {
         {node.depth === 0 ? `${node.repo.split("/").pop()} · ` : ""}
         {node.branch}
         <small>
-          {pr}
+          {pullRequestLabel(node.pr)}
           {node.changed ? ` · 변경 ${node.changed}` : ""}
         </small>
       </span>

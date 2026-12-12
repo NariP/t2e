@@ -298,6 +298,11 @@ const useBriefing = () => {
       .slice(0, 5),
   };
 };
+function welcomeTitle(waiting: number, running: number) {
+  if (waiting) return "확인이 필요한 일이 있어요.";
+  if (running) return "맡겨 둔 작업을 진행하고 있어요.";
+  return "오늘 할 일을 같이 정리해요.";
+}
 function TodayWelcome() {
   const { projects, waiting, running } = useBriefing();
   return (
@@ -305,13 +310,7 @@ function TodayWelcome() {
       <div className="today-welcome">
         <div>
           <p>안녕하세요!</p>
-          <h1>
-            {waiting
-              ? "확인이 필요한 일이 있어요."
-              : running
-                ? "맡겨 둔 작업을 진행하고 있어요."
-                : "오늘 할 일을 같이 정리해요."}
-          </h1>
+          <h1>{welcomeTitle(waiting, running)}</h1>
           <p>
             {projects}개 프로젝트 · 확인 필요 {waiting} · 실행 중 {running}
           </p>
@@ -768,6 +767,32 @@ export function TodayWorkspace({
     </div>
   );
   useEffect(() => () => flushDraft("t2e.today.draft"), []);
+  function renderComposerAction() {
+    const hasRequest = !!prompt.trim() || attachment.files.length > 0;
+    const isInputBusy = voiceActive || busy || attachment.loading;
+    if (active && hasRequest) return <FollowupControls disabled={isInputBusy} />;
+    if (active)
+      return (
+        <Button
+          type="button"
+          aria-label="작업 중단"
+          onClick={() =>
+            assistant &&
+            void call("stop_work", { sessionId: assistant.id }).catch((e) =>
+              setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")),
+            )
+          }
+        >
+          <Square size={16} />
+        </Button>
+      );
+    const canSubmit = hasRequest && !isInputBusy && !route.pending && !route.error;
+    return (
+      <Button type="submit" disabled={!canSubmit} aria-label="요청 보내기">
+        <ArrowUp size={18} />
+      </Button>
+    );
+  }
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <section className={`today-workspace ${conversation ? "is-conversation" : ""}`}>
@@ -1045,37 +1070,7 @@ export function TodayWorkspace({
                   onActiveChange={setVoiceActive}
                   disabled={busy}
                 />
-                {active && (prompt.trim() || attachment.files.length) ? (
-                  <FollowupControls disabled={voiceActive || busy || attachment.loading} />
-                ) : active ? (
-                  <Button
-                    type="button"
-                    aria-label="작업 중단"
-                    onClick={() =>
-                      assistant &&
-                      void call("stop_work", { sessionId: assistant.id }).catch((e) =>
-                        setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")),
-                      )
-                    }
-                  >
-                    <Square size={16} />
-                  </Button>
-                ) : (
-                  <Button
-                    type="submit"
-                    disabled={
-                      voiceActive ||
-                      busy ||
-                      route.pending ||
-                      !!route.error ||
-                      attachment.loading ||
-                      (!prompt.trim() && !attachment.files.length)
-                    }
-                    aria-label="요청 보내기"
-                  >
-                    <ArrowUp size={18} />
-                  </Button>
-                )}
+                {renderComposerAction()}
               </div>
             )}
           </form>

@@ -16,6 +16,11 @@ type DevServer = {
   ports: number[];
   startedAt: string;
 };
+const serverLabels: Record<DevServer["status"], string> = {
+  running: "실행 중",
+  failed: "실행 실패",
+  stopped: "종료됨",
+};
 export function SessionServers({
   sessionId,
   active,
@@ -89,42 +94,41 @@ export function SessionServers({
         <ChevronDown size={14} />
       </summary>
       <div className="session-server-list">
-        {servers.map((s) => (
-          <div className="session-server" key={s.id}>
-            <div className="session-server-info">
-              <strong>{s.label}</strong>
-              <small>
-                {s.cwd.split("/").filter(Boolean).slice(-2).join("/")} ·{" "}
-                {s.status === "running"
-                  ? "실행 중"
-                  : s.status === "failed"
-                    ? "실행 실패"
-                    : "종료됨"}
-              </small>
-              {s.ports.map((port) =>
-                remoteWorkspace ? (
-                  <small key={port}>Mac의 localhost:{port}</small>
-                ) : (
-                  <ChatLink key={port} projectId={projectId} href={`http://localhost:${port}`}>
-                    localhost:{port}
-                    <ExternalLink size={12} />
-                  </ChatLink>
-                ),
-              )}
-              {!s.ports.length && s.status === "running" && <small>포트 준비 중</small>}
+        {servers.map((s) => {
+          const isRunning = s.status === "running";
+          return (
+            <div className="session-server" key={s.id}>
+              <div className="session-server-info">
+                <strong>{s.label}</strong>
+                <small>
+                  {s.cwd.split("/").filter(Boolean).slice(-2).join("/")} ·{" "}
+                  {serverLabels[s.status] ?? "종료됨"}
+                </small>
+                {s.ports.map((port) =>
+                  remoteWorkspace ? (
+                    <small key={port}>Mac의 localhost:{port}</small>
+                  ) : (
+                    <ChatLink key={port} projectId={projectId} href={`http://localhost:${port}`}>
+                      localhost:{port}
+                      <ExternalLink size={12} />
+                    </ChatLink>
+                  ),
+                )}
+                {!s.ports.length && isRunning && <small>포트 준비 중</small>}
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!canExecute || busy !== null}
+                title={isRunning ? "이 서버 종료" : "목록에서 정리"}
+                aria-label={isRunning ? `${s.label} 종료` : `${s.label} 목록에서 정리`}
+                onClick={() => void act(s.id, isRunning ? "stop" : "remove")}
+              >
+                {isRunning ? <Square size={13} /> : <Trash2 size={14} />}
+              </Button>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!canExecute || busy !== null}
-              title={s.status === "running" ? "이 서버 종료" : "목록에서 정리"}
-              aria-label={s.status === "running" ? `${s.label} 종료` : `${s.label} 목록에서 정리`}
-              onClick={() => void act(s.id, s.status === "running" ? "stop" : "remove")}
-            >
-              {s.status === "running" ? <Square size={13} /> : <Trash2 size={14} />}
-            </Button>
-          </div>
-        ))}
+          );
+        })}
         {error && (
           <span role="alert" data-inline="small">
             {error}
