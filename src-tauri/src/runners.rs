@@ -9,6 +9,7 @@ use std::{path::Path, process::Command, str::FromStr};
 
 mod claude;
 mod codex;
+pub(crate) mod custom;
 mod gemini;
 #[cfg(test)]
 mod tests;
