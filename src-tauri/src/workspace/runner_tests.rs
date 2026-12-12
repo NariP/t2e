@@ -33,10 +33,9 @@ esac
             command.env(key, "synthetic-key");
         }
         let options = Options {
-            attachments: vec![],
-            runner,
             model: "example-model".into(),
             effort: Some(Effort::High),
+            ..Options::builtin(runner)
         };
         let ctx = RunContext {
             prompt: "one turn".into(),
@@ -65,12 +64,7 @@ fn nonzero_runner_exit_is_visible_and_cli_diagnostics_are_not_persisted() {
             cwd: None,
             agent: None,
         },
-        Options {
-            attachments: vec![],
-            runner: RunnerId::Claude,
-            model: "".into(),
-            effort: None
-        },
+        Options::builtin(RunnerId::Claude),
         cmd
     )
     .unwrap_err()
@@ -93,10 +87,9 @@ fn claude_structured_reply_records_only_token_receipt_and_returns_the_reply() {
             agent: None,
         },
         Options {
-            attachments: vec![],
-            runner: RunnerId::Claude,
             model: "claude-sonnet-4-5".into(),
             effort: None,
+            ..Options::builtin(RunnerId::Claude)
         },
         cmd,
     )
@@ -143,12 +136,7 @@ printf '%s\n' '{"type":"assistant","message":{"model":"local","usage":{"input_to
             cwd: Some(root.path().to_string_lossy().into_owned()),
             agent: None,
         },
-        Options {
-            attachments: vec![],
-            runner: RunnerId::Claude,
-            model: String::new(),
-            effort: None,
-        },
+        Options::builtin(RunnerId::Claude),
         command,
         Some(id),
         |_, piece| {
@@ -300,12 +288,7 @@ fn stopping_a_runner_stops_and_reaps_the_cli_and_its_grandchild() {
             cwd: None,
             agent: None,
         },
-        Options {
-            attachments: vec![],
-            runner: RunnerId::Claude,
-            model: "".into(),
-            effort: None,
-        },
+        Options::builtin(RunnerId::Claude),
         cmd,
     );
     stopper.join().unwrap();

@@ -3,7 +3,9 @@ import { appToast, notifyFailure } from "@/components/ui/toast";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
+import { lastChatModel } from "@/lib/host-chat";
 import { useHostEvent } from "@/lib/host-events";
+import { type ProviderProfile, type RegisteredProvider, p2, p2Available } from "@/lib/p2-commands";
 import { type Provider, providerName } from "@/lib/providers";
 import {
   activateRunnerProfile,
@@ -17,10 +19,129 @@ import { type ModelChoice, call, nativeWorkspace } from "@/lib/workspace";
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Input } from "./ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { StatusBadge } from "./ui/status-badge";
 
-export type ModelSelection = { model: string; effort: string };
+export type ModelSelection = {
+  model: string;
+  effort: string;
+  customProviderId?: string;
+  customProfileId?: string;
+  enableCodeMode?: boolean;
+};
+
+export function useChatRoute(
+  session: { id: string; provider: Provider; runId?: string } | undefined,
+  provider: Provider,
+  scope: string,
+) {
+  const id = session?.provider === provider && p2Available() ? session.id : "";
+  const key = JSON.stringify([scope, id, session?.runId, provider]);
+  const [state, setState] = useState<{ key: string; selection?: ModelSelection; error?: string }>();
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    void lastChatModel(id)
+      .then((last) => {
+        if (!live) return;
+        const selection =
+          last?.runner === provider && (last.customProviderId || last.enableCodeMode)
+            ? {
+                model: last.model,
+                effort: last.effort ?? "",
+                customProviderId: last.customProviderId,
+                customProfileId: last.customProfileId,
+                enableCodeMode: last.enableCodeMode,
+              }
+            : undefined;
+        setState({ key, selection });
+      })
+      .catch((cause) => {
+        if (live)
+          setState({ key, error: errorMessage(cause, "대화의 모델 설정을 불러오지 못했어요.") });
+      });
+    return () => {
+      live = false;
+    };
+  }, [key, id, provider]);
+  const current = state?.key === key ? state : undefined;
+  return {
+    selection: current?.selection,
+    pending: Boolean(id && !current),
+    error: current?.error,
+    choose: (selection: ModelSelection) => setState({ key, selection }),
+  };
+}
+
+function CustomProfiles({
+  provider,
+  orgId,
+  selection,
+  onChange,
+  disabled,
+}: {
+  provider: RegisteredProvider;
+  orgId: string | null;
+  selection: ModelSelection;
+  onChange: (value: ModelSelection) => void;
+  disabled: boolean;
+}) {
+  const [profiles, setProfiles] = useState<ProviderProfile[]>();
+  const [failure, setFailure] = useState("");
+  useEffect(() => {
+    let live = true;
+    void p2
+      .customProviderProfilesList(provider.id, orgId)
+      .then((rows) => {
+        if (live) setProfiles(rows ?? []);
+      })
+      .catch((cause) => {
+        if (live) setFailure(errorMessage(cause, "프로필 목록을 불러오지 못했어요."));
+      });
+    return () => {
+      live = false;
+    };
+  }, [provider.id, orgId]);
+  const active = profiles?.find((profile) => profile.isActive);
+  const pinned = profiles?.find((profile) => profile.id === selection.customProfileId);
+  return (
+    <div className="composer-profile-row">
+      {failure && <span role="alert">{failure}</span>}
+      {profiles && (profiles.length > 1 || !active || selection.customProfileId) && (
+        <Select
+          label="커스텀 프로필"
+          value={selection.customProfileId ?? ""}
+          disabled={disabled || !profiles.length}
+          onValueChange={(id) => onChange({ ...selection, customProfileId: id || undefined })}
+          options={[
+            {
+              value: "",
+              label: active ? `기본 프로필 · ${active.label}` : "프로필 선택",
+              disabled: !active,
+            },
+            ...profiles.map((profile) => ({ value: profile.id, label: profile.label })),
+          ]}
+        />
+      )}
+      {profiles && !(selection.customProfileId ? pinned : active) && (
+        <span role="alert">이 조직에서 사용할 수 있는 프로필을 선택해 주세요.</span>
+      )}
+      {pinned && <StatusBadge tone="info">고정 프로필 적용 중</StatusBadge>}
+      <p className="composer-profile-hint">
+        전역 기본 프로필을 변경해도 진행 중인 실행은 유지돼요.
+      </p>
+      {!provider.capabilities.supportsVision && (
+        <output>Vision 미지원 · 이미지를 읽을 수 없어요.</output>
+      )}
+      {!provider.capabilities.supportsCodeMode && (
+        <output>Code Mode 미지원 · 도구를 한 단계씩 실행해요.</output>
+      )}
+    </div>
+  );
+}
+
 export const defaultModelSelection: Record<Provider, ModelSelection> = {
   claude: { model: "opus", effort: "" },
   codex: { model: "gpt-6-astra", effort: "high" },
@@ -56,6 +177,11 @@ export function ModelSettings({
   provider,
   model,
   effort,
+  customProviderId,
+  customProfileId,
+  enableCodeMode,
+  orgId = null,
+  newChat = false,
   disabled = false,
   compact = false,
   openRequest = 0,
@@ -66,6 +192,8 @@ export function ModelSettings({
   onChange,
 }: ModelSelection & {
   provider: Provider;
+  orgId?: string | null;
+  newChat?: boolean;
   disabled?: boolean;
   compact?: boolean;
   openRequest?: number;
@@ -81,6 +209,26 @@ export function ModelSettings({
     setSeenRequest(openRequest);
     if (openRequest) setExpanded(true);
   }
+  const [providers, setProviders] = useState<RegisteredProvider[]>([]);
+  const [providerError, setProviderError] = useState("");
+  useEffect(() => {
+    if (!compact || (!expanded && !customProviderId) || !p2Available()) return;
+    let live = true;
+    void p2
+      .customProvidersList()
+      .then((rows) => {
+        if (!live) return;
+        setProviders(rows ?? []);
+        setProviderError("");
+      })
+      .catch((cause) => {
+        if (live) setProviderError(errorMessage(cause, "제공자 목록을 불러오지 못했어요."));
+      });
+    return () => {
+      live = false;
+    };
+  }, [expanded, compact, customProviderId]);
+  const custom = providers.find((item) => item.id === customProviderId);
   const { status: profilesStatus } = useRunnerProfiles();
   const hide = useHide();
   const providerProfiles = profilesStatus?.providers?.[provider] ?? null;
@@ -141,11 +289,11 @@ export function ModelSettings({
   }, [provider, activeProfileKey, loadCatalog]);
   const efforts = models?.find((item) => item.id === model)?.efforts || [];
   function change(selection: ModelSelection) {
-    if (remember) {
+    if (remember && !selection.customProviderId) {
       writeStored(`my-agent.model.${provider}`, selection.model);
       writeStored(`my-agent.effort.${provider}`, selection.effort);
     }
-    onChange(selection);
+    onChange(enableCodeMode === undefined ? selection : { ...selection, enableCodeMode });
   }
   async function handleProfileSwitch(profileId: string) {
     if (switchingProfile || !profileId || profileId === activeProfileKey) return;
@@ -237,6 +385,7 @@ export function ModelSettings({
   );
   if (!compact) return controls;
   const modelName =
+    (customProviderId && [custom?.label ?? "커스텀", model].join(" · ")) ||
     models?.find((item) => item.id === model)?.name ||
     ({ opus: "Opus", "gpt-6-astra": "GPT-6 Astra" }[model] ?? model) ||
     autoLabel ||
@@ -255,9 +404,9 @@ export function ModelSettings({
           type="button"
           className="composer-model-trigger"
           disabled={disabled}
-          aria-label={`모델 및 에포트: ${modelName}, ${effortName}${activeDisplay ? `, 프로필 ${activeDisplay.label}` : ""}`}
+          aria-label={`모델 및 에포트: ${modelName}, ${effortName}${!customProviderId && activeDisplay ? `, 프로필 ${activeDisplay.label}` : ""}`}
         >
-          {activeDisplay && (
+          {!customProviderId && activeDisplay && (
             <span className="composer-profile-name">
               {activeDisplay.label}
               {!activeProfile?.connected ? " (!)" : ""}
@@ -276,7 +425,34 @@ export function ModelSettings({
         collisionPadding={12}
         aria-label="모델 및 에포트 설정"
       >
-        {providerProfiles && (
+        {providerError && <span role="alert">{providerError}</span>}
+        {(providers.length > 0 || customProviderId) && (
+          <Select
+            label="모델 제공자"
+            value={customProviderId ?? ""}
+            disabled={disabled}
+            onValueChange={(id) => {
+              const next = providers.find((item) => item.id === id);
+              if (next) change({ customProviderId: next.id, model: next.defaultModel, effort: "" });
+              else if (!id) change(savedModelSelection(provider));
+            }}
+            options={[
+              { value: "", label: providerName(provider, true) },
+              ...providers.map((item) => ({ value: item.id, label: item.label })),
+            ]}
+          />
+        )}
+        {custom && (
+          <CustomProfiles
+            key={JSON.stringify([custom.id, orgId])}
+            provider={custom}
+            orgId={orgId}
+            selection={{ model, effort, customProviderId, customProfileId, enableCodeMode }}
+            onChange={change}
+            disabled={disabled}
+          />
+        )}
+        {!customProviderId && providerProfiles && (
           <div className="composer-profile-row">
             <div className="composer-profile-head">
               <span>프로필</span>
@@ -305,9 +481,10 @@ export function ModelSettings({
               }}
               options={visibleProfiles.map((item) => {
                 const shown = displayProfileMeta(item, hide);
+                const connection = item.connected ? "" : " · 로그인 필요";
                 return {
                   value: item.id,
-                  label: `${shown.label}${shown.accountHint ? ` (${shown.accountHint})` : item.connected ? "" : " · 로그인 필요"}`,
+                  label: `${shown.label}${shown.accountHint ? ` (${shown.accountHint})` : connection}`,
                 };
               })}
             />
@@ -317,11 +494,39 @@ export function ModelSettings({
             </p>
           </div>
         )}
-        <div className="composer-settings-labels">
-          <span>모델</span>
-          <span>에포트</span>
-        </div>
-        {controls}
+        {customProviderId ? (
+          <label className="model-setting">
+            모델 ID
+            <Input
+              aria-label="모델 ID"
+              disabled={disabled}
+              value={model}
+              placeholder={custom?.defaultModel}
+              maxLength={150}
+              onChange={(event) =>
+                change({ customProviderId, customProfileId, model: event.target.value, effort })
+              }
+            />
+          </label>
+        ) : (
+          <>
+            <div className="composer-settings-labels">
+              <span>모델</span>
+              <span>에포트</span>
+            </div>
+            {controls}
+            {provider === "claude" && (newChat || enableCodeMode) && (
+              <Checkbox
+                className="composer-profile-hint"
+                checked={!!enableCodeMode}
+                disabled={disabled || !newChat}
+                onChange={(checked) => onChange({ model, effort, enableCodeMode: checked })}
+              >
+                Code Mode · 대화 시작 후 고정
+              </Checkbox>
+            )}
+          </>
+        )}
       </PopoverContent>
     </Popover>
   );

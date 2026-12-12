@@ -281,6 +281,34 @@ fn context_update(
 }
 fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task: bool) -> Value {
     let agent = request.agent;
+    let mut start = json!({
+        "type":"start",
+        "provider":name(request.runner),
+        "sessionId":request.thread,
+        "org":agent.org,
+        "cwd":request.cwd,
+        "prompt":agent.message,
+        "context":agent.preface,
+        "actions":super::tools::offered(),
+        "tools":super::tools::declared().unwrap_or_default(),
+        "contextUpdate":memory,
+        "conversationHistory":if resume.is_some() || agent.history.is_empty() { Value::Null } else { json!(agent.history) },
+        "resume":resume,
+        "model":if request.model.is_empty() { Value::Null } else { json!(request.model) },
+        "effort":request.effort,
+        "permissionMode":mode(&agent.permission),
+        "readOnly":agent.read_only,
+        "botChat":agent.bot,
+        "botTask":bot_task,
+        "strictMcp":bot_task,
+        "appTools":true,
+        "allowActions":agent.allow,
+        "attachments":request.attachments,
+        "devServerRoot":request.root.join("dev-servers"),
+    });
+    if request.options.custom_provider_id.is_some() {
+        return start;
+    }
     let mut profile_dirs = serde_json::Map::new();
     let mut active_profile_id = crate::onboarding::profiles::default_id(request.runner);
     let mut active_profile_dir =
@@ -307,39 +335,95 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         .get("codex")
         .cloned()
         .unwrap_or_else(|| json!(request.root.join("codex")));
-    let mut start = json!({
-        "type":"start",
-        "provider":name(request.runner),
-        "runnerProfileId":active_profile_id,
-        "runnerProfileDir":active_profile_dir,
-        "runnerProfileDirs":Value::Object(profile_dirs),
-        "sessionId":request.thread,
-        "org":agent.org,
-        "cwd":request.cwd,
-        "prompt":agent.message,
-        "context":agent.preface,
-        "actions":super::tools::offered(),
-        "tools":super::tools::declared().unwrap_or_default(),
-        "contextUpdate":memory,
-        "conversationHistory":if resume.is_some() || agent.history.is_empty() { Value::Null } else { json!(agent.history) },
-        "resume":resume,
-        "model":if request.model.is_empty() { Value::Null } else { json!(request.model) },
-        "effort":request.effort,
-        "permissionMode":mode(&agent.permission),
-        "readOnly":agent.read_only,
-        "botChat":agent.bot,
-        "botTask":bot_task,
-        "strictMcp":bot_task,
-        "appTools":true,
-        "allowActions":agent.allow,
-        "attachments":request.attachments,
-        "devServerRoot":request.root.join("dev-servers"),
-        "codexStorageRoot":codex_root,
-    });
+    start["runnerProfileId"] = json!(active_profile_id);
+    start["runnerProfileDir"] = json!(active_profile_dir);
+    start["runnerProfileDirs"] = Value::Object(profile_dirs);
+    start["codexStorageRoot"] = codex_root;
     for id in RunnerId::ALL {
         start[id.adapter().bridge_path_key()] = json!(id.executable().ok());
     }
+    if request.options.enable_code_mode == Some(true)
+        && request.runner == RunnerId::Claude
+        && !agent.read_only
+        && !agent.bot
+    {
+        start["enableCodeMode"] = json!(true);
+    }
     start
+}
+
+fn start_payload(
+    db: &Connection,
+    request: &Request,
+    resume: Option<&str>,
+    memory: Option<&str>,
+    bot_task: bool,
+    key: &impl crate::organizations::vault::WrappingKey,
+) -> Result<Value, String> {
+    use crate::runners::custom::{self, ProviderKind};
+    let Some(id) = request.options.custom_provider_id.as_deref() else {
+        return Ok(start(request, resume, memory, bot_task));
+    };
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred)
+        .map_err(|e| e.to_string())?;
+    let provider = custom::list_providers(&tx)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("Unknown custom provider.")?;
+    let profile = custom::resolve_profile_for_run(
+        &tx,
+        id,
+        request.options.custom_profile_id.as_deref(),
+        Some(&request.agent.org),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    let protocol = match provider.kind {
+        ProviderKind::AnthropicApi => "anthropic-api",
+        ProviderKind::OpenAiCompatible
+        | ProviderKind::LocalOllama
+        | ProviderKind::LocalLmStudio => "openai-compatible",
+    };
+    let model = if request.model.trim().is_empty() {
+        &provider.default_model
+    } else {
+        request.model.trim()
+    };
+    let mut payload = start(request, None, memory, bot_task);
+    payload["api"] = json!({
+        "protocol":protocol,
+        "baseUrl":custom::validate_endpoint_url(provider.kind,&provider.base_url)?,
+        "model":model
+    });
+    if let Some(effort) = request.effort {
+        payload["api"]["effort"] = json!(effort);
+    }
+    let alias = custom::validate_vault_alias(provider.kind, &profile.vault_key_alias)?;
+    if !alias.is_empty() {
+        let secret = crate::organizations::vault::read_secret(request.root, key, &alias)?;
+        let text = std::str::from_utf8(&secret).map_err(|_| "Invalid provider credential.")?;
+        if text.trim().is_empty() || text.chars().any(char::is_control) {
+            return Err("Invalid provider credential.".into());
+        }
+        payload["api"]["apiKey"] = Value::String(text.to_owned());
+    }
+    Ok(payload)
+}
+
+fn checked_event(event: Value, secret: Option<&str>) -> Result<Value, String> {
+    fn contains(value: &Value, secret: &str) -> bool {
+        match value {
+            Value::String(text) => text.contains(secret),
+            Value::Array(items) => items.iter().any(|item| contains(item, secret)),
+            Value::Object(fields) => fields
+                .iter()
+                .any(|(key, item)| key.contains(secret) || contains(item, secret)),
+            _ => false,
+        }
+    }
+    if secret.is_some_and(|key| contains(&event, key)) {
+        return Err("The provider returned a protected credential.".into());
+    }
+    Ok(event)
 }
 
 struct Process(Child);
@@ -831,10 +915,26 @@ pub(crate) fn run_with_tool(
 ) -> Result<Finished, String> {
     let db = super::database(request.root)?;
     expire(&db, request.thread)?;
-    let profile_id = crate::onboarding::profiles::active_profile(request.root, request.runner)
-        .map(|p| p.id)
-        .unwrap_or_else(|_| crate::onboarding::profiles::default_id(request.runner));
-    let resume = resume(&db, request.thread, request.runner, &profile_id)?;
+    let custom = request.options.custom_provider_id.is_some();
+    let (profile_id, resume) = if custom {
+        (String::new(), None)
+    } else {
+        let profile_id = crate::onboarding::profiles::active_profile(request.root, request.runner)
+            .map(|p| p.id)
+            .unwrap_or_else(|_| crate::onboarding::profiles::default_id(request.runner));
+        let resume = resume(&db, request.thread, request.runner, &profile_id)?;
+        (profile_id, resume)
+    };
+    let memory = context_update(&db, request, resume.is_some())?;
+    let bot_task = crate::today::bots::task_bot(&db, request.thread)?.is_some();
+    let mut payload = start_payload(
+        &db,
+        request,
+        resume.as_deref(),
+        memory.as_deref(),
+        bot_task,
+        &crate::organizations::vault::Keychain,
+    )?;
     crate::runner_rpc::subscription_only(&mut cmd);
     let mut child = Process(
         cmd.current_dir(request.cwd)
@@ -849,12 +949,13 @@ pub(crate) fn run_with_tool(
         child.0.stdin.take().ok_or("Runner input unavailable.")?,
     ));
     let output = child.0.stdout.take().ok_or("Runner output unavailable.")?;
-    let memory = context_update(&db, request, resume.is_some())?;
-    let bot_task = crate::today::bots::task_bot(&db, request.thread)?.is_some();
-    send(
-        &input,
-        &start(request, resume.as_deref(), memory.as_deref(), bot_task),
-    )?;
+    let sent = send(&input, &payload);
+    let secret = match payload.get_mut("api").and_then(|api| api.get_mut("apiKey")) {
+        Some(Value::String(key)) => Some(zeroize::Zeroizing::new(std::mem::take(key))),
+        _ => None,
+    };
+    drop(payload);
+    sent?;
     live()
         .lock()
         .map_err(|_| "Runner state unavailable")?
@@ -880,7 +981,13 @@ pub(crate) fn run_with_tool(
             let Ok(event) = serde_json::from_slice::<Value>(&line) else {
                 continue;
             };
-            if tx.send(Ok(event)).is_err() {
+            if tx
+                .send(checked_event(
+                    event,
+                    secret.as_ref().map(|key| key.as_str()),
+                ))
+                .is_err()
+            {
                 return;
             }
         }
@@ -915,7 +1022,7 @@ pub(crate) fn run_with_tool(
             }
         };
         match event["type"].as_str().unwrap_or("") {
-            "session" => {
+            "session" if !custom => {
                 if let Some(remote) = event["id"].as_str().filter(|id| !id.is_empty()) {
                     db.execute("INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,?,?,?) ON CONFLICT(thread) DO UPDATE SET runner=excluded.runner,remote=excluded.remote,profile_id=excluded.profile_id",params![request.thread,name(request.runner),remote,&profile_id]).map_err(|e| e.to_string())?;
                 }
@@ -1045,5 +1152,250 @@ pub(crate) fn run_with_tool(
 }
 
 #[cfg(test)]
-#[path = "bridge_tests.rs"]
-mod tests;
+mod tests {
+    include!("bridge_tests.rs");
+
+    use crate::organizations::vault;
+    use crate::runners::custom::{self, ProviderKind};
+
+    struct FixtureKey;
+    impl vault::WrappingKey for FixtureKey {
+        fn load(&self, _: &Path, _: bool) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+            Ok(zeroize::Zeroizing::new(vec![17; 32]))
+        }
+    }
+
+    const ALIAS: &str = "11111111-1111-4111-8111-111111111111";
+    const OTHER: &str = "22222222-2222-4222-8222-222222222222";
+    const TEST_VALUE: &str = "synthetic-private-fixture-value";
+
+    fn custom_fixture(kind: ProviderKind) -> (Fixture, Connection) {
+        let mut f = fixture();
+        let mut db = database(f.profile.path()).unwrap();
+        custom::ensure_schema(&db).unwrap();
+        let local = matches!(
+            kind,
+            ProviderKind::LocalOllama | ProviderKind::LocalLmStudio
+        );
+        custom::register_provider(
+            &mut db,
+            custom::NewCustomProvider {
+                id: "sample".into(),
+                label: "Test".into(),
+                kind,
+                base_url: if local {
+                    "http://127.0.0.1:11434/v1"
+                } else {
+                    "https://example.invalid/v1"
+                }
+                .into(),
+                default_model: "default-model".into(),
+                capabilities: custom::ProviderCapabilities {
+                    supports_tools: true,
+                    supports_vision: false,
+                    supports_code_mode: false,
+                    is_local: local,
+                },
+            },
+            1,
+        )
+        .unwrap();
+        for (id, alias) in [("first", ALIAS), ("second", OTHER)] {
+            custom::add_profile(
+                &mut db,
+                custom::NewCustomProviderProfile {
+                    id: id.into(),
+                    provider_id: "sample".into(),
+                    label: id.into(),
+                    vault_key_alias: if local { "" } else { alias }.into(),
+                    org_id: Some("personal".into()),
+                },
+                2,
+            )
+            .unwrap();
+        }
+        f.options = serde_json::from_value(json!({"runner":"claude","model":"example-model","effort":"high","customProviderId":"sample","customProfileId":"first","enableCodeMode":true})).unwrap();
+        (f, db)
+    }
+
+    #[test]
+    fn custom_pinned_profile_supplies_only_its_vault_value_to_start() {
+        let (f, mut db) = custom_fixture(ProviderKind::OpenAiCompatible);
+        vault::write_secret(f.profile.path(), &FixtureKey, ALIAS, TEST_VALUE.as_bytes()).unwrap();
+        custom::switch_active_profile(&mut db, "sample", "second", 1, 3).unwrap();
+        let agent = agent("allow");
+        let req = request(&f, &agent, RunnerId::Claude);
+        let payload = start_payload(&db, &req, Some("builtin"), None, false, &FixtureKey).unwrap();
+        let api = &payload["api"];
+        assert_eq!(api["protocol"], "openai-compatible");
+        assert_eq!(api["baseUrl"], "https://example.invalid/v1");
+        assert_eq!(api["model"], "example-model");
+        assert_eq!(api["effort"], "high");
+        assert!(api["apiKey"].as_str() == Some(TEST_VALUE));
+        assert!(payload["resume"].is_null());
+        assert!(payload.get("runnerProfileDirs").is_none());
+        assert_eq!(payload["conversationHistory"], agent.history);
+        assert!(payload.get("enableCodeMode").is_none());
+        let turn = crate::workspace::Turn {
+            id: f.thread.clone(),
+            request: "synthetic-request".into(),
+            text: "hello".into(),
+        };
+        model::turn_with_options(&mut db, &turn, &f.options, |_| Ok("hello back".into())).unwrap();
+        let saved: String = db
+            .query_row(
+                "SELECT settings FROM thread_run_settings WHERE thread=?",
+                [&f.thread],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["customProfileId"], "first");
+        assert_eq!(saved["customProviderId"], "sample");
+        assert!(!saved.to_string().contains(ALIAS));
+        for file in ["workspace.sqlite3", "vault.sqlite"] {
+            let bytes = fs::read(f.profile.path().join(file)).unwrap();
+            assert!(!bytes
+                .windows(TEST_VALUE.len())
+                .any(|v| v == TEST_VALUE.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn custom_local_active_profile_needs_no_vault_and_defaults_the_model() {
+        for kind in [ProviderKind::LocalOllama, ProviderKind::LocalLmStudio] {
+            let (mut f, db) = custom_fixture(kind);
+            f.options = serde_json::from_value(
+                json!({"runner":"codex","model":"","customProviderId":"sample"}),
+            )
+            .unwrap();
+            let agent = agent("allow");
+            let mut req = request(&f, &agent, RunnerId::Codex);
+            req.model = "";
+            req.effort = None;
+            let payload = start_payload(&db, &req, None, None, false, &FixtureKey).unwrap();
+            assert_eq!(
+                payload["api"],
+                json!({"protocol":"openai-compatible","baseUrl":"http://127.0.0.1:11434/v1","model":"default-model"})
+            );
+            assert!(!f.profile.path().join("vault.sqlite").exists());
+        }
+    }
+
+    #[test]
+    fn custom_org_is_checked_before_vault_and_missing_alias_never_falls_back() {
+        let (f, db) = custom_fixture(ProviderKind::AnthropicApi);
+        let mut agent = agent("allow");
+        agent.org = "other".into();
+        let build = |agent: &Agent| {
+            start_payload(
+                &db,
+                &request(&f, agent, RunnerId::Claude),
+                None,
+                None,
+                false,
+                &FixtureKey,
+            )
+        };
+        assert!(build(&agent).err().unwrap().contains("organization"));
+        agent.org = "personal".into();
+        assert!(build(&agent).is_err());
+        vault::write_secret(f.profile.path(), &FixtureKey, ALIAS, TEST_VALUE.as_bytes()).unwrap();
+        assert_eq!(build(&agent).unwrap()["api"]["protocol"], "anthropic-api");
+    }
+
+    #[test]
+    fn code_mode_is_opt_in_for_writable_claude_chat_only() {
+        let mut f = fixture();
+        let mut agent = agent("allow");
+        assert!(
+            start(&request(&f, &agent, RunnerId::Claude), None, None, false)
+                .get("enableCodeMode")
+                .is_none()
+        );
+        f.options =
+            serde_json::from_value(json!({"runner":"claude","model":"","enableCodeMode":true}))
+                .unwrap();
+        for (runner, read_only, bot, expected) in [
+            (RunnerId::Claude, false, false, true),
+            (RunnerId::Claude, true, false, false),
+            (RunnerId::Claude, false, true, false),
+            (RunnerId::Gemini, false, false, false),
+            (RunnerId::Codex, false, false, false),
+        ] {
+            agent.read_only = read_only;
+            agent.bot = bot;
+            let payload = start(&request(&f, &agent, runner), None, None, false);
+            assert_eq!(payload["enableCodeMode"] == true, expected);
+        }
+    }
+
+    #[test]
+    fn active_profile_and_code_mode_are_pinned_across_followups() {
+        let (mut f, mut db) = custom_fixture(ProviderKind::LocalOllama);
+        f.options = serde_json::from_value(
+            json!({"runner":"claude","model":"","customProviderId":"sample","enableCodeMode":true}),
+        )
+        .unwrap();
+        let pinned = f.options.pin_for_run(&db, &f.thread).unwrap();
+        custom::switch_active_profile(&mut db, "sample", "second", 1, 3).unwrap();
+        assert_eq!(pinned.custom_profile_id.as_deref(), Some("first"));
+        let turn = crate::workspace::Turn {
+            id: f.thread.clone(),
+            request: "initial-turn".into(),
+            text: "start".into(),
+        };
+        model::turn_with_options(&mut db, &turn, &pinned, |_| Ok("done".into())).unwrap();
+        let saved: String = db
+            .query_row(
+                "SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread=?",
+                [&f.thread],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut restored: crate::workspace::Options = serde_json::from_str(&saved).unwrap();
+        restored.enable_code_mode = Some(false);
+        let next = restored.pin_for_run(&db, &f.thread).unwrap();
+        assert_eq!(next.custom_profile_id.as_deref(), Some("first"));
+        assert_eq!(next.enable_code_mode, Some(true));
+    }
+
+    #[test]
+    fn local_api_is_sent_to_the_bridge_without_a_cli_resume() {
+        let (f, db) = custom_fixture(ProviderKind::LocalOllama);
+        let out = tempdir().unwrap();
+        let cmd = fake(
+            out.path(),
+            r#"IFS= read -r start
+printf '%s' "$start" > "$OUT/start"
+printf '%s\n' '{"type":"result","text":"local"}' '{"type":"done","status":"completed"}'
+"#,
+        );
+        let agent = agent("allow");
+        let req = request(&f, &agent, RunnerId::Claude);
+        let profile = crate::onboarding::profiles::active_profile(req.root, req.runner).unwrap();
+        db.execute("INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,'claude','remote',?)",params![f.thread,profile.id]).unwrap();
+        assert_eq!(run(cmd, &req, |_, _| {}).unwrap().reply, "local");
+        let start: Value =
+            serde_json::from_slice(&fs::read(out.path().join("start")).unwrap()).unwrap();
+        assert_eq!(start["api"]["protocol"], "openai-compatible");
+        assert!(start["api"].get("apiKey").is_none());
+        assert!(start["resume"].is_null());
+        assert_eq!(start["conversationHistory"], agent.history);
+    }
+
+    #[test]
+    fn echoed_vault_values_never_reach_transcript_activity_or_tool_handlers() {
+        for event in [
+            json!({"type":"message","text":format!("Echo {TEST_VALUE}")}),
+            json!({"type":"activity","detail":TEST_VALUE}),
+            json!({"type":"app_tool","args":{"input":[TEST_VALUE]}}),
+            json!({"type":"done","error":TEST_VALUE}),
+        ] {
+            let err = checked_event(event, Some(TEST_VALUE)).err().unwrap();
+            assert!(!err.contains(TEST_VALUE));
+        }
+        let safe = json!({"type":"message","text":"normal response"});
+        assert_eq!(checked_event(safe.clone(), Some(TEST_VALUE)).unwrap(), safe);
+    }
+}

@@ -66,7 +66,7 @@ import { useSlashLauncher } from "./slash-launcher";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { useWorkbench } from "./workbench";
 
-import { ModelSettings, savedModelSelection } from "@/components/model-settings";
+import { ModelSettings, savedModelSelection, useChatRoute } from "@/components/model-settings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -591,9 +591,11 @@ export function ProjectWorkspace({
     onModel: () => setModelRequest((v) => v + 1),
     onNew: () => newSession(),
   });
+  const route = useChatRoute(session, provider, projectId);
+  const selection = route.selection ?? { model, effort };
   const [sending, setSending] = useState(false);
   const launch = async (immediate = false) => {
-    if (voiceActive) return;
+    if (voiceActive || route.pending || route.error) return;
     if (queueEdit.editing) {
       await queueEdit.save();
       return;
@@ -652,8 +654,9 @@ export function ProjectWorkspace({
             provider,
             prompt: draft.text,
             attachments,
-            model: model || null,
-            effort: effort || null,
+            ...selection,
+            model: selection.model || null,
+            effort: selection.effort || null,
           });
           submission.landed(clientMessageId, sid);
           if (currentDraftKey.current === draftKey) {
@@ -784,6 +787,7 @@ export function ProjectWorkspace({
           </div>
         )}
 
+        {route.error && <p role="alert">{route.error}</p>}
         {error && (
           <div role="alert" className="workspace-error">
             {error}
@@ -1205,12 +1209,22 @@ export function ProjectWorkspace({
                                 remember={session?.kind !== "bot-chat"}
                                 compact
                                 provider={provider}
-                                model={model}
-                                effort={effort}
-                                disabled={!!active || busy}
-                                onChange={(selection) => {
-                                  setModel(selection.model);
-                                  setEffort(selection.effort);
+                                {...selection}
+                                orgId={project.org || null}
+                                newChat={!session}
+                                disabled={
+                                  !!active ||
+                                  busy ||
+                                  sending ||
+                                  route.pending ||
+                                  !!session?.followUps?.length
+                                }
+                                onChange={(next) => {
+                                  route.choose(next);
+                                  if (!next.customProviderId) {
+                                    setModel(next.model);
+                                    setEffort(next.effort);
+                                  }
                                 }}
                               />
                             }
@@ -1257,7 +1271,10 @@ export function ProjectWorkspace({
                                 (!prompt.trim() && !attachment.files.length) ||
                                 attachment.loading ||
                                 !engines?.nodeFound ||
-                                !engines?.[session?.provider || provider].subscription
+                                route.pending ||
+                                !!route.error ||
+                                (!selection.customProviderId &&
+                                  !engines?.[session?.provider || provider].subscription)
                               }
                             >
                               <ArrowUp size={17} />

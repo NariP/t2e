@@ -69,7 +69,7 @@ import { ApprovalCard } from "./approval-card";
 import { useComposerAttachments } from "./composer-attachments";
 import { ComposerTools } from "./composer-tools";
 import { JournalPanel } from "./journal-panel";
-import { ModelSettings, savedModelSelection } from "./model-settings";
+import { ModelSettings, savedModelSelection, useChatRoute } from "./model-settings";
 import { PermissionControl } from "./permission-control";
 import type { WorkSeed } from "./project-workspace";
 import { SettingsConfirmation } from "./settings-panel";
@@ -581,6 +581,9 @@ export function TodayWorkspace({
     if (sessionProvider) setProvider(sessionProvider);
   }
   const engine = provider;
+  const chatOrg = assistantProject?.org || org;
+  const route = useChatRoute(assistant, engine, chatOrg);
+  const selection = route.selection ?? settings[engine];
   const scroll = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -618,7 +621,7 @@ export function TodayWorkspace({
       ? setHistoryId("")
       : setError("오늘은 한 대화로 이어져요. 새 세션은 프로젝트에서 열 수 있어요.");
   async function chat(input: string, immediate = false) {
-    if (voiceActive) return;
+    if (voiceActive || route.pending || route.error) return;
     if (slash.execute(input)) return;
     const text = withQuote(slash.prepare(input), quote);
     if (!submission.claim()) return;
@@ -634,7 +637,13 @@ export function TodayWorkspace({
     return await attempt(
       async () => {
         const attachments = draft.files.map(({ name, dataUrl }) => ({ name, dataUrl }));
-        if (!history && !draft.files.length && text.includes("@") && activeBots.length) {
+        if (
+          !selection.customProviderId &&
+          !history &&
+          !draft.files.length &&
+          text.includes("@") &&
+          activeBots.length
+        ) {
           const council = await call<{ council: boolean; sessionId?: string }>("today_council", {
             prompt: text,
             clientMessageId,
@@ -668,9 +677,9 @@ export function TodayWorkspace({
             provider: engine,
             prompt: text,
             sessionId: assistantId || null,
-            ...settings[engine],
-            model: settings[engine].model || null,
-            effort: settings[engine].effort || null,
+            ...selection,
+            model: selection.model || null,
+            effort: selection.effort || null,
             permissionMode: permission,
             attachments,
           });
@@ -891,6 +900,7 @@ export function TodayWorkspace({
             }}
           >
             <CompactionNotice session={assistant} />
+            {route.error && <p role="alert">{route.error}</p>}
             {error && (
               <p className="attachment-error" role="alert">
                 {error}
@@ -1014,8 +1024,18 @@ export function TodayWorkspace({
                     compact
                     openRequest={modelRequest}
                     provider={engine}
-                    {...settings[engine]}
-                    onChange={(s) => setSettings((old) => ({ ...old, [engine]: s }))}
+                    {...selection}
+                    orgId={chatOrg === "all" ? null : chatOrg}
+                    disabled={active || busy || route.pending || !!assistant?.followUps?.length}
+                    newChat={!assistant}
+                    onChange={(next) => {
+                      route.choose(next);
+                      if (!next.customProviderId)
+                        setSettings((old) => ({
+                          ...old,
+                          [engine]: { model: next.model, effort: next.effort },
+                        }));
+                    }}
                   />
                 </fieldset>
                 <VoiceInput
@@ -1046,6 +1066,8 @@ export function TodayWorkspace({
                     disabled={
                       voiceActive ||
                       busy ||
+                      route.pending ||
+                      !!route.error ||
                       attachment.loading ||
                       (!prompt.trim() && !attachment.files.length)
                     }

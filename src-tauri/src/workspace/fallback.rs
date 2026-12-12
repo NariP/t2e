@@ -150,9 +150,7 @@ pub fn plan_with_strategy(
     let name = runner.adapter().label();
     let next = Options {
         attachments: options.attachments.clone(),
-        runner,
-        model: String::new(),
-        effort: None,
+        ..Options::builtin(runner)
     };
     let row = followups::add(db, &turn.id, CONTINUE_PROMPT, next)?;
     let new: String = db

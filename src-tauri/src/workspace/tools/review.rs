@@ -29,14 +29,13 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             (RunnerId::Codex, codex.clone()),
         ];
         let options = crate::workspace::Options {
-            attachments: vec![],
-            runner,
             model: models
                 .iter()
                 .find(|(id, _)| *id == runner)
                 .map(|(_, model)| model.clone())
                 .unwrap_or_default(),
             effort: Some(crate::workspace::Effort::High),
+            ..crate::workspace::Options::builtin(runner)
         };
         let mut answer = None;
         crate::jobs::with_slot(ctx.root, &turn, runner, false, || {
