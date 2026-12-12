@@ -176,6 +176,7 @@ function SuggestionCard({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [script, setScript] = useState("");
   const [notice, setNotice] = useState("");
+  const actionLabel = item.kind === "bot-change" ? "이렇게 바꾸기" : "만들기";
   const run = async (fn: () => Promise<void>) => {
     if (!canExecute || busy) return;
     setBusy(true);
@@ -353,7 +354,7 @@ function SuggestionCard({
       {!draft && (
         <div className="bot-actions">
           <Button size="sm" disabled={!canExecute || busy} onClick={() => void make()}>
-            {busy ? "준비 중…" : item.kind === "bot-change" ? "이렇게 바꾸기" : "만들기"}
+            {busy ? "준비 중…" : actionLabel}
           </Button>
           {editable(item.kind) && (
             <Button
@@ -378,6 +379,10 @@ function SuggestionCard({
     </article>
   );
 }
+function closedSuggestionMessage(item?: Suggestion) {
+  if (!item) return "이미 처리했거나 찾을 수 없는 제안이에요.";
+  return item.status === "accepted" ? "승인한 제안이에요." : "숨긴 제안이에요.";
+}
 export function ChatSuggestion({ id, canExecute }: { id: string; canExecute: boolean }) {
   const synced = useSuggestions();
   const remote = useRemoteSuggestions(true);
@@ -388,14 +393,7 @@ export function ChatSuggestion({ id, canExecute }: { id: string; canExecute: boo
   if (!item || item.status !== "new")
     return (
       <div className="chat-block">
-        <output className="bot-meta">
-          {done ||
-            (item?.status === "accepted"
-              ? "승인한 제안이에요."
-              : item
-                ? "숨긴 제안이에요."
-                : "이미 처리했거나 찾을 수 없는 제안이에요.")}
-        </output>
+        <output className="bot-meta">{done || closedSuggestionMessage(item)}</output>
       </div>
     );
   return (

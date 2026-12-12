@@ -18,6 +18,10 @@ type Skill = {
   content: string;
   revision: string;
 };
+function emptySkillMessage(needsProject: boolean, query: string) {
+  if (needsProject) return "프로젝트를 선택해 주세요.";
+  return query ? "검색 결과가 없어요." : "표시할 스킬이 없어요.";
+}
 export function SkillManager({ org }: { org: string }) {
   const { projects } = useWorkspaceProjects(org);
   const [provider, setProvider] = useState("claude");
@@ -32,10 +36,12 @@ export function SkillManager({ org }: { org: string }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const seqRef = useRef(0);
+  const searchTerm = query.toLowerCase();
   const filtered = skills.filter(
-    (s) => s.scope === scope && s.name.toLowerCase().includes(query.toLowerCase()),
+    (skill) => skill.scope === scope && skill.name.toLowerCase().includes(searchTerm),
   );
   const validProject = projects.some((p) => p.id === projectId) ? projectId : "";
+  const needsProject = scope === "project" && !validProject;
   const loadKey = `${provider}\n${validProject}`;
   const [seenLoad, setSeenLoad] = useState(loadKey);
   if (seenLoad !== loadKey) {
@@ -231,13 +237,7 @@ export function SkillManager({ org }: { org: string }) {
       ) : (
         <div className="skill-list">
           {!busy && !filtered.length && (
-            <p className="utility-empty">
-              {scope === "project" && !validProject
-                ? "프로젝트를 선택해 주세요."
-                : query
-                  ? "검색 결과가 없어요."
-                  : "표시할 스킬이 없어요."}
-            </p>
+            <p className="utility-empty">{emptySkillMessage(needsProject, query)}</p>
           )}
           {filtered.map((s) => (
             <Item

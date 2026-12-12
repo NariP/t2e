@@ -12,6 +12,23 @@ import { EnvImport } from "./env-import";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 
+function availableForManualEntry(connector: Connector, org: string) {
+  const matchesOrg = !connector.org || connector.org === org || isShared(connector.org);
+  const acceptsKey =
+    connector.adapter === "api-key" || Boolean(connector.api) || connector.id === "figma";
+  return matchesOrg && acceptsKey;
+}
+
+function SavedSecret({ onAddAnother }: { onAddAnother: () => void }) {
+  return (
+    <output data-block="div" className="secret-saved">
+      <Check size={18} /> 금고에 저장했어요.
+      <Button variant="outline" onClick={onAddAnother}>
+        다른 키 추가
+      </Button>
+    </output>
+  );
+}
 export function SecretEntry({ org: contextOrg, active }: { org: string; active: boolean }) {
   const [tag, setTag] = useState<string>(() =>
     currentOrg !== ALL ? currentOrg : (ORGS[0]?.id ?? PERSONAL),
@@ -46,11 +63,7 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
       void call<Connector[]>("connector_catalog")
         .then((rows) => {
           if (version !== counter.current) return;
-          const options = rows.filter(
-            (c) =>
-              (!c.org || c.org === org || isShared(c.org)) &&
-              (c.adapter === "api-key" || Boolean(c.api) || c.id === "figma"),
-          );
+          const options = rows.filter((connector) => availableForManualEntry(connector, org));
           setCatalog(options);
           setService(options.find((c) => c.id === "minimax")?.id || options[0]?.id || "");
         })
@@ -62,6 +75,135 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
     };
   }, [org]);
   const allowed = nativeWorkspace && !remoteWorkspace && org !== "all";
+  const hasScope = ["sentry", "clarity"].includes(service);
+  const canSave = !busy && !!service && !!secret.trim();
+  async function saveSecret() {
+    if (busy || service === "gmail") return;
+    const version = generation.current;
+    setBusy(true);
+    setError("");
+    await attempt(
+      async () => {
+        await call("save_vault_account", {
+          input: {
+            org,
+            service,
+            label: label.trim() || catalog.find((c) => c.id === service)?.name || service,
+            identity: "",
+            scope: hasScope ? scope.trim() : "",
+            kind: "api-key",
+            secret,
+            id: null,
+          },
+        });
+        if (version === generation.current) {
+          setSecret("");
+          setSaved(true);
+        }
+      },
+      () => {
+        if (version === generation.current)
+          setError("저장하지 못했어요. 금고 잠금 상태와 서비스 선택을 확인해 주세요.");
+      },
+      () => {
+        if (version === generation.current) setBusy(false);
+      },
+    );
+  }
+
+  function renderManualEntry() {
+    if (!allowed) return <p>Mac 앱에서 저장할 계정 태그을 선택해 주세요.</p>;
+    if (saved)
+      return (
+        <SavedSecret
+          onAddAnother={() => {
+            setSaved(false);
+            setLabel("");
+          }}
+        />
+      );
+    return (
+      <form
+        autoComplete="off"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void saveSecret();
+        }}
+      >
+        <div className="vault-field">
+          서비스
+          <Select
+            label="키 서비스"
+            value={service}
+            disabled={busy}
+            options={catalog.map((c) => ({ value: c.id, label: c.name }))}
+            onValueChange={(v) => {
+              setService(v);
+              setSecret("");
+              setScope("");
+            }}
+          />
+        </div>
+        {["gmail", "google-calendar"].includes(service) ? (
+          <GoogleConnect org={org} service={service as "gmail" | "google-calendar"} />
+        ) : (
+          <>
+            <label>
+              계정 이름
+              <Input
+                value={label}
+                maxLength={160}
+                disabled={busy}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="예: 개인용 MiniMax"
+              />
+            </label>
+            {hasScope && (
+              <>
+                <label>
+                  {service === "sentry"
+                    ? "Sentry 조직/프로젝트 (선택)"
+                    : "Clarity 프로젝트 ID (계정 구분용)"}
+                  <Input
+                    value={scope}
+                    disabled={busy}
+                    onChange={(e) => setScope(e.target.value)}
+                    placeholder={service === "sentry" ? "organization/project-slug" : "프로젝트 ID"}
+                  />
+                </label>
+                <p className="muted">
+                  {service === "sentry"
+                    ? "오류 조회용 토큰을 입력하세요. DSN은 수집 주소라 조회에 사용할 수 없어요. 범위를 비우면 프로젝트 목록을 조회해요."
+                    : "프로젝트 설정 → 데이터 내보내기의 API 토큰을 입력하세요. 최근 24시간 지표를 조회하며, 3시간 이내 조회는 저장된 결과를 사용해요."}
+                </p>
+              </>
+            )}
+            <label>
+              API 키
+              <Input
+                type="password"
+                autoComplete="new-password"
+                spellCheck={false}
+                autoCapitalize="none"
+                value={secret}
+                disabled={busy}
+                maxLength={16384}
+                onChange={(e) => setSecret(e.target.value)}
+                required
+                placeholder="여기에 붙여넣으세요"
+              />
+            </label>
+            <div className="vault-form-actions">
+              <Button type="submit" disabled={!canSave}>
+                {busy ? "저장 중…" : "금고에 저장"}
+              </Button>
+            </div>
+            {error && <p role="alert">{error}</p>}
+          </>
+        )}
+      </form>
+    );
+  }
   return (
     <section className="secret-entry">
       <header>
@@ -93,137 +235,7 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
           <TabsTrigger value="manual">직접 입력</TabsTrigger>
           <TabsTrigger value="file">파일에서 가져오기</TabsTrigger>
         </TabsList>
-        <TabsContent value="manual">
-          {!allowed ? (
-            <p>Mac 앱에서 저장할 계정 태그을 선택해 주세요.</p>
-          ) : saved ? (
-            <output data-block="div" className="secret-saved">
-              <Check size={18} /> 금고에 저장했어요.
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setSaved(false);
-                  setLabel("");
-                }}
-              >
-                다른 키 추가
-              </Button>
-            </output>
-          ) : (
-            <form
-              autoComplete="off"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (busy || service === "gmail") return;
-                const version = generation.current;
-                setBusy(true);
-                setError("");
-                await attempt(
-                  async () => {
-                    await call("save_vault_account", {
-                      input: {
-                        org,
-                        service,
-                        label:
-                          label.trim() || catalog.find((c) => c.id === service)?.name || service,
-                        identity: "",
-                        scope: ["sentry", "clarity"].includes(service) ? scope.trim() : "",
-                        kind: "api-key",
-                        secret,
-                        id: null,
-                      },
-                    });
-                    if (version === generation.current) {
-                      setSecret("");
-                      setSaved(true);
-                    }
-                  },
-                  () => {
-                    if (version === generation.current)
-                      setError("저장하지 못했어요. 금고 잠금 상태와 서비스 선택을 확인해 주세요.");
-                  },
-                  () => {
-                    if (version === generation.current) setBusy(false);
-                  },
-                );
-              }}
-            >
-              <div className="vault-field">
-                서비스
-                <Select
-                  label="키 서비스"
-                  value={service}
-                  disabled={busy}
-                  options={catalog.map((c) => ({ value: c.id, label: c.name }))}
-                  onValueChange={(v) => {
-                    setService(v);
-                    setSecret("");
-                    setScope("");
-                  }}
-                />
-              </div>
-              {["gmail", "google-calendar"].includes(service) ? (
-                <GoogleConnect org={org} service={service as "gmail" | "google-calendar"} />
-              ) : (
-                <>
-                  <label>
-                    계정 이름
-                    <Input
-                      value={label}
-                      maxLength={160}
-                      disabled={busy}
-                      onChange={(e) => setLabel(e.target.value)}
-                      placeholder="예: 개인용 MiniMax"
-                    />
-                  </label>
-                  {["sentry", "clarity"].includes(service) && (
-                    <>
-                      <label>
-                        {service === "sentry"
-                          ? "Sentry 조직/프로젝트 (선택)"
-                          : "Clarity 프로젝트 ID (계정 구분용)"}
-                        <Input
-                          value={scope}
-                          disabled={busy}
-                          onChange={(e) => setScope(e.target.value)}
-                          placeholder={
-                            service === "sentry" ? "organization/project-slug" : "프로젝트 ID"
-                          }
-                        />
-                      </label>
-                      <p className="muted">
-                        {service === "sentry"
-                          ? "오류 조회용 토큰을 입력하세요. DSN은 수집 주소라 조회에 사용할 수 없어요. 범위를 비우면 프로젝트 목록을 조회해요."
-                          : "프로젝트 설정 → 데이터 내보내기의 API 토큰을 입력하세요. 최근 24시간 지표를 조회하며, 3시간 이내 조회는 저장된 결과를 사용해요."}
-                      </p>
-                    </>
-                  )}
-                  <label>
-                    API 키
-                    <Input
-                      type="password"
-                      autoComplete="new-password"
-                      spellCheck={false}
-                      autoCapitalize="none"
-                      value={secret}
-                      disabled={busy}
-                      maxLength={16384}
-                      onChange={(e) => setSecret(e.target.value)}
-                      required
-                      placeholder="여기에 붙여넣으세요"
-                    />
-                  </label>
-                  <div className="vault-form-actions">
-                    <Button type="submit" disabled={busy || !service || !secret.trim()}>
-                      {busy ? "저장 중…" : "금고에 저장"}
-                    </Button>
-                  </div>
-                  {error && <p role="alert">{error}</p>}
-                </>
-              )}
-            </form>
-          )}
-        </TabsContent>
+        <TabsContent value="manual">{renderManualEntry()}</TabsContent>
         <TabsContent value="file">
           <EnvImport org={org} />
         </TabsContent>

@@ -18,6 +18,11 @@ const clock = (seconds = 0) =>
   `${Math.floor(seconds / 60)}:${Math.floor(seconds % 60)
     .toString()
     .padStart(2, "0")}`;
+const repeatLabels: Record<NonNullable<Playback["repeat"]>, string> = {
+  one: "한 곡",
+  all: "전체",
+  off: "꺼짐",
+};
 export function YoutubePlayerControls({
   player,
   accountName,
@@ -31,6 +36,7 @@ export function YoutubePlayerControls({
   modeBusy?: boolean;
   onControl: (action: string, value?: number) => void;
 }) {
+  const repeatLabel = repeatLabels[player.repeat ?? "off"] ?? repeatLabels.off;
   return (
     <section
       className="youtube-player"
@@ -106,7 +112,7 @@ export function YoutubePlayerControls({
         <Button
           variant="ghost"
           size="icon"
-          aria-label={`반복: ${player.repeat === "one" ? "한 곡" : player.repeat === "all" ? "전체" : "꺼짐"}`}
+          aria-label={`반복: ${repeatLabel}`}
           aria-pressed={player.repeat === "one" || player.repeat === "all"}
           disabled={!player.ready || modeBusy}
           onClick={() => onControl("repeat")}

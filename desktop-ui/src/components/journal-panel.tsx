@@ -98,6 +98,17 @@ export function filterEntriesByMemoryScope(
   );
 }
 
+const periodTitles: Record<JournalPeriod, string> = { day: "오늘", week: "주간", month: "월간" };
+
+function draftScope(project: string, org: string): MemoryScopeKind {
+  if (project) return "project";
+  return org === "personal" ? "personal" : "org";
+}
+
+function journalLayout(embedded: boolean, compact: boolean) {
+  if (embedded) return "journal-embedded";
+  return compact ? "today-todos" : "tool-pane journal-page";
+}
 export function JournalPanel({
   org,
   compact = false,
@@ -195,11 +206,11 @@ export function JournalPanel({
       },
     );
   }
-  const draftOrg =
-    tag !== ALL
-      ? tag
-      : projects.find((p) => p.id === projectId)?.org || (org === ALL ? SHARED : org);
-  const draftProject = projects.find((p) => p.id === projectId)?.org === draftOrg ? projectId : "";
+  const projectOrg = projects.find((p) => p.id === projectId)?.org;
+  const defaultOrg = org === ALL ? SHARED : org;
+  const draftOrg = tag !== ALL ? tag : projectOrg || defaultOrg;
+  const draftProject = projectOrg === draftOrg ? projectId : "";
+  const draftScopeKind = draftScope(draftProject, draftOrg);
   function create(nextKind: Entry["kind"]) {
     setOriginal(null);
     setDraft({
@@ -211,7 +222,7 @@ export function JournalPanel({
       title: "",
       content: "",
       done: false,
-      scopeKind: draftProject ? "project" : draftOrg === "personal" ? "personal" : "org",
+      scopeKind: draftScopeKind,
       namespace: "fact",
     });
   }
@@ -245,19 +256,18 @@ export function JournalPanel({
           )
           .join("\n\n") || "이 기간에 한 일을 적어 주세요.",
       done: false,
-      scopeKind: draftProject ? "project" : draftOrg === "personal" ? "personal" : "org",
+      scopeKind: draftScopeKind,
       namespace: "fact",
     });
   }
   const range = periodRange(date, period);
-  const visible = filterEntriesByMemoryScope(entries, scopeKind, namespace).filter(
-    (e) =>
-      (tag === "all" || e.org === tag) &&
-      inPeriod(e, range) &&
-      (!kind || e.kind === kind) &&
-      (!compact || e.kind === "todo") &&
-      (view === "all" || e.kind === view),
-  );
+  function isVisibleEntry(entry: ScopedJournalEntry) {
+    const matchesTag = tag === "all" || entry.org === tag;
+    const matchesKind = (!kind || entry.kind === kind) && (!compact || entry.kind === "todo");
+    const matchesView = view === "all" || entry.kind === view;
+    return matchesTag && inPeriod(entry, range) && matchesKind && matchesView;
+  }
+  const visible = filterEntriesByMemoryScope(entries, scopeKind, namespace).filter(isVisibleEntry);
   const statuses: { value: TodoStatus; label: string }[] = [
     { value: "todo", label: "할 일" },
     { value: "in-progress", label: "진행 중" },
@@ -470,22 +480,18 @@ export function JournalPanel({
       </article>
     );
   }
+  const isBrief = presentation === "brief";
+  function panelTitle() {
+    if (isBrief) return `${periodTitles[period]} 할 일`;
+    if (readOnly) return "일지·투두";
+    if (compact) return "오늘 할 일";
+    return kind === "todo" ? "할 일" : "일지·투두";
+  }
+  const layout = journalLayout(embedded, compact);
   return (
-    <div
-      className={`journal-workspace ${presentation === "brief" ? "journal-brief" : ""} ${embedded ? "journal-embedded" : compact ? "today-todos" : "tool-pane journal-page"}`}
-    >
+    <div className={`journal-workspace ${isBrief ? "journal-brief" : ""} ${layout}`}>
       <div className="tool-controls">
-        <h2>
-          {presentation === "brief"
-            ? `${period === "day" ? "오늘" : period === "week" ? "주간" : "월간"} 할 일`
-            : readOnly
-              ? "일지·투두"
-              : compact
-                ? "오늘 할 일"
-                : kind === "todo"
-                  ? "할 일"
-                  : "일지·투두"}
-        </h2>
+        <h2>{panelTitle()}</h2>
         {!readOnly && !embedded && (
           <>
             <Button variant="outline" disabled={!ready || busy} onClick={() => create("todo")}>

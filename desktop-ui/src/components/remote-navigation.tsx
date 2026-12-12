@@ -49,6 +49,15 @@ type Props = {
   home: ReturnType<typeof useHomeScreenInstall>;
   onLogout: () => void;
 };
+function scopeLabel(project?: Project) {
+  if (!project) return "티투이";
+  if (project.assistant && project.org === "all") return "오늘";
+  return [project.org, project.assistant ? "오늘" : project.name].join(" / ");
+}
+
+function byLatestUpdate(a: Session, b: Session) {
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
 export function RemoteNavigation({
   theme,
   data,
@@ -67,22 +76,18 @@ export function RemoteNavigation({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [installError, setInstallError] = useState(false);
+  const conversationTitle = project ? "새 대화" : "내 대화";
   const heading =
     page === "work"
-      ? session?.title || (project ? "새 대화" : "내 대화")
+      ? session?.title || conversationTitle
       : tools.find((item) => item.id === page)?.label;
   const today = data.projects.find((p) => p.assistant && p.org === "all");
   const todaySession =
     today &&
     data.sessions
       .filter((s) => s.projectId === today.id && !s.archived && !s.kind)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-  const scope =
-    project?.assistant && project.org === "all"
-      ? "오늘"
-      : project
-        ? [project.org, project.assistant ? "오늘" : project.name].join(" / ")
-        : "티투이";
+      .sort(byLatestUpdate)[0];
+  const scope = scopeLabel(project);
   const closeAfter = (action: () => void) => {
     action();
     setOpen(false);
@@ -90,7 +95,7 @@ export function RemoteNavigation({
   function conversations(p: Project) {
     const rows = data.sessions
       .filter((s) => s.projectId === p.id && !s.archived && s.kind !== "bot-chat")
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      .sort(byLatestUpdate);
     return (
       <details key={p.id} className="remote-folder" open={p.id === project?.id || undefined}>
         <summary>

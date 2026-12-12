@@ -27,6 +27,29 @@ type Status = {
   }[];
 };
 const organizationName = (id: string) => tagLabel(id);
+type RemoteDevice = Status["devices"][number];
+
+function pairingHelp(status: Status | null, hasSelection: boolean) {
+  if (!nativeWorkspace) return "코드는 설치된 Mac 앱에서 만들 수 있어요.";
+  if (!status) return "원격 연결 상태 확인 중…";
+  if (!status.enabled) return "먼저 원격 연결을 켜 주세요.";
+  if (!hasSelection) return "위에서 공유할 조직을 선택하면 코드를 만들 수 있어요.";
+  return "코드는 5분 동안 한 번만 사용할 수 있어요.";
+}
+
+function devicePermission(device: RemoteDevice) {
+  if (device.expired) return "만료됨";
+  return device.execute ? "실행 허용" : "조회 전용";
+}
+
+function deviceScope(device: RemoteDevice, projects: Project[]) {
+  if (device.organizations?.length)
+    return `${device.organizations.map(organizationName).join(", ")} · 조직 전체`;
+  const names = device.projects.map(
+    (id) => projects.find((p) => p.id === id)?.name || "제거된 프로젝트",
+  );
+  return `${names.join(", ")} · 개별 프로젝트`;
+}
 export function RemoteSettings() {
   const [status, setStatus] = useState<Status | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -108,6 +131,8 @@ export function RemoteSettings() {
         : "Tailscale은 켜져 있어요. 연결 버튼을 눌러 원격 주소를 연결해 주세요.",
     );
   }
+  const hasSelection = selected.length > 0;
+  const canCreateCode = !busy && status?.enabled && hasSelection;
   return (
     <section className="remote-settings">
       <div className="inbox-heading">
@@ -228,21 +253,13 @@ export function RemoteSettings() {
         <div className="remote-pair-actions">
           <Button
             aria-describedby="remote-code-help"
-            disabled={busy || !status?.enabled || !selected.length}
+            disabled={!canCreateCode}
             onClick={() => void createCode()}
           >
             {code ? "새 코드 발급" : "연결 코드 만들기"}
           </Button>
           <span id="remote-code-help" aria-live="polite">
-            {!nativeWorkspace
-              ? "코드는 설치된 Mac 앱에서 만들 수 있어요."
-              : !status
-                ? "원격 연결 상태 확인 중…"
-                : !status.enabled
-                  ? "먼저 원격 연결을 켜 주세요."
-                  : !selected.length
-                    ? "위에서 공유할 조직을 선택하면 코드를 만들 수 있어요."
-                    : "코드는 5분 동안 한 번만 사용할 수 있어요."}
+            {pairingHelp(status, hasSelection)}
           </span>
         </div>
         {code && (
@@ -274,14 +291,10 @@ export function RemoteSettings() {
         <article className="tool-card" key={d.id}>
           <strong>{d.name}</strong>
           <p>
-            {d.expired ? "만료됨" : d.execute ? "실행 허용" : "조회 전용"} ·{" "}
-            {new Date(d.expires * 1000).toLocaleDateString("ko-KR")}까지 · 사용 시 30일 자동 연장
+            {devicePermission(d)} · {new Date(d.expires * 1000).toLocaleDateString("ko-KR")}까지 ·
+            사용 시 30일 자동 연장
           </p>
-          <p>
-            {d.organizations?.length
-              ? `${d.organizations.map(organizationName).join(", ")} · 조직 전체`
-              : `${d.projects.map((id) => projects.find((p) => p.id === id)?.name || "제거된 프로젝트").join(", ")} · 개별 프로젝트`}
-          </p>
+          <p>{deviceScope(d, projects)}</p>
           <Button
             variant="outline"
             disabled={busy}

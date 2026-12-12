@@ -24,6 +24,18 @@ type Props = {
   disabled?: boolean;
   driver?: SpeechDriver;
 };
+const recordingLabels: Partial<Record<SpeechEvent["state"], string>> = {
+  starting: "마이크 준비 중",
+  stopping: "문장 마무리 중",
+  listening: "듣고 있어요",
+};
+
+function microphoneHint(available: boolean) {
+  if (!available) return "음성 입력 방법 보기";
+  return isTauri()
+    ? "한국어 음성 입력 · Mac에서 변환"
+    : "한국어 음성 입력 · 브라우저의 음성 인식 서비스 사용";
+}
 export function VoiceInput({
   scope,
   value,
@@ -46,7 +58,8 @@ export function VoiceInput({
     session?: SpeechSession;
   } | null>(null);
   const root = useRef<HTMLSpanElement>(null);
-  const active = ["starting", "listening", "stopping"].includes(state);
+  const label = recordingLabels[state];
+  const active = label !== undefined;
   const cancel = () => {
     const previous = run.current;
     run.current = null;
@@ -134,12 +147,6 @@ export function VoiceInput({
     cancel();
     setError("");
   };
-  const label =
-    state === "starting"
-      ? "마이크 준비 중"
-      : state === "stopping"
-        ? "문장 마무리 중"
-        : "듣고 있어요";
   return (
     <span
       ref={root}
@@ -212,13 +219,7 @@ export function VoiceInput({
           className="voice-input-trigger"
           disabled={disabled}
           aria-label="마이크로 입력"
-          title={
-            !available
-              ? "음성 입력 방법 보기"
-              : isTauri()
-                ? "한국어 음성 입력 · Mac에서 변환"
-                : "한국어 음성 입력 · 브라우저의 음성 인식 서비스 사용"
-          }
+          title={microphoneHint(available)}
           onClick={() => void start()}
         >
           <Mic size={18} />
