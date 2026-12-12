@@ -33,6 +33,35 @@ export type UsageProfileRow = {
   sessions: number;
   estimatedUsd: number | null;
 };
+export type UsageCacheAlert = {
+  entity: string;
+  targetId: string;
+  reason: string;
+  turns: number;
+  cacheHitRate?: number | null;
+};
+export type UsageTurn1Alert = {
+  runner: string;
+  sessionId: string;
+  botId?: string | null;
+  projectId?: string | null;
+  inputTokens: number;
+  totalInputTokens: number;
+};
+export type UsageRecommendation = {
+  severity: string;
+  category: string;
+  targetId: string;
+  message: string;
+};
+export type UsageInsights = {
+  windowStart?: number;
+  windowEnd?: number;
+  cacheHitRate?: number | null;
+  cacheAlerts?: UsageCacheAlert[];
+  turn1Alerts?: UsageTurn1Alert[];
+  recommendations?: UsageRecommendation[];
+};
 export type UsageReport = {
   collectedAt: string;
   startDate: string;
@@ -44,6 +73,7 @@ export type UsageReport = {
   claudeFound: boolean;
   codexFound: boolean;
   pricingDate: string;
+  insights?: UsageInsights;
 };
 export const tokenTotal = (t: TokenUsage) =>
   t.input + t.cacheRead + t.cacheWrite + t.cacheWriteHour + t.output;

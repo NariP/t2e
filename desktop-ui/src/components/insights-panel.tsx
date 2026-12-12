@@ -212,7 +212,22 @@ export function InsightsPanel({
   );
 
   const reportTotals = report?.rows.length ? summarizeUsage(report.rows) : null;
-  const cacheLabel = computed.avgCacheHitRate === null ? "—" : `${computed.avgCacheHitRate}%`;
+  const backendInsights = report?.insights;
+  const cacheAlerts = backendInsights?.cacheAlerts ?? [];
+  const turn1Alerts = backendInsights?.turn1Alerts ?? [];
+  const rawRecommendations = backendInsights?.recommendations ?? [];
+  const seenRecs = new Set<string>();
+  const recommendations = rawRecommendations.filter((rec) => {
+    const key = `${rec.category}:${rec.targetId}:${rec.message}`;
+    if (seenRecs.has(key)) return false;
+    seenRecs.add(key);
+    return true;
+  });
+  let resolvedCacheRate = computed.avgCacheHitRate;
+  if (resolvedCacheRate === null && typeof backendInsights?.cacheHitRate === "number") {
+    resolvedCacheRate = Math.round(backendInsights.cacheHitRate * 100);
+  }
+  const cacheLabel = resolvedCacheRate === null ? "—" : `${resolvedCacheRate}%`;
 
   return (
     <div className="tool-pane insights-panel">
@@ -342,6 +357,53 @@ export function InsightsPanel({
             </section>
           )}
         </div>
+      )}
+
+      {(turn1Alerts.length > 0 || cacheAlerts.length > 0 || recommendations.length > 0) && (
+        <section className="insights-section" aria-label="캐시·첫 턴 진단 경보">
+          <div className="insights-section-head">
+            <h3>캐시·첫 턴 진단 경보</h3>
+            <span className="insights-section-note">로컬 SQLite 실시간 분석</span>
+          </div>
+          <ul className="insights-breakdown-list">
+            {turn1Alerts.slice(0, 4).map((alert) => (
+              <li key={`turn1:${alert.runner}:${alert.sessionId}`}>
+                <span>
+                  <StatusBadge tone="warning">Turn-1 비대화</StatusBadge>{" "}
+                  {alert.botId ?? alert.runner} ({alert.sessionId})
+                </span>
+                <small>{shortNumber(alert.totalInputTokens)} tok</small>
+              </li>
+            ))}
+            {cacheAlerts.slice(0, 4).map((alert) => {
+              const rateText =
+                typeof alert.cacheHitRate === "number"
+                  ? ` · ${Math.round(alert.cacheHitRate * 100)}%`
+                  : "";
+              return (
+                <li key={`cache:${alert.entity}:${alert.targetId}:${alert.reason}`}>
+                  <span>
+                    <StatusBadge tone="warning">
+                      {alert.reason === "writeBurst" ? "캐시 스래싱" : "캐시 적중 낮음"}
+                    </StatusBadge>{" "}
+                    {alert.targetId}
+                  </span>
+                  <small>
+                    {alert.turns}턴{rateText}
+                  </small>
+                </li>
+              );
+            })}
+            {recommendations.slice(0, 4).map((rec) => (
+              <li key={`rec:${rec.category}:${rec.targetId}:${rec.message}`}>
+                <span>
+                  <StatusBadge tone="info">권고</StatusBadge> {rec.message}
+                </span>
+                <small>{rec.targetId}</small>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

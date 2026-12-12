@@ -220,6 +220,61 @@ test("buildLocalInsights and Continue in Project prompt builder compute hotspots
     const text = rootEl.textContent ?? "";
     assert.match(text, /Fix flaky test/);
     assert.match(text, /90%/);
+
+    const diagEl = dom.window.document.createElement("div");
+    dom.window.document.body.appendChild(diagEl);
+    const noClientCacheSummary = { ...summary, avgCacheHitRate: null };
+    mod.renderInto(diagEl, mod.InsightsPanel, {
+      org: "all",
+      onOpenSession: () => {},
+      overrideData: noClientCacheSummary,
+      report: {
+        collectedAt: "2026-12-12T12:00:00Z",
+        startDate: "2026-12-05",
+        today: "2026-12-12",
+        rows: [],
+        filesScanned: 1,
+        warnings: [],
+        claudeFound: true,
+        codexFound: false,
+        pricingDate: "2026-12-12",
+        insights: {
+          cacheHitRate: 0.42,
+          turn1Alerts: [
+            {
+              runner: "claude",
+              sessionId: "sess-heavy",
+              botId: "bot-alpha",
+              inputTokens: 48000,
+              totalInputTokens: 68000,
+            },
+          ],
+          cacheAlerts: [
+            {
+              entity: "sessionId",
+              targetId: "sess-thrash",
+              reason: "writeBurst",
+              turns: 5,
+              cacheHitRate: 0.41,
+            },
+          ],
+          recommendations: [
+            {
+              severity: "warning",
+              category: "turn1Bloat",
+              targetId: "bot-alpha",
+              message: "첫 턴의 공통 지침을 줄이고 필요한 기억만 뒤로 보내세요.",
+            },
+          ],
+        },
+      },
+    });
+    const diagText = diagEl.textContent ?? "";
+    assert.match(diagText, /42%/);
+    assert.match(diagText, /Turn-1 비대화/);
+    assert.match(diagText, /bot-alpha/);
+    assert.match(diagText, /캐시 스래싱/);
+    assert.match(diagText, /첫 턴의 공통 지침을 줄이고/);
   } finally {
     close();
   }
