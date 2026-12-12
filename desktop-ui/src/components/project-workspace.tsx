@@ -12,7 +12,6 @@ import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { useLeadLabel } from "./bot-chat-model";
-import { moveAttachmentDraft, setAttachmentDraft } from "./composer-attachments";
 import { ConnectProjectDialog } from "./connect-project-dialog";
 import { CompactionNotice, ContextIndicator } from "./context-indicator";
 import { deferred } from "./deferred";
@@ -28,11 +27,10 @@ import {
   type SkillPromotionSuggestion,
   extractInterruptedWorkForThread,
 } from "./session-banners";
-import { FailedDraft, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
+import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { Checkbox } from "./ui/checkbox";
 import { Input, Textarea } from "./ui/input";
-import { inputGroup } from "./ui/rows";
-import { Pressable } from "./ui/rows";
+import { Pressable, inputGroup } from "./ui/rows";
 import { VoiceInput } from "./voice-input";
 import { LazyDetails, WorkActivities } from "./work-activities";
 const DeploymentChatCard = deferred<
@@ -56,7 +54,11 @@ import { useWorkspaceError } from "@/lib/use-workspace";
 import { workspaceStore } from "@/lib/workspace-store";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
-import { type DraftAttachment, useComposerAttachments } from "./composer-attachments";
+import {
+  type DraftAttachment,
+  moveAttachmentDraft,
+  useComposerAttachments,
+} from "./composer-attachments";
 import { ComposerTools } from "./composer-tools";
 import { PermissionControl } from "./permission-control";
 import { ProjectArtifacts } from "./project-artifacts";
@@ -607,29 +609,28 @@ export function ProjectWorkspace({
   const route = useChatRoute(session, provider, projectId);
   const selection = route.selection ?? { model, effort };
   const [sending, setSending] = useState(false);
-  const launch = async (immediate = false) => {
+  const sendDraft = async (retry?: FailedEntry, immediate = false) => {
     if (voiceActive || route.pending || route.error) return;
-    if (queueEdit.editing) {
-      await queueEdit.save();
-      return;
-    }
-    if (submission.sending() || (!prompt.trim() && !attachment.files.length)) return;
-    if (slash.execute(prompt)) return;
-    if (!active && !session?.followUps?.length) {
-      const claimed = attachment.files.length
-        ? null
-        : claimAddonText(readInstalledAddons(), prompt, project?.org || org);
-      if (claimed) {
-        openPanel(claimed);
-        setPrompt("");
-        return;
-      }
-      const settings = attachment.files.length ? null : settingRequest(prompt);
-      if (settings !== null) {
-        if (settings.length) setPendingSettings(settings);
-        else openPanel("settings");
-        setPrompt("");
-        return;
+    if (!retry) {
+      if (queueEdit.editing) return queueEdit.save();
+      if (submission.sending() || (!prompt.trim() && !attachment.files.length)) return;
+      if (slash.execute(prompt)) return;
+      if (!active && !session?.followUps?.length) {
+        const claimed = attachment.files.length
+          ? null
+          : claimAddonText(readInstalledAddons(), prompt, project?.org || org);
+        if (claimed) {
+          openPanel(claimed);
+          setPrompt("");
+          return;
+        }
+        const settings = attachment.files.length ? null : settingRequest(prompt);
+        if (settings !== null) {
+          if (settings.length) setPendingSettings(settings);
+          else openPanel("settings");
+          setPrompt("");
+          return;
+        }
       }
     }
     if (!project) {
@@ -639,14 +640,19 @@ export function ProjectWorkspace({
     if (!submission.claim()) return;
     setSending(true);
     setError("");
-    const draft = { text: withQuote(slash.prepare(prompt), quote), files: attachment.files };
-    if (session) setQuote(session.id, null);
+    const draft = retry ?? {
+      text: withQuote(slash.prepare(prompt), quote),
+      files: attachment.files,
+    };
     const clientMessageId = submission.begin(draft, session);
     stick.current = true;
     setTab("chat");
-    setPrompt("");
-    attachment.clear();
-    clearDraft(draftKey);
+    if (!retry) {
+      if (session) setQuote(session.id, null);
+      setPrompt("");
+      attachment.clear();
+      clearDraft(draftKey);
+    }
     await settle(
       async () => {
         const attachments = draft.files.map(({ name, dataUrl }) => ({ name, dataUrl }));
@@ -689,10 +695,7 @@ export function ProjectWorkspace({
         }
         void refresh();
       },
-      (e) => {
-        submission.reject(draft, clientMessageId);
-        setError(errorMessage(e, "대화 작업을 마치지 못했어요."));
-      },
+      () => submission.reject(draft, clientMessageId),
       () => {
         submission.release();
         setSending(false);
@@ -1042,7 +1045,7 @@ export function ProjectWorkspace({
                       );
                     })()}
                     <div className="work-transcript" ref={scroll} onScroll={follow.onScroll}>
-                      {!session && !submission.pending.length && (
+                      {!session && !submission.pending.length && !submission.failedItems.length && (
                         <div className="chat-start">
                           <img
                             className="project-greeting-avatar"
@@ -1069,7 +1072,17 @@ export function ProjectWorkspace({
                           />
                         </Timed>
                       )}
-                      <SubmittedMessage drafts={submission.pending} projectId={project.id} />
+                      <SubmittedMessage
+                        drafts={submission.pending}
+                        failed={submission.failedItems}
+                        retryDisabled={sending || busy}
+                        onRetry={(item) => void sendDraft(item)}
+                        onDismiss={(id) => {
+                          submission.dismissFailed(id);
+                          setError("");
+                        }}
+                        projectId={project.id}
+                      />
                       {hasDeploymentActivity(session) && <DeploymentChatCard session={session} />}
                       {session?.error && !submission.isPreviousFailure(session) && (
                         <div className="workspace-error">
@@ -1109,7 +1122,7 @@ export function ProjectWorkspace({
                       {...(queueEdit.editing ? {} : attachment.events)}
                       onSubmit={(e) => {
                         e.preventDefault();
-                        void launch();
+                        void sendDraft();
                       }}
                     >
                       {follow.away && (
@@ -1119,23 +1132,6 @@ export function ProjectWorkspace({
                         />
                       )}
                       <CompactionNotice session={session} />
-                      <FailedDraft
-                        onDismiss={() => {
-                          submission.setFailed(null);
-                          setError("");
-                        }}
-                        draft={submission.failed}
-                        canRestore={!queueEdit.editing && !prompt && !attachment.files.length}
-                        onRestore={() => {
-                          if (submission.failed) {
-                            setPrompt(submission.failed.text);
-                            saveDraft(draftKey, submission.failed.text);
-                            setAttachmentDraft(draftKey, submission.failed.files);
-                            submission.setFailed(null);
-                            setError("");
-                          }
-                        }}
-                      />
                       {queueEdit.editing ? (
                         queueEdit.header
                       ) : (
@@ -1197,7 +1193,7 @@ export function ProjectWorkspace({
                               !attachment.loading &&
                               !busy
                             )
-                              void launch();
+                              void sendDraft();
                           }
                         }}
                       />

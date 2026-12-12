@@ -13,7 +13,6 @@ import { sessionStatusLabel } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useUiRequest } from "@/lib/use-ui-request";
-import { setAttachmentDraft } from "./composer-attachments";
 import { CompactionNotice, ContextIndicator } from "./context-indicator";
 import { deferred } from "./deferred";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
@@ -25,10 +24,9 @@ import {
   InterruptedWorkBanner,
   extractInterruptedWorkForThread,
 } from "./session-banners";
-import { FailedDraft, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
+import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { Textarea } from "./ui/input";
-import { inputGroup } from "./ui/rows";
-import { Item } from "./ui/rows";
+import { Item, inputGroup } from "./ui/rows";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import { VoiceInput } from "./voice-input";
 const DeploymentChatCard = deferred<
@@ -605,7 +603,8 @@ export function TodayWorkspace({
   useAutoGrow(input, queueEdit.value ?? prompt);
   useAppToolEvents(assistant, true, open, pinMedia);
   const submission = useSubmittedDraft(`today:${historyId || "all"}`, data.assistantSessions);
-  const conversation = !!assistant?.messages.length || !!submission.pending.length;
+  const conversation =
+    !!assistant?.messages.length || !!submission.pending.length || !!submission.failedItems.length;
   const follow = useTranscriptFollow(
     scroll,
     stick,
@@ -619,20 +618,24 @@ export function TodayWorkspace({
     history
       ? setHistoryId("")
       : setError("오늘은 한 대화로 이어져요. 새 세션은 프로젝트에서 열 수 있어요.");
-  async function chat(input: string, immediate = false) {
+  async function sendDraft(input: string | FailedEntry, immediate = false) {
     if (voiceActive || route.pending || route.error) return;
-    if (slash.execute(input)) return;
-    const text = withQuote(slash.prepare(input), quote);
     if (!submission.claim()) return;
-    if (assistant) setQuote(assistant.id, null);
+    const draft =
+      typeof input === "string"
+        ? { text: withQuote(slash.prepare(input), quote), files: attachment.files }
+        : input;
+    const { text } = draft;
     stick.current = true;
     setBusy(true);
     setError("");
-    const draft = { text, files: attachment.files };
     const clientMessageId = submission.begin(draft, assistant);
-    setPrompt("");
-    attachment.clear();
-    clearDraft("t2e.today.draft");
+    if (typeof input === "string") {
+      if (assistant) setQuote(assistant.id, null);
+      setPrompt("");
+      attachment.clear();
+      clearDraft("t2e.today.draft");
+    }
     return await attempt(
       async () => {
         const attachments = draft.files.map(({ name, dataUrl }) => ({ name, dataUrl }));
@@ -687,10 +690,7 @@ export function TodayWorkspace({
         submission.accepted(clientMessageId);
         void workspaceStore.refresh();
       },
-      (e) => {
-        submission.reject(draft, clientMessageId);
-        setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
-      },
+      () => submission.reject(draft, clientMessageId),
       () => {
         submission.release();
         setBusy(false);
@@ -716,7 +716,7 @@ export function TodayWorkspace({
     }
     if (slash.execute(text)) return;
     if (assistant && (active || assistant.followUps?.length) && !projectId && !sessionId) {
-      void chat(text);
+      void sendDraft(text);
       return;
     }
     const change = attachment.files.length ? null : settingRequest(text);
@@ -739,7 +739,7 @@ export function TodayWorkspace({
       return;
     }
     if ((text.trim() || attachment.files.length) && !projectId && !sessionId) {
-      if (nativeWorkspace && !remoteWorkspace) void chat(text);
+      if (nativeWorkspace && !remoteWorkspace) void sendDraft(text);
       else setError("이 화면은 미리보기예요. 대화를 보내려면 Mac의 T2E 앱을 열어 주세요.");
       return;
     }
@@ -845,6 +845,13 @@ export function TodayWorkspace({
               {!assistant && <NoticeGroups notices={notices} />}
               <SubmittedMessage
                 drafts={submission.pending}
+                failed={submission.failedItems}
+                retryDisabled={busy}
+                onRetry={(item) => void sendDraft(item)}
+                onDismiss={(id) => {
+                  submission.dismissFailed(id);
+                  setError("");
+                }}
                 projectId={assistantProject?.id || ""}
               />
               {history && (
@@ -934,22 +941,6 @@ export function TodayWorkspace({
             {quote && assistant && !queueEdit.editing && (
               <ReplyChip sessionId={assistant.id} quote={quote} />
             )}
-            <FailedDraft
-              onDismiss={() => {
-                submission.setFailed(null);
-                setError("");
-              }}
-              draft={submission.failed}
-              canRestore={!queueEdit.editing && !prompt && !attachment.files.length}
-              onRestore={() => {
-                if (submission.failed) {
-                  setPrompt(submission.failed.text);
-                  setAttachmentDraft("today:all", submission.failed.files);
-                  submission.setFailed(null);
-                  setError("");
-                }
-              }}
-            />
             {queueEdit.editing ? (
               queueEdit.header
             ) : (
