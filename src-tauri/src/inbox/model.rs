@@ -25,6 +25,9 @@ pub fn setup(db: &Connection) -> Result<()> {
  CREATE INDEX IF NOT EXISTS inbox_sources_by_org ON inbox_sources(org,id);
  CREATE TABLE IF NOT EXISTS inbox_partial(source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY,source TEXT NOT NULL REFERENCES inbox_sources(id) ON DELETE CASCADE,external TEXT NOT NULL,sender TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,place TEXT NOT NULL,reply_target TEXT NOT NULL,attention INTEGER NOT NULL,important INTEGER NOT NULL,unread INTEGER NOT NULL DEFAULT 1,level INTEGER,reacted INTEGER,todo INTEGER REFERENCES journal(id) ON DELETE SET NULL,UNIQUE(source,external));
+ CREATE TABLE IF NOT EXISTS inbox_todo_sources(
+    todo INTEGER PRIMARY KEY REFERENCES journal(id) ON DELETE CASCADE,
+    source_ref TEXT NOT NULL,place TEXT NOT NULL,sender TEXT NOT NULL,at INTEGER);
  CREATE TABLE IF NOT EXISTS inbox_archived(notice INTEGER PRIMARY KEY REFERENCES notices(id) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS inbox_paused(source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE);
  CREATE INDEX IF NOT EXISTS inbox_feedback ON notices(source,place,sender,reacted);
@@ -251,6 +254,60 @@ pub fn connector_call(
 ) -> Value {
     json!({"id":src.connector,"revision":src.revision,"action":action,"requestId":ticket,"context":{"organization":org},"mode":"ask","confirmed":true,"account":src.account,"body":body})
 }
+pub(super) const INPUTS: &str = "WITH inputs AS (
+    SELECT s.id,s.org,s.rowid AS registered,
+        CASE WHEN json_extract(s.config,'$.account')!=''
+            AND json_extract(s.config,'$.service') NOT IN ('calendar','telegram')
+        THEN json_array(json_extract(s.config,'$.account'),json_extract(s.config,'$.service'),
+            json_extract(s.config,'$.readAction'),
+            CASE WHEN json_extract(s.config,'$.service')!='gmail' THEN json_extract(s.config,'$.target') END)
+        END AS shared_key
+    FROM inbox_sources s WHERE s.id NOT IN (SELECT source FROM inbox_paused)
+)";
+
+struct Route {
+    default_source: String,
+    destination: String,
+    field: String,
+    term: String,
+}
+
+fn routes(db: &Connection, source: &str) -> Result<Vec<Route>> {
+    let mut statement = db.prepare(&format!("{INPUTS}
+        SELECT (SELECT id FROM inputs WHERE shared_key=current.shared_key ORDER BY registered LIMIT 1),
+               b.id,r.field,r.term FROM inputs current
+        JOIN inputs a ON current.shared_key=a.shared_key
+        JOIN inbox_rules r ON r.org=a.org
+        JOIN inputs b ON b.shared_key=a.shared_key AND r.label='route_org:'||b.org
+        WHERE current.id=?1 ORDER BY r.id DESC,a.registered,b.registered")).map_err(error)?;
+    let rules = statement
+        .query_map([source], |r| {
+            Ok(Route {
+                default_source: r.get(0)?,
+                destination: r.get(1)?,
+                field: r.get(2)?,
+                term: r.get::<_, String>(3)?.to_lowercase(),
+            })
+        })
+        .map_err(error)?;
+    rules.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
+}
+
+fn destination<'a>(rules: &'a [Route], fallback: &'a str, event: &normalize::Event) -> &'a str {
+    for rule in rules {
+        let value = match rule.field.as_str() {
+            "sender" => &event.sender,
+            "subject" => &event.title,
+            "place" => &event.place,
+            _ => continue,
+        };
+        if value.to_lowercase().contains(&rule.term) {
+            return &rule.destination;
+        }
+    }
+    rules.first().map_or(fallback, |r| &r.default_source)
+}
+
 pub fn ingest_on(
     db: &mut Connection,
     org: &str,
@@ -284,9 +341,23 @@ pub fn ingest_on(
     if snapshot.is_some() {
         super::calendar::status(&tx, id, day, true)?;
     }
+    let rules = if src.account.is_some() {
+        routes(&tx, id)?
+    } else {
+        Vec::new()
+    };
     let mut n = 0;
     for e in events {
-        n+=tx.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important,at,url) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,external) DO UPDATE SET unread=CASE WHEN notices.body!=excluded.body OR notices.title!=excluded.title THEN 1 ELSE notices.unread END,sender=excluded.sender,title=excluded.title,body=excluded.body,place=excluded.place,reply_target=excluded.reply_target,attention=excluded.attention,important=excluded.important,at=coalesce(excluded.at,notices.at),url=coalesce(excluded.url,notices.url)",params![id,e.id,e.sender,e.title,e.body,e.place,e.target,e.attention,e.important,e.at,e.url]).map_err(error)?;
+        let target = destination(&rules, id, &e);
+        n += tx.execute(
+            "INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important,at,url)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,external) DO UPDATE SET
+             unread=CASE WHEN notices.body!=excluded.body OR notices.title!=excluded.title THEN 1 ELSE notices.unread END,
+             sender=excluded.sender,title=excluded.title,body=excluded.body,place=excluded.place,
+             reply_target=excluded.reply_target,attention=excluded.attention,important=excluded.important,
+             at=coalesce(excluded.at,notices.at),url=coalesce(excluded.url,notices.url)",
+            params![target,e.id,e.sender,e.title,e.body,e.place,e.target,e.attention,e.important,e.at,e.url],
+        ).map_err(error)?;
         if let Some(day) = &snapshot {
             tx.execute("INSERT OR REPLACE INTO inbox_calendar_snapshot(notice,day,starts) SELECT id,?1,?4 FROM notices WHERE source=?2 AND external=?3",params![day,id,e.id,e.starts]).map_err(error)?;
         }
@@ -294,14 +365,23 @@ pub fn ingest_on(
     tx.commit().map_err(error)?;
     Ok(n)
 }
-const CLASSIFIED: &str = "WITH stats AS (
- SELECT n.source,n.place,n.sender,cast(round(15*(avg(n.level)-1)) AS INTEGER) adjustment FROM notices n JOIN inbox_sources s ON s.id=n.source WHERE s.org=?1 AND n.reacted>=unixepoch()-2592000 AND n.level IS NOT NULL GROUP BY n.source,n.place,n.sender HAVING count(*)>=5
+const CLASSIFIED: &str = "WITH feedback AS (
+ SELECT n.source,n.place,n.sender,coalesce(n.level,0) level
+ FROM notices n JOIN inbox_sources s ON s.id=n.source
+ WHERE s.org=?1 AND (
+    (n.level IS NOT NULL AND n.reacted>=unixepoch()-2592000)
+    OR (n.level IS NULL AND n.unread=1 AND n.at BETWEEN unixepoch()-2592000 AND unixepoch()-259200)
+ )
+), stats AS (
+ SELECT source,place,sender,cast(round(15*(avg(level)-1)) AS INTEGER) adjustment
+ FROM feedback GROUP BY source,place,sender HAVING count(*)>=5
 ), channel_stats AS (
- SELECT n.source,n.place,cast(round(15*(avg(n.level)-1)) AS INTEGER) adjustment FROM notices n JOIN inbox_sources s ON s.id=n.source WHERE s.org=?1 AND n.reacted>=unixepoch()-2592000 AND n.level IS NOT NULL GROUP BY n.source,n.place HAVING count(*)>=5
+ SELECT source,place,cast(round(15*(avg(level)-1)) AS INTEGER) adjustment
+ FROM feedback GROUP BY source,place HAVING count(*)>=5
 ), scored AS (
  SELECT n.*,s.org,s.name AS source_name,json_extract(s.config,'$.replyAction') AS reply_action,coalesce(f.adjustment,ch.adjustment,0) adjustment,
   EXISTS(SELECT 1 FROM spaces p WHERE p.kind='project' AND p.org=s.org AND p.connected=1 AND instr(lower(n.title||' '||n.body),lower(p.name))>0) project_match,
- (SELECT r.label FROM inbox_rules r WHERE r.org=s.org AND instr(lower(CASE r.field WHEN 'subject' THEN n.title WHEN 'sender' THEN n.sender WHEN 'place' THEN n.place ELSE n.body END),lower(r.term))>0 ORDER BY r.id DESC LIMIT 1) policy
+ (SELECT r.label FROM inbox_rules r WHERE r.org=s.org AND r.label NOT GLOB 'route_org:*' AND instr(lower(CASE r.field WHEN 'subject' THEN n.title WHEN 'sender' THEN n.sender WHEN 'place' THEN n.place ELSE n.body END),lower(r.term))>0 ORDER BY r.id DESC LIMIT 1) policy
  FROM notices n JOIN inbox_sources s ON s.id=n.source LEFT JOIN stats f ON f.source=n.source AND f.place=n.place AND f.sender=n.sender LEFT JOIN channel_stats ch ON ch.source=n.source AND ch.place=n.place WHERE s.org=?1 AND (json_extract(s.config,'$.service')!='calendar' OR EXISTS(SELECT 1 FROM inbox_calendar_snapshot cs JOIN inbox_calendar_runs r ON r.source=n.source AND r.ok=1 AND r.day=cs.day WHERE cs.notice=n.id AND cs.day=date('now','localtime'))) AND (?2='' OR instr(lower(n.title||' '||n.body||' '||n.sender||' '||n.place),lower(?2))>0) AND (?3=0 OR n.unread=1)
 ), classified AS (
  SELECT *, min(100,CASE WHEN important THEN 75 ELSE 47 END + 20*project_match + adjustment) score,
@@ -325,26 +405,41 @@ pub(crate) fn notice_page(
         params![org, search, unread, include_hidden, offset],
     )
 }
+const RELATED: &str = "WITH related AS (
+    SELECT n.id FROM notices original
+    JOIN inbox_sources origin ON origin.id=original.source
+    JOIN inbox_sources peer ON peer.id=origin.id OR (
+        json_extract(origin.config,'$.account')!=''
+        AND json_extract(peer.config,'$.account')=json_extract(origin.config,'$.account')
+        AND json_extract(peer.config,'$.service')=json_extract(origin.config,'$.service')
+    )
+    JOIN notices n ON n.source=peer.id AND n.external=original.external
+    WHERE original.id=?1 AND origin.org=?2
+)";
+
 pub(crate) fn mark_notice(db: &Connection, org: &str, id: i64, action: &str) -> Result<()> {
     notice(db, org, id)?;
-    match action {
-        "archive" => {
-            db.execute("INSERT OR IGNORE INTO inbox_archived VALUES(?)", [id])
-                .map_err(error)?;
-        }
-        "restore" => {
-            db.execute("DELETE FROM inbox_archived WHERE notice=?", [id])
-                .map_err(error)?;
-        }
+    let sql = match action {
+        "archive" => "INSERT OR IGNORE INTO inbox_archived(notice) SELECT id FROM related",
+        "restore" => "DELETE FROM inbox_archived WHERE notice IN related",
+        "unread" => "UPDATE notices SET unread=1 WHERE id IN related",
         "read" | "skip" => {
-            db.execute("UPDATE notices SET unread=0,level=max(coalesce(level,0),?2),reacted=unixepoch() WHERE id=?1",params![id,if action=="read"{1}else{0}]).map_err(error)?;
-        }
-        "unread" => {
-            db.execute("UPDATE notices SET unread=1 WHERE id=?", [id])
-                .map_err(error)?;
+            db.execute(
+                &format!(
+                    "{RELATED}
+                UPDATE notices SET unread=0,
+                level=CASE WHEN id=?1 THEN max(coalesce(level,0),?3) ELSE level END,
+                reacted=CASE WHEN id=?1 THEN unixepoch() ELSE reacted END WHERE id IN related"
+                ),
+                params![id, org, i64::from(action == "read")],
+            )
+            .map_err(error)?;
+            return Ok(());
         }
         _ => return Err("Unknown notification action".into()),
-    }
+    };
+    db.execute(&format!("{RELATED} {sql}"), params![id, org])
+        .map_err(error)?;
     Ok(())
 }
 pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
@@ -462,7 +557,28 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
         } => {
             text(&organization, 256)?;
             let term = text(&term, 256)?;
-            if !["subject", "body", "sender", "place"].contains(&field.as_str())
+            if let Some(target) = label.strip_prefix("route_org:") {
+                let shared: bool = tx
+                    .query_row(
+                        &format!(
+                            "{INPUTS}
+                    SELECT EXISTS(SELECT 1 FROM inputs a JOIN inputs b ON a.shared_key=b.shared_key
+                    WHERE a.org=?1 AND b.org=?2)"
+                        ),
+                        params![organization, target],
+                        |r| r.get(0),
+                    )
+                    .map_err(error)?;
+                if !["subject", "sender", "place"].contains(&field.as_str())
+                    || target == organization
+                    || target.trim().is_empty()
+                    || !shared
+                {
+                    return Err(
+                        "Choose a different organization sharing this notification account.".into(),
+                    );
+                }
+            } else if !["subject", "body", "sender", "place"].contains(&field.as_str())
                 || !["important", "normal", "hide", "reply"].contains(&label.as_str())
             {
                 return Err("Unsupported notification rule".into());
@@ -515,7 +631,19 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
         }
         Action::TodoLookup { organization, id } => {
             notice(&tx, &organization, id)?;
-            tx.query_row("SELECT j.id,j.title,j.day,j.body FROM notices n JOIN journal j ON n.todo=j.id WHERE n.id=?",[id],|r|Ok(json!({"id":r.get::<_,i64>(0)?.to_string(),"title":r.get::<_,String>(1)?,"date":r.get::<_,String>(2)?,"content":r.get::<_,String>(3)?}))).optional().map_err(error)?.unwrap_or(Value::Null)
+            tx.query_row(
+                "SELECT j.id,j.title,j.day,j.body,p.source_ref,p.place,p.sender,p.at
+                 FROM notices n JOIN journal j ON n.todo=j.id
+                 LEFT JOIN inbox_todo_sources p ON p.todo=j.id
+                 WHERE n.id=? AND j.org=?",
+                params![id,organization],
+                |r| Ok(json!({
+                    "id":r.get::<_,i64>(0)?.to_string(), "title":r.get::<_,String>(1)?,
+                    "date":r.get::<_,String>(2)?, "content":r.get::<_,String>(3)?,
+                    "sourceRef":r.get::<_,Option<String>>(4)?, "place":r.get::<_,Option<String>>(5)?,
+                    "sender":r.get::<_,Option<String>>(6)?, "timestamp":r.get::<_,Option<i64>>(7)?
+                })),
+            ).optional().map_err(error)?.unwrap_or(Value::Null)
         }
         Action::Todo {
             title: edited_title,
@@ -535,6 +663,13 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
             } else {
                 journal::save(&tx,serde_json::from_value(json!({"kind":"todo","org":organization,"day":day,"tag":"inbox","title":title,"body":body,"id":null,"project":null,"source":null})).map_err(error)?)?
             };
+            tx.execute(
+                "INSERT INTO inbox_todo_sources(todo,source_ref,place,sender,at)
+                 SELECT ?1,'notice:'||id,place,sender,at FROM notices WHERE id=?2
+                 ON CONFLICT(todo) DO NOTHING",
+                params![task["id"].as_i64(), id],
+            )
+            .map_err(error)?;
             tx.execute(
                 "UPDATE notices SET todo=?,unread=0,level=2,reacted=unixepoch() WHERE id=?",
                 params![task["id"].as_i64(), id],
