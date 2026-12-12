@@ -409,6 +409,18 @@ pub fn swarm_board_create(
 }
 
 #[tauri::command(async)]
+pub fn swarm_board_create_task(
+    root: State<'_, ProfileRoot>,
+    thread: String,
+    board_id: String,
+    task_id: String,
+    title: String,
+) -> Result<Task> {
+    let (mut db, actor) = board_context(&root, &thread)?;
+    swarm::create_task(&mut db, &actor, &board_id, &task_id, &title, jobs::clock()).map(Task)
+}
+
+#[tauri::command(async)]
 pub fn swarm_board_claim_task(
     root: State<'_, ProfileRoot>,
     thread: String,
@@ -486,6 +498,25 @@ pub fn swarm_board_unread_mentions(
             .into_iter()
             .map(Message)
             .collect(),
+    )
+}
+
+#[tauri::command(async)]
+pub fn swarm_board_ack_mentions(
+    root: State<'_, ProfileRoot>,
+    thread: String,
+    board_id: String,
+    mention_handle: String,
+    message_ids: Vec<String>,
+) -> Result<usize> {
+    let (mut db, actor) = board_context(&root, &thread)?;
+    swarm::acknowledge_mentions(
+        &mut db,
+        &actor,
+        &board_id,
+        &mention_handle,
+        &message_ids,
+        jobs::clock(),
     )
 }
 

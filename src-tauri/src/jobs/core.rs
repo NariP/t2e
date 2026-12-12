@@ -721,6 +721,7 @@ fn watch(
 ) -> Result<String> {
     watch_with_until(tx, thread, target, minutes, None, time)
 }
+#[cfg(test)]
 pub(super) fn park(
     db: &mut Connection,
     thread: &str,
