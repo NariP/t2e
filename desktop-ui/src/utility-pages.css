@@ -366,12 +366,16 @@
 .model-tier-table {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  white-space: normal;
 }
 .model-tier-table > :is(thead, tbody) {
   display: contents;
 }
 .model-tier-table :is(th, td) {
   padding: 0;
+  border: 0;
+  background: transparent;
   font-weight: inherit;
   text-align: start;
 }
@@ -385,11 +389,17 @@
 .model-tier-head {
   font-size: 12px;
   color: var(--muted-foreground);
-  padding-bottom: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-weight: 500;
 }
 .model-tier-row {
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
+  padding: 12px 0;
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+}
+.model-tier-row:last-child {
+  border-bottom: 0;
 }
 .model-tier-name {
   display: flex;
@@ -415,6 +425,12 @@
 .model-tier-cell .select-trigger {
   width: auto;
   min-width: 96px;
+  min-height: 32px;
+  padding: 4px 8px;
+  gap: 6px;
+  font-size: 13px;
+  border-color: var(--border);
+  background: var(--card);
 }
 .model-tier-fallback {
   display: flex;
