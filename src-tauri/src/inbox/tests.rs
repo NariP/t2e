@@ -649,3 +649,287 @@ fn service_formats_give_their_own_time_and_link() {
     assert_eq!(row["timestamp"], 1765400000);
     assert_eq!(row["url"], "https://chat.example.invalid/p1");
 }
+
+#[test]
+fn stale_unread_is_one_negative_sample_per_notice_for_sender_and_channel() {
+    let (_dir, mut db) = profile();
+    let src = source(&mut db, "a");
+    for i in 0..9 {
+        ingest(&mut db, "a", &src, &sample(i)).unwrap();
+    }
+    db.execute_batch(
+        "UPDATE notices SET at=unixepoch()-300000;
+         UPDATE notices SET at=unixepoch()-2592001 WHERE external='evt4';
+         UPDATE notices SET at=unixepoch()-200000 WHERE external='evt5';
+         UPDATE notices SET at=NULL WHERE external='evt6';
+         UPDATE notices SET unread=0 WHERE external='evt7';
+         UPDATE notices SET level=2,reacted=unixepoch()-2592001 WHERE external='evt8';",
+    )
+    .unwrap();
+    assert_eq!(notices(&mut db, "a")[0]["adjustment"], 0);
+    db.execute(
+        "UPDATE notices SET at=unixepoch()-259200 WHERE external='evt5'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(notices(&mut db, "a")[0]["adjustment"], -15);
+    db.execute("UPDATE notices SET sender=external", [])
+        .unwrap();
+    assert!(notices(&mut db, "a").iter().all(|n| n["adjustment"] == -15));
+    db.execute(
+        "UPDATE notices SET level=2,reacted=unixepoch() WHERE external='evt0'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(notices(&mut db, "a")[0]["adjustment"], -9);
+    db.execute("UPDATE notices SET unread=0 WHERE external='evt1'", [])
+        .unwrap();
+    assert_eq!(notices(&mut db, "a")[0]["adjustment"], 0);
+}
+
+fn shared_source(
+    db: &mut Connection,
+    org: &str,
+    service: &str,
+    account: &str,
+    target: &str,
+) -> String {
+    action(db,json!({
+        "kind":"saveSource","organization":org,"name":"Feed","service":service,
+        "connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,
+        "readAction":"collect","replyAction":null,"account":account,"target":target,"place":"Feed"
+    }))["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn routing_uses_only_the_shared_account_and_keeps_bucket_rules_separate() {
+    let (_dir, mut db) = profile();
+    let origin = shared_source(&mut db, "a", "gmail", "key", "");
+    let target = shared_source(&mut db, "b", "gmail", "key", "");
+    shared_source(&mut db, "c", "gmail", "another", "");
+    shared_source(&mut db, "c", "generic", "key", "");
+    for label in ["route_org:", "route_org:c", "route_org:missing"] {
+        assert!(dispatch(
+            &mut db,
+            Action::Rule {
+                organization: "a".into(),
+                field: "sender".into(),
+                term: "team".into(),
+                label: label.into()
+            }
+        )
+        .is_err());
+    }
+    for (field, term) in [("sender", "TEAM"), ("subject", "report")] {
+        action(
+            &mut db,
+            json!({"kind":"rule","organization":"a","field":field,"term":term,"label":"route_org:b"}),
+        );
+    }
+    action(
+        &mut db,
+        json!({"kind":"rule","organization":"b","field":"sender","term":"team","label":"important"}),
+    );
+    let input = json!({"messages":[
+        {"id":"one","from":"Team","subject":"Notice"},
+        {"id":"two","from":"Desk","subject":"REPORT"},
+        {"id":"three","from":"Desk","subject":"News"}
+    ]});
+    ingest(&mut db, "a", &origin, &input).unwrap();
+    ingest(&mut db, "b", &target, &input).unwrap();
+    let a = notices(&mut db, "a");
+    let b = notices(&mut db, "b");
+    assert_eq!(a.len(), 1, "{a:?}");
+    assert_eq!(a[0]["title"], "News");
+    assert_eq!(b.len(), 2);
+    assert!(b.iter().all(|row| row["source"] == target));
+    assert_eq!(b[0]["bucket"], "important");
+    assert_eq!(b[1]["bucket"], "normal");
+    assert!(notices(&mut db, "c").is_empty());
+    assert!(mark_notice(&db, "a", b[0]["id"].as_i64().unwrap(), "read").is_err());
+}
+
+#[test]
+fn place_routing_does_not_use_unrelated_targets_or_paused_sources() {
+    let (_dir, mut db) = profile();
+    let origin = shared_source(&mut db, "a", "slack", "key", "one");
+    shared_source(&mut db, "b", "slack", "key", "two");
+    let dest = shared_source(&mut db, "b", "slack", "key", "one");
+    action(
+        &mut db,
+        json!({"kind":"rule","organization":"a","field":"place","term":"ops","label":"route_org:b"}),
+    );
+    let input =
+        |ts| json!({"messages":[{"ts":ts,"text":"status","channel":{"id":"one","name":"Ops"}}]});
+    ingest(&mut db, "a", &origin, &input("first")).unwrap();
+    assert_eq!(notices(&mut db, "b")[0]["source"], dest);
+    action(
+        &mut db,
+        json!({"kind":"sourceEnabled","organization":"b","id":dest,"enabled":false}),
+    );
+    ingest(&mut db, "a", &origin, &input("second")).unwrap();
+    assert_eq!(notices(&mut db, "b").len(), 1);
+    assert!(notices(&mut db, "a")
+        .iter()
+        .all(|r| r["bucket"] == "normal"));
+}
+
+#[test]
+fn shared_marks_require_authorized_origin_and_match_account_service_and_external() {
+    let (_dir, mut db) = profile();
+    let mail = json!({"messages":[{"id":"same","subject":"Event"}]});
+    for (org, key) in [("a", "key"), ("b", "key"), ("c", "another")] {
+        let src = shared_source(&mut db, org, "gmail", key, "");
+        ingest(&mut db, org, &src, &mail).unwrap();
+    }
+    let feed = shared_source(&mut db, "d", "generic", "key", "");
+    ingest(
+        &mut db,
+        "d",
+        &feed,
+        &json!({"items":[{"id":"same","title":"Event"}]}),
+    )
+    .unwrap();
+    let id = notices(&mut db, "a")[0]["id"].as_i64().unwrap();
+    assert!(mark_notice(&db, "b", id, "skip").is_err());
+    for (op, field, state) in [
+        ("skip", "unread", false),
+        ("unread", "unread", true),
+        ("read", "unread", false),
+        ("archive", "archived", true),
+        ("restore", "archived", false),
+    ] {
+        mark_notice(&db, "a", id, op).unwrap();
+        for org in ["a", "b"] {
+            assert_eq!(notices(&mut db, org)[0][field], state, "{org} {op}");
+        }
+        for org in ["c", "d"] {
+            let row = &notices(&mut db, org)[0];
+            assert_eq!(row["unread"], true);
+            assert_eq!(row["archived"], false);
+        }
+    }
+}
+
+#[test]
+fn collector_polls_shared_inputs_once_but_keeps_distinct_targets_and_backoff() {
+    let (dir, mut db) = profile();
+    let root = crate::profile::ProfileRoot(dir.path().into());
+    for org in ["a", "b"] {
+        shared_source(&mut db, org, "gmail", "key", "");
+        shared_source(&mut db, org, "slack", "key", org);
+        super::collector::set_enabled(&root, org, true, |_| Ok(())).unwrap();
+    }
+    let mut calls = Vec::new();
+    let summary = super::collector::tick(&root, 1000, |_, org, id| {
+        calls.push((org.to_owned(), id.to_owned()));
+        Err("fixture".into())
+    })
+    .unwrap();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(summary, json!({"attempted":3,"failed":3}));
+    for org in ["a", "b"] {
+        assert_eq!(super::collector::status(&db, org).unwrap()["failed"], 2);
+    }
+    assert_eq!(
+        super::collector::tick(&root, 1001, |_, _, _| panic!()).unwrap()["attempted"],
+        0
+    );
+    assert_eq!(
+        super::collector::tick(&root, 1180, |_, _, _| Ok(1)).unwrap()["attempted"],
+        3
+    );
+    for org in ["a", "b"] {
+        assert_eq!(super::collector::status(&db, org).unwrap()["failed"], 0);
+    }
+}
+
+#[test]
+fn inbox_todo_keeps_original_metadata_without_completing_or_duplicating_the_todo() {
+    let (dir, mut db) = profile();
+    let src = source(&mut db, "a");
+    ingest(&mut db, "a", &src, &sample(1)).unwrap();
+    let id = notices(&mut db, "a")[0]["id"].as_i64().unwrap();
+    db.execute_batch("UPDATE notices SET at=123456; INSERT INTO threads(id,space,title) VALUES('chat','today','Chat');").unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = crate::workspace::tools::Context {
+        db: &db,
+        root: dir.path(),
+        thread: "chat",
+        options: &options,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let run = || {
+        crate::workspace::tools::call(
+            &ctx,
+            "inbox_todo",
+            &json!({"org":"a","noticeId":id,"title":"Follow up","body":"Edited"}),
+        )
+    };
+    let first = run();
+    assert_eq!(first["sourceRef"], format!("notice:{id}"), "{first}");
+    assert_eq!(first["todo"]["place"], "Support");
+    assert_eq!(first["todo"]["sender"], "Guest");
+    assert_eq!(first["todo"]["timestamp"], 123456);
+    assert_eq!(first["todo"]["content"], "Edited");
+    db.execute(
+        "UPDATE notices SET sender='Changed',place='Elsewhere',at=123457",
+        [],
+    )
+    .unwrap();
+    assert_eq!(run(), first);
+    let (count, evidence): (i64, String) = db
+        .query_row("SELECT count(*),evidence FROM journal", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    assert!(evidence.is_empty());
+}
+
+#[test]
+fn shared_routing_keeps_a_stable_default_when_another_org_adds_a_rule() {
+    let (_dir, mut db) = profile();
+    let first = shared_source(&mut db, "a", "gmail", "key", "");
+    let second = shared_source(&mut db, "b", "gmail", "key", "");
+    action(
+        &mut db,
+        json!({"kind":"rule","organization":"a","field":"sender","term":"desk","label":"route_org:b"}),
+    );
+    let mail = json!({"messages":[{"id":"one","from":"Other","subject":"News"}]});
+    ingest(&mut db, "a", &first, &mail).unwrap();
+    action(
+        &mut db,
+        json!({"kind":"rule","organization":"b","field":"subject","term":"report","label":"route_org:a"}),
+    );
+    ingest(&mut db, "b", &second, &mail).unwrap();
+    assert_eq!(notices(&mut db, "a").len(), 1);
+    assert!(notices(&mut db, "b").is_empty());
+}
+
+#[test]
+fn shared_marks_leave_unrelated_events_and_unbound_accounts_alone() {
+    let (_dir, mut db) = profile();
+    for org in ["a", "b"] {
+        let src = source(&mut db, org);
+        ingest(&mut db, org, &src, &sample(1)).unwrap();
+        let shared = shared_source(&mut db, org, "gmail", "key", "");
+        ingest(
+            &mut db,
+            org,
+            &shared,
+            &json!({"messages":[{"id":org,"subject":"News"}]}),
+        )
+        .unwrap();
+    }
+    for row in notices(&mut db, "a") {
+        let id = row["id"].as_i64().unwrap();
+        mark_notice(&db, "a", id, "read").unwrap();
+        mark_notice(&db, "a", id, "archive").unwrap();
+    }
+    assert!(notices(&mut db, "b")
+        .iter()
+        .all(|n| n["unread"] == true && n["archived"] == false));
+}

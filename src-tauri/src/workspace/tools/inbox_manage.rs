@@ -206,6 +206,7 @@ fn todo(ctx: &Context, scope: &Scope, org: &str, notice_id: i64, args: &Value) -
         "noticeId": notice_id,
         "todoId": todo_id,
         "projectId": attach_project,
+        "sourceRef": lookup["sourceRef"],
         "todo": lookup,
     }))
 }

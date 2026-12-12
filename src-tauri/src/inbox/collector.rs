@@ -97,6 +97,21 @@ pub fn set_enabled(
     }
     status(&db, org)
 }
+fn claim_due(db: &Connection, ids: &str, now: i64) -> Result<Vec<String>> {
+    let mut stmt = db.prepare(
+        "INSERT INTO inbox_poll(source,attempted,next_attempt,failures)
+         SELECT s.id,?2,?3,0 FROM inbox_sources s JOIN inbox_background b ON b.org=s.org
+         WHERE s.id IN (SELECT value FROM json_each(?1))
+           AND s.id NOT IN (SELECT source FROM inbox_paused)
+         ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted,next_attempt=excluded.next_attempt
+         WHERE inbox_poll.next_attempt<=?2 RETURNING source",
+    ).map_err(error)?;
+    let rows = stmt
+        .query_map(params![ids, now, now + INTERVAL], |r| r.get(0))
+        .map_err(error)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
+}
+
 pub fn tick(
     root: &ProfileRoot,
     now: i64,
@@ -105,30 +120,46 @@ pub fn tick(
     let _lock = lock(&root.0, "collector.lock")?;
     let db = database(&root.0)?;
     let candidates = {
-        let mut s=db.prepare("SELECT s.org,s.id FROM inbox_sources s JOIN inbox_background b ON b.org=s.org LEFT JOIN inbox_poll p ON p.source=s.id WHERE s.id NOT IN (SELECT source FROM inbox_paused) AND (p.next_attempt IS NULL OR p.next_attempt<=?) ORDER BY coalesce(p.attempted,0),s.id").map_err(error)?;
-        let rows = s
-            .query_map([now], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })
+        let mut stmt = db
+            .prepare(&format!(
+                "{}
+            SELECT json_group_array(s.id)
+            FROM inputs s JOIN inbox_background b ON b.org=s.org
+            LEFT JOIN inbox_poll p ON p.source=s.id
+            WHERE p.next_attempt IS NULL OR p.next_attempt<=?1
+            GROUP BY coalesce(s.shared_key,s.id)
+            ORDER BY min(coalesce(p.attempted,0)),min(s.registered)",
+                super::model::INPUTS
+            ))
+            .map_err(error)?;
+        let rows = stmt
+            .query_map([now], |r| r.get::<_, String>(0))
             .map_err(error)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)?
     };
     let mut attempted = 0;
     let mut failed = 0;
-    for (org, id) in candidates {
-        let acquired=db.execute("INSERT INTO inbox_poll(source,attempted,next_attempt,failures)
-         SELECT s.id,?2,?3,0 FROM inbox_sources s JOIN inbox_background b ON b.org=s.org WHERE s.id=?1
-         ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted,next_attempt=excluded.next_attempt
-         WHERE inbox_poll.next_attempt<=?2",params![id,now,now+INTERVAL]).map_err(error)?;
-        if acquired == 0 {
+    for ids in candidates {
+        let acquired = claim_due(&db, &ids, now)?;
+        if acquired.is_empty() {
             continue;
         }
+        let ids = json!(acquired).to_string();
+        let (org, id): (String, String) = db
+            .query_row(
+                "SELECT org,id FROM inbox_sources WHERE id IN (SELECT value FROM json_each(?))
+             ORDER BY rowid LIMIT 1",
+                [&ids],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(error)?;
         attempted += 1;
         if sync(root, &org, &id).is_err() {
             failed += 1;
-            db.execute("UPDATE inbox_poll SET next_attempt=?2+?3*min(10,1<<min(failures,4)),failures=min(10,failures+1) WHERE source=?1",params![id,now,INTERVAL]).map_err(error)?;
+            db.execute("UPDATE inbox_poll SET next_attempt=?2+?3*min(10,1<<min(failures,4)),failures=min(10,failures+1)
+                WHERE source IN (SELECT value FROM json_each(?1))",params![ids,now,INTERVAL]).map_err(error)?;
         } else {
-            db.execute("UPDATE inbox_poll SET failures=0 WHERE source=?", [&id])
+            db.execute("UPDATE inbox_poll SET failures=0 WHERE source IN (SELECT value FROM json_each(?1))", [&ids])
                 .map_err(error)?;
         }
     }
