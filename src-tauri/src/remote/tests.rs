@@ -893,7 +893,10 @@ async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable
     let dir = tempdir().unwrap();
     let _ = model::database(dir.path()).unwrap();
     let lock = std::sync::Mutex::new(None);
-    let resume: super::Resume = std::sync::Arc::new(|_| {});
+    let resume = super::Host {
+        resume: std::sync::Arc::new(|_| {}),
+        app: None,
+    };
 
     let enabled = super::control_with(
         Some(resume.clone()),
@@ -931,7 +934,10 @@ fn remote_issue(root: &std::path::Path, request: serde_json::Value) -> Result<St
     let lock = std::sync::Mutex::new(None);
     let control = |action| {
         super::control_with(
-            Some(std::sync::Arc::new(|_| {})),
+            Some(super::Host {
+                resume: std::sync::Arc::new(|_| {}),
+                app: None,
+            }),
             &lock,
             root.into(),
             action,
@@ -1015,9 +1021,12 @@ fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
     let dir = tempdir().unwrap();
     let mut db = model::database(dir.path()).unwrap();
     schema(&db).unwrap();
-    let code = "123456789abc";
-    db.execute("INSERT INTO remote_codes VALUES(?,'a',0,300)", [hash(code)])
-        .unwrap();
+    let code = "01234567";
+    db.execute(
+        "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',0,300)",
+        [hash(code)],
+    )
+    .unwrap();
     let token = pair(&mut db, code, "old", 10).unwrap();
     assert_eq!(
         access(&mut db, &token, Command::Identity, 10).unwrap()["organizations"],
@@ -1209,9 +1218,12 @@ async fn multi_org_preview_uses_each_allowed_scope_and_hides_other_snapshots() {
 fn multi_org_reissue_replaces_overlapping_codes_but_keeps_separate_scopes() {
     let mut db = rusqlite::Connection::open_in_memory().unwrap();
     schema(&db).unwrap();
-    let old = "123456789abc";
-    db.execute("INSERT INTO remote_codes VALUES(?,'a',1,300)", [hash(old)])
-        .unwrap();
+    let old = "01234567";
+    db.execute(
+        "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',1,300)",
+        [hash(old)],
+    )
+    .unwrap();
     let (other, _) = issue(&mut db, "c", false, 1).unwrap();
     let (first, expires) = issue_many(&mut db, &["a".into(), "b".into()], true, 2).unwrap();
     assert_eq!(expires, 302);
@@ -1223,4 +1235,26 @@ fn multi_org_reissue_replaces_overlapping_codes_but_keeps_separate_scopes() {
     let identity = access(&mut db, &token, Command::Identity, 6).unwrap();
     assert_eq!(identity["organizations"], json!(["b", "a"]));
     assert_eq!(identity["writable"], false);
+}
+
+#[test]
+fn numeric_pairing_migrates_old_codes_and_limits_guesses() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE remote_codes(digest TEXT PRIMARY KEY,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL)").unwrap();
+    for _ in 0..16 {
+        let (code, _) = issue(&mut db, "shared", false, 10).unwrap();
+        assert_eq!(code.len(), 8);
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
+        let formatted = format!(" {}-{} ", &code[..4], &code[4..]);
+        pair(&mut db, &formatted, "phone", 11).unwrap();
+    }
+    let (code, _) = issue(&mut db, "shared", false, 10).unwrap();
+    let wrong = format!("{:08}", code.parse::<u32>().unwrap() ^ 1);
+    for _ in 0..4 {
+        assert!(pair(&mut db, &wrong, "phone", 11).is_err());
+    }
+    assert!(pending_code(&db, 11).unwrap().is_some());
+    assert!(pair(&mut db, &wrong, "phone", 12).is_err());
+    assert!(pending_code(&db, 12).unwrap().is_none());
+    assert!(pair(&mut db, &code, "phone", 13).is_err());
 }

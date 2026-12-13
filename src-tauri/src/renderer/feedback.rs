@@ -22,7 +22,7 @@ fn normalize(value: &Value) -> Result<Value> {
     )
 }
 
-fn update(
+pub(crate) fn update(
     db: &mut Connection,
     sid: &str,
     mid: Option<&str>,

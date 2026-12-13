@@ -8,11 +8,6 @@ import { useWindowVisible } from "./use-event";
 import { type Session, call, nativeWorkspace, remoteWorkspace } from "./workspace";
 
 function subscribe(id: string, receive: (update: ReplyUpdate) => void) {
-  if (remoteWorkspace) {
-    const source = new EventSource(`/api/sessions/${encodeURIComponent(id)}/replies`);
-    source.onmessage = (event) => receive(JSON.parse(event.data) as ReplyUpdate);
-    return () => source.close();
-  }
   let closed = false;
   const cleanups: (() => void)[] = [];
   type Frame = ReplyUpdate & { sequence: number };
@@ -77,7 +72,18 @@ function subscribe(id: string, receive: (update: ReplyUpdate) => void) {
       }
     if (!closed) await snapshot();
   }
-  ignoreOptional(start());
+  if (remoteWorkspace) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = () => {
+      ignoreOptional(
+        snapshot().finally(() => {
+          if (!closed) timer = setTimeout(poll, 750);
+        }),
+      );
+    };
+    poll();
+    cleanups.push(() => clearTimeout(timer));
+  } else ignoreOptional(start());
   return () => {
     closed = true;
     for (const stop of cleanups) stop();
@@ -87,9 +93,10 @@ function subscribe(id: string, receive: (update: ReplyUpdate) => void) {
 export function useLiveReply(session: Session, scroll: RefObject<HTMLDivElement | null>) {
   const [live, setLive] = useState<ReplyUpdate | null>(null);
   const shown = useWindowVisible();
+  const active = !remoteWorkspace || session.status === "running";
   useEffect(() => {
     const viewport = scroll.current;
-    if (!nativeWorkspace || !viewport || !shown) return;
+    if (!active || !nativeWorkspace || !viewport || !shown) return;
     let stop: (() => void) | undefined;
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry) return;
@@ -109,6 +116,6 @@ export function useLiveReply(session: Session, scroll: RefObject<HTMLDivElement 
       observer.disconnect();
       stop?.();
     };
-  }, [session.id, scroll, shown]);
+  }, [active, session.id, scroll, shown]);
   return useMemo(() => visibleMessages(session, live), [session, live]);
 }

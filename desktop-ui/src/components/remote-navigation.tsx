@@ -158,7 +158,7 @@ export function RemoteNavigation({
         <DialogDrawer className="remote-drawer">
           <DialogTitle className="sr-only">티투이 메뉴</DialogTitle>
           <div className="remote-drawer-brand">
-            <img src="/brand/paro-icon-128.png" alt="파로" />
+            <img src="/brand/t2e-face-128.webp" alt="티투이" />
             <DialogClose asChild>
               <Button
                 variant="ghost"

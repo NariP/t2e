@@ -1,0 +1,255 @@
+mod actions;
+mod bots;
+mod deployment;
+mod inbox;
+mod snapshot;
+mod transcript;
+use super::{previews, store::Device, Host};
+use crate::{
+    profile::ProfileRoot,
+    workspace::model::{self, Query, Result},
+};
+use rusqlite::Connection;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::Path;
+use tauri::Manager;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Request {
+    command: String,
+    #[serde(default)]
+    args: Value,
+}
+
+struct Rpc<'a> {
+    root: ProfileRoot,
+    db: &'a mut Connection,
+    device: &'a Device,
+    host: &'a Host,
+    previews: &'a previews::Shared,
+    origin: &'a str,
+    hidden: Vec<String>,
+}
+
+fn field<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+    args[key]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| "Invalid request".into())
+}
+fn number(args: &Value, key: &str) -> Result<i64> {
+    args[key]
+        .as_i64()
+        .or_else(|| args[key].as_str()?.parse().ok())
+        .ok_or_else(|| "Invalid request".into())
+}
+fn parse<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|_| "Invalid request".into())
+}
+
+pub(super) fn dispatch(
+    root: &Path,
+    db: &mut Connection,
+    device: &Device,
+    host: &Host,
+    previews: &previews::Shared,
+    origin: &str,
+    request: Request,
+) -> Result<Value> {
+    let hidden = crate::today::dialogue::privacy(root, &device.orgs[0])?;
+    let mut rpc = Rpc {
+        root: ProfileRoot(root.into()),
+        db,
+        device,
+        host,
+        previews,
+        origin,
+        hidden,
+    };
+    rpc.execute(&request.command, &request.args)
+}
+
+impl Rpc<'_> {
+    fn write(&self) -> Result<()> {
+        self.device
+            .writable
+            .then_some(())
+            .ok_or_else(|| "Read-only device".into())
+    }
+    fn org(&self, org: &str) -> Result<()> {
+        self.device
+            .orgs
+            .iter()
+            .any(|v| v == org)
+            .then_some(())
+            .ok_or_else(|| "Outside device scope".into())
+    }
+    fn visible(&self, id: &str) -> bool {
+        !self.hidden.iter().any(|v| v == id)
+    }
+    fn space(&self, id: &str) -> Result<String> {
+        let org: String = self
+            .db
+            .query_row(
+                "SELECT org FROM spaces WHERE id=? AND connected=1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "Unknown project")?;
+        self.org(&org)?;
+        if !self.visible(id) {
+            return Err("Hidden space".into());
+        }
+        Ok(org)
+    }
+    fn session(&self, id: &str) -> Result<String> {
+        let (space,bot):(String,Option<String>)=self.db.query_row("SELECT t.space,b.id FROM threads t LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads p ON p.id=a.parent LEFT JOIN spaces b ON b.id=p.space AND b.kind='bot' WHERE t.id=?",[id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Unknown conversation")?;
+        self.space(&space)?;
+        if let Some(bot) = bot {
+            self.space(&bot)?;
+        }
+        Ok(space)
+    }
+    fn execute(&mut self, cmd: &str, args: &Value) -> Result<Value> {
+        match cmd {
+            "workspace_state" | "workspace_sync" => {
+                self.snapshot(cmd == "workspace_sync", &args["request"])
+            }
+            "organizations" => self.organizations(),
+            "bots" => Ok(self.snapshot(false, &Value::Null)?["bots"].take()),
+            "model_tiers" if args["operation"] == "get" => self.tiers(),
+            "model_catalog" => self.models(args),
+            "session_servers" | "message_feedback" | "inquiry_progress" => {
+                self.transcript(cmd, args)
+            }
+            "read_app_data" if args["key"] == "journal" => self.journal(),
+            "list_routines" => self.routines(),
+            "project_artifacts"
+            | "preview_list"
+            | "preview_open"
+            | "preview_create"
+            | "attachment_media"
+            | "attachment_image"
+            | "project_memories"
+            | "engine_capabilities"
+            | "list_skills"
+            | "skills"
+            | "search_external_sessions" => self.project(cmd, args),
+            "inbox_state" | "notices" | "notices_list" | "inbox_mark" | "inbox_todo"
+            | "inbox_action" | "inbox_reply" => self.inbox(cmd, args),
+            "deployment_dashboard"
+            | "deployments"
+            | "github_actions"
+            | "cloud_releases"
+            | "github_actions_list"
+            | "github_actions_schema"
+            | "cloud_release_list"
+            | "cloud_build_list"
+            | "cloud_build_regions" => self.deployment(cmd, args),
+            "bot_control" => self.bot(args),
+            "reply_snapshot" => {
+                let id = field(args, "sessionId")?;
+                self.session(id)?;
+                let app = self.host.app.as_ref().ok_or("Desktop unavailable")?;
+                crate::renderer::replies::reply_snapshot(app.state(), id.into())
+            }
+            _ => {
+                self.write()?;
+                self.action(cmd, args)
+            }
+        }
+    }
+    fn project(&self, cmd: &str, args: &Value) -> Result<Value> {
+        let id = field(args, "projectId")?;
+        let org = self.space(id)?;
+        let root = &self.root.0;
+        use crate::storage::renderer_files;
+        match cmd {
+            "project_artifacts" => Ok(Value::Array(renderer_files::artifacts(
+                root,
+                id,
+                field(args, "date")?,
+            )?)),
+            "preview_list" => Ok(Value::Array(previews::list(self.previews, &org, id)?)),
+            "preview_open" => previews::open(self.previews, &org, id, parse(args["id"].clone())?),
+            "preview_create" => {
+                self.write()?;
+                previews::create(root, self.previews, self.origin, id, field(args, "path")?)
+            }
+            "attachment_image" | "attachment_media" => {
+                Ok(Value::String(renderer_files::attachment(
+                    &self.root,
+                    id,
+                    field(args, "id")?,
+                    cmd == "attachment_image",
+                )?))
+            }
+            "project_memories" => {
+                let rows = model::query(self.db, Query::Memories { space: id.into() })?;
+                Ok(Value::Array(rows.as_array().ok_or("Invalid memories")?.iter().map(|r|{
+                    let text=r["text"].as_str().unwrap_or_default();
+                    let (title,content)=text.split_once('\n').unwrap_or((text,""));
+                    json!({"id":r["id"].to_string(),"projectId":id,"kind":r["category"],"title":title,"content":content,"sourceSession":null,"updatedAt":""})
+                }).collect()))
+            }
+            "search_external_sessions" => crate::external_logs::search(
+                root,
+                id,
+                field(args, "provider")?,
+                args["search"].as_str().unwrap_or_default(),
+                args["cursor"].as_str(),
+            ),
+            "engine_capabilities" | "list_skills" | "skills" => {
+                self.skills(id, field(args, "provider")?, cmd == "engine_capabilities")
+            }
+            _ => Err("Unknown command".into()),
+        }
+    }
+    fn skills(&self, id: &str, runner: &str, catalog: bool) -> Result<Value> {
+        use crate::external_logs::skills;
+        let mut rows = skills::list_for(&self.root, Some(id.into()), runner.into())?;
+        rows.retain(|row| row["scope"] == "Project");
+        if !catalog {
+            for row in &mut rows {
+                row["path"] = row["folder"].clone();
+                row["scope"] = json!("project");
+            }
+            return Ok(Value::Array(rows));
+        }
+        let prefix = if runner == "codex" { "$" } else { "/" };
+        let mut commands:Vec<_>=rows.iter().map(|s|json!({"name":s["name"],"description":s["name"],"enabled":s["enabled"],"kind":"skill","insert":format!("{prefix}{}",s["name"].as_str().unwrap_or_default())})).collect();
+        for command in skills::commands_for(&self.root, Some(id.into()), runner.into())? {
+            if command["scope"] != "User"
+                && !commands
+                    .iter()
+                    .any(|row| row["insert"] == command["insert"])
+            {
+                commands.push(command);
+            }
+        }
+        Ok(json!({"commands":commands,"agents":[],"servers":[],"note":""}))
+    }
+    fn organizations(&self) -> Result<Value> {
+        let directory = self
+            .root
+            .read("organizations")
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let rows = directory["organizations"].as_array();
+        Ok(Value::Array(
+            self.device
+                .orgs
+                .iter()
+                .map(|org| {
+                    let name = rows
+                        .and_then(|rows| rows.iter().find(|r| r["id"] == *org))
+                        .and_then(|r| r["name"].as_str())
+                        .unwrap_or(org);
+                    json!({"id":org,"name":name})
+                })
+                .collect(),
+        ))
+    }
+}
