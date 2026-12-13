@@ -122,7 +122,7 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
     assert.equal(guide.querySelector("ol.guide-steps, .guide-stepper-meta"), null);
     assert.doesNotMatch(
       guide.textContent,
-      /[123] *\/ *3|단계 남음|steps? left|마지막 단계|Final step|백업 가져오기|마지막 이관 결과/,
+      /[1234] *\/ *4|단계 남음|steps? left|마지막 단계|Final step|백업 가져오기|마지막 이관 결과/,
     );
     assert.deepEqual(
       [...stepper.querySelectorAll(".guide-progress-track .guide-progress-segment")].map(
@@ -141,14 +141,14 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
     stage(
       "AI 연결",
       "이 Mac에서 사용할 AI 구독을 선택하세요. 로그인은 티투이 전용 프로필에만 저장돼요.",
-      ["current", "upcoming", "upcoming"],
+      ["current", "upcoming", "upcoming", "upcoming"],
       ["계속하기"],
     );
   const language = (actions: string[]) =>
     stage(
       "표시 언어",
       "앱 화면과 안내 문구에서 사용할 기본 언어를 고르세요.",
-      ["done", "current", "upcoming"],
+      ["done", "current", "upcoming", "upcoming"],
       actions,
     );
   ai();
@@ -166,17 +166,17 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
   language(["이전"]);
   assert.equal(guide.querySelectorAll('.guide-languages button[data-variant="outline"]').length, 2);
   await view.click("한국어");
-  await view.button("나중에 연결");
+  await view.button("건너뛰기");
   stage(
     "크롬 연결 (선택)",
     "Chrome 프로필을 연결하면 AI가 해당 프로필로 웹 작업을 도울 수 있어요.",
-    ["done", "done", "current"],
-    ["이전", "나중에 연결"],
+    ["done", "done", "current", "upcoming"],
+    ["이전", "건너뛰기"],
   );
   await view.click("이전");
   language(["이전", "계속하기"]);
   await view.click("계속하기");
-  await view.button("나중에 연결");
+  await view.button("건너뛰기");
   await view.click("이전");
   await view.click("이전");
   ai();
@@ -184,13 +184,24 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
   await view.click("Codex");
   await view.click("계속하기");
   await view.click("English");
-  await view.button("Maybe later");
+  await view.button("Skip");
   stage(
     "Connect Chrome (optional)",
     "Connect a Chrome profile so your AI can help with web tasks in that profile.",
-    ["done", "done", "current"],
+    ["done", "done", "current", "upcoming"],
+    ["Back", "Skip"],
+  );
+  await view.click("Skip");
+  await view.button("Maybe later");
+  stage(
+    "Git profile (optional)",
+    "Sign in to GitHub or add a Git author for this organization.",
+    ["done", "done", "done", "current"],
     ["Back", "Maybe later"],
   );
+  assert.equal(guide.querySelector('[data-slot="card"]'), null);
+  await view.click("Back");
+  await view.click("Skip");
   await view.click("Maybe later");
   await view.find(() => view.state().guideFinished, "completion");
   assert.equal(view.state().language, "en");
@@ -312,7 +323,7 @@ test("closing without an AI keeps setup pending and a saved runner keeps its sel
   await empty.find(() => !empty.doc.querySelector(".connection-guide"), "closed");
   assert.equal(empty.state().guideFinished, false);
   const saved = await setup(t, { runner: "claude", language: "en" }, false);
-  await saved.button("Maybe later");
+  await saved.button("Skip");
   await saved.click("Close");
   await saved.find(() => !saved.doc.querySelector(".connection-guide"), "closed");
   assert.equal(saved.state().guideFinished, true);
@@ -346,18 +357,19 @@ test("language cards, actions and progress have scoped layout rules", async () =
     css,
     /\.guide-actions\s*\{[^}]*display:\s*flex;[^}]*justify-content:\s*space-between;/u,
   );
-  for (const state of ["done", "current", "upcoming"])
+  for (const state of ["done", "current", "upcoming", "upcoming"])
     assert.ok(css.includes(`.guide-progress-segment[data-state="${state}"]`));
   assert.match(
     css,
     /\[data-slot="dialog-content"\]\.connection-guide:has\(\.guide-stepper\)\s*\{[^}]*width: min\(34rem, calc\(100% - 2rem\)\);[^}]*height: min\(27\.5rem, 85dvh\);[^}]*display: flex;[^}]*flex-direction: column;/u,
   );
+  assert.match(css, /\.guide-progress-track\s*\{[^}]*repeat\(4, minmax\(0, 1fr\)\)/u);
   assert.match(css, /\.guide-body\s*\{[^}]*flex: 1;[^}]*min-height: 0;[^}]*overflow-y: auto;/u);
   assert.match(css, /\.guide-actions\s*\{[^}]*margin-top: auto;[^}]*flex-shrink: 0;/u);
   assert.ok(!css.includes('.connection-guide > div > :is(div, [data-block="div"])'));
 });
 
-test("a previously paired Chrome profile allows an immediate start without pairing again", async (t) => {
+test("a previously paired Chrome profile continues to Git without pairing again", async (t) => {
   const chrome = { personal: [{ id: "Default", name: "Personal" }] };
   const view = await setup(t, { runner: "codex", language: "ko", chrome });
   await view.button("이전");
@@ -366,8 +378,12 @@ test("a previously paired Chrome profile allows an immediate start without pairi
   assert.ok(row?.textContent.includes("Personal"));
   assert.equal(view.doc.querySelector('.connection-guide [data-slot="card"]'), null);
   const action = view.doc.querySelector(".guide-actions button:last-child");
-  assert.equal(action.textContent, "지금 바로 시작하기");
+  assert.equal(action.textContent, "계속하기");
   action.click();
+  await view.button("GitHub로 로그인 (gh)");
+  assert.equal(view.state().guideFinished, false);
+  assert.equal(view.doc.querySelector(".guide-step-title").textContent, "Git 프로필 (선택)");
+  await view.click("나중에 연결");
   await view.find(() => view.state().guideFinished, "start with paired profile");
   assert.deepEqual(view.state().chrome, chrome);
   assert.ok(!view.calls.includes("chrome_pair_start"));

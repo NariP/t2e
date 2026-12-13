@@ -13,7 +13,8 @@ import { signals } from "@/lib/signals";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { attempt } from "../attempt";
 import { useDirectory } from "../organizations/store";
-import { type GuideStep, GuideStepper } from "./GuideStepper";
+import { GitStep } from "./GitStep";
+import { GuideActions, type GuideStep, GuideStepper } from "./GuideStepper";
 import { ProviderCards, providerChoices } from "./ProviderCards";
 import { guide } from "./bridge";
 import {
@@ -117,8 +118,13 @@ function ChromePicker({
   organization,
   state,
   autoOpen = false,
-  finish,
-}: { organization: string; state: GuideState; autoOpen?: boolean; finish?: () => Promise<void> }) {
+  onPaired,
+}: {
+  organization: string;
+  state: GuideState;
+  autoOpen?: boolean;
+  onPaired?: (org: string) => void;
+}) {
   const ko = state.language === "ko";
   const [candidates, setCandidates] = useState<ChromeProfile[] | null>(null);
   const [pending, setPending] = useState<PendingPair | null>(null);
@@ -202,7 +208,7 @@ function ChromePicker({
             <Button
               key={profile.id}
               className="guide-chrome-row"
-              variant={finish ? "ghost" : "default"}
+              variant={onPaired ? "ghost" : "default"}
               disabled={task.busy}
               onClick={() =>
                 task.run(async () => {
@@ -257,7 +263,7 @@ function ChromePicker({
                   setCandidates(null);
                   setPending(null);
                   setNotice("");
-                  if (finish) await finish();
+                  onPaired?.(pending.organization);
                 } else if (status === "disconnected") {
                   setPending(null);
                   setNotice(
@@ -306,8 +312,8 @@ function ChromePicker({
 function ScopedChrome({
   state,
   autoOpen,
-  finish,
-}: { state: GuideState; autoOpen?: boolean; finish?: () => Promise<void> }) {
+  onPaired,
+}: { state: GuideState; autoOpen?: boolean; onPaired?: (org: string) => void }) {
   const { directory, error } = useDirectory();
   const [selection, setSelection] = useState("");
   const ko = state.language === "ko";
@@ -352,7 +358,7 @@ function ScopedChrome({
           organization={current}
           state={state}
           autoOpen={autoOpen}
-          finish={finish}
+          onPaired={onPaired}
         />
       )}
     </div>
@@ -411,6 +417,8 @@ export function Onboarding({
     en: "Could not complete the connection step.",
   };
   const task = useTask("onboarding-action", failure);
+  const [git, setGit] = useState({ ready: false, busy: false });
+  const [gitOrg, setGitOrg] = useState("");
   const [step, setStep] = useState<GuideStep | null>(null);
   const [selectedRunner, setSelectedRunner] = useState<RunnerId | null>(null);
   const afterAI = state?.language ? 3 : 2;
@@ -553,15 +561,13 @@ export function Onboarding({
     await guide.finish();
   }
   const { guideFinished: finished } = state;
-  const shouldShowRunner = !finished && currentStep !== 1 && !!runnerName;
+  const shouldShowRunner = !finished && currentStep !== 1 && currentStep !== 4 && !!runnerName;
   const saved = connected.find((choice) => choice.id === state.runner);
   const selected = selectedRunner ?? saved?.id ?? connected[0]?.id ?? state.runner;
   const canContinue = connected.some((choice) => choice.id === selected);
-  const continueLabel = ko ? "계속하기" : "Continue";
   const isContinueDisabled = task.busy || !!login || !canContinue;
   const paired = Object.values(state.chrome ?? {}).some((profiles) => profiles.length > 0);
-  const startLabel = ko ? "지금 바로 시작하기" : "Start now";
-  const skipLabel = ko ? "나중에 연결" : "Maybe later";
+
   const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
   const loginStatusText = (current: LoginState) => {
     if (current === "starting") return ko ? "로그인을 준비하고 있어요…" : "Starting sign-in…";
@@ -663,7 +669,18 @@ export function Onboarding({
             </div>
           </>
         )}
-        {!finished && currentStep === 3 && <ScopedChrome state={state} finish={finish} />}
+        {!finished && currentStep === 3 && (
+          <ScopedChrome
+            state={state}
+            onPaired={(org) => {
+              setGitOrg(org);
+              setStep(4);
+            }}
+          />
+        )}
+        {!finished && currentStep === 4 && (
+          <GitStep ko={ko} organization={gitOrg} onStatus={setGit} />
+        )}
         {task.busy && !login && (
           <output className="text-[13px] text-muted-foreground">
             {ko ? "처리 중이에요…" : "Working…"}
@@ -674,35 +691,19 @@ export function Onboarding({
         )}
       </div>
       {!finished && (
-        <div className="guide-actions">
-          {currentStep !== 1 && (
-            <Action
-              variant="outline"
-              disabled={task.busy}
-              onClick={() => setStep(currentStep === 3 ? 2 : 1)}
-            >
-              {ko ? "이전" : "Back"}
-            </Action>
-          )}
-          {currentStep === 1 && (
-            <Action
-              disabled={isContinueDisabled}
-              onClick={() => selected && task.run(() => completeLogin(selected))}
-            >
-              {continueLabel}
-            </Action>
-          )}
-          {currentStep === 2 && state.language && (
-            <Action disabled={task.busy} onClick={() => setStep(3)}>
-              {continueLabel}
-            </Action>
-          )}
-          {currentStep === 3 && (
-            <Action disabled={task.busy} onClick={() => task.run(finish)}>
-              {paired ? startLabel : skipLabel}
-            </Action>
-          )}
-        </div>
+        <GuideActions
+          button={Action}
+          step={currentStep}
+          ko={ko}
+          busy={task.busy || git.busy}
+          disabled={isContinueDisabled}
+          language={!!state.language}
+          paired={paired}
+          ready={git.ready}
+          go={setStep}
+          connect={() => selected && task.run(() => completeLogin(selected))}
+          finish={() => task.run(finish)}
+        />
       )}
     </>
   );
