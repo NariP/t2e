@@ -116,6 +116,7 @@ test("request kinds and options decide whether a command changes anything", () =
 });
 
 const uiOnlyTopics = new Set([
+  "warning",
   "openBot",
   "openBrowser",
   "openRoutine",
@@ -171,12 +172,13 @@ test("the source scan notices a hand-written send right after a host call", () =
     "async function save() {",
     '  await call("save_vault_account", { input });',
     "  setSaved(true);",
+    '  signals.warning.send({ message: "Check the queue" });',
     "  signals.vaultChange.send();",
     "}",
     'const open = () => signals.navigate.send("today");',
   ].join("\n");
   assert.deepEqual(sendsAfterHostCalls("x.tsx", code), [
-    { key: "x.tsx vaultChange", line: 4, afterHost: true },
+    { key: "x.tsx vaultChange", line: 5, afterHost: true },
   ]);
 });
 

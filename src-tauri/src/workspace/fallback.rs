@@ -153,12 +153,12 @@ pub fn plan_with_strategy(
         ..Options::builtin(runner)
     };
     let row = followups::add(db, &turn.id, CONTINUE_PROMPT, next)?;
+    let id = row["id"].as_i64().ok_or("Missing fallback queue entry.")?;
+    followups::control(db, &turn.id, id, followups::Control::First, "", None)?;
     let new: String = db
-        .query_row(
-            "SELECT request FROM followups WHERE id=?",
-            [row["id"].as_i64()],
-            |r| r.get(0),
-        )
+        .query_row("SELECT request FROM followups WHERE id=?", [id], |r| {
+            r.get(0)
+        })
         .map_err(error)?;
     db.execute(
         "INSERT INTO runner_switches(source,target,thread,root) VALUES(?,?,?,?)",

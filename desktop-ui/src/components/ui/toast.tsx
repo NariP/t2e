@@ -1,9 +1,11 @@
 import { type Copy, displayLanguage, errorText } from "@/lib/error-text";
+import { signals } from "@/lib/signals";
 import { Toaster as Sonner, toast } from "sonner";
 import { ErrorDetail } from "./error-line";
 import "./toast.css";
 
 export function Toaster() {
+  signals.warning.useOn(({ message, detail }) => appToast.warning(message, { detail }));
   return (
     <Sonner
       position="bottom-right"

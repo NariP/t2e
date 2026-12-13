@@ -106,3 +106,98 @@ test("messages sent during a run wait in order and can be edited, sent first, he
   assert.ok(!calls.some((row) => row.text === "Queued D"), "a deleted message is never sent");
   assert.deepEqual(problems(app), []);
 });
+
+test("inline retry and cancellation preserve queued order and discard a late failure for an acknowledged followup", async (t) => {
+  const attempts = [];
+  let failDrain = false;
+  const route = Promise.withResolvers();
+  t.after(() => route.resolve());
+  let loading = false;
+  const app = await conversationApp(
+    t,
+    {},
+    {
+      commands: {
+        async workspace_query({ request }, forward) {
+          const value = await forward();
+          if (request.kind === "thread" && value.lastRun) {
+            loading = true;
+            await route.promise;
+          }
+          return value;
+        },
+        async workspace_mutate({ request }, forward) {
+          if (request.kind === "queueSubmission") {
+            attempts.push(request.text);
+            if (
+              request.text === "cancel" ||
+              (request.text === "retry" && attempts.filter((text) => text === "retry").length === 1)
+            )
+              throw Error("Synthetic queue rejection");
+            failDrain = request.text === "accepted";
+          }
+          return forward();
+        },
+        async workspace_drain(_, forward) {
+          if (failDrain) {
+            failDrain = false;
+            await forward();
+            throw Error("Synthetic lost drain response");
+          }
+          return forward();
+        },
+      },
+    },
+  );
+  await projectWith(app);
+  const view = await app.restart();
+  const ui = dom(view);
+  await ui.openProjects();
+  await ui.click("sample-app");
+  const running = "Fixture long run: queue recovery";
+  await ui.send(running);
+  await ui.button("작업 중단");
+  const queued = () => ui.all(".followup-text").map((el) => el.textContent);
+  const failures = () => ui.all("[data-failed-message]");
+  const failed = (text) =>
+    until(() => failures().find((el) => el.querySelector(".markdown")?.textContent === text), text);
+  const enqueue = async (text) => {
+    ui.type(await ui.composer(), text);
+    await ui.click("다음 차례에 보내기");
+  };
+  await until(() => loading, "runner settings requested");
+  await enqueue("first");
+  assert.deepEqual(attempts, ["first"], "queue submission while runner settings load");
+  route.resolve();
+  await until(() => queued().includes("first"), "first queued");
+  await enqueue("retry");
+  const retry = await failed("retry");
+  await enqueue("cancel");
+  const cancel = await failed("cancel");
+  const box = await ui.composer();
+  ui.type(box, "unfinished draft");
+  cancel.querySelector('[aria-label="전송 취소"]').click();
+  await until(() => failures().length === 1, "only retry remains");
+  const button = retry.querySelector('[aria-label="다시 보내기"]');
+  button.click();
+  button.click();
+  await until(() => queued().includes("retry") && failures().length === 0, "retry queued");
+  assert.equal(box.value, "unfinished draft");
+  await enqueue("accepted");
+  await until(() => queued().includes("accepted"), "confirmed queue entry");
+  assert.equal(failures().length, 0, "a confirmed queue entry must not offer a second send");
+  await ui.shows("메시지를 대기열에 저장했지만 실행 상태를 확인하지 못했어요.");
+  assert.deepEqual(queued(), ["first", "retry", "accepted"]);
+  assert.deepEqual(attempts, ["first", "retry", "cancel", "retry", "accepted"]);
+  await release(app);
+  await until(
+    async () => (await runs(app)).length >= 4 && queued().length === 0,
+    "all work drained",
+  );
+  assert.deepEqual(
+    (await runs(app)).map((row) => row.text),
+    [running, "first", "retry", "accepted"],
+  );
+  assert.equal(ui.all("[data-submitted-message], [data-failed-message]").length, 0);
+  assert.deepEqual(problems(app), []);
+});
