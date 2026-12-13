@@ -1,4 +1,5 @@
-use rusqlite::{params, Connection, Params};
+use super::store::{placeholders, scoped_params};
+use rusqlite::{params_from_iter, Connection, Params};
 use serde_json::{json, Value};
 
 fn list(db: &Connection, sql: &str, args: impl Params) -> Result<Value, String> {
@@ -15,20 +16,45 @@ fn list(db: &Connection, sql: &str, args: impl Params) -> Result<Value, String> 
     }
     Ok(Value::Array(items))
 }
-pub(super) fn board(db: &Connection, org: &str) -> Result<Value, String> {
-    list(db,"SELECT json_object('id',c.id,'project',s.name,'prompt',substr(a.prompt,1,2000),'state',a.state)
-    FROM tasks a JOIN threads c ON a.child=c.id JOIN spaces s ON c.space=s.id WHERE s.org=?1 AND s.connected=1 AND c.archived=0 ORDER BY a.rowid DESC LIMIT 100",[org])
+pub(super) fn board(db: &Connection, orgs: &[String]) -> Result<Value, String> {
+    let sql=format!("SELECT json_object('id',c.id,'organization',s.org,'project',s.name,'prompt',substr(a.prompt,1,2000),'state',a.state)
+        FROM tasks a JOIN threads c ON a.child=c.id JOIN spaces s ON c.space=s.id
+        WHERE s.org IN ({}) AND s.connected=1 AND c.archived=0 ORDER BY a.rowid DESC LIMIT 100",placeholders(orgs,1));
+    list(db, &sql, params_from_iter(orgs))
 }
-pub(super) fn today(db: &Connection, org: &str, day: &str) -> Result<Value, String> {
+pub(super) fn today(db: &Connection, orgs: &[String], day: &str) -> Result<Value, String> {
     chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| "Choose a calendar day")?;
-    list(db,"SELECT json_object('kind',kind,'title',title,'body',substr(body,1,1500),'day',day,'done',json(CASE WHEN evidence<>'' THEN 'true' ELSE 'false' END)) FROM journal WHERE org=?1 AND day=?2 ORDER BY id DESC LIMIT 100",params![org,day])
+    let sql=format!("SELECT json_object('kind',kind,'organization',org,'title',title,'body',substr(body,1,1500),'day',day,
+        'done',json(CASE WHEN evidence<>'' THEN 'true' ELSE 'false' END)) FROM journal
+        WHERE day=?1 AND org IN ({}) ORDER BY id DESC LIMIT 100",placeholders(orgs,2));
+    list(db, &sql, scoped_params([&day], orgs))
 }
-pub(super) fn notices(db: &Connection, org: &str) -> Result<Value, String> {
-    let page = crate::inbox::model::notice_page(db, org, "", false, false, 0)?;
-    let items=page.as_array().ok_or("Could not list notifications")?.iter().map(|item|json!({"id":item["id"],"title":item["title"],"sender":item["sender"],"body":item["body"].as_str().unwrap_or_default().chars().take(1500).collect::<String>(),"unread":item["unread"],"bucket":item["bucket"]})).collect::<Vec<_>>();
-    Ok(json!(items))
+pub(super) fn notices(db: &Connection, orgs: &[String]) -> Result<Value, String> {
+    let mut items = Vec::new();
+    for org in orgs {
+        let page = crate::inbox::model::notice_page(db, org, "", false, false, 0)?;
+        for item in page.as_array().ok_or("Could not list notifications")? {
+            items.push(json!({
+                "id":item["id"], "organization":org, "title":item["title"], "sender":item["sender"],
+                "body":item["body"].as_str().unwrap_or_default().chars().take(1500).collect::<String>(),
+                "unread":item["unread"], "bucket":item["bucket"]
+            }));
+        }
+    }
+    Ok(Value::Array(items))
 }
-pub(super) fn mark_read(db: &Connection, org: &str, id: i64) -> Result<Value, String> {
-    crate::inbox::model::mark_notice(db, org, id, "read")?;
+pub(super) fn mark_read(db: &Connection, orgs: &[String], id: i64) -> Result<Value, String> {
+    let sql = format!(
+        "UPDATE notices SET unread=0,level=max(coalesce(level,0),1),reacted=unixepoch()
+        WHERE id=?1 AND source IN (SELECT id FROM inbox_sources WHERE org IN ({}))",
+        placeholders(orgs, 2)
+    );
+    if db
+        .execute(&sql, scoped_params([&id], orgs))
+        .map_err(|e| e.to_string())?
+        != 1
+    {
+        return Err("Notification is unavailable in this organization".into());
+    }
     Ok(json!({"read":true}))
 }

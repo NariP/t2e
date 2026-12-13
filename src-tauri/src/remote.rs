@@ -74,7 +74,8 @@ pub enum Action {
     Enable,
     Disable,
     Issue {
-        organization: String,
+        organizations: Option<Vec<String>>,
+        organization: Option<String>,
         writable: bool,
     },
     RevokePreview {
@@ -83,6 +84,28 @@ pub enum Action {
     Revoke {
         id: String,
     },
+}
+
+fn normalize_issue_orgs(
+    organizations: Option<Vec<String>>,
+    organization: Option<String>,
+) -> Result<Vec<String>, String> {
+    let values = match (organizations, organization) {
+        (Some(values), None) => values,
+        (None, Some(value)) => vec![value],
+        _ => return Err("Select one or more organizations".into()),
+    };
+    let mut orgs = Vec::new();
+    for value in values {
+        let id = value.trim();
+        if !id.is_empty() && !orgs.iter().any(|org| org == id) {
+            orgs.push(id.to_owned());
+        }
+    }
+    if orgs.is_empty() {
+        return Err("Select one or more organizations".into());
+    }
+    Ok(orgs)
 }
 
 fn isolated_profile() -> bool {
@@ -173,26 +196,30 @@ fn control_with(
             store::invalidate_codes(&db)?;
         }
         Action::Issue {
+            organizations,
             organization,
             writable,
         } => {
             if session.is_none() {
                 return Err("Enable a private Tailscale connection first".into());
             }
-            crate::today::dialogue::privacy(&root, &organization)?;
-            let directory = ProfileRoot(root)
+            let orgs = normalize_issue_orgs(organizations, organization)?;
+            let directory = ProfileRoot(root.clone())
                 .read("organizations")
                 .map_err(|e| e.to_string())?;
-            let valid = directory
+            let entries = directory
                 .as_ref()
-                .and_then(|d| d["organizations"].as_array())
-                .map(|items| items.iter().any(|o| o["id"] == organization))
-                .unwrap_or(organization == "personal");
-            if !valid {
-                return Err("Select an existing organization".into());
+                .and_then(|d| d["organizations"].as_array());
+            for org in &orgs {
+                crate::today::dialogue::privacy(&root, org)?;
+                let valid = entries
+                    .map(|items| items.iter().any(|o| o["id"] == org.as_str()))
+                    .unwrap_or(org == "personal");
+                if !valid {
+                    return Err("Select an existing organization".into());
+                }
             }
-            let (code, expires) =
-                store::issue(&mut db, &organization, writable, store::unix_now())?;
+            let (code, expires) = store::issue_many(&mut db, &orgs, writable, store::unix_now())?;
             return Ok(json!({"id":store::hash(&code),"code":code,"expires":expires}));
         }
         Action::RevokePreview { id } => {

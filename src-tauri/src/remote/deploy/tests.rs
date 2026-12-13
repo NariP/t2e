@@ -160,3 +160,79 @@ fn approved_phone_ticket_rechecks_the_installed_connector_and_target_before_one_
         1
     );
 }
+
+#[test]
+fn multi_org_deployments_bind_identical_plans_to_separate_organizations() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let token = crate::remote::tests::multi_phone(dir.path(), &mut db);
+    let now = store::unix_now();
+    let devices = store::devices(&db).unwrap();
+    let device = devices[0]["id"].as_str().unwrap();
+    let choice = Choice {
+        connector: Uuid::new_v4(),
+        revision: 1,
+        account: "shared".into(),
+        account_label: "team".into(),
+        repository: "owner/repo".into(),
+        run_id: "123".into(),
+        environment: 4,
+    };
+    let commit = "a".repeat(40);
+    let a = issue(&mut db, "a", device, &choice, &commit, now).unwrap();
+    let b = issue(&mut db, "b", device, &choice, &commit, now).unwrap();
+    assert_ne!(a, b);
+    assert_eq!(
+        issue(&mut db, "b", device, &choice, &commit, now).unwrap(),
+        b
+    );
+    assert!(issue(&mut db, "c", device, &choice, &commit, now).is_err());
+    let list = tickets(&db, &token, now).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    for (org, id) in [("a", a), ("b", b)] {
+        assert!(list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == id.to_string() && item["organization"] == org));
+        let outcome = confirm(
+            &mut db,
+            &token,
+            id,
+            true,
+            now,
+            |(owner, _)| {
+                assert_eq!(owner, org);
+                Ok(())
+            },
+            |call| {
+                assert_eq!(call["context"]["organization"], org);
+                Ok(json!({}))
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome["state"], "succeeded");
+    }
+    db.execute(
+        "UPDATE remote_deployments SET org='c' WHERE id=?",
+        [b.to_string()],
+    )
+    .unwrap();
+    assert_eq!(
+        tickets(&db, &token, now).unwrap().as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        confirm(
+            &mut db,
+            &token,
+            b,
+            true,
+            now,
+            |_| unreachable!(),
+            |_| unreachable!()
+        )
+        .unwrap_err(),
+        "Deployment ticket unavailable on this device"
+    );
+}

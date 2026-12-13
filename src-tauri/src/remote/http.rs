@@ -116,11 +116,16 @@ async fn preview(
             store::Command::Identity,
             store::unix_now(),
         )?;
-        let org = identity["organization"]
-            .as_str()
-            .ok_or("Device disconnected")?;
+        let orgs = identity["organizations"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(&identity["organization"]));
         let mut bank = c.previews.lock().map_err(|_| "Preview unavailable")?;
-        bank.get(&id, org, store::unix_now())
+        let now = store::unix_now();
+        orgs.iter()
+            .filter_map(Value::as_str)
+            .find_map(|org| bank.get(&id, org, now).ok())
+            .ok_or_else(|| "Preview unavailable".to_string())
     })
     .await;
     match result {

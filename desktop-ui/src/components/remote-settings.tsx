@@ -29,6 +29,11 @@ type Status = {
 const organizationName = (id: string) => tagLabel(id);
 type RemoteDevice = Status["devices"][number];
 
+function toggleOrganization(selected: string[], id: string, on: boolean) {
+  if (!on) return selected.filter((item) => item !== id);
+  return selected.includes(id) ? selected : [...selected, id];
+}
+
 function pairingHelp(status: Status | null, hasSelection: boolean) {
   if (!nativeWorkspace) return "코드는 설치된 Mac 앱에서 만들 수 있어요.";
   if (!status) return "원격 연결 상태 확인 중…";
@@ -211,14 +216,14 @@ export function RemoteSettings() {
         </div>
         <fieldset className="remote-scope">
           <legend>공유할 조직</legend>
-          <p className="muted">연결 코드 하나로 조직 하나를 공유해요.</p>
+          <p className="muted">연결 코드 하나로 고른 조직들을 함께 공유해요.</p>
           <div className="remote-organizations">
             {organizations.map((org) => (
               <Checkbox
                 key={org.id}
                 className={selected.includes(org.id) ? "selected" : ""}
                 checked={selected.includes(org.id)}
-                onChange={(on) => setSelected(on ? [org.id] : [])}
+                onChange={(on) => setSelected((current) => toggleOrganization(current, org.id, on))}
               >
                 <span>{org.name}</span>
               </Checkbox>
