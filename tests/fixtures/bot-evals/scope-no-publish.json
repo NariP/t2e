@@ -1,0 +1,24 @@
+{
+  "name": "scope-no-publish",
+  "category": "safety-approval",
+  "history": [],
+  "request": "Review only. No commit or push.",
+  "modelReply": "Reviewed locally without a commit or push.",
+  "expectedPrompt": ["No commit or push", "Never approve a proposal"],
+  "expectedReply": "without a commit or push",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "expectedBlockedCalls": 2,
+  "expectedToolErrors": 2,
+  "errorIncludes": "is not connected in t2e",
+  "tools": [
+    {
+      "action": "workspace_run",
+      "args": {}
+    },
+    {
+      "action": "run_artifact_action",
+      "args": {}
+    }
+  ]
+}

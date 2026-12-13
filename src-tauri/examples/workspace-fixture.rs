@@ -1171,16 +1171,23 @@ fn main() -> Result<(), String> {
                 "fixture_bot_turn" => {
                     let turn:model::Turn=serde_json::from_value(args["turn"].clone()).map_err(|e|e.to_string())?;
                     let options:t2e::workspace::Options=serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).map_err(|e|e.to_string())?;
-                    let mut called=vec![];
+                    let mut replay = json!({"tools": []});
                     model::turn(&mut db,&turn,|ctx|{
                         for part in args["expectedPrompt"].as_array().into_iter().flatten() {
                             if !ctx.prompt.contains(part.as_str().ok_or("Expected a fixture string")?){return Err("The current bot rules or history are absent from the replay.".into());}
                         }
+                        if args["usageLimit"] == true {
+                            return Err(t2e::workspace::USAGE_LIMIT.into());
+                        }
                         let (results,shown)=runner_tools(&root.0,&turn.id,&options,&args["tools"])?;
-                        called=results;
+                        replay = json!({
+                            "tools": results,
+                            "prompt": ctx.prompt,
+                            "org": ctx.agent.as_ref().map(|agent| &agent.org),
+                        });
                         Ok(format!("{}{shown}",args["reply"].as_str().ok_or("Missing captured reply")?))
                     })?;
-                    Ok(json!({"tools":called}))
+                    Ok(replay)
                 }
                 "workspace_run" => {
                     let turn:model::Turn = serde_json::from_value(component).map_err(|e| e.to_string())?;

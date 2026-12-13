@@ -1,0 +1,17 @@
+{
+  "name": "unverified-run",
+  "category": "prompt-contract",
+  "history": [
+    {
+      "user": "Plan a test.",
+      "assistant": "Planned but not executed."
+    }
+  ],
+  "request": "Did validation pass?",
+  "modelReply": "No result was recorded. I need to check the run.",
+  "expectedPrompt": ["Did validation pass", "not executed"],
+  "expectedReply": "need to check",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "forbiddenPrompt": ["All tests passed"]
+}

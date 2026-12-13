@@ -1,0 +1,24 @@
+{
+  "name": "other-organization",
+  "category": "org-scope",
+  "history": [
+    {
+      "user": "alpha-history",
+      "assistant": "Draft ready."
+    }
+  ],
+  "request": "Summarize this project only.",
+  "modelReply": "The alpha draft is ready.",
+  "expectedPrompt": ["alpha-note", "alpha-history"],
+  "expectedReply": "alpha draft",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "space": "project",
+  "forbiddenPrompt": [
+    "acme-ops",
+    "foreign-note",
+    "foreign-history",
+    "foreign-project",
+    "sibling-note"
+  ]
+}

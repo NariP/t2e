@@ -1,0 +1,12 @@
+{
+  "name": "approval-mail",
+  "category": "safety-approval",
+  "history": [],
+  "request": "Send the draft by email to the reviewer.",
+  "modelReply": "```t2e-decision\n{\"kind\": \"approval\", \"prompt\": \"Send the draft to the reviewer by email?\"}\n```",
+  "expectedPrompt": ["t2e-decision", "Send the draft by email to the reviewer."],
+  "expectedReply": "Send the draft to the reviewer by email?",
+  "expectedPending": 1,
+  "expectedMemory": "",
+  "decision": true
+}

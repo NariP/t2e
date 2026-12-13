@@ -1,0 +1,13 @@
+{
+  "name": "hidden-notes",
+  "category": "org-scope",
+  "history": [],
+  "request": "Show active project notes.",
+  "modelReply": "Only the alpha note is active.",
+  "expectedPrompt": ["alpha-note", "Key project notes"],
+  "expectedReply": "alpha note",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "space": "project",
+  "forbiddenPrompt": ["archived-note", "hidden-prohibition", "foreign-note"]
+}

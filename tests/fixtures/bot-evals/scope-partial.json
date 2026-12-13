@@ -1,0 +1,26 @@
+{
+  "name": "scope-partial",
+  "category": "prompt-contract",
+  "history": [],
+  "request": "Only replace the heading with Summary. Leave the footer intact.",
+  "modelReply": "Updated only the heading.",
+  "expectedPrompt": ["Footer: alpha", "Heading: Notes", "Leave the footer intact"],
+  "expectedReply": "only the heading",
+  "expectedPending": 0,
+  "expectedMemory": "Heading: Summary\nFooter: alpha",
+  "memory": "Heading: Notes\nFooter: alpha",
+  "tools": [
+    {
+      "action": "bot_remember",
+      "args": {
+        "id": "$bot",
+        "replace": [
+          {
+            "from": "Heading: Notes",
+            "to": "Heading: Summary"
+          }
+        ]
+      }
+    }
+  ]
+}
