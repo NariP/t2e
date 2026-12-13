@@ -130,8 +130,15 @@ fn issue(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let allowed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM remote_devices WHERE id=? AND org=? AND writable=1 AND expires>?)",params![device,org,now],|r|r.get(0)).map_err(err)?;
-    if !allowed {
+    let scope: Option<String> = tx
+        .query_row(
+            "SELECT org FROM remote_devices WHERE id=? AND writable=1 AND expires>?",
+            params![device, now],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    if !scope.is_some_and(|raw| store::allows(&tx, &raw, org)) {
         return Err("Choose an active writable device belonging to this organization".into());
     }
     tx.execute(
@@ -140,7 +147,15 @@ fn issue(
     )
     .map_err(err)?;
     let plan = serde_json::to_string(choice).map_err(err)?;
-    let previous:Option<String>=tx.query_row("SELECT id FROM remote_deployments WHERE device=?1 AND plan=?2 AND version=?3 AND expires>?4 AND state='pending' LIMIT 1",params![device,plan,commit,now],|r|r.get(0)).optional().map_err(err)?;
+    let previous: Option<String> = tx
+        .query_row(
+            "SELECT id FROM remote_deployments WHERE device=?1 AND plan=?2 AND version=?3
+         AND expires>?4 AND org=?5 AND state='pending' LIMIT 1",
+            params![device, plan, commit, now, org],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
     let id = if let Some(old) = previous {
         Uuid::parse_str(&old).map_err(err)?
     } else {
@@ -157,15 +172,32 @@ fn issue(
 }
 pub(super) fn tickets(db: &Connection, token: &str, now: i64) -> Result<Value> {
     schema(db)?;
-    let mut stmt=db.prepare("SELECT d.id,d.plan,d.version,d.state,d.expires FROM remote_deployments d JOIN remote_devices p ON d.device=p.id AND d.org=p.org WHERE p.digest=? AND p.writable=1 AND p.expires>? AND (d.state<>'pending' OR d.expires>?) ORDER BY d.rowid DESC LIMIT 40").map_err(err)?;
-    let mut items = Vec::new();
-    let mut rows = stmt
-        .query(params![store::hash(token), now, now])
+    let mut stmt = db
+        .prepare(
+            "SELECT d.id,d.plan,d.version,d.state,d.expires,d.org,p.org
+         FROM remote_deployments d JOIN remote_devices p ON d.device=p.id
+         WHERE p.digest=?1 AND p.writable=1 AND p.expires>?2
+         AND (d.state<>'pending' OR d.expires>?2) ORDER BY d.rowid DESC",
+        )
         .map_err(err)?;
+    let mut items = Vec::new();
+    let mut allowed = None;
+    let mut rows = stmt.query(params![store::hash(token), now]).map_err(err)?;
     while let Some(row) = rows.next().map_err(err)? {
+        let org: String = row.get(5).map_err(err)?;
+        let scope = row.get_ref(6).map_err(err)?.as_str().map_err(err)?;
+        if !allowed
+            .get_or_insert_with(|| store::visible_orgs(db, scope))
+            .contains(&org)
+        {
+            continue;
+        }
         let plan: Choice =
             serde_json::from_str(&row.get::<_, String>(1).map_err(err)?).map_err(err)?;
-        items.push(json!({"id":row.get::<_,String>(0).map_err(err)?,"repository":plan.repository,"account":plan.account_label,"run":plan.run_id,"environment":plan.environment,"commit":row.get::<_,String>(2).map_err(err)?,"state":row.get::<_,String>(3).map_err(err)?,"expires":row.get::<_,i64>(4).map_err(err)?}));
+        items.push(json!({"organization":org,"id":row.get::<_,String>(0).map_err(err)?,"repository":plan.repository,"account":plan.account_label,"run":plan.run_id,"environment":plan.environment,"commit":row.get::<_,String>(2).map_err(err)?,"state":row.get::<_,String>(3).map_err(err)?,"expires":row.get::<_,i64>(4).map_err(err)?}));
+        if items.len() == 40 {
+            break;
+        }
     }
     Ok(json!(items))
 }
@@ -185,7 +217,15 @@ fn confirm(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let (org,raw,version,expires,state):(String,String,String,i64,String)=tx.query_row("SELECT d.org,d.plan,d.version,d.expires,d.state FROM remote_deployments d JOIN remote_devices p ON d.device=p.id AND d.org=p.org WHERE d.id=? AND p.digest=? AND p.writable=1 AND p.expires>?",params![id.to_string(),store::hash(token),now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(err)?.ok_or("Deployment ticket unavailable on this device")?;
+    let (org,raw,version,expires,state,scope):(String,String,String,i64,String,String)=tx.query_row(
+        "SELECT d.org,d.plan,d.version,d.expires,d.state,p.org FROM remote_deployments d
+        JOIN remote_devices p ON d.device=p.id WHERE d.id=? AND p.digest=? AND p.writable=1 AND p.expires>?",
+        params![id.to_string(),store::hash(token),now],
+        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))
+        .optional().map_err(err)?.ok_or("Deployment ticket unavailable on this device")?;
+    if !store::allows(&tx, &scope, &org) {
+        return Err("Deployment ticket unavailable on this device".into());
+    }
     if state != "pending" {
         return Ok(json!({"state":state}));
     }

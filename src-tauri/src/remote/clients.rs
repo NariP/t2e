@@ -1,3 +1,4 @@
+use super::store;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -51,18 +52,18 @@ fn create(db: &Connection, entry: Entry<'_>, now: i64) -> Result<Value> {
 }
 pub(super) fn incoming(
     db: &Connection,
-    org: &str,
+    orgs: &[String],
     device: &str,
     thread: &str,
     id: Uuid,
     text: &str,
     now: i64,
 ) -> Result<Value> {
-    super::store::require_thread(db, org, thread)?;
+    let thread_org = store::require_thread(db, orgs, thread)?;
     create(
         db,
         Entry {
-            org,
+            org: &thread_org,
             device,
             thread: Some(thread),
             id,
@@ -73,22 +74,81 @@ pub(super) fn incoming(
 }
 pub(super) fn result(
     db: &Connection,
-    org: &str,
+    orgs: &[String],
     device: &str,
     id: Uuid,
     now: i64,
 ) -> Result<Value> {
     setup(db)?;
-    db.query_row("SELECT state,response FROM client_requests WHERE id=? AND org=? AND device=? AND expires>?",params![id.to_string(),org,device,now],|r|Ok(json!({"id":id,"state":r.get::<_,String>(0)?,"response":r.get::<_,Option<String>>(1)?}))).optional().map_err(err)?.ok_or("Request is unavailable".into())
+    let sql = format!(
+        "SELECT state,response FROM client_requests
+        WHERE id=?1 AND device=?2 AND expires>?3 AND org IN ({})",
+        store::placeholders(orgs, 4)
+    );
+    db.query_row(
+        &sql,
+        store::scoped_params([&id.to_string(), &device, &now], orgs),
+        |r| {
+            Ok(json!({
+                "id":id,"state":r.get::<_,String>(0)?,"response":r.get::<_,Option<String>>(1)?
+            }))
+        },
+    )
+    .optional()
+    .map_err(err)?
+    .ok_or("Request is unavailable".into())
 }
 pub(super) fn inbox(db: &Connection, org: &str, now: i64) -> Result<Value> {
     setup(db)?;
-    let mut stmt=db.prepare("SELECT q.id,q.prompt,q.state,q.response,q.thread,d.name,t.title FROM client_requests q JOIN remote_devices d ON d.id=q.device AND d.org=q.org LEFT JOIN threads t ON t.id=q.thread WHERE q.org=? AND q.expires>? AND d.expires>? ORDER BY q.rowid DESC LIMIT 250").map_err(err)?;
-    let rows=stmt.query_map(params![org,now,now],|r|Ok(json!({"id":r.get::<_,String>(0)?,"prompt":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"response":r.get::<_,Option<String>>(3)?,"thread":r.get::<_,Option<String>>(4)?,"device":r.get::<_,String>(5)?,"threadTitle":r.get::<_,Option<String>>(6)?}))).map_err(err)?;
-    Ok(Value::Array(
-        rows.collect::<rusqlite::Result<_>>().map_err(err)?,
-    ))
+    if !store::visible(db, org) {
+        return Ok(json!([]));
+    }
+    let mut stmt = db
+        .prepare(
+            "SELECT q.id,q.prompt,q.state,q.response,q.thread,d.name,t.title,d.org
+        FROM client_requests q JOIN remote_devices d ON d.id=q.device
+        LEFT JOIN threads t ON t.id=q.thread AND t.space IN (SELECT id FROM spaces WHERE org=q.org)
+        WHERE q.org=?1 AND q.expires>?2 AND d.expires>?2 ORDER BY q.rowid DESC",
+        )
+        .map_err(err)?;
+    let mut rows = stmt.query(params![org, now]).map_err(err)?;
+    let mut items = Vec::new();
+    while let Some(r) = rows.next().map_err(err)? {
+        let scope: String = r.get(7).map_err(err)?;
+        if !store::decode_orgs(&scope).iter().any(|id| id == org) {
+            continue;
+        }
+        items.push(json!({
+            "id":r.get::<_,String>(0).map_err(err)?, "prompt":r.get::<_,String>(1).map_err(err)?,
+            "state":r.get::<_,String>(2).map_err(err)?, "response":r.get::<_,Option<String>>(3).map_err(err)?,
+            "thread":r.get::<_,Option<String>>(4).map_err(err)?, "device":r.get::<_,String>(5).map_err(err)?,
+            "threadTitle":r.get::<_,Option<String>>(6).map_err(err)?
+        }));
+        if items.len() == 250 {
+            break;
+        }
+    }
+    Ok(Value::Array(items))
 }
+
+fn scoped_request(
+    tx: &Connection,
+    org: &str,
+    id: Uuid,
+    now: i64,
+) -> Result<(String, String, String)> {
+    let (state,thread,prompt,scope):(String,String,String,String)=tx.query_row(
+        "SELECT q.state,q.thread,q.prompt,d.org FROM client_requests q JOIN remote_devices d ON d.id=q.device
+        WHERE q.org=?1 AND q.id=?2 AND q.thread IS NOT NULL AND q.expires>?3 AND d.expires>?3",
+        params![org,id.to_string(),now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))
+        .optional().map_err(err)?.ok_or("Request is unavailable")?;
+    if !store::allows(tx, &scope, org) {
+        return Err("Request is unavailable".into());
+    }
+    store::require_thread(tx, &[org.to_owned()], &thread)?;
+    Ok((state, thread, prompt))
+}
+
 pub(super) fn accept(db: &mut Connection, org: &str, id: Uuid, now: i64) -> Result<Value> {
     setup(db)?;
     let tx = db
@@ -99,8 +159,7 @@ pub(super) fn accept(db: &mut Connection, org: &str, id: Uuid, now: i64) -> Resu
     Ok(result)
 }
 fn accept_in(tx: &Connection, org: &str, id: Uuid, now: i64) -> Result<Value> {
-    let (state,thread,prompt):(String,String,String)=tx.query_row("SELECT q.state,q.thread,q.prompt FROM client_requests q JOIN remote_devices d ON d.id=q.device AND d.org=q.org WHERE q.org=? AND q.id=? AND q.thread IS NOT NULL AND q.expires>? AND d.expires>?",params![org,id.to_string(),now,now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(err)?.ok_or("Request is unavailable")?;
-    super::store::require_thread(tx, org, &thread)?;
+    let (state, thread, prompt) = scoped_request(tx, org, id, now)?;
     if state == "pending" {
         let changed=tx.execute("UPDATE threads SET draft=CASE WHEN draft='' THEN ?1 ELSE draft||char(10,10)||?1 END WHERE id=?2 AND length(cast(draft AS BLOB))+length(cast(?1 AS BLOB))+CASE WHEN draft='' THEN 0 ELSE 2 END<=32768",params![prompt,thread]).map_err(err)?;
         if changed != 1 {
@@ -124,9 +183,20 @@ pub(super) fn respond(
 ) -> Result<Value> {
     setup(db)?;
     let text = checked(text)?;
-    let ok=db.execute("UPDATE client_requests SET state='answered',response=?1 WHERE id=?2 AND org=?3 AND thread IS NOT NULL AND expires>?4 AND (state='accepted' OR (state='answered' AND response=?1)) AND EXISTS(SELECT 1 FROM remote_devices d WHERE d.id=client_requests.device AND d.org=?3 AND d.expires>?4) AND EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=client_requests.thread AND t.archived=0 AND s.org=?3 AND s.connected=1)",params![text,id.to_string(),org,now]).map_err(err)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    scoped_request(&tx, org, id, now)?;
+    let ok = tx
+        .execute(
+            "UPDATE client_requests SET state='answered',response=?1 WHERE id=?2 AND org=?3
+        AND (state='accepted' OR (state='answered' AND response=?1))",
+            params![text, id.to_string(), org],
+        )
+        .map_err(err)?;
     if ok != 1 {
         return Err("Review this request first".into());
     }
+    tx.commit().map_err(err)?;
     Ok(json!({"id":id,"state":"answered"}))
 }

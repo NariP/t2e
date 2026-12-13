@@ -3,6 +3,7 @@ import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
+import { normalizeRemoteOrganizations } from "@/lib/host-commands";
 import { useProjectMemories } from "@/lib/project-memories";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { linkedSession, remoteTarget } from "@/lib/remote-session-link";
@@ -62,14 +63,14 @@ async function deviceIdentity(): Promise<Identity> {
   });
   if (!response.ok) throw new RemoteRpcError("이 기기의 연결을 확인해 주세요.", response.status);
   const row = await response.json();
+  const organizations = normalizeRemoteOrganizations(row);
   return {
-    name: row.name ?? row.organization,
+    name: row.name ?? organizations.join(", "),
     execute: row.writable === true,
     expires: row.expires,
-    organizations: [row.organization],
+    organizations,
   };
 }
-
 function actionError(error: unknown) {
   return error instanceof TypeError
     ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
@@ -187,9 +188,8 @@ export default function RemoteApp() {
         setSyncNotice("");
         setReady(true);
         setIdentity(device);
-        setDeploymentOrg((o) =>
-          device.organizations?.includes(o) ? o : device.organizations?.[0] || "",
-        );
+        const orgs = device.organizations;
+        setDeploymentOrg((o) => (orgs.includes(o) ? o : orgs[0] || ""));
         setData(workspace);
         publishRemoteWorkspace(workspace);
         const target = pendingLink.current;

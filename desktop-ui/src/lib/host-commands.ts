@@ -17,6 +17,15 @@ import type { Memory } from "./workspace";
 import type { SyncRequest } from "./workspace-sync";
 
 const mutate = (request: Record<string, unknown>) => invoke("workspace_mutate", { request });
+export function normalizeRemoteOrganizations(row: {
+  organizations?: unknown;
+  organization?: unknown;
+}) {
+  const values = Array.isArray(row.organizations) ? row.organizations : [row.organization];
+  const ids = values.filter((id): id is string => typeof id === "string").map((id) => id.trim());
+  return [...new Set(ids.filter(Boolean))];
+}
+
 function inquiryStatus(state: string) {
   if (state === "running") return "answering";
   return state === "cancelled" ? "cancelled" : "pending";
@@ -258,7 +267,8 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         devices: {
           id: string;
           name: string;
-          organization: string;
+          organization?: string;
+          organizations?: string[];
           writable: boolean;
           expires: number;
         }[];
@@ -274,7 +284,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         pendingCodeId: s.pendingCodeId,
         devices: s.devices.map((d) => ({
           ...d,
-          organizations: [d.organization],
+          organizations: normalizeRemoteOrganizations(d),
           projects: [],
           execute: d.writable,
           expired: d.expires <= Date.now() / 1000,
@@ -282,11 +292,10 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       };
     }
     case "remote_code": {
-      const organizations = args.organizations;
-      if (!Array.isArray(organizations) || organizations.length !== 1)
-        throw Error("연결할 조직 하나를 선택해 주세요.");
+      const organizations = normalizeRemoteOrganizations({ organizations: args.organizations });
+      if (!organizations.length) throw Error("연결할 조직을 하나 이상 선택해 주세요.");
       return invoke("remote_control", {
-        action: { kind: "issue", organization: organizations[0], writable: args.execute === true },
+        action: { kind: "issue", organizations, writable: args.execute === true },
       });
     }
     case "remote_enable":
