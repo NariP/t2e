@@ -1,5 +1,5 @@
 use super::{error, number, page, validate_org, Context, Result, Scope};
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -59,6 +59,15 @@ impl<'a> Access<'a> {
     }
 
     fn new(ctx: &Context, scope: &'a Scope, args: &Value) -> Result<Self> {
+        Self::for_scope(ctx.db, ctx.root, scope, args)
+    }
+
+    fn for_scope(
+        db: &Connection,
+        path: &std::path::Path,
+        scope: &'a Scope,
+        args: &Value,
+    ) -> Result<Self> {
         let requested = args["org"]
             .as_str()
             .map(str::trim)
@@ -67,11 +76,11 @@ impl<'a> Access<'a> {
         if !today && (scope.org.is_empty() || requested.is_some_and(|org| org != scope.org)) {
             return Err("This conversation is scoped to its own organization.".into());
         }
-        let root = crate::profile::ProfileRoot(ctx.root.to_owned());
+        let root = crate::profile::ProfileRoot(path.to_owned());
         let orgs = if !today {
             json!([scope.org])
         } else if let Some(org) = requested {
-            validate_org(ctx.root, org)?;
+            validate_org(path, org)?;
             json!([org])
         } else {
             let doc = root
@@ -84,7 +93,7 @@ impl<'a> Access<'a> {
                     .filter_map(|o| o["id"].as_str())
                     .collect::<Vec<_>>()),
                 _ => {
-                    let mut stmt = ctx.db.prepare("SELECT 'personal' UNION SELECT org FROM spaces WHERE connected=1 AND org<>''").map_err(error)?;
+                    let mut stmt = db.prepare("SELECT 'personal' UNION SELECT org FROM spaces WHERE connected=1 AND org<>''").map_err(error)?;
                     let ids = stmt
                         .query_map([], |row| row.get::<_, String>(0))
                         .map_err(error)?
@@ -94,7 +103,7 @@ impl<'a> Access<'a> {
                 }
             }
         };
-        let bots = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
+        let bots = crate::today::dialogue::privacy(path, &scope.org)?;
         if bots.contains(&scope.space) {
             return Err("Choose a visible workspace.".into());
         }
@@ -105,8 +114,7 @@ impl<'a> Access<'a> {
         } else {
             "[]".to_owned()
         };
-        let inbox: bool = ctx
-            .db
+        let inbox: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='notices' AND type='table')",
                 [],
@@ -131,6 +139,30 @@ impl<'a> Access<'a> {
             space: (!today).then_some(&scope.space),
         })
     }
+}
+
+pub(crate) fn pinned_notes(db: &Connection, thread: &str) -> Result<Vec<(i64, String, String)>> {
+    let scope = super::scope(db, thread)?;
+    let path = db
+        .path()
+        .and_then(|file| std::path::Path::new(file).parent())
+        .ok_or("Missing profile directory")?;
+    let access = Access::for_scope(db, path, &scope, &Value::Null)?;
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT m.id,m.category,m.body FROM memories m JOIN spaces s ON s.id=m.space
+         WHERE m.space=?4 AND m.category!='run' AND m.archived=0 AND m.namespace!='do_not'
+         AND {} ORDER BY m.category='decision' DESC,m.id DESC LIMIT 40",
+            access.visible
+        ))
+        .map_err(error)?;
+    let rows = stmt
+        .query_map(
+            params![access.orgs, access.hidden, access.bots, scope.space],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(error)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
 }
 
 #[derive(Deserialize)]
@@ -204,8 +236,17 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
             "memories_fts.rank,m.id DESC",
         )
     };
+    let candidates = if f.id.is_some() {
+        "m.id=?5 AND "
+    } else if !query.is_empty() {
+        ""
+    } else if access.space.is_some() && f.scope_kind.as_deref() == Some("project") {
+        "m.space=?4 AND "
+    } else {
+        "m.org IN (SELECT value FROM json_each(?1) UNION ALL SELECT '') AND "
+    };
     let from = format!("FROM memories m JOIN spaces s ON s.id=m.space {join}
-        WHERE {visible} AND (?5 IS NULL OR m.id=?5) AND (?6 IS NULL OR m.scope_kind=?6)
+        WHERE {candidates}{visible} AND (?6 IS NULL OR m.scope_kind=?6)
         AND (CASE WHEN ?7 IS NULL THEN (?5 IS NOT NULL OR m.namespace!='do_not') ELSE m.namespace=?7 END)
         AND (?8 OR m.archived=0)");
     let archived = f.include_archived.unwrap_or(false);
@@ -464,7 +505,6 @@ pub(super) fn memory_delete(ctx: &Context, scope: &Scope, args: &Value) -> Resul
 mod tests {
     use super::*;
     use crate::workspace::{model, tools};
-    use rusqlite::Connection;
 
     struct Workspace {
         db: Connection,

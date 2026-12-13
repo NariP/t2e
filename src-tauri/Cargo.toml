@@ -49,6 +49,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSA
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebView", "WKNavigation", "WKPDFConfiguration", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2"] }
 
 [dev-dependencies]
+rusqlite = { version = "0.38", features = ["trace"] }
 tauri = { version = "2.12.5", features = ["test"] }
 tower = { version = "0.5", features = ["util"] }
 

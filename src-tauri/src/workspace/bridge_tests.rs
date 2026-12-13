@@ -1110,3 +1110,182 @@ fn manual_profile_switch_on_same_runner_drops_remote_resume_so_history_transfers
         None
     );
 }
+
+#[test]
+fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_deltas() {
+    use crate::workspace::model::performance_tests::{indexed, record_reads};
+    use crate::workspace::tools;
+    let mut f = fixture();
+    f.options.custom_provider_id = Some("synthetic".into());
+    let mut db = database(f.profile.path()).unwrap();
+    let project: String = db
+        .query_row("SELECT space FROM threads WHERE id=?", [&f.thread], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES
+      ('ops','project','Ops','acme-ops'),('beta','project','Beta','beta'),('gamma','project','Gamma','gamma'),('masked','bot','Hidden','personal');
+      INSERT INTO threads(id,space,title) VALUES ('masked','masked','Hidden');
+      INSERT INTO messages(id,thread,role,body) VALUES(17,'masked','user','hidden source');").unwrap();
+    db.execute("WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<6000)
+      INSERT INTO memories(space,org,category,namespace,archived,body)
+      SELECT s.id,s.org,CASE i%3 WHEN 0 THEN 'decision' WHEN 1 THEN 'run' ELSE 'note' END,
+      CASE i%5 WHEN 0 THEN 'do_not' WHEN 1 THEN 'preference' ELSE 'fact' END, i%7=0,
+      s.org||' 자료 '||printf('%0250d',i) FROM seq JOIN spaces s ON s.id=CASE i%4 WHEN 0 THEN ?1 WHEN 1 THEN 'ops' WHEN 2 THEN 'beta' ELSE 'gamma' END",[&project]).unwrap();
+    for (space, org, body, source, namespace, archived) in [
+        (&*project, "personal", "검토-alpha:결과", "", "fact", 0),
+        (
+            &*project,
+            "personal",
+            "draft \"check\" / (ready)",
+            "",
+            "preference",
+            0,
+        ),
+        (
+            &*project,
+            "personal",
+            "검토-alpha:결과 masked",
+            "msg:#17",
+            "fact",
+            0,
+        ),
+        (
+            &*project,
+            "personal",
+            "검토-alpha:결과 archived",
+            "",
+            "fact",
+            1,
+        ),
+        (
+            &*project,
+            "personal",
+            "검토-alpha:결과 prohibited",
+            "",
+            "do_not",
+            0,
+        ),
+        (
+            &*project,
+            "beta",
+            "검토-alpha:결과 wrong-owner",
+            "",
+            "fact",
+            0,
+        ),
+        ("ops", "acme-ops", "검토-alpha:결과 private", "", "fact", 0),
+        ("gamma", "gamma", "검토-alpha:결과 foreign", "", "fact", 0),
+    ] {
+        db.execute("INSERT INTO memories(space,org,category,body,source_ref,namespace,archived) VALUES(?,?,'decision',?,?,?,?)",params![space,org,body,source,namespace,archived]).unwrap();
+    }
+    crate::profile::ProfileRoot(f.profile.path().into())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"organizations":["acme-ops"],"bots":["masked"]}}),
+        )
+        .unwrap();
+    record_reads(&db);
+    let list = |args| {
+        tools::call(
+            &tools::Context {
+                db: &db,
+                root: f.profile.path(),
+                thread: &f.thread,
+                options: &f.options,
+                notify: &|_| {},
+                read_only: true,
+            },
+            "memory_list",
+            &args,
+        )
+    };
+    let found = list(json!({"queries":["검토-alpha:결과","draft \"check\" / (ready)","():-/\""]}));
+    assert_eq!(found["total"], 2, "{found}");
+    assert!(found.to_string().contains("ready") && found.to_string().contains("검토-alpha"));
+    assert!(list(json!({"org":"gamma"}))["error"].is_string());
+    indexed(&db, "JOIN memories_fts", "memories_fts VIRTUAL TABLE INDEX");
+    record_reads(&db);
+    let scoped = list(json!({"scopeKind":"project"}));
+    assert!(scoped["total"].as_u64().unwrap() > 900);
+    for result in [&found, &scoped] {
+        for row in result["memories"].as_array().unwrap() {
+            assert_eq!(row["archived"], false);
+            assert_ne!(row["namespace"], "do_not");
+            assert!(row.get("content").is_none());
+        }
+    }
+
+    indexed(&db, "FROM memories m JOIN spaces", "memories_by_space");
+    record_reads(&db);
+    let all = list(json!({}));
+    assert_eq!(all["total"], scoped["total"]);
+    indexed(&db, "FROM memories m JOIN spaces", "memories_by_org_scope");
+    record_reads(&db);
+    let detail = list(json!({"id":found["memories"][0]["id"]}));
+    assert!(detail["content"].is_string());
+    indexed(
+        &db,
+        "FROM memories m JOIN spaces",
+        "SEARCH m USING INTEGER PRIMARY KEY",
+    );
+    let mut prefix = None;
+    for i in 0..3 {
+        if i == 2 {
+            db.execute("INSERT INTO memories(space,org,category,body) VALUES(?,'personal','decision','newly pinned')",[&project]).unwrap();
+        }
+        let mut captured = None;
+        model::turn(
+            &mut db,
+            &model::Turn {
+                id: f.thread.clone(),
+                text: format!("Review {i}"),
+                request: format!("req-{i}"),
+            },
+            |ctx| {
+                captured = ctx.agent;
+                Ok("ok".into())
+            },
+        )
+        .unwrap();
+        let agent = captured.unwrap();
+        let notes = &agent
+            .memory
+            .iter()
+            .find(|(name, _)| *name == "pinned_notes")
+            .unwrap()
+            .1;
+        assert!((700..=1000).contains(&notes.chars().count()));
+        assert!(notes.contains("검토-alpha") && notes.contains("ready"));
+        for marker in [
+            "masked",
+            "archived",
+            "prohibited",
+            "wrong-owner",
+            "private",
+            "foreign",
+            "| run]",
+        ] {
+            assert!(!notes.contains(marker), "leaked {marker}");
+        }
+        let req = request(&f, &agent, RunnerId::Claude);
+        let update = context_update(&db, &req, i != 0).unwrap();
+        let payload = start(&req, (i != 0).then_some("resume"), update.as_deref(), false);
+        assert!(!payload["tools"].as_array().unwrap().is_empty());
+        let bytes = serde_json::to_vec(&(&payload["context"], &payload["tools"])).unwrap();
+        assert_eq!(prefix.get_or_insert_with(|| bytes.clone()), &bytes);
+        let digest:String=db.query_row("SELECT digest FROM thread_context_sections WHERE thread=? AND section='pinned_notes'",[&f.thread],|r|r.get(0)).unwrap();
+        use sha2::{Digest, Sha256};
+        assert_eq!(digest, format!("{:x}", Sha256::digest(notes.as_bytes())));
+        match i {
+            0 => assert!(update.unwrap().contains("Pinned notes")),
+            1 => assert!(update.is_none()),
+            _ => {
+                let delta = update.unwrap();
+                assert!(delta.contains("newly pinned"));
+                assert_eq!(delta.matches("## ").count(), 1);
+            }
+        }
+    }
+    indexed(&db, "SELECT m.id,m.category,m.body", "memories_by_space");
+}

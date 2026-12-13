@@ -507,7 +507,7 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
             Ok(json!({"projects": projects, "bots": bots, "sessions": sessions}))
         }
         Query::Projects => rows(db,"SELECT json_object('id',id,'name',name,'org',org,'path',path) FROM spaces WHERE kind='project' AND connected=1 ORDER BY name,id",[]),
-        Query::Bots=>crate::today::bots::roster(db),
+        Query::Bots=>crate::today::bots::roster_index(db),
         Query::Threads{space,search,archived}=>rows(db,"SELECT json_object('id',t.id,'title',t.title,'provider',json_extract(r.settings,'$.runner'),'botId',b.id,'status',a.state)
          FROM threads t LEFT JOIN thread_run_settings r ON r.thread=t.id
          LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
@@ -701,20 +701,7 @@ const PINNED_BUDGET: usize = 1000;
 const PINNED_NOTE: usize = 200;
 const PINNED_HEAD: &str = "Key project notes (excerpt). Search the rest, saved prohibitions and run records with memory_list {query}, or read one in full with {id}.";
 fn saved_notes(db: &Connection, thread: &str) -> Result<String> {
-    let mut stmt = db
-        .prepare("SELECT id,category,body FROM memories WHERE space=(SELECT space FROM threads WHERE id=?) AND category!='run' AND archived=0 AND namespace!='do_not' ORDER BY category='decision' DESC,id DESC LIMIT 40")
-        .map_err(error)?;
-    let notes = stmt
-        .query_map([thread], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(error)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(error)?;
+    let notes = super::tools::memory::pinned_notes(db, thread)?;
     let mut text = PINNED_HEAD.to_owned();
     let mut used = text.chars().count();
     for (id, kind, body) in &notes {
@@ -1111,4 +1098,4 @@ pub fn turn_with_options(
 
 #[cfg(test)]
 #[path = "performance_tests.rs"]
-mod performance_tests;
+pub(crate) mod performance_tests;

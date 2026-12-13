@@ -343,7 +343,7 @@ export default function App() {
     if (value && /^https?:\/\//.test(value.url) && isTag(value.org))
       openBillingConsole(value.url, value.org);
   });
-  const visibleTasks = tasks.filter((t) => visibleIn(t.org, org));
+  const visibleTasks = tasks.filter((t) => visibleIn(t.org, org) && !hidesOrg(hide, t.org));
   const todayRows = (report?.rows ?? []).filter((r) => r.date === report?.today);
   const startRequest = (text = "") => {
     navigate("home");
@@ -903,7 +903,7 @@ export default function App() {
         <SearchDialog
           open={searchOpen}
           onOpenChange={setSearchOpen}
-          tasks={tasks}
+          tasks={visibleTasks}
           onNavigate={navigate}
           onTask={setSelectedTask}
         />
