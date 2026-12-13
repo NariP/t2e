@@ -54,6 +54,8 @@ fn app_name(v: &Value) -> Result<&str, String> {
         "t2e",
         "티투이",
         "app.t2e.desktop",
+        "t2e.dev",
+        "app.t2e.desktop.dev",
     ]
     .contains(&lowered.as_str())
     {
@@ -340,7 +342,15 @@ mod tests {
         )
         .is_err());
         assert!(arguments(&json!({"action":"snapshot","app":"--headed"}), false, &refs).is_err());
-        for blocked in ["t2e", "T2E", "티투이", "app.t2e.desktop"] {
+        for blocked in [
+            "t2e",
+            "T2E",
+            "티투이",
+            "app.t2e.desktop",
+            "t2e.dev",
+            "t2e.Dev",
+            "app.t2e.desktop.dev",
+        ] {
             assert!(
                 arguments(&json!({"action":"snapshot","app":blocked}), false, &refs).is_err(),
                 "{blocked}"

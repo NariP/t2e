@@ -209,7 +209,9 @@ pub fn headless_requested() -> Option<Result<()>> {
         if args.next().is_some() || isolated() || !cfg!(target_os = "macos") {
             return Err("Background collection is unavailable in this environment".into());
         }
-        let path = home()?.join("Library/Application Support/app.t2e.desktop");
+        let path = home()?
+            .join("Library/Application Support")
+            .join(crate::dev::bundle_identifier());
         if !path.join("workspace.sqlite3").is_file() {
             return Ok(());
         }

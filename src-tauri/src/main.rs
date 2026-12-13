@@ -110,10 +110,15 @@ fn main() {
                     .on_navigation(|url| {
                         t2e::browser::shell_navigation(url, cfg!(debug_assertions))
                     })
-                    .title("t2e")
+                    .title(app.config().product_name.as_deref().unwrap_or("t2e"))
                     .inner_size(1380.0, 920.0)
                     .min_inner_size(780.0, 640.0)
                     .data_store_identifier(store);
+            let builder = if app.config().identifier.ends_with(".dev") {
+                builder.initialization_script("document.documentElement.dataset.appChannel='dev';")
+            } else {
+                builder
+            };
             #[cfg(target_os = "macos")]
             let builder = builder
                 .decorations(true)
