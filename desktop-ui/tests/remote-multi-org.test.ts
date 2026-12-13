@@ -11,11 +11,16 @@ const bundle = build({
     loader: "tsx",
     contents: `
       import {createRoot} from "react-dom/client";
+      import RemoteApp from "./components/remote-app";
+      import {QRCodeSVG} from "qrcode.react";
+      import {renderToStaticMarkup} from "react-dom/server";
       import {RemoteSettings} from "./components/remote-settings";
       import {hostCommand} from "./lib/host-commands";
       import {setOrganizations} from "./lib/orgs";
       setOrganizations([{id:"personal",name:"Personal"},{id:"work",name:"Work"}]);
       window.hostCommand = hostCommand;
+      window.qr = value => renderToStaticMarkup(<QRCodeSVG value={value} marginSize={4} />);
+      window.phone = () => createRoot(document.getElementById("root")).render(<RemoteApp />);
       window.mount = () => createRoot(document.getElementById("root")).render(<RemoteSettings />);
     `,
   },
@@ -23,8 +28,19 @@ const bundle = build({
   bundle: true,
   write: false,
   jsx: "automatic",
-  loader: { ".css": "empty", ".svg": "dataurl", ".png": "dataurl", ".webp": "dataurl" },
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.DEV": "false" },
+  loader: {
+    ".css": "empty",
+    ".md": "text",
+    ".woff2": "empty",
+    ".svg": "dataurl",
+    ".png": "dataurl",
+    ".webp": "dataurl",
+  },
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    "import.meta.env.DEV": "false",
+    "import.meta.env.MODE": '"test"',
+  },
 });
 
 async function setup(t: TestContext) {
@@ -42,7 +58,7 @@ async function setup(t: TestContext) {
           ],
         };
       issued.push(structuredClone(args));
-      return { id: "code", code: "abcdef123456", expires: Date.now() / 1000 + 300 };
+      return { id: "code", code: "12345678", expires: Date.now() / 1000 + 300 };
     },
   });
   t.after(() => view.close());
@@ -101,4 +117,57 @@ test("remote_status prefers an array and accepts legacy single organization devi
     structuredClone(status.devices.map((d: { organizations: string[] }) => d.organizations)),
     [["personal", "work"], ["work"]],
   );
+});
+
+test("remote settings render the pairing URL as a QR and copy the raw digits", async (t) => {
+  const view = await setup(t);
+  const w = view.doc.defaultView;
+  let copied = "";
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: {
+      writeText: async (code: string) => {
+        copied = code;
+      },
+    },
+  });
+  w.mount();
+  await view.button("원격 연결 끄기");
+  view.doc.querySelector('.remote-organizations [role="checkbox"]').click();
+  await view.click("연결 코드 만들기");
+  const code = await view.find(() => view.doc.querySelector(".pair-code strong"), "pairing code");
+  assert.equal(code.textContent, "1234 5678");
+  const expected = view.doc.createElement("div");
+  expected.innerHTML = w.qr("https://phone.test/remote#code=12345678");
+  const modules = (root: ParentNode) =>
+    root.querySelector("svg path:last-child")?.getAttribute("d");
+  assert.ok(modules(expected));
+  assert.equal(modules(view.doc.querySelector(".pair-code")), modules(expected));
+  await view.click("코드 복사");
+  assert.equal(copied, "12345678");
+});
+
+test("RemoteApp fills leading zeros and scrubs pairing credentials without losing deep links", async (t) => {
+  for (const [suffix, expected] of [
+    ["#code=01234567", "01234567"],
+    ["&code=12345678", "12345678"],
+    ["#code=123abc45", ""],
+  ]) {
+    const view = mountDesktop(
+      (await bundle).outputFiles[0].text,
+      {},
+      { path: `/remote?project=test${suffix}` },
+    );
+    t.after(() => view.close());
+    const w = view.doc.defaultView;
+    w.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: "Pair" }) });
+    w.phone();
+    const input = await view.find(
+      () => view.doc.querySelector('input[inputmode="numeric"]'),
+      "phone login",
+    );
+    assert.equal(input.value, expected);
+    assert.equal(w.location.search, "?project=test");
+    assert.equal(w.location.hash, "");
+    assert.ok(view.doc.querySelector('img[src="/brand/t2e-face-128.webp"][alt="티투이"]'));
+  }
 });

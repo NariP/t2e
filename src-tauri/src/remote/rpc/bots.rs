@@ -1,0 +1,120 @@
+use super::{field, model, parse, Result, Rpc};
+use crate::{today, workspace::model::Turn};
+use serde_json::{json, Value};
+use tauri::Manager;
+
+impl Rpc<'_> {
+    fn bot_operation(&mut self, org: &str, operation: Value) -> Result<Value> {
+        self.org(org)?;
+        let action = parse(json!({"kind":"bot","operation":operation}))?;
+        if let Some(app) = &self.host.app {
+            today::today_control(app.state(), app.clone(), org.into(), action)
+        } else {
+            today::dispatch(self.db, org, action)
+        }
+    }
+    pub(super) fn bot(&mut self, args: &Value) -> Result<Value> {
+        let input = &args["input"];
+        let op = field(args, "operation")?;
+        if op == "list" {
+            let mut rows = Vec::new();
+            for org in &self.device.orgs {
+                let group = self.bot_operation(org, json!({"kind":"dismissedCreations"}))?;
+                rows.extend(
+                    group
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|b| {
+                            b["projectId"]
+                                .as_str()
+                                .is_some_and(|id| self.space(id).is_ok())
+                        })
+                        .cloned(),
+                );
+            }
+            return Ok(Value::Array(rows));
+        }
+        if op != "get" {
+            self.write()?;
+        }
+        if op == "reorder" {
+            let org = field(input, "org")?;
+            self.org(org)?;
+            let mut ids = parse::<Vec<String>>(input["ids"].clone())?;
+            ids.retain(|id| !id.starts_with("proposal-"));
+            for id in &ids {
+                if self.space(id)? != org {
+                    return Err("Wrong organization".into());
+                }
+            }
+            return self.bot_operation(org, json!({"kind":"reorder","ids":ids}));
+        }
+        let bot = field(input, "id")?;
+        if let Some(number) = bot.strip_prefix("proposal-") {
+            let proposal = number.parse::<i64>().map_err(|_| "Invalid request")?;
+            let space = field(args, "projectId")?;
+            let org = self.space(space)?;
+            let approve = match op {
+                "get" => None,
+                "activate" => Some(true),
+                "dismiss" => Some(false),
+                _ => return Err("Invalid request".into()),
+            };
+            let organization = input["organization"]
+                .as_str()
+                .filter(|_| approve == Some(true));
+            if let Some(target) = organization {
+                self.org(target)?;
+            }
+            return self.bot_operation(&org,json!({"kind":"creationCard","space":space,"proposal":proposal,"approve":approve,"organization":organization}));
+        }
+        let org = self.space(bot)?;
+        let project = input["projectId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| args["projectId"].as_str().filter(|s| !s.is_empty()));
+        if let Some(id) = project {
+            if self.space(id)? != org {
+                return Err("Wrong organization".into());
+            }
+        }
+        match op {
+            "chat" => self.bot_operation(&org, json!({"kind":"openChat","bot":bot})),
+            "save" | "pause" | "activate" | "get" => {
+                let settings = json!({"kind":"rendererSettings","bot":bot,"op":op,"revision":input["revision"],"patch":input["patch"]});
+                self.bot_operation(&org, settings)
+            }
+            "run" => {
+                let request = field(input, "requestId")?;
+                let text = field(input, "prompt")?;
+                let chat = self.bot_operation(&org, json!({"kind":"openChat","bot":bot}))?;
+                let details = self.bot_operation(&org, json!({"kind":"details","bot":bot}))?;
+                let mut id = field(&chat, "sessionId")?.to_string();
+                if let Some(project) = project.filter(|id| *id != bot) {
+                    let task = self.mutate(model::Mutation::Delegate {
+                        from: id,
+                        project: project.into(),
+                        text: text.into(),
+                        request: request.into(),
+                    })?;
+                    id = field(&task, "id")?.into();
+                }
+                self.session(&id)?;
+                let options = parse(
+                    json!({"runner":details["definition"]["runner"].as_str().unwrap_or("claude"),"model":"","effort":null}),
+                )?;
+                self.run(
+                    Turn {
+                        id: id.clone(),
+                        request: request.into(),
+                        text: text.into(),
+                    },
+                    options,
+                )?;
+                Ok(json!({"sessionId":id}))
+            }
+            _ => Err("Unsupported bot action".into()),
+        }
+    }
+}

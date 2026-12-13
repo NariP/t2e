@@ -4,6 +4,7 @@ import { TAGS, tagLabel } from "@/lib/orgs";
 import { useVisibleInterval } from "@/lib/use-event";
 import { type Project, type Workspace, call, nativeWorkspace } from "@/lib/workspace";
 import { Link2, RefreshCw, Smartphone } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -61,6 +62,7 @@ export function RemoteSettings() {
   const [selected, setSelected] = useState<string[]>([]);
   const [execute, setExecute] = useState(false);
   const [code, setCode] = useState<PairCode | null>(null);
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [connection, setConnection] = useState("");
@@ -125,6 +127,7 @@ export function RemoteSettings() {
     await act(async () => {
       const next = await call<PairCode>("remote_code", { organizations: selected, execute });
       setNow(Date.now());
+      setCopied(false);
       setCode(next);
     });
   }
@@ -271,16 +274,42 @@ export function RemoteSettings() {
           <div className={`pair-code${remaining === 0 ? " expired" : ""}`}>
             {remaining > 0 ? (
               <>
-                <strong>{code.code}</strong>
-                <span className="pair-countdown" role="timer" aria-label="연결 코드 남은 시간">
-                  남은 시간{" "}
-                  <b>
-                    {String(Math.floor(remaining / 60)).padStart(2, "0")}:
-                    {String(remaining % 60).padStart(2, "0")}
-                  </b>
-                </span>
+                {status?.url && (
+                  <QRCodeSVG
+                    value={`${status.url}/remote#code=${code.code}`}
+                    size={160}
+                    marginSize={4}
+                    title="휴대폰 연결 QR 코드"
+                  />
+                )}
+                <div className="pair-digits">
+                  <strong>
+                    {code.code.slice(0, 4)} {code.code.slice(4)}
+                  </strong>
+                  <Button
+                    variant="outline"
+                    onClick={async () => {
+                      await attempt(
+                        async () => {
+                          await navigator.clipboard.writeText(code.code);
+                          setCopied(true);
+                        },
+                        () => setError("복사하지 못했어요. 숫자를 직접 입력해 주세요."),
+                      );
+                    }}
+                  >
+                    {copied ? "복사 완료" : "코드 복사"}
+                  </Button>
+                  <span className="pair-countdown" role="timer" aria-label="연결 코드 남은 시간">
+                    남은 시간{" "}
+                    <b>
+                      {String(Math.floor(remaining / 60)).padStart(2, "0")}:
+                      {String(remaining % 60).padStart(2, "0")}
+                    </b>
+                  </span>
+                </div>
                 <p>
-                  연결할 기기나 원격 클라이언트에 이 코드를 입력해 주세요. 재발급하면 이전 코드는
+                  휴대폰으로 QR을 스캔하거나 연결 코드를 입력해 주세요. 재발급하면 이전 코드는
                   사용할 수 없어요.
                 </p>
               </>

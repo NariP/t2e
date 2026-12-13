@@ -3,9 +3,9 @@ import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
-import { normalizeRemoteOrganizations } from "@/lib/host-commands";
 import { useProjectMemories } from "@/lib/project-memories";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
+import { type Identity, deviceIdentity, usePairingCode } from "@/lib/remote-pairing";
 import { linkedSession, remoteTarget } from "@/lib/remote-session-link";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
@@ -53,24 +53,6 @@ import { useRemoteTheme } from "./use-remote-theme";
 import { VoiceInput } from "./voice-input";
 import "./remote.css";
 import { withKeys } from "@/lib/keys";
-type Identity = { name: string; execute: boolean; expires: number; organizations: string[] };
-async function deviceIdentity(): Promise<Identity> {
-  const response = await fetch("/api/command", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ kind: "identity" }),
-  });
-  if (!response.ok) throw new RemoteRpcError("이 기기의 연결을 확인해 주세요.", response.status);
-  const row = await response.json();
-  const organizations = normalizeRemoteOrganizations(row);
-  return {
-    name: row.name ?? organizations.join(", "),
-    execute: row.writable === true,
-    expires: row.expires,
-    organizations,
-  };
-}
 function actionError(error: unknown) {
   return error instanceof TypeError
     ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
@@ -89,7 +71,7 @@ export default function RemoteApp() {
   const [voiceActive, setVoiceActive] = useState(false);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [ready, setReady] = useState(false);
-  const [code, setCode] = useState("");
+  const [code, setCode] = usePairingCode();
   const [name, setName] = useState("나의 휴대폰");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -230,7 +212,15 @@ export default function RemoteApp() {
       (e) => {
         if (version < appliedVersion.current) return;
         appliedVersion.current = version;
-        if (e instanceof RemoteRpcError && e.status === 401) {
+        if (e instanceof RemoteRpcError && [401, 403].includes(e.status)) {
+          if (identity) {
+            initialized.current = false;
+            botChatId.current = "";
+            setOutbox([]);
+            setApprovalAnswers({});
+            changeProject("");
+            writeStored("t2e.remote.lastConversation", null);
+          }
           setIdentity(null);
           setData({ projects: [], sessions: [] });
           publishRemoteWorkspace({ projects: [], sessions: [] });
@@ -451,11 +441,10 @@ export default function RemoteApp() {
           !item.delivery &&
           !files.length &&
           today?.assistant &&
-          today.org === "all" &&
           prompt.includes("@") &&
           data.bots?.some((b) => b.status === "active")
         ) {
-          const council = await call<{ council: boolean }>("today_council", {
+          const council = await call<{ council: boolean; sessionId?: string }>("today_council", {
             prompt,
             clientMessageId,
             org: today.org,
@@ -464,7 +453,10 @@ export default function RemoteApp() {
             model,
           });
           if (council.council) {
-            update({ phase: "accepted", acceptedId: sessionId });
+            const id = council.sessionId || sessionId;
+            update({ phase: "accepted", acceptedId: id });
+            setSessionId(id);
+            updateLocation(projectId, id);
             return;
           }
         }
@@ -602,7 +594,7 @@ export default function RemoteApp() {
   const canTrackViewport =
     ready && !!identity && page === "work" && !missingLink && !isMissingSession;
   const viewportRef = useChatViewport(canTrackViewport);
-  useExternalSessionSync(identity ? session : undefined, refresh);
+  useExternalSessionSync(identity?.execute ? session : undefined, refresh);
   if (!ready)
     return (
       <main className="remote-login">
@@ -612,7 +604,7 @@ export default function RemoteApp() {
   if (!identity)
     return (
       <main className="remote-login">
-        <img src="/brand/paro-icon-128.png" alt="파로" width={64} height={64} />
+        <img src="/brand/t2e-face-128.webp" alt="티투이" width={64} height={64} />
         <h1>T2E</h1>
         <p>Mac에서 만든 연결 코드를 입력해 주세요.</p>
         <form
@@ -987,7 +979,7 @@ export default function RemoteApp() {
           )}
           {!session && !outgoing && (
             <div className="remote-empty">
-              <img src="/brand/paro-icon-128.png" alt="파로" width={64} height={64} />
+              <img src="/brand/t2e-face-128.webp" alt="티투이" width={64} height={64} />
               <h2>{project ? "새 대화를 시작해요" : "공유된 프로젝트가 없어요"}</h2>
               <p>
                 {project

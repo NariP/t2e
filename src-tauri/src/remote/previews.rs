@@ -268,12 +268,29 @@ pub fn preview_create(
     project_id: String,
     path: String,
 ) -> Result<serde_json::Value, String> {
+    let active = remote.0.lock().map_err(|_| "Remote service unavailable")?;
+    let service = active.as_ref().ok_or("먼저 원격 연결을 켜 주세요.")?;
+    create(
+        &root.0,
+        &service.previews,
+        &service.proxy.origin,
+        &project_id,
+        &path,
+    )
+}
+pub(super) fn create(
+    root: &Path,
+    shared: &Shared,
+    origin: &str,
+    project_id: &str,
+    path: &str,
+) -> Result<serde_json::Value, String> {
     use crate::storage::{outputs, project_host};
-    let org = project_org(&root.0, &project_id)?;
-    let folder = project_host::project_folder(&root.0, &project_id)?
+    let org = project_org(root, project_id)?;
+    let folder = project_host::project_folder(root, project_id)?
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    let item = outputs::describe(&folder, Path::new(&path))?;
+    let item = outputs::describe(&folder, Path::new(path))?;
     let file = outputs::checked_path(&folder, &item)?;
     let payload = Payload::file(&file)?;
     outputs::checked_path(&folder, &item)?;
@@ -285,14 +302,9 @@ pub fn preview_create(
         "pdf"
     };
     let now = super::store::unix_now();
-    let active = remote.0.lock().map_err(|_| "Remote service unavailable")?;
-    let service = active.as_ref().ok_or("먼저 원격 연결을 켜 주세요.")?;
-    let mut bank = service
-        .previews
-        .lock()
-        .map_err(|_| "Preview service unavailable")?;
+    let mut bank = shared.lock().map_err(|_| "Preview service unavailable")?;
     let id = bank.publish(&org, payload, 15, now)?;
-    let data = serde_json::json!({"id":id,"projectId":project_id,"source":path,"name":file.file_name().and_then(|s|s.to_str()),"kind":kind,"modified":now,"size":item.bytes,"files":[path],"warnings":[],"url":format!("{}/api/preview/{id}",service.proxy.origin)});
+    let data = serde_json::json!({"id":id,"projectId":project_id,"source":path,"name":file.file_name().and_then(|s|s.to_str()),"kind":kind,"modified":now,"size":item.bytes,"files":[path],"warnings":[],"url":format!("{origin}/api/preview/{id}")});
     bank.0.get_mut(&id).ok_or("Preview unavailable")?.project = Some(data.clone());
     Ok(data)
 }
@@ -307,10 +319,14 @@ pub fn preview_list(
     let Some(service) = active.as_ref() else {
         return Ok(Vec::new());
     };
-    let bank = service
-        .previews
-        .lock()
-        .map_err(|_| "Preview service unavailable")?;
+    list(&service.previews, &org, &project_id)
+}
+pub(super) fn list(
+    shared: &Shared,
+    org: &str,
+    project_id: &str,
+) -> Result<Vec<serde_json::Value>, String> {
+    let bank = shared.lock().map_err(|_| "Preview service unavailable")?;
     let mut rows: Vec<_> = bank
         .0
         .values()
@@ -332,10 +348,15 @@ pub fn preview_open(
     let org = project_org(&root.0, &project_id)?;
     let active = remote.0.lock().map_err(|_| "Remote service unavailable")?;
     let service = active.as_ref().ok_or("Remote access is off")?;
-    let bank = service
-        .previews
-        .lock()
-        .map_err(|_| "Preview service unavailable")?;
+    open(&service.previews, &org, &project_id, id)
+}
+pub(super) fn open(
+    shared: &Shared,
+    org: &str,
+    project_id: &str,
+    id: Uuid,
+) -> Result<serde_json::Value, String> {
+    let bank = shared.lock().map_err(|_| "Preview service unavailable")?;
     let snapshot = bank
         .0
         .get(&id)
@@ -347,4 +368,14 @@ pub fn preview_open(
         .filter(|p| p["projectId"] == project_id)
         .ok_or("Choose a preview in this project")?;
     Ok(serde_json::json!({"preview":data,"url":data["url"],"expires":snapshot.expires}))
+}
+
+pub(super) fn remove(shared: &Shared, orgs: &[String], id: Uuid) -> Result<(), String> {
+    let mut bank = shared.lock().map_err(|_| "Preview service unavailable")?;
+    let snapshot = bank.0.get(&id).ok_or("Preview unavailable")?;
+    if !orgs.contains(&snapshot.org) || snapshot.project.is_none() {
+        return Err("Preview unavailable".into());
+    }
+    bank.revoke(&id);
+    Ok(())
 }

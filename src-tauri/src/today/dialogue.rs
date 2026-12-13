@@ -470,3 +470,12 @@ pub fn build_continue_in_project_handoff(
         body,
     })
 }
+
+pub(crate) fn has_members(
+    db: &Connection,
+    org: &str,
+    text: &str,
+    hidden: &[String],
+) -> Result<bool> {
+    Ok(!members(db, org, text, hidden)?.is_empty())
+}

@@ -179,3 +179,7 @@ pub fn mutate_app_record(
 }
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn journal_entries(root: &ProfileRoot) -> Result<Value> {
+    read(&storage(root)?, "journal")
+}
