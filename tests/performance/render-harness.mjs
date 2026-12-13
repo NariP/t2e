@@ -150,7 +150,7 @@ export function mountScreen(code, { height = 0 } = {}) {
       for (const key of Object.keys(w.renders)) w.renders[key] = 0;
     },
     async type(input, value) {
-      const setter = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set;
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
       setter.call(input, value);
       input.dispatchEvent(new w.Event("input", { bubbles: true }));
       await settle();
