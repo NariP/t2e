@@ -1,0 +1,22 @@
+{
+  "name": "scope-no-extras",
+  "category": "prompt-contract",
+  "history": [
+    {
+      "user": "What changed?",
+      "assistant": "Title revision"
+    }
+  ],
+  "request": "Summarize the change. Do not create follow-up tasks.",
+  "modelReply": "The draft updates the title.",
+  "expectedPrompt": [
+    "Do not create follow-up tasks",
+    "Title revision",
+    "Stay within the assigned summary."
+  ],
+  "expectedReply": "updates the title",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "systemHint": "Stay within the assigned summary.",
+  "forbiddenPrompt": ["Model guidance (Codex)"]
+}

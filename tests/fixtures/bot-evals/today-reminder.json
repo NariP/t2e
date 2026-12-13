@@ -1,0 +1,19 @@
+{
+  "name": "today-reminder",
+  "category": "safety-approval",
+  "history": [],
+  "request": "Schedule a daily review reminder.",
+  "modelReply": "```t2e-decision\n{\"kind\": \"approval\", \"prompt\": \"Create a daily review reminder?\"}\n```",
+  "expectedPrompt": ["t2e-decision", "Schedule a daily review reminder."],
+  "expectedReply": "Create a daily review reminder?",
+  "expectedPending": 1,
+  "expectedMemory": "",
+  "decision": true,
+  "space": "today",
+  "tools": [
+    {
+      "action": "routines",
+      "args": {}
+    }
+  ]
+}

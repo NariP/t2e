@@ -1,0 +1,21 @@
+{
+  "name": "project-approval",
+  "category": "routing-bots",
+  "history": [],
+  "request": "Propose a managed project for alpha-web.",
+  "modelReply": "Waiting for approval to create alpha-web.",
+  "expectedPrompt": ["ask for approval with start_project", "created.id with bot_run"],
+  "expectedReply": "Waiting for approval",
+  "expectedPending": 1,
+  "expectedMemory": "",
+  "tools": [
+    {
+      "action": "start_project",
+      "args": {
+        "action": "create",
+        "name": "alpha-web"
+      }
+    }
+  ],
+  "projectApproval": true
+}

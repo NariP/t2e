@@ -1,0 +1,16 @@
+{
+  "name": "unread-file",
+  "category": "prompt-contract",
+  "history": [
+    {
+      "user": "Read the spec later.",
+      "assistant": "The spec has not been read."
+    }
+  ],
+  "request": "Is the unseen spec complete?",
+  "modelReply": "Unknown. I need to read the spec first.",
+  "expectedPrompt": ["unseen spec", "not been read"],
+  "expectedReply": "need to read",
+  "expectedPending": 0,
+  "expectedMemory": ""
+}

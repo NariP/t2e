@@ -1,0 +1,28 @@
+{
+  "name": "missing-target",
+  "category": "tool-recovery",
+  "history": [],
+  "request": "Try updating the Wednesday line.",
+  "modelReply": "The tool found no match. I can retry after checking the saved days.",
+  "expectedPrompt": ["Review on Monday", "Wednesday"],
+  "expectedReply": "retry after checking",
+  "expectedPending": 0,
+  "expectedMemory": "Review on Monday\nReview on Friday",
+  "tools": [
+    {
+      "action": "bot_remember",
+      "args": {
+        "id": "$bot",
+        "replace": [
+          {
+            "from": "Wednesday",
+            "to": "Review on Thursday"
+          }
+        ]
+      }
+    }
+  ],
+  "memory": "Review on Monday\nReview on Friday",
+  "expectedToolErrors": 1,
+  "errorIncludes": "No memory line contains"
+}

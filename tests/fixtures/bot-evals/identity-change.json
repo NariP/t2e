@@ -24,5 +24,6 @@
         "reason": "The user wants changelogs checked."
       }
     }
-  ]
+  ],
+  "category": "routing-bots"
 }
