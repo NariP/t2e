@@ -1,9 +1,9 @@
 import { type Spec, defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { z } from "zod";
-import { chartSchema } from "./chat-blocks";
+import { chartSchema, validateDiagram } from "./chat-blocks.ts";
 import { ALL, SCOPES } from "./orgs.ts";
-import { signals } from "./signals";
+import { signals } from "./signals.ts";
 const text = z.string().max(4000);
 const short = z.string().max(160);
 const id = z.string().min(1).max(100);
@@ -46,6 +46,16 @@ export const uiComponents = {
     description: "A user-clicked source link, routed through the current project.",
   },
   Chart: { props: chartSchema, description: "A small chart from verified numeric data." },
+  Diagram: {
+    props: z
+      .object({
+        source: z.string().min(1).max(20000),
+        title: short.optional(),
+      })
+      .strict(),
+    description:
+      "Mermaid architecture, flow, or sequence diagram (flowchart, graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt, pie, mindmap, timeline). No links, HTML, or styling directives.",
+  },
   TodoBoard: {
     props: z
       .object({
@@ -295,6 +305,7 @@ export function parseAgentUi(source: string): Spec {
       throw Error("허용하지 않은 화면 요소예요.");
     const type = n.type as keyof typeof uiComponents;
     n.props = uiComponents[type].props.parse(n.props);
+    if (type === "Diagram") n.props.source = validateDiagram(n.props.source);
     if (type === "Link" && !/^https?:\/\//.test(n.props.url))
       throw Error("웹 원문 주소만 연결할 수 있어요.");
     if (type === "TextInput" || type === "SelectInput") {

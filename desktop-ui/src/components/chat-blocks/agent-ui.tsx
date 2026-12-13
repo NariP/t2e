@@ -1,8 +1,7 @@
 import { agentUiCatalog, parseAgentUi, requestFromUi } from "@/lib/agent-ui-catalog";
 import { attemptSync } from "@/lib/attempt";
 import { JSONUIProvider, Renderer, defineRegistry } from "@json-render/react";
-import { createContext, useContext, useMemo, useState } from "react";
-import { Children, type ReactNode } from "react";
+import { Children, type ReactNode, createContext, useContext, useMemo, useState } from "react";
 import { ChatLink } from "../chat-link";
 import { JournalPanel } from "../journal-panel";
 import { Button } from "../ui/button";
@@ -13,12 +12,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { ChatBot } from "./bot";
 import { ChatBotTasks } from "./bot-tasks";
 import { ChatChart } from "./chart";
+import { AgentDiagram } from "./lazy-diagram";
 import { ChatRoutine } from "./routine";
 import "./agent-ui.css";
 import { withKeys } from "@/lib/keys";
 function AgentTabs({ labels, children }: { labels: string[]; children?: ReactNode }) {
   const [index, setIndex] = useState(0);
-  const panels = Children.toArray(children);
   return (
     <Tabs
       className="agent-ui-tabs"
@@ -32,7 +31,7 @@ function AgentTabs({ labels, children }: { labels: string[]; children?: ReactNod
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value={String(index)}>{panels[index]}</TabsContent>
+      <TabsContent value={String(index)}>{Children.toArray(children)[index]}</TabsContent>
     </Tabs>
   );
 }
@@ -90,6 +89,7 @@ const { registry } = defineRegistry(agentUiCatalog, {
       );
     },
     Chart: ({ props }) => <ChatChart chart={props} />,
+    Diagram: ({ props }) => <AgentDiagram source={props.source} title={props.title} />,
     TodoBoard: ({ props }) => {
       const c = useContext(View);
       return (
@@ -345,30 +345,30 @@ export function ChatAgentUi({
   sessionId,
   canExecute,
 }: { source: string; projectId: string; sessionId: string; canExecute: boolean }) {
-  const parsed = useMemo(() => {
-    return attemptSync(
-      () => {
-        const spec = parseAgentUi(source);
-        const initial = Object.fromEntries(
-          Object.values(spec.elements)
-            .filter((e) => ["TextInput", "SelectInput"].includes(e.type))
-            .map((e) => [
-              e.props.name as string,
-              { label: e.props.label as string, value: (e.props.initial as string) || "" },
-            ]),
-        );
-        return { spec, initial, error: "" };
-      },
-      () => {
-        return {
+  const parsed = useMemo(
+    () =>
+      attemptSync(
+        () => {
+          const spec = parseAgentUi(source);
+          const initial = Object.fromEntries(
+            Object.values(spec.elements)
+              .filter((e) => ["TextInput", "SelectInput"].includes(e.type))
+              .map((e) => [
+                e.props.name as string,
+                { label: e.props.label as string, value: (e.props.initial as string) || "" },
+              ]),
+          );
+          return { spec, initial, error: "" };
+        },
+        () => ({
           spec: null,
           initial: {},
           error:
             "화면 구성을 확인하고 있어요. 작성이 끝난 뒤에도 표시되지 않으면 다시 작성해 달라고 요청해 주세요.",
-        };
-      },
-    );
-  }, [source]);
+        }),
+      ),
+    [source],
+  );
   if (!parsed.spec) return <output className="chat-block-error">{parsed.error}</output>;
   return (
     <AgentUiContent
@@ -381,7 +381,6 @@ export function ChatAgentUi({
     />
   );
 }
-
 function AgentUiContent({
   spec,
   initial,

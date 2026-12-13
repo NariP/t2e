@@ -108,6 +108,7 @@ const report = {
         "rule",
         "link",
         "chart",
+        "diagram",
         "tabs",
         "details",
         "callout",
@@ -144,6 +145,13 @@ const report = {
           { label: "Mon", value: 4 },
           { label: "Tue", value: 6 },
         ],
+      },
+    },
+    diagram: {
+      type: "Diagram",
+      props: {
+        title: "System flow",
+        source: "flowchart LR\n A[UI] --> B[Host]",
       },
     },
     tabs: { type: "Tabs", props: { labels: ["Plan", "Risks"] }, children: ["plan", "risks"] },
@@ -281,7 +289,7 @@ test("the remaining t2e-ui components draw in a reply: layout and text, tabs and
   });
   const specs = [report, live({ routine: routine.id, bot })];
   const used = new Set(specs.flatMap((spec) => Object.values(spec.elements).map((e) => e.type)));
-  assert.equal(new Set([...used, ...drawnElsewhere]).size, 30, "all 30 components are covered");
+  assert.equal(new Set([...used, ...drawnElsewhere]).size, 31, "all 31 components are covered");
   await writeFile(
     join(app.root, "fixture-replies.json"),
     JSON.stringify({
@@ -311,6 +319,12 @@ test("the remaining t2e-ui components draw in a reply: layout and text, tabs and
     texts(".chat-chart figcaption, .chat-chart .chat-bars li > div:first-child"),
     ["Weekly visits", "Mon4k", "Tue6k"],
     "Chart",
+  );
+  await until(() => root.querySelector("figure.chat-diagram pre"), "Diagram");
+  assert.ok(
+    root.textContent.includes("System flow") &&
+      one("figure.chat-diagram pre").textContent.includes("A[UI] --> B[Host]"),
+    "Diagram",
   );
   assert.equal(one("details.agent-ui-details").open, false, "Details starts closed");
   assert.equal(one("details.agent-ui-details summary").textContent, "More detail");
@@ -391,11 +405,12 @@ test("the remaining t2e-ui components draw in a reply: layout and text, tabs and
     () => data.querySelector('section[aria-label="에이전트 봇"]')?.textContent.includes("Builder"),
     "Bot",
   );
-  const tasks = await until(
-    () => data.querySelector('section[aria-label="Builder task"] .task-line'),
-    "BotTasks",
-  );
-  assert.equal(tasks.querySelector(".task-line-text b").textContent, "Draft the launch post");
+  const tasks = await until(() => {
+    const el = data.querySelector('section[aria-label="Builder task"] .bot-tasks-summary');
+    return el?.textContent.includes("1") ? el : null;
+  }, "BotTasks");
+  assert.ok(tasks.textContent.includes("Builder · task"), "BotTasks title");
+  assert.ok(tasks.textContent.includes("크게 보기"), "BotTasks full view button");
   assert.deepEqual(await ledger(app, "fixture-connector-calls.jsonl"), [], "nothing is fetched");
   assert.deepEqual(problems(app), []);
 });
