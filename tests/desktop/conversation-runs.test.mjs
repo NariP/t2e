@@ -17,7 +17,7 @@ test("a request goes out with the chosen runner, model and effort on Enter, Shif
   let ui = dom(view);
   await ui.openProjects();
   await ui.click("sample-app");
-  await ui.choose("실행기 선택", "Codex");
+  await ui.chooseRunner("Codex");
   (await ui.buttonStarting("모델 및 에포트:")).click();
   await ui.choose("모델 선택", "Codex Fixture");
   await ui.choose("에포트 선택", "xhigh");
@@ -79,7 +79,7 @@ test("a request goes out with the chosen runner, model and effort on Enter, Shif
   await until(
     () =>
       ui
-        .all('[role="combobox"]')
+        .all('button[aria-haspopup="dialog"]')
         .some((el) => el.getAttribute("aria-label") === "실행기 선택: Codex"),
     "runner kept",
   );

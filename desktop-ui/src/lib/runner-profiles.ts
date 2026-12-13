@@ -56,6 +56,45 @@ export type RunnerProfilesStatus = {
   providers: Record<Provider, ProviderProfilesState>;
 };
 
+export function resolveEffectiveProfile<T extends Pick<RunnerProfile, "id" | "isActive">>({
+  profiles,
+  globalDefaultId,
+  pinnedProfileId,
+}: {
+  profiles: T[];
+  globalDefaultId?: string | null;
+  pinnedProfileId?: string | null;
+}): {
+  source: "pinned" | "global" | "fallback";
+  effectiveProfile: T | null;
+} {
+  if (pinnedProfileId) {
+    const pinned = profiles.find((item) => item.id === pinnedProfileId);
+    if (pinned) return { source: "pinned", effectiveProfile: pinned };
+  }
+  if (globalDefaultId) {
+    const globalMatch = profiles.find((item) => item.id === globalDefaultId);
+    if (globalMatch) return { source: "global", effectiveProfile: globalMatch };
+  }
+  const fallback = profiles.find((item) => item.isActive) ?? profiles[0] ?? null;
+  return { source: "fallback", effectiveProfile: fallback };
+}
+
+export function runnerProfileSelection(
+  state: ProviderProfilesState | undefined,
+  hide: HideSettings,
+  pinnedProfileId?: string | null,
+) {
+  const profiles = filterVisibleProfiles(state?.profiles ?? [], hide);
+  const globalDefaultId = state?.activeProfileId;
+  const { effectiveProfile, source } = resolveEffectiveProfile({
+    profiles,
+    globalDefaultId,
+    pinnedProfileId,
+  });
+  return { profiles, effectiveProfile, pinned: source === "pinned" };
+}
+
 export type LoginStart = {
   id: string | null;
   state: string;
@@ -145,10 +184,22 @@ export function cancelProfileLogin(id: string) {
   return invoke<void>("onboarding_login_cancel", { id });
 }
 
+let statusRead: Promise<RunnerProfilesStatus | null> | undefined;
+
+function readSharedStatus() {
+  if (!statusRead) {
+    statusRead = fetchRunnerProfilesStatus();
+    queueMicrotask(() => {
+      statusRead = undefined;
+    });
+  }
+  return statusRead;
+}
+
 export function useRunnerProfiles() {
   const [status, setStatus] = useState<RunnerProfilesStatus | null>(null);
   const refresh = useCallback(async () => {
-    const next = await fetchRunnerProfilesStatus();
+    const next = await readSharedStatus();
     setStatus(next);
     return next;
   }, []);
@@ -156,7 +207,7 @@ export function useRunnerProfiles() {
     let live = true;
     if (isTauri()) {
       ignoreOptional(
-        fetchRunnerProfilesStatus().then((next) => {
+        readSharedStatus().then((next) => {
           if (live) setStatus(next);
         }),
       );

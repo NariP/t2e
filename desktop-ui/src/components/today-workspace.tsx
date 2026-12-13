@@ -6,7 +6,7 @@ import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storag
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { type JournalEntry, setTodoStatus } from "@/lib/journal-view";
 import { tagLabel } from "@/lib/orgs";
-import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
+import type { Provider } from "@/lib/providers";
 import { mutateRecord, readRecords } from "@/lib/records";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel } from "@/lib/session-status";
@@ -64,13 +64,13 @@ import { JournalPanel } from "./journal-panel";
 import { ModelSettings, savedModelSelection, useChatRoute } from "./model-settings";
 import { PermissionControl } from "./permission-control";
 import type { WorkSeed } from "./project-workspace";
+import { ProviderProfileSelect } from "./provider-profile-select";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
 import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
 import { Button } from "./ui/button";
-import { Select } from "./ui/select";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { LazyDetails } from "./work-activities";
 import { useWorkbench } from "./workbench";
@@ -1021,17 +1021,10 @@ export function TodayWorkspace({
               <div className="today-composebar compact-composebar">
                 <ComposerTools onAttach={attachment.pick} />
                 <PermissionControl value={permission} onChange={setPermission} disabled={active} />
-                <Select
-                  label="실행기"
+                <ProviderProfileSelect
+                  provider={engine}
                   disabled={active || busy || !!assistant?.followUps?.length}
-                  iconOnly
-                  value={engine}
-                  onValueChange={(v) => setProvider(v as typeof provider)}
-                  options={PROVIDERS.map((value) => ({
-                    value,
-                    label: providerName(value, true),
-                    icon: <AgentMark provider={value} />,
-                  }))}
+                  onChangeProvider={setProvider}
                 />
                 <fieldset
                   data-block="div"

@@ -185,12 +185,8 @@ test("a message sent first that the runner never confirms is kept as failed with
     () =>
       !stopping() &&
       ui
-        .all('[role="combobox"]')
-        .some(
-          (el) =>
-            el.getAttribute("aria-label")?.startsWith("실행기 선택") &&
-            !el.hasAttribute("data-disabled"),
-        ),
+        .all('button[aria-haspopup="dialog"]')
+        .some((el) => el.getAttribute("aria-label")?.startsWith("실행기 선택") && !el.disabled),
     "an idle conversation with an empty queue",
   );
 

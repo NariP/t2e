@@ -19,6 +19,7 @@ const bundlePromise = build({
       import React from "react";
       import { createRoot } from "react-dom/client";
       import { Toaster } from "./desktop-ui/src/components/ui/toast";
+      import { ProviderProfileSelect } from "./desktop-ui/src/components/provider-profile-select";
       import { ModelSettings } from "./desktop-ui/src/components/model-settings";
       import { SettingsPanel } from "./desktop-ui/src/components/settings-panel";
       import { SubscriptionLimits } from "./desktop-ui/src/components/subscription-limits";
@@ -46,6 +47,7 @@ const bundlePromise = build({
               show-panels
             </button>
             <div data-composer-area="">
+              <ProviderProfileSelect provider="claude" onChangeProvider={() => {}} />
               <ModelSettings
                 compact
                 provider="claude"
@@ -193,12 +195,13 @@ test("input-bar switcher shows active profile, switches manually, invalidates mo
     const trigger = await view.find(
       () =>
         view.doc.querySelector(
-          '[data-composer-area] .composer-model-trigger[aria-label*="프로필 기본"]',
+          '[data-composer-area] .provider-profile-trigger[aria-description="기본"]',
         ),
       "compact trigger shows active profile label",
     );
-    assert.ok(trigger.textContent.includes("기본"));
-    assert.ok(trigger.textContent.includes("Opus"));
+    assert.ok(trigger.querySelector('[data-slot="avatar-badge"]'));
+    const model = view.doc.querySelector("[data-composer-area] .composer-model-trigger");
+    assert.ok(model.textContent.includes("Opus"));
     const beforeSwitchCalls = claudeCatalogCalls;
     assert.ok(beforeSwitchCalls >= 1);
 
@@ -211,17 +214,18 @@ test("input-bar switcher shows active profile, switches manually, invalidates mo
     );
 
     trigger.click();
-    const popover = await view.find(
-      () => view.doc.querySelector('[aria-label="모델 및 에포트 설정"]'),
-      "composer popover opens",
+    const work = await view.find(
+      () =>
+        [...view.doc.querySelectorAll('[aria-label="실행기 및 프로필"] button')].find(
+          (b) => b.textContent.includes("회사") && b.textContent.includes("work@example.test"),
+        ),
+      "work profile inside runner picker",
     );
-    await chooseOption(view, h, "Claude Code 프로필", "회사 (work@example.test)", popover);
-
+    work.click();
     await view.find(
       () =>
-        view.doc
-          .querySelector("[data-composer-area] .composer-model-trigger")
-          ?.textContent.includes("회사"),
+        trigger.getAttribute("aria-description") === "회사" &&
+        trigger.getAttribute("aria-expanded") === "false",
       "trigger updated to 회사",
     );
     assert.equal(activateCalls.length, 1);
@@ -229,6 +233,11 @@ test("input-bar switcher shows active profile, switches manually, invalidates mo
     await view.find(
       () => claudeCatalogCalls > beforeSwitchCalls,
       "model catalog invalidated and refetched after profile switch",
+    );
+    model.click();
+    const popover = await view.find(
+      () => view.doc.querySelector('[aria-label="모델 및 에포트 설정"]'),
+      "composer popover opens",
     );
     await chooseOption(view, h, "모델 선택", "Work Opus", popover);
     await view.find(
@@ -246,9 +255,12 @@ test("input-bar switcher shows active profile, switches manually, invalidates mo
       "subscription limits reloaded on profile switch",
     );
 
+    model.click();
+    await view.find(() => !popover.isConnected, "model popover closed");
+    trigger.click();
     const manageBtn = await view.find(
       () =>
-        [...popover.querySelectorAll("button")].find((b) =>
+        [...view.doc.querySelectorAll('[aria-label="실행기 및 프로필"] button')].find((b) =>
           b.textContent.includes("프로필 추가 · 로그인 관리"),
         ),
       "manage link button in popover",
@@ -640,9 +652,9 @@ test("hide mode masks hidden-org profiles and MCP / Figma panels show active pro
           ?.textContent.includes("secret@company.example"),
       "active hidden-org profile email masked in Settings",
     );
-    const trigger = view.doc.querySelector("[data-composer-area] .composer-model-trigger");
+    const trigger = view.doc.querySelector("[data-composer-area] .provider-profile-trigger");
     assert.ok(
-      !trigger.textContent.includes("회사 비밀"),
+      trigger.getAttribute("aria-description") === "프로필",
       "hidden active profile label masked in composer",
     );
     assert.ok(

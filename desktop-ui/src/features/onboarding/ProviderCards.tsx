@@ -1,4 +1,10 @@
-import { Avatar, AvatarBadge, AvatarFallback, AvatarGroup } from "@/components/ui/avatar";
+import {
+  Avatar,
+  AvatarBadge,
+  AvatarFallback,
+  AvatarGroup,
+  avatarInitials,
+} from "@/components/ui/avatar";
 import type { Button } from "@/components/ui/button";
 import type { HideSettings } from "@/lib/hide-mode";
 import {
@@ -40,14 +46,6 @@ export function providerChoices(
 
 type Choice = ReturnType<typeof providerChoices>[number];
 
-function initials(hint: string) {
-  const [first = "", second] = hint.split(/\s+/u);
-  const letters = second
-    ? [Array.from(first)[0], Array.from(second)[0]]
-    : Array.from(first).slice(0, 2);
-  return letters.join("").toUpperCase();
-}
-
 function ProfileStatus({ accounts, ko, id }: { accounts: Account[]; ko: boolean; id: string }) {
   const [first] = accounts;
   if (!first)
@@ -58,7 +56,7 @@ function ProfileStatus({ accounts, ko, id }: { accounts: Account[]; ko: boolean;
     );
   const avatars = accounts.slice(0, 3).map(({ id, hint }, index) => (
     <Avatar size="sm" key={id}>
-      <AvatarFallback aria-hidden="true">{initials(hint)}</AvatarFallback>
+      <AvatarFallback aria-hidden="true">{avatarInitials(hint)}</AvatarFallback>
       <AvatarBadge>
         {index === 0 && <span className="sr-only">{ko ? "로그인됨" : "Signed in"}</span>}
       </AvatarBadge>

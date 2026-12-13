@@ -243,7 +243,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
   );
   assert.equal((await runs(app)).length, 3, "the disabled skill was not sent");
 
-  await ui.choose("실행기 선택", "Codex");
+  await ui.chooseRunner("Codex");
   box = await ui.composer();
   ui.type(box, "$");
   await until(() => skills().length === 1, "Codex skills listed");
