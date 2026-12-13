@@ -611,7 +611,7 @@ export function ProjectWorkspace({
   const selection = route.selection ?? { model, effort };
   const [sending, setSending] = useState(false);
   const sendDraft = async (retry?: FailedEntry, immediate = false) => {
-    if (voiceActive || route.pending || route.error) return;
+    if (voiceActive || (!active && route.pending) || route.error) return;
     if (!retry) {
       if (queueEdit.editing) return queueEdit.save();
       if (submission.sending() || (!prompt.trim() && !attachment.files.length)) return;

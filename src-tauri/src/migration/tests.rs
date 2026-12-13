@@ -686,3 +686,5 @@ fn assistant_today_routines_survive_migration_under_target_today_space() {
     let routines = crate::routines::model::list(&db, "personal").unwrap();
     assert_eq!(routines[0]["spec"]["project"], "today:personal");
 }
+
+mod lifecycle;

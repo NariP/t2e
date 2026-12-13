@@ -1634,3 +1634,6 @@ fn p0_foundation_migrates_memories_fts5_context_sections_and_open_threads() {
     let items = crate::today::open_threads::list(&db, "personal", &[]).unwrap();
     assert!(items.is_empty());
 }
+
+#[path = "recovery_tests.rs"]
+mod recovery_tests;

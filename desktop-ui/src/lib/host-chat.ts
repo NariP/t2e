@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import { errorText } from "./error-text";
 import { ORGS } from "./orgs";
 import { isProvider } from "./providers";
+import { signals } from "./signals";
 export async function lastChatModel(id: string) {
   const { lastRun } = await invoke<{
     lastRun?: {
@@ -87,7 +89,10 @@ export async function queueConversation(args: Record<string, unknown>) {
       attachments,
     },
   });
-  await invoke("workspace_drain", { id });
+  await invoke("workspace_drain", { id }).catch((cause) => {
+    const message = "메시지를 대기열에 저장했지만 실행 상태를 확인하지 못했어요.";
+    signals.warning.send({ message, detail: errorText(cause, message).detail });
+  });
   return id;
 }
 
