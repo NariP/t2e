@@ -259,6 +259,9 @@ fn main() {
                 onboarding::onboarding_login_cancel,
                 onboarding::onboarding_login_submit_code,
                 onboarding::onboarding_candidates,
+                organizations::gh_login::gh_login_start,
+                organizations::gh_login::gh_login_cancel,
+                organizations::gh_login::gh_login_open,
                 organizations::clone::clone_git_repository,
                 t2e::native_controls::native_control,
                 organizations::store_key,
@@ -374,6 +377,7 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 t2e::renderer::terminals::Terminals::shared().shutdown();
                 onboarding::login::Logins::shared().shutdown();
+                organizations::gh_login::shutdown();
                 t2e::simulator::Simulator::shared().shutdown();
                 t2e::remote::Remote::shared().shutdown();
                 app.state::<organizations::process::Processes>().shutdown();

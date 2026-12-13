@@ -1,6 +1,7 @@
-export type GuideStep = 1 | 2 | 3;
+import type { Button } from "@/components/ui/button";
+export type GuideStep = 1 | 2 | 3 | 4;
 
-const steps = [1, 2, 3] as const;
+const steps = [1, 2, 3, 4] as const;
 
 function segmentState(number: GuideStep, step: GuideStep) {
   if (number === step) return "current";
@@ -9,18 +10,20 @@ function segmentState(number: GuideStep, step: GuideStep) {
 
 export function GuideStepper({ step, ko }: { step: GuideStep; ko: boolean }) {
   const titles = ko
-    ? ["AI 연결", "표시 언어", "크롬 연결 (선택)"]
-    : ["Connect AI", "Display language", "Connect Chrome (optional)"];
+    ? ["AI 연결", "표시 언어", "크롬 연결 (선택)", "Git 프로필 (선택)"]
+    : ["Connect AI", "Display language", "Connect Chrome (optional)", "Git profile (optional)"];
   const descriptions = ko
     ? [
         "이 Mac에서 사용할 AI 구독을 선택하세요. 로그인은 티투이 전용 프로필에만 저장돼요.",
         "앱 화면과 안내 문구에서 사용할 기본 언어를 고르세요.",
         "Chrome 프로필을 연결하면 AI가 해당 프로필로 웹 작업을 도울 수 있어요.",
+        "GitHub에 로그인하거나 이 조직에서 쓸 Git 작성자를 추가하세요.",
       ]
     : [
         "Which AI subscription would you like to connect on this Mac?",
         "Choose your display language.",
         "Connect a Chrome profile so your AI can help with web tasks in that profile.",
+        "Sign in to GitHub or add a Git author for this organization.",
       ];
   return (
     <div className="guide-stepper" aria-live="polite">
@@ -35,6 +38,67 @@ export function GuideStepper({ step, ko }: { step: GuideStep; ko: boolean }) {
       </div>
       <h3 className="guide-step-title">{titles[step - 1]}</h3>
       <p className="guide-step-desc">{descriptions[step - 1]}</p>
+    </div>
+  );
+}
+
+export function GuideActions({
+  button: Action,
+  step,
+  ko,
+  busy,
+  disabled,
+  language,
+  paired,
+  ready,
+  go,
+  connect,
+  finish,
+}: {
+  button: typeof Button;
+  step: GuideStep;
+  ko: boolean;
+  busy: boolean;
+  disabled: boolean;
+  language: boolean;
+  paired: boolean;
+  ready: boolean;
+  go: (step: GuideStep) => void;
+  connect: () => void;
+  finish: () => void;
+}) {
+  const previous = { 1: 1, 2: 1, 3: 2, 4: 3 } as const;
+  const next = ko ? "계속하기" : "Continue";
+  const skip = ko ? "건너뛰기" : "Skip";
+  const start = ko ? "지금 바로 시작하기" : "Start now";
+  const later = ko ? "나중에 연결" : "Maybe later";
+  return (
+    <div className="guide-actions">
+      {step !== 1 && (
+        <Action variant="outline" disabled={busy} onClick={() => go(previous[step])}>
+          {ko ? "이전" : "Back"}
+        </Action>
+      )}
+      {step === 1 && (
+        <Action disabled={disabled} onClick={connect}>
+          {next}
+        </Action>
+      )}
+      {step === 2 && language && (
+        <Action disabled={busy} onClick={() => go(3)}>
+          {next}
+        </Action>
+      )}
+      {step === 3 && (
+        <Action disabled={busy} onClick={() => go(4)}>
+          {paired ? next : skip}
+        </Action>
+      )}
+      {step === 4 && (
+        <Action disabled={busy} onClick={finish}>
+          {ready ? start : later}
+        </Action>
+      )}
     </div>
   );
 }

@@ -58,7 +58,7 @@
 }
 .connection-guide .guide-progress-track {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: .5rem;
 }
 .connection-guide .guide-progress-segment {
@@ -211,4 +211,16 @@
 }
 .connection-guide [role="alert"] {
   color: var(--status-error);
+}
+.connection-guide .guide-git {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
+.connection-guide .guide-git > p {
+  font-size: .75rem;
+}
+.connection-guide .git-profile-settings .select-trigger {
+  width: auto;
+  max-width: 100%;
 }

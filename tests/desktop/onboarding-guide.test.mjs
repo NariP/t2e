@@ -38,6 +38,7 @@ test("a new install starts the guide in English, offers language only after the 
   assert.equal(dialog.querySelector("form"), null);
   assert.notEqual(view.doc.activeElement, dialog.querySelector('[data-slot="dialog-close"]'));
   assert.ok(!dialog.textContent.includes("한국어"), "language waits for the AI connection");
+  assert.equal(dialog.querySelectorAll(".guide-progress-segment").length, 4);
   assert.equal(dialog.querySelector(".guide-step-title")?.textContent, "Connect AI");
   assert.equal(dialog.querySelector(".guide-actions button")?.textContent, "Continue");
   assert.equal(dialog.querySelector(".guide-actions button").disabled, true);
@@ -47,7 +48,7 @@ test("a new install starts the guide in English, offers language only after the 
   await view.click("한국어");
   await view.find(() => dialog.textContent.includes("티투이 연결 가이드"), "Korean guide");
   assert.equal(dialog.getAttribute("lang"), "ko");
-  for (const label of ["닫기", "나중에 연결"]) await view.button(label);
+  for (const label of ["닫기", "건너뛰기"]) await view.button(label);
   assert.match(dialog.textContent, /Codex 연결됨/);
   assert.equal(dialog.querySelector("form"), null);
   assert.deepEqual(await app.backend.invoke("read_profile_section", { section: "onboarding" }), {
@@ -106,7 +107,21 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   ]);
   assert.equal((await app.backend.invoke("fixture_extension_pair", { code })).ok, true);
   await view.click("연결 확인");
-  await view.find(() => !view.doc.querySelector(".connection-guide"), "guide closes after pairing");
+  await view.button("GitHub로 로그인 (gh)");
+  assert.equal(dialog.querySelector(".guide-step-title").textContent, "Git 프로필 (선택)");
+  assert.equal(dialog.querySelector('[data-slot="card"]'), null);
+  await view.click("작성자 추가");
+  await view.field("작성자 이름", "Team Author");
+  await view.field("이메일", "team@example.test");
+  await view.click("저장");
+  await view.button("지금 바로 시작하기");
+  const directory = await app.backend.invoke("read_profile_section", { section: "organizations" });
+  assert.equal(directory.git.profiles[0].email, "team@example.test");
+  assert.deepEqual(directory.git.bindings, [
+    { org: "personal", repository: null, profile: directory.git.profiles[0].id },
+  ]);
+  await view.click("지금 바로 시작하기");
+  await view.find(() => !view.doc.querySelector(".connection-guide"), "guide closes after Git");
   assert.deepEqual(await app.backend.invoke("read_profile_section", { section: "onboarding" }), {
     runner: "codex",
     language: "ko",
@@ -133,13 +148,19 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   );
 });
 
-test("deferring Chrome finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired", async (t) => {
+test("deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired", async (t) => {
   const app = await openApp(t, { visible: true });
   await chromeFolder(app.root);
   const view = app.view;
   const dialog = await guideDialog(view);
   await view.click("Claude Code");
   await view.click("한국어");
+  await view.click("건너뛰기");
+  await view.button("GitHub로 로그인 (gh)");
+  assert.equal(
+    (await app.backend.invoke("read_profile_section", { section: "onboarding" })).guideFinished,
+    false,
+  );
   await view.click("나중에 연결");
   await view.find(
     () => !view.doc.querySelector(".connection-guide"),

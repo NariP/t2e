@@ -24,7 +24,9 @@ function GitProfileSummary({ org }: { org: string }) {
   return (
     <div className="tool-card">
       <h3>Git 프로필</h3>
-      <p>이 조직에서 쓰는 Git 작성자와 계정입니다. 추가와 변경은 설정의 Git 프로필에서 합니다.</p>
+      <p>
+        이 조직에서 쓰는 Git 작성자와 계정입니다. 추가와 변경은 설정 → 조직 → Git 프로필에서 합니다.
+      </p>
       {error && <p role="alert">{error}</p>}
       {profiles.length ? (
         profiles.map((p) => (

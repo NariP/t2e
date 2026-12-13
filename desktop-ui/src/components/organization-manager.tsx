@@ -1,5 +1,6 @@
 import { errorMessage } from "@/lib/error-text";
 import { type FormEvent, useRef, useState } from "react";
+import { GitProfileSettings } from "../features/organizations/GitProfileSettings";
 import {
   type Organization,
   addOrganization,
@@ -118,6 +119,7 @@ export function OrganizationManager() {
           </Button>
         </div>
       ))}
+      <GitProfileSettings />
       {editing !== undefined && <Editor row={editing} close={() => setEditing(undefined)} />}
     </section>
   );
