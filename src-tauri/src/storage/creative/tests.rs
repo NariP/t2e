@@ -1,6 +1,15 @@
 use super::*;
 use serde_json::json;
 use std::io::Cursor;
+fn music_manifest() -> Value {
+    json!({"schemaVersion":1,"kind":"connector","packageId":"fixture-music","provider":"generation",
+    "name":"Music fixture","version":"1.0.0","baseUrl":"https://api.mureka.ai","requiresAuth":true,
+    "actions":[
+        {"id":"music","title":"Create","operation":"create","path":"/v1/song/easy-generate"},
+        {"id":"status","title":"Query","operation":"read","path":"/v1/song/query"},
+        {"id":"health","title":"Check","operation":"read","path":"/v1/account/billing"}
+    ]})
+}
 fn fresh() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection) {
     let dir = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(dir.path().to_path_buf()).unwrap();
@@ -43,10 +52,7 @@ fn studio_gallery_joins_conversation_media_project_outputs_and_filters_organizat
 #[test]
 fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {
     let (_dir, root, db) = fresh();
-    let manifest: Value = serde_json::from_str(include_str!(
-        "../../../../integrations/mureka-music/artifact.json"
-    ))
-    .unwrap();
+    let manifest = music_manifest();
     let source=crate::artifacts::handle(&root.0,json!({"op":"install","origin":"local:mureka","context":{"organization":"personal"},"bundle":{"manifest":manifest,"files":{}}})).unwrap();
     let id = source["id"].as_str().unwrap();
     root.write("organizations",&json!({"organizations":[{"id":"personal"}],"connectorBindings":[{"organization":"personal","connectorId":id,"service":"mureka","origin":"https://api.mureka.ai","keyId":"account"}],"accounts":[{"id":"account","scope":["personal"],"service":"mureka"}]})).unwrap();
@@ -126,10 +132,7 @@ fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {
 #[test]
 fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_queued() {
     let (_dir, root, db) = fresh();
-    let manifest: Value = serde_json::from_str(include_str!(
-        "../../../../integrations/mureka-music/artifact.json"
-    ))
-    .unwrap();
+    let manifest = music_manifest();
     let source=crate::artifacts::handle(&root.0,json!({"op":"install","origin":"local:mureka","context":{"organization":"personal"},"bundle":{"manifest":manifest,"files":{}}})).unwrap();
     let id = source["id"].as_str().unwrap();
     root.write("organizations",&json!({"organizations":[{"id":"personal"}],"connectorBindings":[{"organization":"personal","connectorId":id,"service":"mureka","origin":"https://api.mureka.ai","keyId":"account"}],"accounts":[{"id":"account","scope":["personal"],"service":"mureka"}]})).unwrap();

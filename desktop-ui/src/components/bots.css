@@ -329,7 +329,32 @@
   white-space: nowrap;
 }
 .markdown .chat-block.bot-tasks-block {
+  margin-block: 6px;
   padding: 0;
+}
+.bot-tasks-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.bot-tasks-summary > strong,
+.bot-tasks-summary > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bot-tasks-summary > span {
+  flex: 1;
+  color: var(--muted-foreground);
+}
+.bot-tasks-summary > strong {
+  max-width: 40%;
+}
+.bot-tasks-summary > button,
+.bot-tasks-summary > canvas {
+  flex-shrink: 0;
 }
 .bot-tasks-approval {
   padding: 0 12px 8px;

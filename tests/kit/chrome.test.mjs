@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { buildExtension } from "../../integrations/chrome-extension/build.mjs";
 import { verifyBoundary, verifyKit } from "../../integrations/chrome-extension/verify-kit.mjs";
 
@@ -74,6 +75,27 @@ test("F17-04 packaging builds from an allowlist and binds the extension ID to th
     "agent-kit/manifest.json",
   ])
     assert.ok((await readFile(join(built.directory, f))).length);
+});
+
+test("F17-04 MV3 restart uses a matching ESM identity and no packaged JSON imports", async (t) => {
+  const output = await mkdtemp(join(tmpdir(), "t2e-mv3-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const { directory } = await buildExtension(output);
+  const files = await readdir(directory, { recursive: true });
+  for (const file of files.filter((name) => /\.m?js$/u.test(name))) {
+    const code = await readFile(join(directory, file), "utf8");
+    assert.doesNotMatch(code, /\b(?:with|assert)\s*\{\s*["']?type["']?\s*:\s*["']json["']/u, file);
+    assert.doesNotMatch(code, /identity\.json/u, file);
+  }
+  assert.ok(!files.includes("identity.json"));
+  assert.ok(files.includes("identity.mjs"));
+  const expected = JSON.parse(
+    await readFile("integrations/chrome-extension/identity.json", "utf8"),
+  );
+  const source = await import("../../integrations/chrome-extension/identity.mjs");
+  const built = await import(pathToFileURL(join(directory, "identity.mjs")).href);
+  assert.deepEqual(source.default, expected);
+  assert.deepEqual(built.default, expected);
 });
 
 test("F07-06 a profile pairs only to its own host, pauses and revokes independently", async () => {

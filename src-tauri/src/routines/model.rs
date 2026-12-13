@@ -117,7 +117,7 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     }
     let scoped: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND org=? AND kind='project')",
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND org=? AND kind IN ('project','today'))",
             params![spec.project, org],
             |r| r.get(0),
         )

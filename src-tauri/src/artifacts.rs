@@ -5,7 +5,7 @@ mod store;
 pub mod telegram;
 pub mod templates;
 pub use store::execution::{public_host, send_http, HttpAction, NEEDS_CONFIRMATION};
-pub use store::git::{at_commit, InstallPreview};
+pub use store::git::{at_commit, at_commit_at, InstallPreview};
 pub use store::weather;
 pub use store::{manifest, market, script};
 

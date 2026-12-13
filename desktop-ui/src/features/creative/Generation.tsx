@@ -7,12 +7,8 @@ import { errorMessage } from "@/lib/error-text";
 import { useHostEvent } from "@/lib/host-events";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
-import byte from "../../../../integrations/byteplus-video/artifact.json";
-import mini from "../../../../integrations/minimax-creative/artifact.json";
-import music from "../../../../integrations/mureka-music/artifact.json";
-import seed from "../../../../integrations/seedance-video/artifact.json";
 import type { Artifact, Manifest } from "../artifacts/author";
-import { library } from "../artifacts/client";
+import { type Catalog, library, recommendedList, reviewedPackage } from "../artifacts/client";
 import { attempt } from "../attempt";
 import { ConnectorKeySettings } from "../organizations/ConnectorKeySettings";
 import { selectConnectorKey } from "../organizations/connector-keys";
@@ -20,7 +16,13 @@ import { useDirectory } from "../organizations/store";
 import type { Asset } from "../storage/WorkspaceMedia";
 import type { Library } from "./Studio";
 
-const stock = [mini, seed, byte, music];
+const generationIds = new Set([
+  "1cdf423b-5ff3-5006-92e7-fd1871cc814c",
+  "331538c9-2bb7-5a5f-9ed3-2451ed702b82",
+  "adf954f0-d67e-55db-b81c-e6b3b78ea021",
+  "dff52e9d-7c8a-572b-9217-c4beb8cea3cf",
+]);
+const miniMaxOrigin = "https://api.minimax.io";
 type Job = {
   id: string;
   thread: string;
@@ -49,8 +51,12 @@ type Review = { id: string; service: string; input: Request };
 const act = <T,>(request: Record<string, unknown>) => invoke<T>("creative_action", { request });
 type Props = { org: string; ko: boolean; threads: Library["threads"] };
 const today = () => Math.floor(Date.now() / 1000);
-export function Generation({ org, ko, threads }: Props) {
+export function Generation(props: Props) {
+  return <OrganizationGeneration key={props.org} {...props} />;
+}
+function OrganizationGeneration({ org, ko, threads }: Props) {
   const t = (en: string, kr: string) => (ko ? kr : en);
+  const [missing, setMissing] = useState<Catalog["packages"]>([]);
   const [sources, setSources] = useState<Artifact[]>([]);
   const [connector, choose] = useState("");
   const [thread, selectThread] = useState("");
@@ -63,11 +69,19 @@ export function Generation({ org, ko, threads }: Props) {
   const item = sources.find((r) => r.id === connector) ?? sources[0];
   const conversation = threads.find((r) => r.id === thread) ?? threads[0];
   const load = useCallback(async () => {
-    const [items, history] = await Promise.all([
+    const [items, history, catalog] = await Promise.all([
       library.list({ organization: org }),
       act<Job[]>({ op: "history", organization: org }),
+      recommendedList(),
     ]);
-    setSources(items.filter((r) => r.bundle.manifest.provider === "generation"));
+    const connectors = items.filter((r) => r.bundle.manifest.provider === "generation");
+    setSources(connectors);
+    const installed = new Set(connectors.map((r) => r.bundle.manifest.packageId));
+    setMissing(
+      catalog.packages.filter(
+        ({ packageId }) => generationIds.has(packageId) && !installed.has(packageId),
+      ),
+    );
     setJobs(history);
   }, [org]);
   useEffect(() => {
@@ -80,48 +94,32 @@ export function Generation({ org, ko, threads }: Props) {
     setBusy(true);
     fail("");
     await attempt(
-      async () => {
-        await fn();
-      },
-      async (e) => {
-        fail(String(e));
-      },
-      async () => {
-        setBusy(false);
-      },
+      fn,
+      (e) => fail(String(e)),
+      () => setBusy(false),
     );
   }
   const origin = item?.bundle.manifest.baseUrl;
-  const missing = stock.filter(
-    (m) => !sources.some((r) => r.bundle.manifest.packageId === m.packageId),
-  );
   const accountName = (id: string) => directory?.accounts.find((a) => a.id === id)?.label ?? id;
   return (
     <section className="flex flex-col items-start justify-items-start gap-3">
       <h3 className="text-sm font-semibold">{t("Generation", "미디어 생성")}</h3>
-      {missing.length > 0 && (
+      {missing.map((pkg) => (
         <Button
+          key={pkg.packageId}
           variant="outline"
           disabled={blocked}
           onClick={() =>
             void perform(async () => {
-              for (const m of missing) {
-                await library.install(
-                  {
-                    origin: `local:creative-services/${org}/${m.packageId}`,
-                    commit: null,
-                    bundle: { manifest: m as Manifest, files: {} },
-                  },
-                  { organization: org },
-                );
-              }
+              const preview = await reviewedPackage(pkg.packageId);
+              await library.install(preview, { organization: org });
               await load();
             })
           }
         >
-          {t("Add generation connectors", "생성 커넥터 추가")}
+          {t(`Add ${pkg.name}`, `${pkg.name} 추가`)}
         </Button>
-      )}
+      ))}
       {item && origin && (
         <>
           <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
@@ -335,8 +333,8 @@ type FormProps = {
 function defaultModel(kind: string, baseUrl: Manifest["baseUrl"]) {
   if (kind === "audio") return "auto";
   if (kind === "image") return "image-01";
-  if (baseUrl === mini.baseUrl) return "MiniMax-H3";
-  if (baseUrl === byte.baseUrl) return "seedance-2-0";
+  if (baseUrl === miniMaxOrigin) return "MiniMax-H3";
+  if (baseUrl === "https://ark.ap-southeast.bytepluses.com") return "seedance-2-0";
   return "doubao-seedance-2-0-260128";
 }
 function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
@@ -351,7 +349,7 @@ function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
   const [ratio, setRatio] = useState("1:1");
   const [duration, setDuration] = useState(6);
   const resolutions: [string, string] =
-    m.baseUrl === mini.baseUrl ? ["768P", "2K"] : ["720p", "480p"];
+    m.baseUrl === miniMaxOrigin ? ["768P", "2K"] : ["720p", "480p"];
   const [resolution, setResolution] = useState(resolutions[0]);
   const [schedule, setTime] = useState("");
   const [files, setFiles] = useState<Asset[]>([]);

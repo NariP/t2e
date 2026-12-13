@@ -1,6 +1,5 @@
-import { type BotRow, duration, sessionIndex, useBotViewOfChat } from "@/lib/bots";
+import { type BotView, duration, sessionIndex, useBotViewOfChat } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
-import type { Plan } from "@/lib/plan-view";
 import { useStored } from "@/lib/stored";
 import {
   type TaskRow,
@@ -24,27 +23,63 @@ import { StatusBadge } from "./ui/status-badge";
 import { useWorkbench } from "./workbench";
 import "./bots.css";
 
-const summary = (parts: string[], empty: string) => parts.filter(Boolean).join(" · ") || empty;
-export function BotFlowsLive({ sessionId }: { sessionId: string }) {
+export type BotTaskCounts = {
+  warn: number;
+  running: number;
+  waiting: number;
+  done: number;
+  today: number;
+};
+
+export function useBotTaskRows({ bot, sessions }: BotView) {
+  const rows = useMemo(() => {
+    const { open, done } = bot ? taskRows(bot, sessions) : { open: [], done: [] };
+    const warn = open.filter((row) => row.state === "warn");
+    const busy = open.filter((row) => row.state !== "warn");
+    const waiting = busy.filter((row) => row.state === "wait").length;
+    return { open, done, warn, busy, waiting };
+  }, [bot, sessions]);
+  const counts = {
+    warn: rows.warn.length,
+    running: rows.busy.length - rows.waiting,
+    waiting: rows.waiting,
+    done: rows.done.length,
+    today: rows.done.filter((row) => dayBucket(row.endedAt) === "오늘").length,
+  };
+  return { ...rows, counts };
+}
+
+export function botTaskSummary({ warn, running, waiting, done, today }: BotTaskCounts) {
+  const parts = [];
+  if (warn > 0) parts.push(`확인 필요 ${warn}`);
+  if (running > 0) parts.push(`진행 중 ${running}`);
+  if (waiting > 0) parts.push(`대기 ${waiting}`);
+  if (parts.length) return parts.join(" · ");
+  if (today > 0) return `오늘 완료 ${today}`;
+  if (done > 0) return `완료 ${done}`;
+  return "열린 task 없음";
+}
+
+export function BotFlowsLive({
+  sessionId,
+  embedded = false,
+  onOpenFull,
+}: { sessionId: string; embedded?: boolean; onOpenFull?: () => void }) {
   const data = useBotViewOfChat(sessionId);
   const bot = data.bot;
   const workbench = useWorkbench();
-  const { open, done } = useMemo(
-    () =>
-      bot ? taskRows(bot as BotRow & { plans?: Plan[] }, data.sessions) : { open: [], done: [] },
-    [bot, data.sessions],
-  );
+  const { open, done, warn, busy, counts } = useBotTaskRows(data);
   const [hide, setHide] = useStored(HIDE_KEY);
-  const hidden = hide === "1";
+  const hidden = !embedded && hide === "1";
   const [showDone, setShowDone] = useState(false);
   const [picked, setPicked] = useState("");
-  const today = done.filter((r) => dayBucket(r.endedAt) === "오늘");
-  if (!bot || (!open.length && !today.length)) return null;
+  if (!bot || (!embedded && !open.length && !counts.today)) return null;
   const toggleHidden = () => setHide(hidden ? "0" : "1");
-  const warn = open.filter((r) => r.state === "warn");
-  const busy = open.filter((r) => r.state !== "warn");
-  const running = busy.filter((r) => r.state !== "wait").length;
-  const waiting = busy.length - running;
+  const openFull = () => {
+    showTaskPanel({ botId: bot.id });
+    workbench.open("tasks");
+    onOpenFull?.();
+  };
   const all = [...open, ...done];
   const row = (r: TaskRow, flat = false) => (
     <TaskLine
@@ -60,34 +95,23 @@ export function BotFlowsLive({ sessionId }: { sessionId: string }) {
     <section className="bot-tasklist" aria-label="task">
       <div className="bot-tasklist-head">
         <strong>task</strong>
-        <span>
-          {summary(
-            [
-              warn.length ? `확인 필요 ${warn.length}` : "",
-              running ? `진행 중 ${running}` : "",
-              waiting ? `대기 ${waiting}` : "",
-            ],
-            `오늘 완료 ${today.length}`,
-          )}
-        </span>
+        <span>{botTaskSummary(counts)}</span>
         <span className="bot-tasklist-space" />
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            showTaskPanel({ botId: bot.id });
-            workbench.open("tasks");
-          }}
-        >
+        <Button size="sm" variant="ghost" onClick={openFull}>
           크게 보기
         </Button>
-        <Button size="sm" variant="ghost" aria-expanded={!hidden} onClick={toggleHidden}>
-          {hidden ? "펼치기" : "접기"}
-          <ChevronDown size={14} className={hidden ? "" : "bot-tasklist-flip"} aria-hidden />
-        </Button>
+        {!embedded && (
+          <Button size="sm" variant="ghost" aria-expanded={!hidden} onClick={toggleHidden}>
+            {hidden ? "펼치기" : "접기"}
+            <ChevronDown size={14} className={hidden ? "" : "bot-tasklist-flip"} aria-hidden />
+          </Button>
+        )}
       </div>
       {!hidden && (
         <>
+          {!open.length && !done.length && (
+            <p className="bot-tasklist-empty">열린 task가 없어요.</p>
+          )}
           {warn.map((r) => row(r, true))}
           {busy.map((r) => row(r))}
           {done.length > 0 && (
@@ -98,20 +122,13 @@ export function BotFlowsLive({ sessionId }: { sessionId: string }) {
               title={
                 <>
                   완료 {done.length}
-                  {today.length ? ` · 오늘 ${today.length}` : ""}
+                  {counts.today ? ` · 오늘 ${counts.today}` : ""}
                 </>
               }
             >
               {done.slice(0, 5).map((r) => row(r, true))}
               {done.length > 5 && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => {
-                    showTaskPanel({ botId: bot.id });
-                    workbench.open("tasks");
-                  }}
-                >
+                <Button variant="ghost" size="xs" onClick={openFull}>
                   나머지 {done.length - 5}개는 크게 보기에서
                 </Button>
               )}

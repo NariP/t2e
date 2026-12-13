@@ -1,0 +1,127 @@
+name: Release macOS
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (defaults to the checked-out manifests)
+        required: false
+        type: string
+      dry_run:
+        description: Validate and print the plan without signing or publishing
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    environment: mac-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.15.0'
+      - name: Select stable Rust
+        run: rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri
+            integrations/chrome-host
+            integrations/worker
+      - run: pnpm install --frozen-lockfile
+
+      - name: Match tag or requested version to all manifests
+        id: plan
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION#v}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == v?* ]] || { echo "Expected a v-prefixed release tag"; exit 1; }
+            [[ -z "$INPUT_VERSION" || "v$version" == "$GITHUB_REF_NAME" ]] || { echo "Tag and input differ"; exit 1; }
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          args=(--repo "$REPO" --dry-run)
+          if [[ -n "$INPUT_VERSION" || -n "$version" ]]; then
+            args+=(--version "$version")
+          fi
+          node scripts/release-macos.mjs "${args[@]}" | tee "$RUNNER_TEMP/release-plan.json"
+          version=$(node -p 'require(process.argv[1]).version' "$RUNNER_TEMP/release-plan.json")
+          if git show-ref --verify --quiet "refs/tags/v$version"; then
+            [[ "$(git rev-parse "refs/tags/v$version^{commit}")" == "$(git rev-parse HEAD)" ]] || { echo "Tag points at another commit"; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Import signing certificate
+        if: ${{ !inputs.dry_run }}
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          chain="$RUNNER_TEMP/release.keychain-db"
+          cert="$RUNNER_TEMP/release.p12"
+          password=$(openssl rand -hex 32)
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$cert"
+          security create-keychain -p "$password" "$chain"
+          security set-keychain-settings -lut 21600 "$chain"
+          security unlock-keychain -p "$password" "$chain"
+          security import "$cert" -k "$chain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$cert"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$chain" >/dev/null
+          security list-keychains -d user -s "$chain" "$HOME/Library/Keychains/login.keychain-db"
+
+      - name: Build, audit, sign and notarize
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          T2E_UPDATE_PUBLIC_KEY: ${{ secrets.T2E_UPDATE_PUBLIC_KEY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_ID:?Missing APPLE_ID}" "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}" "${APPLE_APP_PASSWORD:?Missing APPLE_APP_PASSWORD}"
+          node scripts/release-macos.mjs --repo "$GITHUB_REPOSITORY" --version "$VERSION"
+
+      - name: Remove temporary certificate and keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release.p12"
+          chain="$RUNNER_TEMP/release.keychain-db"
+          if [[ -f "$chain" ]]; then
+            security delete-keychain "$chain"
+          fi
+
+      - name: Publish macOS release
+        if: ${{ !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.plan.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ contains(steps.plan.outputs.version, '-') }}
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          files: |
+            .out/releases/${{ steps.plan.outputs.version }}/*.dmg
+            .out/releases/${{ steps.plan.outputs.version }}/*.app.tar.gz
+            .out/releases/${{ steps.plan.outputs.version }}/latest.json

@@ -892,11 +892,11 @@ fn main() -> Result<(), String> {
                     let market=match url.host_str(){Some("market-a.example.invalid")=>"a",Some("market-b.example.invalid")=>"b",_=>return Err("Unknown fixture marketplace".into())};
                     serde_json::from_slice(&std::fs::read(root.0.join(format!("fixture-catalog-{market}.json"))).map_err(|e|e.to_string())?).map_err(|e|e.to_string())
                 },||match std::fs::read(root.0.join("fixture-recommended.json")){
-                    Ok(bytes)=>serde_json::from_slice(&bytes).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(json!({"schemaVersion":1,"name":"Recommended add-ons","packages":[]})),Err(e)=>Err(e.to_string())
-                },|repo,commit|{
-                    if repo=="https://private.example.invalid/sketchbook.git"&&root.0.join("fixture-private-permission").is_file(){return Ok(t2e::artifacts::InstallPreview{origin:format!("git:{repo}"),commit:Some(commit.to_owned()),bundle:t2e::artifacts::at_commit(&root.0.join("fixture-private-repository"),commit)?});}
+                    Ok(bytes)=>serde_json::from_slice(&bytes).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(json!({"schemaVersion":1,"name":"Recommended packages","packages":[]})),Err(e)=>Err(e.to_string())
+                },|repo,commit,path|{
+                    if repo=="https://private.example.invalid/sketchbook.git"&&root.0.join("fixture-private-permission").is_file(){return Ok(t2e::artifacts::InstallPreview{origin:format!("git:{repo}"),commit:Some(commit.to_owned()),bundle:t2e::artifacts::at_commit_at(&root.0.join("fixture-private-repository"),commit,path)?});}
                     let market=match repo{"https://market-a.example.invalid/repo.git"=>"a","https://market-b.example.invalid/repo.git"=>"b",_=>return Err("Unknown fixture repository".into())};
-                    Ok(t2e::artifacts::InstallPreview{origin:format!("git:{repo}"),commit:Some(commit.to_owned()),bundle:t2e::artifacts::at_commit(&root.0.join(format!("fixture-market-{market}")),commit)?})
+                    Ok(t2e::artifacts::InstallPreview{origin:format!("git:{repo}"),commit:Some(commit.to_owned()),bundle:t2e::artifacts::at_commit_at(&root.0.join(format!("fixture-market-{market}")),commit,path)?})
                 }),
                 "artifact_script" => t2e::artifacts::script::handle(&root,serde_json::from_value(component).map_err(|e|e.to_string())?,|call|t2e::artifacts::run_with_transport(&root,call,|action|connector_double(&root,action))),
                 "mcp_connections" => mcp.invoke(&root.0,args),

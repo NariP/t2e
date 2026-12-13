@@ -1,3 +1,4 @@
+output.chat-progress[data-inline],
 .chat-progress {
   display: inline-flex;
   align-items: center;

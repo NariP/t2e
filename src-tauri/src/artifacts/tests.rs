@@ -251,17 +251,51 @@ fn package_from_git_reads_only_declared_data_at_fetched_commit() {
     };
     run(&["init", "--quiet"]);
     let initial = bundle("addon", "Report");
-    for (path, value) in initial["files"].as_object().unwrap() {
-        let file = d.path().join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        write_json(&file, value).unwrap();
+    let mut nested = bundle("addon", "Nested");
+    nested["files"]["scripts/items.json"]["steps"] = json!(["Nested only"]);
+    let prefix = "packages/sample";
+    let package = d.path().join(prefix);
+    for (folder, data) in [(d.path(), &initial), (package.as_path(), &nested)] {
+        for (path, value) in data["files"].as_object().unwrap() {
+            let file = folder.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            write_json(&file, value).unwrap();
+        }
+        write_json(&folder.join("artifact.json"), &data["manifest"]).unwrap();
     }
-    write_json(&d.path().join("artifact.json"), &initial["manifest"]).unwrap();
     run(&["add", "--all"]);
     run(&["commit", "--quiet", "-m", "fixture"]);
     let commit = run(&["rev-parse", "HEAD"]);
     let from_git = super::git::at_commit(&d.path().join(".git"), &commit).unwrap();
     assert_eq!(serde_json::to_value(from_git).unwrap(), initial);
+    fs::remove_dir_all(&package).unwrap();
+    let read = |path| git::at_commit_at(d.path(), &commit, path);
+    let from_subpath = read(Some(prefix)).unwrap();
+    assert_eq!(serde_json::to_value(from_subpath).unwrap(), nested);
+    assert!(read(Some("packages/missing")).is_err());
+    assert!(read(Some("../outside")).is_err());
+    let repo = "https://example.invalid/packages";
+    let catalog = json!({"schemaVersion":1,"name":"Test","packages":[{
+        "packageId":"report","name":"Nested","repository":repo,"commit":commit,"path":prefix
+    }]});
+    let preview = market::handle_with_recommended(
+        market::Market::Reviewed {
+            package_id: "report".into(),
+        },
+        |_| panic!("unexpected network"),
+        || Ok(catalog),
+        |url, sha, path| {
+            assert_eq!((url, sha, path), (repo, commit.as_str(), Some(prefix)));
+            Ok(git::InstallPreview {
+                origin: format!("git:{url}"),
+                commit: Some(sha.into()),
+                bundle: git::at_commit_at(d.path(), sha, path)?,
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(preview["bundle"], nested);
+    assert_eq!(preview["commit"], commit);
     assert!(super::git::remote("https://user:password@example.invalid/repo.git").is_err());
     assert!(super::git::remote("file:///tmp/repo").is_err());
     assert!(super::git::remote("https://example.invalid/repo.git").is_ok());
@@ -529,10 +563,9 @@ fn weather_connector_enforces_public_read_endpoints_and_rejects_invalid_coordina
     use uuid::Uuid;
     let dir = tempfile::tempdir().unwrap();
     let profile = crate::profile::ProfileRoot(dir.path().to_path_buf());
-    let manifest: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../integrations/weather-forecast/artifact.json"
-    ))
-    .unwrap();
+    let manifest = json!({"schemaVersion":1,"kind":"connector","packageId":"fixture-weather",
+        "name":"Forecast fixture","version":"1.0.0","provider":"openMeteo","baseUrl":"https://api.open-meteo.com",
+        "actions":[{"id":"forecast","title":"Read forecast","operation":"read","path":"/v1/forecast"}]});
     let make = |m| {
         crate::artifacts::handle(
             &profile.0,
@@ -980,5 +1013,122 @@ fn addon_manifest_validates_declared_settings_schema() {
             parsed.map(|b| b.validate().is_err()).unwrap_or(true),
             "{bad}"
         );
+    }
+}
+
+#[test]
+fn registry_installations_are_independent_per_organization() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = |org: &str, name: &str| {
+        request(dir.path(), json!({
+            "op":"install","context":{"organization":org},"origin":"git:https://example.invalid/registry",
+            "bundle":bundle("connector", name)
+        })).unwrap()
+    };
+    let a = install("personal", "Personal");
+    let b = install("work", "Work");
+    assert_ne!(a["id"], b["id"]);
+    assert_eq!(install("personal", "Revised")["id"], a["id"]);
+    let items = request(
+        dir.path(),
+        json!({"op":"list","context":{"organization":"work"}}),
+    )
+    .unwrap();
+    assert_eq!(items, json!([b]));
+}
+
+#[test]
+fn registry_recommended_packages_pin_the_reviewed_commit_and_paths() {
+    let raw: Value =
+        serde_json::from_str(include_str!("../../../marketplace/recommended.json")).unwrap();
+    let list = |data| {
+        market::handle_with_recommended(
+            market::Market::Recommended,
+            |_| panic!("unexpected network"),
+            || Ok(data),
+            |_, _, _| panic!("unexpected checkout"),
+        )
+    };
+    let catalog = list(raw.clone()).unwrap();
+    assert_eq!(catalog["schemaVersion"], 1);
+    let packages = catalog["packages"].as_array().unwrap();
+    let expected = [
+        (
+            "1cdf423b-5ff3-5006-92e7-fd1871cc814c",
+            "BytePlus video",
+            "packages/byteplus-video",
+        ),
+        (
+            "331538c9-2bb7-5a5f-9ed3-2451ed702b82",
+            "MiniMax image and video",
+            "packages/minimax-creative",
+        ),
+        (
+            "490aa469-bd82-4dfa-9ec8-7942e6c208d5",
+            "Gemini text editing",
+            "packages/gemini-polish",
+        ),
+        (
+            "adf954f0-d67e-55db-b81c-e6b3b78ea021",
+            "Mureka music",
+            "packages/mureka-music",
+        ),
+        (
+            "dff52e9d-7c8a-572b-9217-c4beb8cea3cf",
+            "Seedance video",
+            "packages/seedance-video",
+        ),
+        (
+            "eea2a960-887d-4cb2-91ad-15ca7d6b887f",
+            "Open-Meteo forecast",
+            "packages/weather-forecast",
+        ),
+    ];
+    assert_eq!(packages.len(), expected.len());
+    assert_eq!(catalog["name"], "Recommended packages");
+    for (package, (id, name, path)) in packages.iter().zip(expected) {
+        assert_eq!(package["packageId"], id);
+        assert_eq!(package["name"], name);
+        assert_eq!(
+            package["repository"],
+            "https://github.com/NariP/t2e-registry"
+        );
+        assert_eq!(
+            package["commit"],
+            "80fff4c4892685cb80c75b75694864e1909ce325"
+        );
+        assert_eq!(package["path"], path);
+    }
+    let mut bad = raw;
+    bad["packages"][0]["path"] = json!("packages/../outside");
+    assert!(list(bad).is_err());
+}
+
+#[test]
+fn registry_subpaths_are_bounded_relative_git_paths() {
+    for bad in [
+        "../etc",
+        "/abs",
+        r"a\b",
+        "",
+        "a//b",
+        ".",
+        "a/..",
+        "a/./b",
+        "a/",
+        " a",
+        "a ",
+        "a b",
+        "a:b",
+        "a\0b",
+        "a\nb",
+        "a%2fb",
+        "한글",
+        &"a".repeat(257),
+    ] {
+        assert!(git::validate_subpath(bad).is_err(), "{bad:?}");
+    }
+    for valid in ["packages/sample-1.2_A", &"x".repeat(256)] {
+        assert_eq!(git::validate_subpath(valid).unwrap(), valid);
     }
 }

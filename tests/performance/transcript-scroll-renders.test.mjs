@@ -24,21 +24,29 @@ const session = {
   settingsHistory: [],
   activities: [],
   updatedAt: at,
-  messages: Array.from({ length: 30 }, (_, i) => ({
+  messages: messages(30),
+};
+
+function messages(length) {
+  return Array.from({ length }, (_, i) => ({
     id: i + 1,
     role: i % 2 ? "assistant" : "user",
     text: `message ${i}`,
     at,
-  })),
-};
+  }));
+}
 
-test("scrolling an open conversation redraws none of the rows or the controls under it", async (t) => {
-  const stubs = Object.fromEntries(
-    Object.entries(counted).map(([file, name]) => [
+function renderCounters(extra = {}) {
+  return Object.fromEntries(
+    Object.entries({ ...counted, ...extra }).map(([file, name]) => [
       file,
       (real) => `export * from ${JSON.stringify(real)};\n${countRenders(name)(real)}`,
     ]),
   );
+}
+
+test("scrolling an open conversation redraws none of the rows or the controls under it", async (t) => {
+  const stubs = renderCounters();
   stubs["lib/use-streaming-messages.ts"] = (real) =>
     `import { useStreamingMessages as real } from ${JSON.stringify(real)};
 export function useStreamingMessages(...args) {
@@ -85,4 +93,70 @@ export function useStreamingMessages(...args) {
     CaptureReceipts: 0,
     ChatMarkdown: 0,
   });
+});
+
+test("typing beside 500 messages redraws the composer but not the transcript or adjacent controls", async (t) => {
+  const stubs = renderCounters({
+    "components/ui/input.tsx": "Textarea",
+    "components/context-indicator.tsx": "CompactionNotice",
+    "components/virtual-messages.tsx": "VirtualMessages",
+  });
+  const code = await bundleScreen(
+    {
+      ProjectWorkspace: "@/components/project-workspace",
+      workspaceStore: "@/lib/workspace-store",
+    },
+    stubs,
+  );
+  const view = mountScreen(code, { height: 400 });
+  t.after(() => view.close());
+  const project = { id: "p1", org: "personal", path: "/fixture/p1", name: "Project" };
+  const current = { ...session, messages: messages(500), approvals: [], followUps: [] };
+  const other = { ...session, id: "s2", title: "Other thread" };
+  const publish = (sibling, selected = current) =>
+    view.screen.workspaceStore.setState(
+      {
+        data: { projects: [project], sessions: [selected, sibling] },
+        error: "",
+      },
+      true,
+    );
+  publish(other);
+  await view.render("ProjectWorkspace", {
+    org: project.org,
+    seed: { projectId: project.id, sessionId: current.id, provider: current.provider },
+  });
+  const field = view.doc.querySelector('textarea[aria-label="프로젝트 작업 요청"]');
+  assert.ok(field);
+  const rows = () => [...view.doc.querySelectorAll(".virtual-message")];
+  const initial = rows();
+  assert.ok(initial.length > 0 && initial.length < current.messages.length);
+  const isolated = ["VirtualMessages", "CompactionNotice", ...Object.values(counted)];
+  for (const name of isolated) assert.ok(view.renders[name] > 0, `${name} was mounted`);
+  view.reset();
+  for (const value of ["저", "저장", "저장 전", "저장 전 ".repeat(30)]) {
+    const before = view.renders.Textarea;
+    await view.type(field, value);
+    assert.equal(field.value, value);
+    assert.ok(view.renders.Textarea > before, "React processed the draft change");
+  }
+  const edits = view.renders.Textarea;
+  publish({ ...other, messages: [...other.messages, { id: 31, role: "user", text: "other", at }] });
+  await view.settle();
+  assert.equal(view.renders.Textarea, edits, "another conversation did not redraw the composer");
+  for (const name of isolated) assert.equal(view.renders[name], 0, name);
+  const after = rows();
+  assert.equal(after.length, initial.length);
+  for (const [index, row] of initial.entries()) assert.equal(after[index], row);
+  assert.equal(view.doc.querySelector(".compaction-notice"), null);
+  publish(other, {
+    ...current,
+    status: "waiting",
+    activities: [{ detail: "t2e:compaction:start" }],
+  });
+  await view.settle();
+  assert.ok(view.doc.querySelector(".compaction-notice"), "the current session still updates");
+  t.diagnostic(
+    `${initial.length} mounted rows retained, ${edits} composer renders, zero unrelated renders`,
+  );
 });

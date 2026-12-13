@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { appToast, clearFailure, notifyFailure } from "@/components/ui/toast";
+import { guide } from "@/features/onboarding/bridge";
 import { useDirectory } from "@/features/organizations/store";
 import { attempt } from "@/lib/attempt";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
@@ -54,18 +55,29 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   const [code, setCode] = useState("");
   const loginRef = useRef<ActiveLogin | null>(null);
 
+  async function loginSucceeded(label?: string) {
+    loginRef.current = null;
+    setLogin(null);
+    setCode("");
+    clearFailure(`runner-login-${provider}`);
+    await refresh();
+    appToast.success(
+      label
+        ? `'${label}' 프로필을 연결했어요.`
+        : `${providerName(provider, true)} 프로필 로그인을 완료했어요.`,
+    );
+    await attempt(
+      async () => {
+        if (!(await guide.load()).runner) await guide.recordRunner(provider);
+      },
+      (cause) => notifyFailure("guide-runner", cause, "연결 가이드에 AI를 저장하지 못했어요."),
+    );
+  }
+
   useHostEvent("t2e:onboarding-login", (payload) => {
     if (!payload || payload.runner !== provider) return;
     if (!loginRef.current || loginRef.current.id !== payload.id) return;
-    if (payload.state === "succeeded") {
-      loginRef.current = null;
-      setLogin(null);
-      setCode("");
-      clearFailure(`runner-login-${provider}`);
-      void refresh();
-      appToast.success(`${providerName(provider, true)} 프로필 로그인을 완료했어요.`);
-      return;
-    }
+    if (payload.state === "succeeded") return void loginSucceeded();
     if (payload.state === "cancelled" || payload.state === "failed") {
       loginRef.current = null;
       setLogin(null);
@@ -93,7 +105,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
 
   const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
   const orgLabel = (id: string | null) => (id ? (orgs.find((o) => o.id === id)?.name ?? id) : null);
-  const visibleProfiles = state ? filterVisibleProfiles(state.profiles, hide) : [];
+  const visibleProfiles = filterVisibleProfiles(state.profiles, hide);
 
   async function runBusy(failureId: string, fallback: string, work: () => Promise<void>) {
     if (busy) return;
@@ -168,33 +180,15 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   }
 
   async function handleLogin(profile: RunnerProfile) {
-    if (busy || login) return;
-    setBusy(true);
-    setCode("");
-    clearFailure(`runner-login-${provider}`);
-    await attempt(
-      async () => {
-        const started = await startProfileLogin({ runner: provider, profileId: profile.id });
-        if (started.state === "succeeded" || !started.id) {
-          await refresh();
-          appToast.success(`'${profile.label}' 프로필을 연결했어요.`);
-          return;
-        }
-        const active: ActiveLogin = {
-          id: started.id,
-          profileId: profile.id,
-          state: started.state,
-        };
-        loginRef.current = active;
-        setLogin(active);
-      },
-      async (cause) => {
-        notifyFailure(`runner-login-${provider}`, cause, "프로필 로그인을 시작하지 못했어요.");
-      },
-      async () => {
-        setBusy(false);
-      },
-    );
+    if (login) return;
+    await runBusy(`runner-login-${provider}`, "프로필 로그인을 시작하지 못했어요.", async () => {
+      setCode("");
+      const started = await startProfileLogin({ runner: provider, profileId: profile.id });
+      if (started.state === "succeeded" || !started.id) return loginSucceeded(profile.label);
+      const active = { id: started.id, profileId: profile.id, state: started.state };
+      loginRef.current = active;
+      setLogin(active);
+    });
   }
 
   return (
@@ -315,7 +309,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                         setEditOrg(profile.orgId ?? "");
                       }}
                     >
-                      이름 변경
+                      편집
                     </Button>
                     {profile.connected && (
                       <Button
@@ -359,13 +353,12 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                     await submitProfileLoginCode(login.id, code.trim());
                     setCode("");
                   },
-                  async (cause) => {
+                  (cause) =>
                     notifyFailure(
                       `runner-login-${provider}`,
                       cause,
                       "인증 코드를 보내지 못했어요.",
-                    );
-                  },
+                    ),
                 );
               }}
             >
@@ -386,9 +379,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                 type="button"
                 size="xs"
                 variant="outline"
-                onClick={() => {
-                  window.open(safeUrl, "_blank", "noopener,noreferrer");
-                }}
+                onClick={() => window.open(safeUrl, "_blank", "noopener,noreferrer")}
               >
                 링크 열기
               </Button>

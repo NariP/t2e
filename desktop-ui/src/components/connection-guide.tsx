@@ -1,3 +1,7 @@
+import { notifyFailure } from "@/components/ui/toast";
+import { guide } from "@/features/onboarding/bridge";
+import { type Language, runnerChoices } from "@/features/onboarding/model";
+import { attempt } from "@/lib/attempt";
 import { ignoreOptional } from "@/lib/error-text";
 import { isTauri } from "@tauri-apps/api/core";
 import {
@@ -9,7 +13,6 @@ import {
   useEffect,
   useState,
 } from "react";
-import { readProfileSection } from "../features/bridge/profile";
 import { signals } from "../lib/signals";
 import { useWindowEvent } from "../lib/use-event";
 import { AgentMark } from "./agent-mark";
@@ -19,14 +22,30 @@ import { Input } from "./ui/input";
 import "./connection-guide.css";
 
 const Guide = lazy(() => import("../../onboarding.mjs"));
-type Language = "en" | "ko";
+function defaultLanguage(): Language {
+  return navigator.language?.toLowerCase().startsWith("ko") ? "ko" : "en";
+}
+
+async function finishIfConnected(language: Language) {
+  const state = await guide.load();
+  if (state.guideFinished) return;
+  if (!state.runner) {
+    const engines = await guide.engines();
+    const connected = runnerChoices.find(({ id }) => engines?.[id]?.subscription === true);
+    if (!connected) return;
+    await guide.recordRunner(connected.id);
+  }
+  if (!state.language) await guide.language(language);
+  await guide.finish();
+}
+
 const Title = createContext("T2E connection guide");
 export function ConnectionGuideLabel() {
   return useContext(Title);
 }
 export function ConnectionGuide({ children }: { children?: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const [language, setLanguage] = useState<Language>("en");
+  const [language, setLanguage] = useState<Language>(defaultLanguage);
   const sync = () => signals.guideChange.send();
   useWindowEvent("storage", (event) => {
     if (event.key === null || event.key === "t2e.profile.onboarding") sync();
@@ -39,11 +58,9 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
     async function read(reason: "startup" | "manual" | "change") {
       revision += 1;
       const current = revision;
-      const state = await readProfileSection<{ language?: Language; guideFinished: boolean }>(
-        "onboarding",
-      );
+      const state = await guide.load();
       if (current !== revision) return;
-      setLanguage(state?.language === "ko" ? "ko" : "en");
+      setLanguage(state.language ?? defaultLanguage());
       const finished = state?.guideFinished === true;
       if (reason === "manual") setOpen(true);
       else if (reason === "startup")
@@ -66,12 +83,25 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       offChange();
     };
   }, []);
+  function onOpenChange(next: boolean) {
+    setOpen(next);
+    if (next) return;
+    void attempt(
+      () => finishIfConnected(language),
+      (cause) => {
+        notifyFailure("guide-close", cause, {
+          ko: "연결 가이드 완료 상태를 저장하지 못했어요.",
+          en: "Could not save setup progress.",
+        });
+      },
+    );
+  }
   const ko = language === "ko";
   const title = ko ? "티투이 연결 가이드" : "T2E connection guide";
   return (
     <Title.Provider value={title}>
       {children}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           className="connection-guide"
           lang={language}

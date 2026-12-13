@@ -12,14 +12,35 @@
 
 ### macOS 앱 설치 (Beta)
 
-1. Releases에서 서명·공증된 `.dmg`를 내려받아 `t2e.app`을 `/Applications`로 옮겨 실행합니다.
-2. 첫 실행 가이드에서 사용할 AI 실행기의 격리 프로필을 연결하거나, 설정에서 커스텀 API 프로바이더를 등록합니다.
-3. 이후 업데이트는 내장된 `tauri-plugin-updater`가 서명을 검증한 뒤 앱 안에서 교체 및 재시작까지 처리합니다.
-4. *(선택)* 데스크톱 화면 제어 기능을 사용할 경우 **시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용**에서 접근을 허용해 주세요.
+[GitHub Releases](https://github.com/NariP/t2e/releases)에서 서명과 Apple 공증을 마친 `.dmg`를 내려받아 `t2e.app`을 `/Applications`로 옮긴 뒤 실행하세요. 연결 가이드는 세 단계로 진행됩니다.
+
+1. **AI 연결**\
+   CLI 실행기를 선택하고 프로필을 연결하세요. 가이드가 기존 로그인 정보를 찾으면 그대로 이어서 사용할 수 있습니다.
+2. **표시 언어**\
+   한국어나 영어를 선택하세요.
+3. **크롬 연결 (선택)**\
+   브라우저 작업에 쓸 Chrome 프로필을 연결하거나 **나중에 연결**을 선택하세요.
+
+커스텀 모델을 쓰려면 **설정 → AI · 프로필**에서 제공자를 등록하고 채팅 입력창의 모델 설정에서 선택하세요. macOS 데스크톱을 직접 제어하려면 **시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용**에서 t2e를 허용하세요. 앱 내 업데이트는 `tauri-plugin-updater`가 배포 서명을 검증한 뒤 설치합니다.
+
+### 선택형 커넥터 설치
+
+**설정 → 애드온 → 추천 목록**에서 **추천 목록 새로고침**을 누른 뒤 원하는 커넥터의 **확인** 버튼을 누르세요. 저장소와 커밋, 실행할 동작을 검토하고 **설치할 조직**을 선택한 뒤 **설치**를 누르세요.
+
+앱에는 Mixpanel 템플릿이 포함됩니다. 아래 6개 커넥터는 조직별로 따로 설치합니다. [추천 목록](marketplace/recommended.json)은 각 패키지 ID와 하위 경로를 [NariP/t2e-registry](https://github.com/NariP/t2e-registry/tree/80fff4c4892685cb80c75b75694864e1909ce325/packages)의 검토된 커밋에 고정합니다.
+
+| 커넥터 | 레지스트리 내 경로 |
+| --- | --- |
+| BytePlus video | `packages/byteplus-video` |
+| MiniMax image and video | `packages/minimax-creative` |
+| Gemini text editing | `packages/gemini-polish` |
+| Mureka music | `packages/mureka-music` |
+| Seedance video | `packages/seedance-video` |
+| Open-Meteo forecast | `packages/weather-forecast` |
 
 ### 소스에서 실행
 
-**macOS 14+**, **Node.js `>=24.12.0`**, **`pnpm@12.15.0`**, **Rust / Cargo**, **Xcode Command Line Tools**(`swiftc`)가 필요합니다.
+macOS 14 이상(Apple Silicon)에서 **Node.js `>=24.12.0`**, **`pnpm@12.15.0`**, **Rust / Cargo**, **Xcode Command Line Tools**(`swiftc`)를 준비하고 저장소 루트에서 실행하세요.
 
 ```sh
 pnpm install
@@ -27,27 +48,34 @@ pnpm build
 pnpm dev:profile
 ```
 
-> `pnpm dev:profile`은 기본 작업 공간을 건드리지 않고 종료 시 정리되는 임시 격리 프로필 창을 엽니다.
+`pnpm build`는 타입을 검사하고 UI를 빌드한 뒤 브리지와 앱 리소스를 준비합니다. `pnpm dev:profile`은 격리된 임시 프로필로 Tauri 앱을 실행합니다. 이 프로필에서는 개인 CLI 로그인이 비활성화되며 앱을 종료하면 임시 프로필이 삭제됩니다.
 
 ---
 
 ## 지원 실행기 및 모델
 
-| 구분 | 지원 연동 | 주요 기능 |
+| 유형 | 지원 대상 | 실행 방식 |
 | --- | --- | --- |
-| **CLI 실행기** | **Claude Code**, **Codex**, **Gemini** | 실행기별 다중 격리 프로필 전환, 대화별 프로필 고정 |
-| **커스텀 프로바이더** | **OpenAI 호환**, **Anthropic API**, **Ollama**, **LM Studio** | Keychain 기반 금고 인증, Prompt Cache 친화적 정적 행동 보정 |
+| CLI | Claude Code(`claude`), Codex(`codex`), Gemini(Antigravity의 `agy`) | 터미널 로그인과 분리된 여러 프로필을 관리하고 세션마다 프로필을 고정할 수 있습니다. |
+| 커스텀 API | OpenAI 호환 엔드포인트, Anthropic API | 채팅이 속한 조직을 기준으로 제공자와 금고의 키 별칭을 조회합니다. |
+| 로컬 모델 서버 | Ollama, LM Studio | OpenAI 호환 방식으로 연결하고 서버가 키를 요구할 때 금고 별칭을 지정합니다. |
 
 ---
 
 ## 주요 특징
 
-- **멀티 에이전트 오케스트레이션 & Swarm Board (`/swarm`)**: 병렬 세션을 운영하고, 봇 생성·책임 변경 제안 및 작업용 프로젝트 생성을 승인 카드로 검토하며 작업을 넘길 수 있습니다.
-- **프로젝트 기억 & 토큰 인사이트 (`/insights`)**: SQLite FTS5 기반 기억 인덱싱(`fact` / `preference` / `do_not`), 델타 컨텍스트 동기화, 실시간 토큰·캐시 적중률(`cacheHitRate`) 추적.
-- **로컬 우선 보안 & 단일 승인 경계**: macOS Keychain 래핑 금고(Vault) 암호화, 조직 단위 데이터·시크릿 격리, 민감한 쓰기·전송·업데이트에 대한 일회성 승인 토큰 검증.
-- **통합 데일리 워크벤치**: 오늘(Today), 일지·할 일(Journal), 알림함(Inbox), 루틴, 내장 브라우저 및 Chrome 페어링, 커넥터·애드온 스튜디오, 데스크톱 펫 제공.
-- **클라우드 서버 워커 (`t2e-worker`)**: GCP · OCI · AWS 커넥터 또는 SSH 호스트를 연결해 Mac이 잠든 상태에서도 루틴과 상시 애드온을 이어서 실행합니다.
-- **네이티브 macOS 완성도**: 코덱스 스타일 오버레이 타이틀바, 서명·공증된 `.dmg` 배포, 서명 검증 기반 인앱 자동 업데이트 지원.
+- **오늘 브리핑과 봇 작업**\
+  오늘 대화에서 **오늘 브리핑**을 누르면 입력창 위에 팝오버가 열립니다. 확인을 기다리는 항목과 실행 중인 작업, 열린 스레드의 수를 한눈에 볼 수 있습니다. 봇 대화에서는 같은 위치의 작업 팝오버에서 진행 상황을 확인하고 **크게 보기**로 전체 작업 패널을 엽니다.
+- **macOS 화면 구성**\
+  높이 40px의 오버레이 헤더에 창 제어 버튼과 32px 작업 버튼을 나란히 배치했습니다. 오른쪽 패널은 헤더 바로 아래에서 시작합니다.
+- **에이전트 병렬 실행**\
+  `/swarm`에서 여러 세션을 조율하고 작업을 넘길 수 있습니다. 같은 워크벤치에서 루틴, 받은 편지함, 저널, 할 일을 관리합니다.
+- **프로젝트 기억과 사용량**\
+  SQLite FTS5로 사실, 선호, 금지 사항을 검색하고 컨텍스트의 변경분만 전달합니다. `/insights`에서 토큰 사용량과 캐시 적중률을 확인합니다.
+- **승인과 인증 정보**\
+  macOS 키체인으로 보호하는 로컬 금고가 조직별로 인증 정보를 분리합니다. 승인 카드는 전송, 쓰기, 업데이트 등 개별 동작에 일회용 승인 토큰을 연결합니다.
+- **클라우드 워커**\
+  GCP, OCI, AWS 또는 직접 지정한 SSH 호스트에 `t2e-worker`를 배치하면 Mac이 잠든 동안에도 예약 루틴과 상시 애드온을 실행할 수 있습니다.
 
 ---
 
@@ -61,7 +89,7 @@ flowchart LR
     Host --> Vault["Vault + macOS Keychain"]
     Host --> Bridge["Agent Bridge"]
     Bridge --> Runners["Claude Code, Codex, Gemini"]
-    Bridge --> Models["OpenAI / Anthropic / Ollama"]
+    Bridge --> Models["OpenAI-compatible / Anthropic API / Ollama / LM Studio"]
     Bridge -->|Tool Request| Host
     Host -->|Approval Card| UI
     Host --> Native["Browser, Simulator & Controls"]
@@ -70,25 +98,35 @@ flowchart LR
 
 | 경로 | 역할 |
 | --- | --- |
-| `desktop-ui/` | React 19 + React Compiler 기반 워크벤치 UI, 패널, 승인 카드 |
-| `src-tauri/` | Rust Tauri v2 호스트, SQLite 저장소, Keychain 금고, 권한 및 업데이터 |
-| `integrations/agent-bridge/` | 프롬프트 조립, 모델 힌트, 도구 호출 및 실행기 이벤트 어댑터 |
-| `integrations/worker/` | 원격 서버에서 루틴·애드온을 실행하는 `t2e-worker` |
-| `integrations/chrome-host/` | Chrome 페어링용 Native Messaging 호스트 |
-| `integrations/simulator/` | iOS · Android 시뮬레이터 제어 브리지 |
-| `connectors/` & `addons/` | 서비스 커넥터 템플릿, 스튜디오 애드온, 데스크톱 펫 |
-| `vendor/` | 버전 고정된 에이전트·UI·모바일·작업 큐 키트 |
+| [`desktop-ui/`](desktop-ui/) | React 19 워크벤치, 연결 가이드, 입력창 팝오버, 승인 카드 |
+| [`src-tauri/`](src-tauri/) | Tauri v2 Rust 호스트, SQLite 저장소, 키체인 기반 금고, 권한, 업데이터 |
+| [`connectors/`](connectors/) | `templates/`에 포함된 Mixpanel 및 Mixpanel 내보내기 기본 템플릿 |
+| [`marketplace/recommended.json`](marketplace/recommended.json) | `NariP/t2e-registry`에서 조직별로 설치하는 선택형 커넥터 6종의 검토 커밋, 패키지 ID, 하위 경로 |
+| [`addons/`](addons/) | 크리에이티브 스튜디오, 네이티브 제어, 데스크톱 펫 등 기본 애드온 |
+| [`integrations/agent-bridge/`](integrations/agent-bridge/) | CLI·API 라우팅, 프롬프트 구성, 모델별 행동 보정, 도구 호출, 실행기 이벤트 처리 |
+| [`integrations/agent-desktop/`](integrations/agent-desktop/README.md) | 손쉬운 사용 권한을 통한 Mac 앱 제어 |
+| [`integrations/worker/`](integrations/worker/README.md) | SSH로 연결하는 예약 루틴·애드온용 Linux 워커 |
+| [`integrations/remote-client/`](integrations/remote-client/README.md) | 원격 접속용 기기 페어링 |
+| [`integrations/chrome-extension/`](integrations/chrome-extension/) | `integrations/chrome-host/`의 네이티브 메시징 호스트와 연결하는 Chrome 확장 프로그램 |
+| [`integrations/simulator/`](integrations/simulator/) | iOS 및 Android 시뮬레이터 제어 |
+| [`integrations/mobile/`](integrations/mobile/) | 모바일 웹 앱 |
+| [`integrations/telegram/`](integrations/telegram/) | Telegram 브리지 |
+| [`integrations/webview/`](integrations/webview/) | 로그인 및 문의 양식 스크립트 |
+| [`vendor/`](vendor/) | 버전을 고정한 에이전트, UI, 모바일, 작업 큐 키트 |
 
 ### 검증 및 패키징
 
 | 명령어 | 용도 |
 | --- | --- |
-| `pnpm lint` | Biome(`noNestedTernary` 에러 적용), 아키텍처 경계 및 UI 가드 검사 |
-| `pnpm typecheck` | 루트 및 `desktop-ui` TypeScript 정적 타입 검사 |
-| `pnpm test:renderer` | `network-guard` 하 커맨드 계약·렌더러 액션·UI 단위 테스트 |
-| `pnpm check` | 린트, 타입 검사, React Compiler 리포트 및 오프라인 테스트 일괄 실행 |
+| `pnpm lint` | Biome, 아키텍처 경계, UI 가드 및 명세 검사 |
+| `pnpm typecheck` | 루트와 `desktop-ui`의 TypeScript 타입 검사 |
+| `pnpm test:renderer` | `network-guard` 적용 환경에서 커맨드 계약, 렌더러 액션 및 UI 테스트 |
+| `pnpm check` | 린트, 타입 검사, React Compiler 리포트 및 오프라인 테스트 |
 | `pnpm package:desktop` | 로컬 `.app` 번들 빌드 |
-| `pnpm package:release` | 릴리즈용 `.app`, `.dmg` 및 서명된 업데이터 아카이브 생성 |
+| `pnpm package:release` | 서명 설정을 사용해 배포용 `.app`, `.dmg` 및 업데이터 파일 빌드 |
+| `pnpm release:macos --repo NariP/t2e` | 배포 인증 정보로 macOS 앱 서명·공증 및 업데이트 메타데이터 준비 |
+
+GitHub Actions의 [`release.yml`](.github/workflows/release.yml)은 `v*` 태그를 푸시하거나 수동으로 실행하면 배포 절차를 시작합니다.
 
 </details>
 

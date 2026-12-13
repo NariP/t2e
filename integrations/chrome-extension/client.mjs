@@ -1,4 +1,4 @@
-import identity from "./identity.json" with { type: "json" };
+import identity from "./identity.mjs";
 import { PROTOCOL, httpUrl } from "./protocol.mjs";
 
 export function createProfileClient({ read, write, send }) {

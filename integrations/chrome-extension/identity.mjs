@@ -1,0 +1,6 @@
+export default {
+  host: "app.t2e.browser",
+  extensionId: "gipefmpknfkbglkeklchkoiigjfngpaf",
+  publicKey:
+    "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzp8asO16m6l+JkyzsgdRSfFbm7lJSmK63yHkF349S5YllsdvJJ1Z2lrlWCxjbfiQwmfAlSsxdKrNPft7zqcgf88GVoUzejUA67yYA5Kd/7j/YrmuFi1UBc0sRwLb2WlFIgshywr2w5qIooKj4D17a1OMn/+8Y+WsKpFRRrTx3lcpQWweStZD18RD6xnL/0723qhhMFTYj78QbNJz2a8wWxt7DwsL3R1irqYb43CN/PHNRAMTm2iFw8duEicDnjrM3riUTgQJyZ4oeUYDcx4mRhHr6aGlQXBsD5FrEOG3FUqzPklFkfmBXe1o+dik9/lUH/kHArRB0plNpL0eQyqEMwIDAQAB",
+};

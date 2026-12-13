@@ -32,21 +32,41 @@
 .transcript-meta .work-context {
   margin-block: 0;
 }
-.failed-draft {
-  display: grid;
+.work-message.user.is-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: min(85%, 680px);
+  margin: 8px max(0px, calc((100% - 780px) / 2)) 20px auto;
+  padding: 0;
+  background: transparent;
+}
+.failed-message-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
   gap: 6px;
-  padding: 10px 12px;
+  max-width: 100%;
+}
+.failed-message-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.work-message.user.is-failed .markdown {
+  border: 1px solid var(--status-error);
+  border-radius: 18px;
+  padding: 12px 16px;
   background: var(--secondary);
-  border-radius: 8px;
-  font-size: 13px;
-  overflow-wrap: anywhere;
 }
-.failed-draft :is(p, output:not([data-inline], [data-block])) {
-  margin: 0;
-  white-space: pre-wrap;
+.failed-message-row .markdown > :last-child {
+  margin-bottom: 0;
 }
-.failed-draft button {
-  justify-self: start;
+.failed-message-note {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--status-error);
 }
 .inquiry-progress {
   display: flex;

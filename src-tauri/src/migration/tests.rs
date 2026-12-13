@@ -620,3 +620,69 @@ fn organization_today_is_preserved_and_a_repeat_import_repairs_only_its_legacy_g
         "today"
     );
 }
+
+#[test]
+fn orphaned_bot_chat_sessions_fall_back_to_their_project_space() {
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let source_db = backup(source.path());
+    source_db
+        .execute(
+            "UPDATE workspace_entities SET body=json_set(body,'$.botId','deleted-bot','$.kind','bot-chat') WHERE kind='session'",
+            [],
+        )
+        .unwrap();
+    drop(source_db);
+    let staged = prepare(source.path()).unwrap();
+    let mut db = crate::workspace::model::database(target.path()).unwrap();
+    let orgs = BTreeMap::from([("hobby".into(), "personal".into())]);
+    let report = apply(&staged, &mut db, &orgs).unwrap();
+    assert_eq!(report.get("session"), Some(&1));
+    assert_eq!(report.get("message"), Some(&2));
+    let space: String = db
+        .query_row(
+            "SELECT space FROM threads WHERE id=?",
+            [target_id("session", "s1")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(space, target_id("project", "p1"));
+}
+
+#[test]
+fn assistant_today_routines_survive_migration_under_target_today_space() {
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let source_db = backup(source.path());
+    source_db
+        .execute(
+            "UPDATE workspace_entities SET body=json_set(body,'$.assistant',json('true'),'$.org','all') WHERE kind='project' AND id='p1'",
+            [],
+        )
+        .unwrap();
+    drop(source_db);
+    fs::write(
+        source.path().join("routines.json"),
+        json!([
+            {
+                "id": "r-today",
+                "name": "Daily reminder",
+                "projectId": "p1",
+                "prompt": "Check daily items",
+                "nextRun": "2026-12-13T09:00:00+09:00",
+                "repeat": "daily",
+                "provider": "claude",
+                "enabled": true
+            }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let staged = prepare(source.path()).unwrap();
+    let mut db = crate::workspace::model::database(target.path()).unwrap();
+    let orgs = BTreeMap::from([("all".into(), "personal".into())]);
+    let report = apply(&staged, &mut db, &orgs).unwrap();
+    assert_eq!(report.get("routine"), Some(&1));
+    let routines = crate::routines::model::list(&db, "personal").unwrap();
+    assert_eq!(routines[0]["spec"]["project"], "today:personal");
+}

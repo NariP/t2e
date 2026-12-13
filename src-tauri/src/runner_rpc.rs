@@ -1,8 +1,10 @@
 use crate::process_guard::ChildGuard;
 use serde_json::{json, Value};
 use std::{
+    env,
     io::{BufRead, BufReader, Read, Seek, Write},
     os::unix::process::CommandExt,
+    path::Path,
     process::{ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
@@ -14,7 +16,49 @@ pub(crate) struct Client {
     deadline: Instant,
     seq: u32,
 }
+
+fn ensure_program_path(cmd: &mut Command) {
+    let explicit = cmd.get_envs().find(|(key, _)| *key == "PATH");
+    let base = match explicit {
+        Some((_, value)) => value.map(ToOwned::to_owned),
+        None => env::var_os("PATH"),
+    };
+    let program = Path::new(cmd.get_program());
+    let real = program.canonicalize().ok();
+    let mut paths = Vec::new();
+    let mut append = |dir: &Path| {
+        if !paths.iter().any(|path| path == dir) {
+            paths.push(dir.to_owned());
+        }
+    };
+    for dir in [program.parent(), real.as_deref().and_then(Path::parent)]
+        .into_iter()
+        .flatten()
+        .filter(|dir| !dir.as_os_str().is_empty())
+    {
+        append(dir);
+    }
+    if let Some(base) = base {
+        for dir in env::split_paths(&base) {
+            append(&dir);
+        }
+    }
+    if explicit.is_none() {
+        let node = crate::onboarding::find_program("node", &[]).ok();
+        if let Some(dir) = node.as_deref().and_then(Path::parent) {
+            append(dir);
+        }
+    }
+    if paths.is_empty() {
+        return;
+    }
+    if let Ok(path) = env::join_paths(paths) {
+        cmd.env("PATH", path);
+    }
+}
+
 pub(crate) fn subscription_only(cmd: &mut Command) {
+    ensure_program_path(cmd);
     for key in [
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -182,5 +226,41 @@ impl Client {
             }
             event(v)?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::{symlink, PermissionsExt},
+    };
+
+    #[test]
+    fn subscription_only_prepends_link_and_real_directories_once_to_explicit_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let bin = root.join("bin");
+        let real = root.join("real");
+        fs::create_dir(&bin).unwrap();
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("codex"), "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(real.join("codex"), fs::Permissions::from_mode(0o700)).unwrap();
+        symlink(real.join("codex"), bin.join("codex")).unwrap();
+        let mut cmd = Command::new(bin.join("codex"));
+        cmd.env("PATH", "/usr/bin:/bin");
+        subscription_only(&mut cmd);
+        subscription_only(&mut cmd);
+        let path = cmd
+            .get_envs()
+            .find(|(key, _)| *key == "PATH")
+            .unwrap()
+            .1
+            .unwrap();
+        assert_eq!(
+            env::split_paths(path).collect::<Vec<_>>(),
+            [bin, real, "/usr/bin".into(), "/bin".into()]
+        );
     }
 }

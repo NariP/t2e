@@ -35,7 +35,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { BotFlowsLive as BotFlowsLiveView } from "./bot-flows-live";
 import { BotTaskApprovals as BotTaskApprovalsView } from "./bot-task-approvals";
 import { CaptureReceipts as CaptureReceiptsView } from "./capture-receipts";
 import { ChatMarkdown } from "./chat-blocks/markdown";
@@ -53,7 +52,6 @@ import { type BotRow, earlierChatIds, useBots, useSessionsById } from "@/lib/bot
 import type { Session } from "@/lib/workspace";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
 
-const BotFlowsLive = memo(BotFlowsLiveView);
 const BotTaskApprovals = memo(BotTaskApprovalsView);
 const CaptureReceipts = memo(CaptureReceiptsView);
 const FollowupList = memo(FollowupListView);
@@ -447,10 +445,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
       {replyIndex < 0 && beforeReply}
       <InquiryProgress sessionId={session.id} />
       {session.kind === "bot-chat" && (
-        <>
-          <BotFlowsLive sessionId={session.id} />
-          <BotTaskApprovals sessionId={session.id} canExecute={canExecute} />
-        </>
+        <BotTaskApprovals sessionId={session.id} canExecute={canExecute} />
       )}
       {thinking && (
         <div className="reply-thinking">

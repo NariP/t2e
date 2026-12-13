@@ -4,7 +4,7 @@ import { access, lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import identity from "./identity.json" with { type: "json" };
+import identity from "./identity.mjs";
 
 async function read(file, check) {
   try {

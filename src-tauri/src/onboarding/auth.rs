@@ -438,6 +438,50 @@ mod tests {
     }
 
     #[test]
+    fn n01_codex_status_finds_sibling_and_nvm_node_with_minimal_path() {
+        const CHILD: &str = "T2E_TEST_MINIMAL_CODEX_PATH";
+        if std::env::var_os(CHILD).is_none() {
+            let home = tempfile::tempdir().unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(CHILD, "1")
+                .env("HOME", home.path())
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        }
+
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let bin = home.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let node = bin.join("node");
+        fs::rename(script(&bin, r#"exec /bin/sh "$@""#), &node).unwrap();
+        let codex = bin.join("codex");
+        fs::write(
+            &codex,
+            "#!/usr/bin/env node\n[ \"$*\" = 'login status' ] || exit 1\necho 'Logged in using ChatGPT' >&2\n",
+        )
+        .unwrap();
+        fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
+        let status = || {
+            CodexAuthAdapter
+                .check_subscription_in(&codex, &home, None)
+                .subscription
+        };
+        assert_eq!(status(), Subscription::Active);
+        let nvm = home.join(".nvm/versions/node/v22.0.0/bin");
+        fs::create_dir_all(&nvm).unwrap();
+        fs::rename(node, nvm.join("node")).unwrap();
+        assert_eq!(status(), Subscription::Active);
+    }
+
+    #[test]
     fn n01_registry_maps_every_runner_to_its_own_adapter_with_fixed_login_commands() {
         for (id, program, login) in [
             (RunnerId::Claude, "claude", &["auth", "login"][..]),
