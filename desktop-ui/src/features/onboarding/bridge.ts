@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { isMissingCommand, optionalRead } from "@/lib/error-text";
+import { fetchRunnerProfilesStatus } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { readProfileSection, writeProfileSection } from "../bridge/profile";
@@ -45,6 +46,7 @@ export const guide = createGuide({
     isTauri()
       ? optionalRead(() => invoke<EnginesStatus>("engines_status"), null)
       : Promise.resolve(null),
+  runnerProfiles: fetchRunnerProfilesStatus,
   candidates: () => native<ChromeProfile[]>("onboarding_candidates"),
   pairStart: (organizationId, profileId) =>
     native<PairTicket>("chrome_pair_start", { organizationId, profileId }),

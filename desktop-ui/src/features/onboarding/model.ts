@@ -1,3 +1,5 @@
+import type { RunnerProfilesStatus } from "@/lib/runner-profiles";
+
 export const runnerChoices = [
   { id: "claude", name: "Claude Code" },
   { id: "codex", name: "Codex" },
@@ -29,6 +31,9 @@ export type LoginStart = {
 export type EngineStatus = {
   installed: boolean;
   subscription: boolean;
+  activeProfileId?: string;
+  activeProfileLabel?: string;
+  accountHint?: string;
 };
 export type EnginesStatus = {
   nodeFound: boolean;
@@ -50,6 +55,7 @@ export type GuideHost = {
   submitCode?(id: string, code: string): Promise<void>;
   cancelLogin?(id: string): Promise<void>;
   engines?(): Promise<EnginesStatus | null>;
+  runnerProfiles?(): Promise<RunnerProfilesStatus | null>;
   candidates(): Promise<ChromeProfile[]>;
   pairStart(org: string, id: string): Promise<PairTicket>;
   pairStatus(org: string, id: string): Promise<PairStatus>;
@@ -102,6 +108,7 @@ export function createGuide(host: GuideHost) {
     engines() {
       return host.engines ? host.engines() : Promise.resolve(null);
     },
+    runnerProfiles: () => host.runnerProfiles?.() ?? Promise.resolve(null),
     language(language: Language) {
       return update((state) => {
         if (!state.runner) throw new Error("Connect an AI subscription first.");
