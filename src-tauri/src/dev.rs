@@ -47,6 +47,41 @@ pub fn isolated() -> bool {
     std::env::var_os("T2E_DEV_INSTANCE").is_some_and(|v| v == "1")
 }
 
+pub fn bundle_identifier_from_plist(plist: &str) -> &'static str {
+    let key = "<key>CFBundleIdentifier</key>";
+    let Some(pos) = plist.find(key) else {
+        return "app.t2e.desktop";
+    };
+    let rest = &plist[pos + key.len()..];
+    let Some(start) = rest.find("<string>") else {
+        return "app.t2e.desktop";
+    };
+    let value_start = &rest[start + "<string>".len()..];
+    let Some(end) = value_start.find("</string>") else {
+        return "app.t2e.desktop";
+    };
+    if value_start[..end].trim() == "app.t2e.desktop.dev" {
+        "app.t2e.desktop.dev"
+    } else {
+        "app.t2e.desktop"
+    }
+}
+
+pub fn bundle_identifier() -> &'static str {
+    let plist_path = std::env::current_exe().ok().and_then(|exe| {
+        exe.parent()?
+            .parent()
+            .map(|contents| contents.join("Info.plist"))
+    });
+    let Some(path) = plist_path else {
+        return "app.t2e.desktop";
+    };
+    match std::fs::read_to_string(path) {
+        Ok(contents) => bundle_identifier_from_plist(&contents),
+        Err(_) => "app.t2e.desktop",
+    }
+}
+
 pub fn permits(command: &str) -> bool {
     matches!(
         command,
@@ -154,5 +189,23 @@ mod tests {
         ] {
             assert!(!permits(action), "{action}");
         }
+    }
+
+    #[test]
+    fn bundle_identifier_defaults_to_release_and_recognizes_dev_plist() {
+        let dev_plist =
+            "<dict><key>CFBundleIdentifier</key><string>app.t2e.desktop.dev</string></dict>";
+        let release_plist =
+            "<dict><key>CFBundleIdentifier</key><string>app.t2e.desktop</string></dict>";
+        let other_plist = "<dict><key>CFBundleName</key><string>t2e.Dev</string></dict>";
+        assert_eq!(
+            bundle_identifier_from_plist(dev_plist),
+            "app.t2e.desktop.dev"
+        );
+        assert_eq!(
+            bundle_identifier_from_plist(release_plist),
+            "app.t2e.desktop"
+        );
+        assert_eq!(bundle_identifier_from_plist(other_plist), "app.t2e.desktop");
     }
 }

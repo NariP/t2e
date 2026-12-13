@@ -20,7 +20,9 @@ fn root_for_native() -> Result<PathBuf, String> {
     if let Some(root) = env::var_os("T2E_PROFILE_ROOT") {
         return Ok(root.into());
     }
-    Ok(home()?.join("Library/Application Support/app.t2e.desktop"))
+    Ok(home()?
+        .join("Library/Application Support")
+        .join(crate::dev::bundle_identifier()))
 }
 pub fn run_native_host_if_requested() -> bool {
     let Some(origin) = env::args().nth(1) else {

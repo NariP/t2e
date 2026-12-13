@@ -39,6 +39,21 @@
   font-size: 12px;
   color: var(--muted-foreground);
 }
+:root[data-app-channel="dev"] .compact-shell .header-date::after {
+  content: "DEV";
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--brand-foreground);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+  vertical-align: middle;
+}
 .compact-shell .topbar-right {
   gap: 2px;
 }

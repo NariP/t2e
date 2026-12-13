@@ -107,3 +107,8 @@ test("narrow windows clear the traffic lights and use the remaining height for t
   assert.equal(pane.top, "40px");
   assert.equal(pane.height, "calc(100dvh - 40px)");
 });
+
+test("dev channel bundles show a compact DEV badge after the header date", () => {
+  const badge = style(':root[data-app-channel="dev"] .compact-shell .header-date::after');
+  assert.equal(badge.content, '"DEV"');
+});
