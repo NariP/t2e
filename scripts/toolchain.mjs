@@ -22,10 +22,11 @@ const env = {
   PATH: [process.env.PATH, join(homedir(), ".cargo", "bin")].join(delimiter),
 };
 if (
-  command === "tauri" &&
-  args[0] === "build" &&
-  !args.includes("--debug") &&
-  !args.includes("-d")
+  (command === "tauri" &&
+    args[0] === "build" &&
+    !args.includes("--debug") &&
+    !args.includes("-d")) ||
+  (command === "cargo" && args[0] === "build" && args.includes("--release"))
 ) {
   const project = process.cwd();
   const roots = new Map();
