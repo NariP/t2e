@@ -42,7 +42,7 @@ export function ConnectorAccount({
     };
   }, [org, service, allowed]);
 
-  if (!allowed) return <p>Mac 앱에서 연결할 조직을 선택해 주세요.</p>;
+  if (!allowed) return <p>연결할 조직을 선택한 뒤 계정을 연결해 주세요.</p>;
   if (item)
     return service === "telegram" ? (
       <TelegramAccount item={item} organization={org} onConnected={onConnected} />

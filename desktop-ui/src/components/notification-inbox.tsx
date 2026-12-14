@@ -24,6 +24,12 @@ const names: Record<string, string> = {
   telegram: "Telegram",
   "google-calendar": "캘린더",
 };
+function resolveSettingsOrg(org: string, picked: string, organizations: { id: string }[]): string {
+  if (org !== "all") return org;
+  if (organizations.some((item) => item.id === picked)) return picked;
+  return organizations[0]?.id ?? "";
+}
+
 const lowPriorityMail = (n: Notice) =>
   n.service === "gmail" && ["promotion", "spam"].includes(n.classification?.label || "");
 function matchesFilter(n: Notice, filter: string) {
@@ -61,12 +67,17 @@ export function NotificationInbox({
   const [message, setMessage] = useState("");
   const [settings, setSettings] = useState(false);
   const { directory } = useDirectory();
+  const [settingsOrg, setSettingsOrg] = useState("");
+  const organizations = directory?.organizations ?? [];
+  const activeSettingsOrg = resolveSettingsOrg(org, settingsOrg, organizations);
+  const showPicker = org === "all" && organizations.length > 0;
   const [connectorsVersion, setConnectorsVersion] = useState(0);
   function handleConnected() {
     setConnectorsVersion((version) => version + 1);
     void refresh();
   }
-  const hasOrgSources = org !== "all" && state.sources.some((source) => source.org === org);
+  const orgSources = state.sources.filter((source) => source.org === activeSettingsOrg);
+  const hasOrgSources = orgSources.length > 0;
   async function act(action: () => Promise<unknown>) {
     setBusy(true);
     setMessage("");
@@ -149,14 +160,33 @@ export function NotificationInbox({
       {!remote && settings && (
         <div className="inbox-settings">
           <h3>수집 계정</h3>
-          {org !== "all" && (
+          {showPicker && (
+            <Select
+              label="설정할 조직"
+              value={activeSettingsOrg}
+              onValueChange={setSettingsOrg}
+              options={organizations.map(({ id, name }) => ({ value: id, label: name }))}
+            />
+          )}
+          {!activeSettingsOrg && <p>연결할 조직이 없어요. 먼저 조직을 추가해 주세요.</p>}
+          {activeSettingsOrg && (
             <div className="flex flex-wrap items-start gap-2">
-              <GoogleConnect org={org} onConnected={handleConnected} />
-              <GoogleConnect org={org} service="google-calendar" onConnected={handleConnected} />
-              <TelegramConnect org={org} onConnected={handleConnected} />
+              <GoogleConnect org={activeSettingsOrg} onConnected={handleConnected} />
+              <GoogleConnect
+                org={activeSettingsOrg}
+                service="google-calendar"
+                onConnected={handleConnected}
+              />
+              <TelegramConnect org={activeSettingsOrg} onConnected={handleConnected} />
             </div>
           )}
-          {hasOrgSources && <Collector key={org} org={org} language="ko" />}
+          {hasOrgSources && (
+            <Collector
+              key={`collector-${activeSettingsOrg}`}
+              org={activeSettingsOrg}
+              language="ko"
+            />
+          )}
           {state.collector && (
             <output>
               백그라운드 수집기 확인: {new Date(state.collector.checkedAt).toLocaleString("ko-KR")}{" "}
@@ -175,7 +205,7 @@ export function NotificationInbox({
             작성분), Figma는 지정 파일의 오늘 댓글을 가져옵니다. 캘린더는 구독 목록 중 선택된
             캘린더의 오늘 일정을 모읍니다.
           </p>
-          {state.sources.map((s) => (
+          {orgSources.map((s) => (
             <article className="tool-card" key={s.id}>
               <strong>
                 {s.label} · {names[s.service]}
@@ -212,20 +242,16 @@ export function NotificationInbox({
               </Button>
             </article>
           ))}
-          {org === "all" ? (
-            <p>조직을 선택하면 수집 계정을 추가할 수 있어요.</p>
-          ) : (
-            directory && (
-              <Sources
-                key={org}
-                org={org}
-                language="ko"
-                accounts={directory.accounts}
-                refreshKey={connectorsVersion}
-                onVault={onVault}
-                onDone={() => void refresh()}
-              />
-            )
+          {directory && activeSettingsOrg && (
+            <Sources
+              key={activeSettingsOrg}
+              org={activeSettingsOrg}
+              language="ko"
+              accounts={directory.accounts}
+              refreshKey={connectorsVersion}
+              onVault={onVault}
+              onDone={() => void refresh()}
+            />
           )}
           <details>
             <summary>계정 연결에 필요한 권한</summary>

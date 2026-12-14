@@ -834,3 +834,63 @@ test("inbox notices display timestamp and original link when present, omit link 
     "manual sync check time kept after restart",
   );
 });
+
+test("all organizations keeps the inbox global while connections and sources follow the settings picker", async (t) => {
+  const account = {
+    id: "team-key",
+    owner: "team",
+    scope: ["team"],
+    label: "Team Slack",
+    service: "slack",
+  };
+  const organizations = directory([account], []);
+  organizations.current = null;
+  organizations.organizations.push({
+    id: "team",
+    name: "Team",
+    color: organizations.organizations[0].color,
+  });
+  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const { view } = app;
+  await openSettings(view);
+  const panel = await view.find(() => view.doc.querySelector(".inbox-settings"), "settings");
+  const picker = panel.querySelector('[aria-label="설정할 조직"]');
+  assert.ok(picker, "inline organization picker");
+  assert.equal(picker.textContent, "Personal");
+  assert.ok(!panel.textContent.includes("조직을 선택하면 수집 계정을 추가할 수 있어요."));
+  const h = ui(view);
+  await view.button("Gmail 커넥터 연결");
+  await view.button("Telegram 커넥터 연결");
+  await choose(view, h, "설정할 조직", "Team");
+  for (const name of ["Gmail", "Google Calendar", "Telegram"]) {
+    await view.click(`${name} 커넥터 연결`);
+  }
+  const installs = () =>
+    app.backend.calls.filter(
+      (c) => c.command === "artifact_library" && c.args.request.op === "install",
+    );
+  await view.find(() => installs().length === 3, "three connector installations");
+  assert.deepEqual(
+    installs().map((c) => c.args.request.context.organization),
+    ["team", "team", "team"],
+  );
+  await register(view, h, "Slack", { account: account.label, target: "C123" });
+  await view.find(
+    () => panel.querySelector("article")?.textContent.includes("Slack"),
+    "team source",
+  );
+  await view.button("백그라운드 수집 켜기");
+  const sources = (organization) =>
+    app.backend.invoke("inbox_action", { request: { kind: "sources", organization } });
+  assert.equal((await sources("team"))[0].account, account.id);
+  assert.deepEqual(await sources(org), []);
+  await choose(view, h, "설정할 조직", "Personal");
+  await view.button("Gmail 커넥터 연결");
+  await view.button("Telegram 커넥터 연결");
+  assert.equal(panel.querySelector("article")?.textContent, undefined);
+  assert.equal(h.byText("button", "백그라운드 수집 켜기")?.textContent, undefined);
+  assert.equal(
+    (await app.backend.invoke("read_profile_section", { section: "organizations" })).current,
+    null,
+  );
+});
