@@ -509,9 +509,22 @@ impl Manifest {
                         }
                         Provider::GoogleGmail => {
                             base_url == "https://www.googleapis.com"
-                                && a.path == "/gmail/v1/users/me/messages"
-                                && matches!(a.id.as_str(), "important" | "unread")
-                                && a.operation == Operation::Read
+                                && matches!(
+                                    (a.id.as_str(), &a.operation, a.path.as_str()),
+                                    (
+                                        "unread" | "important",
+                                        Operation::Read,
+                                        "/gmail/v1/users/me/messages"
+                                    ) | (
+                                        "send",
+                                        Operation::Create,
+                                        "/gmail/v1/users/me/messages/send"
+                                    ) | (
+                                        "delete",
+                                        Operation::Delete,
+                                        "/gmail/v1/users/me/messages"
+                                    )
+                                )
                         }
                     };
                     if *requires_auth == matches!(adapter, Provider::OpenMeteo)

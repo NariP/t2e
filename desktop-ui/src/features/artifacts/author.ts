@@ -202,6 +202,18 @@ export function gmailBundle(): Bundle {
           operation: "read",
           path: "/gmail/v1/users/me/messages",
         },
+        {
+          id: "send",
+          title: "Send mail",
+          operation: "create",
+          path: "/gmail/v1/users/me/messages/send",
+        },
+        {
+          id: "delete",
+          title: "Delete mail",
+          operation: "delete",
+          path: "/gmail/v1/users/me/messages",
+        },
       ],
     },
   };

@@ -19,15 +19,29 @@ type Receipt = {
   service: string;
   connector: string;
 };
-export function GoogleAccount({
-  item,
-  organization,
-  onConnected,
-}: { item: Artifact; organization: string; onConnected?: () => void }) {
+type GoogleAccountProps = { item: Artifact; organization: string; onConnected?: () => void };
+
+export function GoogleAccount(props: GoogleAccountProps) {
+  return <GoogleAccountForm key={`${props.organization}:${props.item.id}`} {...props} />;
+}
+
+function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountProps) {
   const t = useText();
   const [label, setLabel] = useState(item.bundle.manifest.name);
   const isMail = item.bundle.manifest.provider === "googleGmail";
-  const [service, setService] = useState(isMail ? "gmail" : "calendarRead");
+  const permissionLabel = isMail
+    ? t("Gmail permissions", "Gmail 권한")
+    : t("Calendar permissions", "캘린더 권한");
+  const permissions = isMail
+    ? [
+        { value: "gmailEdit", label: t("Read, send, and delete mail", "메일 보기·발송·삭제") },
+        { value: "gmail", label: t("Read mail only", "메일 보기만") },
+      ]
+    : [
+        { value: "calendarEdit", label: t("Read and edit events", "일정 보기와 편집") },
+        { value: "calendarRead", label: t("Read events", "일정 보기") },
+      ];
+  const [service, setService] = useState(isMail ? "gmailEdit" : "calendarEdit");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [session, setSession] = useState<string | null>(null);
@@ -136,20 +150,16 @@ export function GoogleAccount({
         {t("Account name", "계정 이름")}{" "}
         <Input value={label} onChange={(e) => setLabel(e.target.value)} />
       </Label>
-      {!isMail && (
-        <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-          {t("Calendar permissions", "캘린더 권한")}{" "}
-          <Select
-            label={t("Calendar permissions", "캘린더 권한")}
-            value={service}
-            onValueChange={setService}
-            options={[
-              { value: "calendarRead", label: t("Read events", "일정 보기") },
-              { value: "calendarEdit", label: t("Read and edit events", "일정 보기와 편집") },
-            ]}
-          />
-        </Label>
-      )}
+      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
+        {permissionLabel}{" "}
+        <Select
+          label={permissionLabel}
+          value={service}
+          disabled={!!session}
+          onValueChange={setService}
+          options={permissions}
+        />
+      </Label>
       <Button disabled={!label.trim() || !!session} onClick={() => void signIn()}>
         {t("Sign in with Google", "Google로 로그인")}
       </Button>
