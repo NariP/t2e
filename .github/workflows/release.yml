@@ -67,6 +67,9 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Extract release notes from CHANGELOG
+        run: node scripts/release-notes.mjs --version "${{ steps.plan.outputs.version }}" --output "$RUNNER_TEMP/release-notes.md"
+
       - name: Import signing certificate
         if: ${{ !inputs.dry_run }}
         env:
@@ -101,7 +104,7 @@ jobs:
         run: |
           set -euo pipefail
           : "${APPLE_ID:?Missing APPLE_ID}" "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}" "${APPLE_APP_PASSWORD:?Missing APPLE_APP_PASSWORD}"
-          node scripts/release-macos.mjs --repo "$GITHUB_REPOSITORY" --version "$VERSION"
+          node scripts/release-macos.mjs --repo "$GITHUB_REPOSITORY" --version "$VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
 
       - name: Remove temporary certificate and keychain
         if: always()
@@ -120,6 +123,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           prerelease: ${{ contains(steps.plan.outputs.version, '-') }}
           fail_on_unmatched_files: true
+          body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: true
           files: |
             .out/releases/${{ steps.plan.outputs.version }}/*.dmg

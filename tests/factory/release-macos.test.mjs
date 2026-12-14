@@ -8,6 +8,7 @@ import {
   buildReleasePlan,
   parseReleaseArgs,
   releaseUrls,
+  resolveReleaseNotes,
   verifyManifestVersions,
 } from "../../scripts/release-macos.mjs";
 
@@ -15,11 +16,16 @@ const repo = "example/t2e";
 const version = "0.1.0-beta.1";
 const arch = "darwin-aarch64";
 const cli = "scripts/release-macos.mjs";
-const run = (args, env) =>
-  spawnSync(process.execPath, ["--import", "./tests/fixtures/network-guard.mjs", cli, ...args], {
-    env: { PATH: "", ...env },
-    encoding: "utf8",
-  });
+const run = (args, env, cwd) =>
+  spawnSync(
+    process.execPath,
+    ["--import", resolve("tests/fixtures/network-guard.mjs"), resolve(cli), ...args],
+    {
+      cwd,
+      env: { PATH: "", ...env },
+      encoding: "utf8",
+    },
+  );
 
 test("release flags accept pnpm's separator, environment defaults and explicit overrides", () => {
   const defaults = parseReleaseArgs([], { GITHUB_REPOSITORY: repo });
@@ -150,6 +156,69 @@ test("the plan lists all helpers and only skips notarization when requested", ()
   assert.ok(skipped.steps.includes("audit"));
 });
 
+async function releaseFixture(t) {
+  await mkdir(".out", { recursive: true });
+  const root = await mkdtemp(resolve(".out/release-fixture-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const folder of ["desktop-ui", "src-tauri"]) await mkdir(join(root, folder));
+  for (const file of ["package.json", "desktop-ui/package.json", "src-tauri/tauri.conf.json"])
+    await writeFile(join(root, file), JSON.stringify({ version }));
+  await writeFile(join(root, "src-tauri/Cargo.toml"), manifests(version).cargoToml);
+  return root;
+}
+
+test("notes prefer explicit text, then a nonempty file, then the matching changelog section", async (t) => {
+  const root = await releaseFixture(t);
+  assert.equal(await resolveReleaseNotes({}, version, root), "");
+  const changelog = join(root, "CHANGELOG.md");
+  await writeFile(changelog, `## [${version}]\n\n- From changelog\n`);
+  assert.equal(await resolveReleaseNotes({}, version, root), "- From changelog");
+  await assert.rejects(resolveReleaseNotes({}, "1.0.0", root), /missing.*1\.0\.0/i);
+  const options = parseReleaseArgs(["--repo", repo, "--notes-file", "notes.md"]);
+  assert.equal(options.notesFile, "notes.md");
+  const file = join(root, options.notesFile);
+  await writeFile(file, " \n- From file\n");
+  assert.equal(await resolveReleaseNotes(options, version, root), "- From file");
+  await writeFile(file, "  \n");
+  await assert.rejects(resolveReleaseNotes(options, version, root), /empty/i);
+  assert.equal(
+    await resolveReleaseNotes({ ...options, notes: " Inline " }, version, root),
+    " Inline ",
+  );
+});
+
+test("dry-run accepts the matching release without exposing its body in the JSON plan", async (t) => {
+  const root = await releaseFixture(t);
+  await writeFile(
+    join(root, "CHANGELOG.md"),
+    `## [${version}]
+
+- Preview body
+`,
+  );
+  const result = run(["--repo", repo, "--dry-run"], {}, root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).version, version);
+  assert.doesNotMatch(result.stdout, /Preview body/);
+});
+
+test("dry-run and release reject missing or empty sections before requesting signing settings", async (t) => {
+  const root = await releaseFixture(t);
+  for (const [input, reason] of [
+    ["## [Unreleased]\n- Next", /missing/i],
+    [`## [${version}]\n\n`, /empty/i],
+  ]) {
+    await writeFile(join(root, "CHANGELOG.md"), input);
+    for (const flags of [[], ["--dry-run"]]) {
+      const result = run(["--repo", repo, ...flags], {}, root);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, reason);
+      assert.ok(result.stderr.includes(version));
+      assert.equal(result.stdout, "");
+    }
+  }
+});
+
 test("dry-run works without binaries or a key file and never prints credentials", async () => {
   const marker = randomUUID();
   const env = {
@@ -158,7 +227,7 @@ test("dry-run works without binaries or a key file and never prints credentials"
     TAURI_SIGNING_PRIVATE_KEY: marker,
     APPLE_APP_PASSWORD: marker,
   };
-  const result = run(["--dry-run", "--arch", arch], env);
+  const result = run(["--dry-run", "--arch", arch, "--notes", "Preview"], env);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(!result.stdout.includes(marker) && !result.stderr.includes(marker));
   const current = JSON.parse(await readFile("package.json", "utf8")).version;
@@ -174,7 +243,9 @@ test("dry-run works without binaries or a key file and never prints credentials"
 
 test("missing inputs fail before any build command and report only missing settings", () => {
   const marker = randomUUID();
-  const result = run(["--repo", repo, "--skip-notary"], { TAURI_SIGNING_PRIVATE_KEY: marker });
+  const result = run(["--repo", repo, "--skip-notary", "--notes", "Preview"], {
+    TAURI_SIGNING_PRIVATE_KEY: marker,
+  });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /APPLE_SIGNING_IDENTITY/);
   assert.match(result.stderr, /T2E_UPDATE_PUBLIC_KEY/);
@@ -194,6 +265,10 @@ test("mac release workflow validates tags, gates secrets and publication, and cl
     /contents: write/,
     /environment: mac-release/,
     /scripts\/release-macos\.mjs/,
+    /scripts\/release-notes\.mjs --version "\$\{\{ steps\.plan\.outputs\.version \}\}" --output "\$RUNNER_TEMP\/release-notes\.md"/,
+    /scripts\/release-macos\.mjs .*--notes-file "\$RUNNER_TEMP\/release-notes\.md"/,
+    /body_path: \$\{\{ runner\.temp \}\}\/release-notes\.md/,
+    /generate_release_notes: true/,
     /security create-keychain/,
     /security import/,
     /if: always\(\)[\s\S]+security delete-keychain/,
@@ -202,18 +277,18 @@ test("mac release workflow validates tags, gates secrets and publication, and cl
     /latest\.json/,
   ])
     assert.match(yaml, pattern);
+  const steps = yaml.split("      - name: ");
+  const extract = steps.findIndex((step) => step.includes("scripts/release-notes.mjs"));
+  assert.ok(extract > steps.findIndex((step) => step.includes("id: plan")));
+  assert.ok(extract < steps.findIndex((step) => step.startsWith("Import signing certificate")));
+  assert.doesNotMatch(steps[extract], /if:/);
   assert.doesNotMatch(yaml, /\/Users\/|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|\b[A-Z0-9]{10}\b/u);
 });
 
 test("a mocked release signs five helpers, audits, notarizes and replaces only a complete release", async (t) => {
-  await mkdir(".out", { recursive: true });
-  const root = await mkdtemp(resolve(".out/release-fixture-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await releaseFixture(t);
   const bin = join(root, "bin");
-  for (const folder of ["bin", "desktop-ui", "src-tauri"]) await mkdir(join(root, folder));
-  for (const file of ["package.json", "desktop-ui/package.json", "src-tauri/tauri.conf.json"])
-    await writeFile(join(root, file), JSON.stringify({ version }));
-  await writeFile(join(root, "src-tauri/Cargo.toml"), manifests(version).cargoToml);
+  await mkdir(bin);
   const marker = randomUUID();
   const key = join(root, "fixture.key");
   await writeFile(key, marker);
@@ -272,8 +347,6 @@ esac
         repo,
         "--updater-key",
         key,
-        "--notes",
-        "Release notes",
         ...extra,
       ],
       {
@@ -304,7 +377,7 @@ esac
     assert.deepEqual(await readdir(join(root, ".out/releases")), [version]);
   }
   await writeFile(join(root, "commands"), "");
-  const ok = execute("ok");
+  const ok = execute("ok", "--notes", "Release notes");
   assert.equal(ok.status, 0, ok.stderr);
   assert.deepEqual(
     (await readdir(dir)).sort(),
@@ -321,11 +394,17 @@ esac
     /pnpm package:release\ncodesign --verify\nnode scripts\/package-source.mjs\nnode scripts\/audit-distribution.mjs\ncodesign --force\nxcrun notarytool\nxcrun stapler\nxcrun spctl/u,
   );
   await writeFile(join(root, "commands"), "");
-  const account = execute("account");
+  const notes = "### 개선\n\n- 변경 사항";
+  await writeFile(join(root, "notes.md"), `\n${notes}\n`);
+  const account = execute("account", "--notes-file", join(root, "notes.md"));
   assert.equal(account.status, 0, account.stderr);
+  const readNotes = async () => JSON.parse(await readFile(join(dir, "latest.json"), "utf8")).notes;
+  assert.equal(await readNotes(), notes);
+  await writeFile(join(root, "CHANGELOG.md"), `## [${version}]\n\n- Automatic\n`);
   await writeFile(join(root, "commands"), "");
   const skipped = execute("ok", "--skip-notary");
   assert.equal(skipped.status, 0, skipped.stderr);
+  assert.equal(await readNotes(), "- Automatic");
   assert.doesNotMatch(await readFile(join(root, "commands"), "utf8"), /xcrun/u);
   const universal = buildReleasePlan({ repo, version, arch: "darwin-universal" });
   for (const helper of universal.helpers) {
