@@ -1,4 +1,9 @@
-import { type Preferences, setTier, tierNames } from "../features/organizations/preferences";
+import {
+  type Preferences,
+  setTier,
+  setTierRunner,
+  tierNames,
+} from "../features/organizations/preferences";
 import { loadPreferences, updatePreferences } from "../features/organizations/preferences-store";
 import { preferenceValue, setPreferenceValue } from "../features/organizations/settings-catalog";
 import type { TierTable } from "./model-tiers";
@@ -81,29 +86,34 @@ export async function rendererTiers(operation: unknown, input: unknown) {
   let state: Preferences;
   if (operation === "get") state = await loadPreferences();
   else if (operation === "reset")
-    state = await updatePreferences((previous) => ({ ...previous, tiers: {} }));
+    state = await updatePreferences((previous) => ({ ...previous, tiers: {}, tierRunners: {} }));
   else if (operation === "save")
     state = await updatePreferences((previous) => {
       const cells = input as TierTable;
       let next = previous;
-      for (const tier of tierNames)
+      for (const tier of tierNames) {
+        next = setTierRunner(next, tier, cells?.[tier]?.preferred ?? "");
         for (const runner of PROVIDERS) {
           const cell = cells?.[tier]?.[runner];
           if (!cell) throw Error("모델 등급표를 확인해 주세요.");
           next = setTier(next, tier, runner, cell);
         }
+      }
       return next;
     });
   else throw Error("지원하지 않는 등급표 작업입니다.");
   return Object.fromEntries(
     tierNames.map((tier) => [
       tier,
-      Object.fromEntries(
-        PROVIDERS.map((runner) => [
-          runner,
-          state.tiers[tier]?.[runner] ?? tierDefaults[tier][runner],
-        ]),
-      ),
+      {
+        preferred: state.tierRunners?.[tier] ?? "",
+        ...Object.fromEntries(
+          PROVIDERS.map((runner) => [
+            runner,
+            state.tiers[tier]?.[runner] ?? tierDefaults[tier][runner],
+          ]),
+        ),
+      },
     ]),
   );
 }

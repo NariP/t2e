@@ -42,6 +42,7 @@ fn fallback_requires_installation_and_login_and_never_rotates_profiles() {
         strategy.select_next(&FallbackContext {
             profile_root: Some(root.path()),
             current,
+            tried: &[],
         })
     };
     let ready = json!({"installed":true,"subscription":true});
@@ -196,4 +197,69 @@ fn followups_after_cli_failure_require_explicit_retry_and_skip_cancelled_work() 
     assert_eq!(calls, ["retry", "cancel", "next", "retry"]);
     assert_ne!(requests[0], requests[3]);
     assert_eq!(followups::list(&db, &thread).unwrap(), json!([]));
+}
+
+#[test]
+fn fallback_preserves_build_cells_until_every_runner_has_hit_its_limit() {
+    let home = tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    crate::profile::ProfileRoot(home.path().to_owned())
+        .write(
+            "preferences",
+            &json!({
+                "tierRunners":{"build":"claude"},
+                "tiers":{"build":{
+                    "claude":{"model":"sonnet","effort":"low"},
+                    "codex":{"model":"codex-build","effort":"medium"},
+                    "gemini":{"model":"gemini-build","effort":"high"}
+                }}
+            }),
+        )
+        .unwrap();
+    let turn = Turn {
+        id: conversation(&mut db),
+        request: "build-turn".into(),
+        text: "Build".into(),
+    };
+    let options = Options::builtin(Claude).with_tier(home.path(), "build");
+    let failure = turn_with_options(&mut db, &turn, &options, |_| Err(USAGE_LIMIT.into()));
+    let mut calls = Vec::new();
+    let outcome = fallback::continue_if_needed(&mut db, &turn, failure, |db, next, opts| {
+        calls.push((opts.runner, opts.model().to_owned(), opts.effort_name()));
+        turn_with_options(db, next, &opts, |_| Err(USAGE_LIMIT.into()))
+    });
+    assert_eq!(outcome.unwrap_err(), USAGE_LIMIT);
+    assert_eq!(
+        calls,
+        vec![
+            (Codex, "codex-build".into(), Some("medium")),
+            (Gemini, "gemini-build".into(), Some("high"))
+        ]
+    );
+    let second = fallback::target(&db, &turn.id, &turn.request)
+        .unwrap()
+        .unwrap();
+    let third = fallback::target(&db, &turn.id, &second).unwrap().unwrap();
+    assert_eq!(fallback::target(&db, &turn.id, &third).unwrap(), None);
+    assert_eq!(
+        fallback::root(&db, &turn.id, &third).unwrap(),
+        Some(turn.request.clone())
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM runner_switch_attempts WHERE root=?",
+            [&turn.request],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        3
+    );
+    assert_eq!(
+        followups::list(&db, &turn.id)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }

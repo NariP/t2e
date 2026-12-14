@@ -138,6 +138,8 @@ pub struct Options {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<crate::storage::runner_files::Selected>,
     pub(crate) runner: RunnerId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
     model: String,
     effort: Option<Effort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -172,6 +174,7 @@ impl Options {
         Self {
             attachments: vec![],
             runner,
+            tier: None,
             model: String::new(),
             effort: None,
             custom_provider_id: None,
@@ -209,27 +212,57 @@ impl Options {
         }
         Ok(self)
     }
-    pub(crate) fn with_tier(mut self, root: &Path, tier: &str) -> Self {
-        if self.custom_provider_id.is_some() || !self.model.is_empty() {
-            return self;
-        }
-        let preferences = ProfileRoot(root.to_owned())
+    pub(crate) fn with_tier(self, root: &Path, tier: &str) -> Self {
+        #[cfg(not(test))]
+        let readiness = model::fallback::LocalRunnerReadiness;
+        #[cfg(test)]
+        let readiness = model::fallback::TestDefaultReadiness;
+        self.with_tier_with_readiness(root, tier, &readiness)
+    }
+    fn tier_preferences(root: &Path) -> serde_json::Value {
+        ProfileRoot(root.to_owned())
             .read("preferences")
             .ok()
             .flatten()
-            .unwrap_or_default();
-        let runner = serde_json::to_value(self.runner)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+    pub(crate) fn with_tier_with_readiness(
+        mut self,
+        root: &Path,
+        tier: &str,
+        readiness: &dyn model::fallback::RunnerReadiness,
+    ) -> Self {
+        self.tier = Some(tier.to_owned());
+        if self.custom_provider_id.is_some() || !self.model.is_empty() {
+            return self;
+        }
+        let preferences = Self::tier_preferences(root);
+        if let Some(preferred) = preferences["tierRunners"][tier]
+            .as_str()
+            .and_then(|id| id.parse::<RunnerId>().ok())
+        {
+            if let Some(ready) = model::fallback::runner_order(preferred)
+                .find(|candidate| readiness.is_ready(Some(root), *candidate))
+            {
+                self.runner = ready;
+            }
+        }
+        self.apply_cell(&preferences, tier)
+    }
+    pub(crate) fn apply_tier_for_current_runner(mut self, root: &Path, tier: &str) -> Self {
+        self.tier = Some(tier.to_owned());
+        self.apply_cell(&Self::tier_preferences(root), tier)
+    }
+    fn apply_cell(mut self, preferences: &serde_json::Value, tier: &str) -> Self {
+        let runner = self.runner.name();
         let defaults: serde_json::Value =
             serde_json::from_str(include_str!("../../desktop-ui/src/lib/tier-defaults.json"))
                 .unwrap_or_default();
-        let saved = &preferences["tiers"][tier][&runner];
+        let saved = &preferences["tiers"][tier][runner];
         let cell = if saved.is_object() {
             saved
         } else {
-            &defaults[tier][&runner]
+            &defaults[tier][runner]
         };
         let text =
             |value: &serde_json::Value| value.as_str().map(str::trim).unwrap_or("").to_owned();
@@ -322,13 +355,6 @@ fn execute_agent(
     turn: &Turn,
     emit: impl FnMut(bool, &str),
 ) -> Result<String, String> {
-    let lead;
-    let options = if agent.bot {
-        lead = options.clone().with_tier(root, "lead");
-        &lead
-    } else {
-        options
-    };
     let plain = |e: std::io::Error| e.to_string();
     let bundle = bridge::bundle(app)?;
     let home;
@@ -631,6 +657,13 @@ fn run_locked(
         },
     )?;
     model::recover_interrupted(&mut db, &request.id)?;
+    let options = if options.tier.is_none()
+        && crate::today::bots::calls::this_bot(&db, &request.id)?.is_some()
+    {
+        options.with_tier(root, "lead")
+    } else {
+        options
+    };
     let options = options.pin_for_run(&db, &request.id)?;
     let result = crate::jobs::with_options(root, request, &options.clone(), delegated, || {
         let _guard = crate::storage::local_work(app);

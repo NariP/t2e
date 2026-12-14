@@ -9,12 +9,14 @@ use crate::{
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS runner_switches(source TEXT PRIMARY KEY,target TEXT NOT NULL UNIQUE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);";
+pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS runner_switches(source TEXT PRIMARY KEY,target TEXT NOT NULL UNIQUE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS runner_switch_attempts(root TEXT NOT NULL, runner TEXT NOT NULL, PRIMARY KEY(root, runner));";
 pub const CONTINUE_PROMPT: &str = "이전 실행이 사용 한도로 중단돼 실행기를 바꿔 이어서 진행해요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 작업 기록을 확인해 남은 일을 이어서 해 주세요.";
 
 pub struct FallbackContext<'a> {
     pub profile_root: Option<&'a Path>,
     pub current: RunnerId,
+    pub tried: &'a [RunnerId],
 }
 
 pub trait RunnerReadiness: Send + Sync {
@@ -75,12 +77,17 @@ impl<R> ActiveProfileCrossRunnerStrategy<R> {
     }
 }
 
+pub(crate) fn runner_order(first: RunnerId) -> impl Iterator<Item = RunnerId> {
+    let mut order = RunnerId::ALL;
+    order.rotate_left(first.index());
+    order.into_iter()
+}
+
 impl<R: RunnerReadiness> FallbackStrategy for ActiveProfileCrossRunnerStrategy<R> {
     fn select_next(&self, ctx: &FallbackContext<'_>) -> Option<RunnerId> {
-        let order = RunnerId::ALL;
-        let at = order.iter().position(|r| *r == ctx.current).unwrap_or(0);
-        (1..order.len())
-            .map(|step| order[(at + step) % order.len()])
+        runner_order(ctx.current)
+            .skip(1)
+            .filter(|candidate| !ctx.tried.contains(candidate))
             .find(|candidate| self.readiness.is_ready(ctx.profile_root, *candidate))
     }
 }
@@ -94,7 +101,7 @@ impl FallbackStrategy for DisabledFallbackStrategy {
 }
 
 #[cfg(test)]
-struct TestDefaultReadiness;
+pub(crate) struct TestDefaultReadiness;
 
 #[cfg(test)]
 impl RunnerReadiness for TestDefaultReadiness {
@@ -130,9 +137,19 @@ pub fn plan_with_strategy(
     options: &Options,
     strategy: &dyn FallbackStrategy,
 ) -> Result<Option<String>> {
-    if root(db, &turn.id, &turn.request)?.is_some() {
-        return Ok(None);
-    }
+    let root_key = root(db, &turn.id, &turn.request)?.unwrap_or_else(|| original.to_owned());
+    db.execute(
+        "INSERT OR IGNORE INTO runner_switch_attempts(root,runner) VALUES(?,?)",
+        params![root_key, options.runner.name()],
+    )
+    .map_err(error)?;
+    let tried = db
+        .prepare("SELECT runner FROM runner_switch_attempts WHERE root=?")
+        .map_err(error)?
+        .query_map([&root_key], |row| row.get::<_, String>(0))
+        .map_err(error)?
+        .map(|row| row.map_err(error)?.parse::<RunnerId>())
+        .collect::<Result<Vec<_>>>()?;
     let db_path = db.path().map(Path::new);
     let profile_root = db_path.and_then(|p| {
         if p.as_os_str().is_empty() {
@@ -144,14 +161,23 @@ pub fn plan_with_strategy(
     let Some(runner) = strategy.select_next(&FallbackContext {
         profile_root,
         current: options.runner,
+        tried: &tried,
     }) else {
         return Ok(None);
     };
+    if tried.contains(&runner) {
+        return Ok(None);
+    }
     let name = runner.adapter().label();
-    let next = Options {
+    let mut next = Options {
         attachments: options.attachments.clone(),
         ..Options::builtin(runner)
     };
+    if let (Some(root), Some(tier)) = (profile_root, options.tier.as_deref()) {
+        next = next.apply_tier_for_current_runner(root, tier);
+    } else {
+        next.tier = options.tier.clone();
+    }
     let row = followups::add(db, &turn.id, CONTINUE_PROMPT, next)?;
     let id = row["id"].as_i64().ok_or("Missing fallback queue entry.")?;
     followups::control(db, &turn.id, id, followups::Control::First, "", None)?;
@@ -162,7 +188,7 @@ pub fn plan_with_strategy(
         .map_err(error)?;
     db.execute(
         "INSERT INTO runner_switches(source,target,thread,root) VALUES(?,?,?,?)",
-        params![turn.request, new, turn.id, original],
+        params![turn.request, new, turn.id, root_key],
     )
     .map_err(error)?;
     Ok(Some(format!(
@@ -186,32 +212,37 @@ pub fn plan(
 pub fn continue_if_needed(
     db: &mut Connection,
     source: &Turn,
-    result: Result<()>,
-    dispatch: impl FnOnce(&mut Connection, &Turn, Options) -> Result<()>,
+    mut result: Result<()>,
+    mut dispatch: impl FnMut(&mut Connection, &Turn, Options) -> Result<()>,
 ) -> Result<()> {
-    if result
-        .as_ref()
-        .err()
-        .is_none_or(|e| e != crate::workspace::USAGE_LIMIT)
-    {
-        return result;
+    let continuation = |db: &Connection, turn: &Turn, outcome: &Result<()>| {
+        if outcome
+            .as_ref()
+            .is_err_and(|e| e == crate::workspace::USAGE_LIMIT)
+        {
+            target(db, &turn.id, &turn.request)
+        } else {
+            Ok(None)
+        }
+    };
+    let mut next = continuation(db, source, &result)?;
+    while let Some(key) = next {
+        let Some(item) = followups::claim_selected(db, &source.id, &key)? else {
+            return result;
+        };
+        let turn = Turn {
+            id: source.id.clone(),
+            request: item.request.clone(),
+            text: item.text.clone(),
+        };
+        result = dispatch(db, &turn, item.options.clone());
+        next = continuation(db, &turn, &result)?;
+        let status = if next.is_some() {
+            Ok(())
+        } else {
+            result.as_ref().map(|_| ()).map_err(String::as_str)
+        };
+        followups::finish(db, &item, status)?;
     }
-    let Some(next) = target(db, &source.id, &source.request)? else {
-        return result;
-    };
-    let Some(item) = followups::claim_selected(db, &source.id, &next)? else {
-        return result;
-    };
-    let turn = Turn {
-        id: source.id.clone(),
-        request: item.request.clone(),
-        text: item.text.clone(),
-    };
-    let outcome = dispatch(db, &turn, item.options.clone());
-    followups::finish(
-        db,
-        &item,
-        outcome.as_ref().map(|_| ()).map_err(String::as_str),
-    )?;
-    outcome
+    result
 }
