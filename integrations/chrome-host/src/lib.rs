@@ -1,7 +1,9 @@
 pub mod billing;
 mod open;
 mod review;
-pub use open::{forward_native, open_in_group, open_url, serve_one};
+pub use open::{
+    forward_native, open_in_group, open_in_group_with, open_url, serve_one, valid_profile_directory,
+};
 pub use review::receipts as review_receipts;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

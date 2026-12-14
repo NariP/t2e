@@ -10,6 +10,7 @@ use std::{
     sync::{mpsc, Arc, Mutex, OnceLock},
     time::Duration,
 };
+const PROFILE_UNAVAILABLE: &str = "Open or resume the paired Chrome profile, then try again";
 type Channel = Arc<Mutex<UnixStream>>;
 type ChannelKey = (PathBuf, String);
 type Answer = (String, mpsc::SyncSender<bool>);
@@ -122,6 +123,55 @@ pub fn open_url(
 ) -> Result<()> {
     open_in_group(root, organization, profile, raw, None, timeout)
 }
+pub fn valid_profile_directory(name: &str) -> bool {
+    name == "Default"
+        || name
+            .strip_prefix("Profile ")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn launch_profile_url(_: &str, _: &str) -> Result<()> {
+    Err(PROFILE_UNAVAILABLE.into())
+}
+
+#[cfg(target_os = "macos")]
+fn launch_profile_url(profile: &str, url: &str) -> Result<()> {
+    use std::{env, process::Command, thread};
+
+    if env::var_os("T2E_PROFILE_ROOT").is_some() || !valid_profile_directory(profile) {
+        return Err(PROFILE_UNAVAILABLE.into());
+    }
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or(PROFILE_UNAVAILABLE)?;
+    let directory = home
+        .join("Library/Application Support/Google/Chrome")
+        .join(profile);
+    if !directory.is_dir() {
+        return Err(PROFILE_UNAVAILABLE.into());
+    }
+    let mut child = Command::new("/usr/bin/open")
+        .args(["-n", "-a", "/Applications/Google Chrome.app", "--args"])
+        .arg(format!("--profile-directory={profile}"))
+        .arg(url)
+        .spawn()
+        .map_err(super::message)?;
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(50));
+        if let Some(status) = child.try_wait().map_err(super::message)? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(PROFILE_UNAVAILABLE.into())
+            };
+        }
+    }
+    thread::spawn(move || child.wait());
+    Ok(())
+}
+
 pub fn open_in_group(
     root: &Path,
     organization: &str,
@@ -130,6 +180,31 @@ pub fn open_in_group(
     group: Option<(&str, &str)>,
     timeout: Duration,
 ) -> Result<()> {
+    open_in_group_with(
+        root,
+        organization,
+        profile,
+        raw,
+        group,
+        timeout,
+        |selected_profile, target_url| {
+            launch_profile_url(selected_profile, target_url).map_err(|_| PROFILE_UNAVAILABLE.into())
+        },
+    )
+}
+
+pub fn open_in_group_with<F>(
+    root: &Path,
+    organization: &str,
+    profile: Option<&str>,
+    raw: &str,
+    group: Option<(&str, &str)>,
+    timeout: Duration,
+    launch: F,
+) -> Result<()>
+where
+    F: FnOnce(&str, &str) -> Result<()>,
+{
     if group.is_some_and(|(key, title)| {
         key.len() != 64
             || !key.bytes().all(|b| b.is_ascii_hexdigit())
@@ -149,7 +224,7 @@ pub fn open_in_group(
     {
         return Err("Choose an HTTP(S) URL without credentials".into());
     }
-    let digest = with_state(root, |state| {
+    let (digest, selected_profile) = with_state(root, |state| {
         let mut matches = state
             .profiles
             .iter()
@@ -163,7 +238,7 @@ pub fn open_in_group(
         if selected.paused {
             return Err("Selected Chrome profile is paused".into());
         }
-        Ok((selected.digest.clone(), false))
+        Ok(((selected.digest.clone(), selected.profile.clone()), false))
     })?;
     let key = (root.to_owned(), digest.clone());
     let id = random_string(16)?;
@@ -171,11 +246,13 @@ pub fn open_in_group(
     let (sender, receiver) = mpsc::sync_channel(1);
     let channel = {
         let mut registry = locked()?;
-        let channel = registry
-            .profiles
-            .get(&key)
-            .cloned()
-            .ok_or("Open or resume the paired Chrome profile, then try again")?;
+        let Some(channel) = registry.profiles.get(&key).cloned() else {
+            drop(registry);
+            if group.is_none() {
+                return launch(&selected_profile, url.as_str());
+            }
+            return Err(PROFILE_UNAVAILABLE.into());
+        };
         if registry.pending.len() >= 32 {
             return Err("Too many pending tab requests".into());
         }
@@ -205,6 +282,10 @@ pub fn open_in_group(
             registry.profiles.remove(&key);
         }
         registry.pending.remove(&ref_id);
+        drop(registry);
+        if group.is_none() {
+            return launch(&selected_profile, url.as_str());
+        }
         return Err(err.into());
     }
     let answer = receiver.recv_timeout(timeout);
