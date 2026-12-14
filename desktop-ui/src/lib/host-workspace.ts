@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BotRow } from "./bots";
+import type { BotAskKind, BotRow } from "./bots";
 import { classifiedPrompt } from "./connector-actions";
 import { decisionQuestions } from "./decision-format";
 import { optionalRead } from "./error-text";
@@ -27,6 +27,7 @@ type Thread = {
   permission: "allow" | "ask" | "risky";
 };
 type NativeBot = {
+  ask?: BotAskKind[];
   definition?: { duty: string; skills: string[]; projects: string[] };
   revision?: number;
   paused?: boolean;
@@ -185,6 +186,7 @@ function bot(row: NativeBot, sessions: Session[], order: number, lineage?: Linea
       ? { kind: "projects", ids: row.definition.projects }
       : { kind: "orgs", orgs: [row.org] },
     memory: row.memory,
+    ask: row.ask ?? [],
     status: botStatus(row),
     responsibility: row.definition?.duty ?? "",
     reason: "",
