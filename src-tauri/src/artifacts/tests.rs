@@ -439,9 +439,8 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
     }
 }
 
-#[test]
-fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
-    let base = super::execution::HttpAction {
+fn gmail_base() -> super::execution::HttpAction {
+    super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,
@@ -455,7 +454,267 @@ fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
         body: None,
         etag: None,
         headers: vec![],
+    }
+}
+
+fn gmail_bundle() -> Value {
+    let mut value = bundle("connector", "Gmail");
+    let manifest = &mut value["manifest"];
+    manifest["packageId"] = json!("google-gmail");
+    manifest["baseUrl"] = json!("https://www.googleapis.com");
+    manifest["provider"] = json!("googleGmail");
+    manifest["requiresAuth"] = json!(true);
+    manifest["actions"] = json!([
+        {"id":"unread","title":"Unread mail","operation":"read","path":"/gmail/v1/users/me/messages"},
+        {"id":"important","title":"Important unread mail","operation":"read","path":"/gmail/v1/users/me/messages"},
+        {"id":"send","title":"Send mail","operation":"create","path":"/gmail/v1/users/me/messages/send"},
+        {"id":"delete","title":"Delete mail","operation":"delete","path":"/gmail/v1/users/me/messages"}
+    ]);
+    value
+}
+
+#[test]
+fn gmail_manifest_binds_the_operation_and_path_to_each_action() {
+    let valid = gmail_bundle();
+    let validate = |value| {
+        serde_json::from_value::<manifest::Bundle>(value)
+            .unwrap()
+            .validate()
     };
+    validate(valid.clone()).unwrap();
+    for (index, field, wrong) in [
+        (0, "operation", "create"),
+        (2, "operation", "read"),
+        (2, "path", "/gmail/v1/users/me/messages"),
+        (3, "operation", "read"),
+        (3, "path", "/gmail/v1/users/me/messages/send"),
+        (3, "id", "trash"),
+    ] {
+        let mut bad = valid.clone();
+        bad["manifest"]["actions"][index][field] = json!(wrong);
+        assert!(validate(bad).is_err());
+    }
+    let mut bad = valid;
+    bad["manifest"]["baseUrl"] = json!("https://elsewhere.invalid");
+    assert!(validate(bad).is_err());
+}
+
+#[test]
+fn gmail_send_posts_utf8_mime_and_reply_metadata() {
+    use base64::{
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+        Engine,
+    };
+    let args = json!({
+        "to":"user@example.invalid", "subject":"보고서 확인", "body":"안녕하세요!\r\n두 번째 줄",
+        "threadId":"thread-1", "inReplyTo":"<b@example.invalid>", "references":"<a@example.invalid> <b@example.invalid>"
+    });
+    let response = super::gmail::run(&gmail_base(), "send", &args, &mut |call| {
+        assert_eq!(call.method, "POST");
+        assert_eq!(
+            call.url.as_str(),
+            "https://www.googleapis.com/gmail/v1/users/me/messages/send"
+        );
+        assert_eq!(call.account.as_deref(), Some("account-b"));
+        let body = call.body.as_ref().unwrap();
+        assert_eq!(body["threadId"], "thread-1");
+        let bytes = URL_SAFE_NO_PAD
+            .decode(body["raw"].as_str().unwrap())
+            .unwrap();
+        let mime = String::from_utf8(bytes).unwrap();
+        let (headers, text) = mime.split_once("\r\n\r\n").unwrap();
+        assert_eq!(text, args["body"]);
+        let subject = STANDARD.encode("보고서 확인");
+        for expected in [
+            "To: user@example.invalid",
+            &format!("Subject: =?UTF-8?B?{subject}?="),
+            "In-Reply-To: <b@example.invalid>",
+            "References: <a@example.invalid> <b@example.invalid>",
+            "MIME-Version: 1.0",
+            "Content-Type: text/plain; charset=\"UTF-8\"",
+            "Content-Transfer-Encoding: 8bit",
+        ] {
+            assert!(
+                headers.split("\r\n").any(|line| line == expected),
+                "{expected}"
+            );
+        }
+        Ok(json!({"id":"sent"}))
+    })
+    .unwrap();
+    assert_eq!(response, json!({"id":"sent"}));
+    let minimal = json!({"to":"a@example.invalid","body":"hello","threadId":""});
+    super::gmail::run(&gmail_base(), "send", &minimal, &mut |call| {
+        let body = call.body.as_ref().unwrap();
+        assert!(body.get("threadId").is_none());
+        let mime = String::from_utf8(
+            URL_SAFE_NO_PAD
+                .decode(body["raw"].as_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(mime.contains("\r\nSubject: \r\n"));
+        assert!(!mime.contains("In-Reply-To:") && !mime.contains("References:"));
+        Ok(json!({}))
+    })
+    .unwrap();
+}
+
+#[test]
+fn gmail_subject_folds_on_utf8_boundaries() {
+    use base64::{
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+        Engine,
+    };
+    let subject = "새 메시지 📮".repeat(20);
+    let args = json!({"to":"user@example.invalid", "subject":subject, "body":"hello"});
+    super::gmail::run(&gmail_base(), "send", &args, &mut |call| {
+        let body = call.body.as_ref().unwrap();
+        let mime = String::from_utf8(
+            URL_SAFE_NO_PAD
+                .decode(body["raw"].as_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let encoded = mime
+            .split_once("Subject: ")
+            .unwrap()
+            .1
+            .split_once("\r\nMIME-Version:")
+            .unwrap()
+            .0;
+        let mut decoded = String::new();
+        for word in encoded.split("\r\n ") {
+            assert!(word.len() <= 75);
+            let data = word
+                .strip_prefix("=?UTF-8?B?")
+                .unwrap()
+                .strip_suffix("?=")
+                .unwrap();
+            decoded.push_str(&String::from_utf8(STANDARD.decode(data).unwrap()).unwrap());
+        }
+        assert_eq!(decoded, subject);
+        Ok(json!({}))
+    })
+    .unwrap();
+}
+
+#[test]
+fn gmail_send_rejects_invalid_fields_before_transport() {
+    let valid = json!({"to":"user@example.invalid","body":"hello"});
+    let reject = |key: &str, value: Value| {
+        let mut invalid = valid.clone();
+        invalid[key] = value;
+        assert!(
+            super::gmail::run(&gmail_base(), "send", &invalid, &mut |_| panic!(
+                "unexpected send"
+            ))
+            .is_err()
+        );
+    };
+    for key in ["to", "subject", "inReplyTo", "references"] {
+        for separator in ["\r", "\n", "\r\n", "\0"] {
+            reject(
+                key,
+                json!(format!("x{separator}Bcc: other@example.invalid")),
+            );
+        }
+        reject(key, json!(false));
+    }
+    for key in ["to", "body"] {
+        reject(key, json!("  "));
+        reject(key, Value::Null);
+    }
+    reject("to", json!("x".repeat(4096)));
+    reject("threadId", json!(42));
+    reject("threadId", json!("bad\nthread"));
+    for args in [
+        json!({"body":"hello"}),
+        json!({"to":"user@example.invalid"}),
+        json!(["user@example.invalid", "hello"]),
+    ] {
+        assert!(
+            super::gmail::run(&gmail_base(), "send", &args, &mut |_| panic!(
+                "unexpected send"
+            ))
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn gmail_delete_posts_only_to_trash_for_valid_message_ids() {
+    for id in [
+        "",
+        "../other",
+        "a/b",
+        "x?y",
+        "a%2Fb",
+        "가",
+        &"x".repeat(256),
+    ] {
+        assert!(super::gmail::run(
+            &gmail_base(),
+            "delete",
+            &json!({"messageId":id}),
+            &mut |_| panic!("unexpected deletion")
+        )
+        .is_err());
+    }
+    let result = super::gmail::run(
+        &gmail_base(),
+        "delete",
+        &json!({"messageId":"ab-_23"}),
+        &mut |call| {
+            assert_eq!(call.method, "POST");
+            assert_eq!(
+                call.url.as_str(),
+                "https://www.googleapis.com/gmail/v1/users/me/messages/ab-_23/trash"
+            );
+            assert!(call.body.is_none());
+            Ok(json!({"labelIds":["TRASH"]}))
+        },
+    )
+    .unwrap();
+    assert_eq!(result, json!({"labelIds":["TRASH"]}));
+}
+
+#[test]
+fn gmail_writes_require_confirmation_once_in_risky_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let item = request(root, json!({"op":"create","requestId":Uuid::new_v4(),"bundle":gmail_bundle(),"context":ctx("work","p")})).unwrap();
+    for (action, body) in [
+        ("send", json!({"to":"user@example.invalid","body":"hello"})),
+        ("delete", json!({"messageId":"id-2"})),
+    ] {
+        let mut call = json!({"id":item["id"],"revision":1,"action":action,"body":body,"context":ctx("work","p"),"requestId":Uuid::new_v4(),"mode":"risky","confirmed":false});
+        let mut attempts = 0;
+        let mut invoke = |input: &Value| {
+            super::execution::execute(
+                root,
+                serde_json::from_value(input.clone()).unwrap(),
+                |plan| {
+                    attempts += 1;
+                    assert_eq!(plan.method, "POST");
+                    Ok(json!({"id":"ok"}))
+                },
+            )
+        };
+        assert_eq!(
+            invoke(&call).unwrap_err(),
+            super::execution::NEEDS_CONFIRMATION
+        );
+        call["confirmed"] = json!(true);
+        assert_eq!(invoke(&call).unwrap()["id"], "ok");
+        assert!(invoke(&call).is_err());
+        assert_eq!(attempts, 1);
+    }
+}
+
+#[test]
+fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
+    let base = gmail_base();
     let mut calls = 0;
     let response=super::gmail::run(&base,"important", &json!({}), &mut |call|{
         calls+=1;assert_eq!(call.account.as_deref(),Some("account-b"));
@@ -753,21 +1012,7 @@ fn script_stops_on_failure_and_rejects_stale_review_and_out_of_scope_targets() {
 
 #[test]
 fn gmail_reads_today_s_inbox_without_promotions_or_social() {
-    let base = super::execution::HttpAction {
-        auth: Default::default(),
-        response: Default::default(),
-        oracle_cli: false,
-        public_no_credentials: false,
-        url: url::Url::parse("https://www.googleapis.com").unwrap(),
-        organization: "work".into(),
-        connector_id: Uuid::new_v4().to_string(),
-        account: Some("account-b".into()),
-        requires_auth: true,
-        method: "GET",
-        body: None,
-        etag: None,
-        headers: vec![],
-    };
+    let base = gmail_base();
     let mut query = String::new();
     let mut size = String::new();
     super::gmail::run(&base, "unread", &json!({}), &mut |call| {

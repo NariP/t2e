@@ -37,14 +37,20 @@ pub enum Service {
     CalendarRead,
     CalendarEdit,
     Gmail,
+    GmailEdit,
 }
 impl Service {
     fn scopes(self) -> &'static str {
-        match self{Self::CalendarRead=>"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly",Self::CalendarEdit=>"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events",Self::Gmail=>"https://www.googleapis.com/auth/gmail.readonly"}
+        match self {
+            Self::CalendarRead => "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly",
+            Self::CalendarEdit => "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events",
+            Self::Gmail => "https://www.googleapis.com/auth/gmail.readonly",
+            Self::GmailEdit => "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send",
+        }
     }
     fn name(self) -> &'static str {
         match self {
-            Self::Gmail => "google-gmail",
+            Self::Gmail | Self::GmailEdit => "google-gmail",
             _ => "google-calendar",
         }
     }
@@ -264,6 +270,10 @@ impl Capsule {
                     && url.path().starts_with("/calendar/v3/")
             }
             Service::Gmail => method == "GET" && url.path().starts_with("/gmail/v1/users/me/"),
+            Service::GmailEdit => {
+                matches!(method, "GET" | "POST" | "DELETE")
+                    && url.path().starts_with("/gmail/v1/users/me/")
+            }
         }
     }
     fn refresh_if_needed(
