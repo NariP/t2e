@@ -6,10 +6,7 @@
   <p><code>macOS 14+ (Apple Silicon)</code> · <code>Tauri v2</code> · <code>Rust</code> · <code>React 19</code> · <code>Apache-2.0</code></p>
 </div>
 
-<div align="center">
-  <img src="public/media/t2e-demo-preview.gif" alt="t2e demo showing how each organization uses its own Chrome profile for GitHub" width="800" />
-  <p>Demo · Match each organization to its Chrome profile · <a href="https://github.com/NariP/t2e/releases">Download t2e from GitHub Releases</a></p>
-</div>
+https://github.com/user-attachments/assets/b1c0bf07-1cc1-453d-8628-684403cb6b80
 
 ---
 
