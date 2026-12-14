@@ -140,7 +140,17 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
         if !managed {
             crate::today::bots::autonomy::finished(db, &parent, child, key, &prompt, status)?;
         }
-        let text = format!("{}\n{}\n{}", status, prompt, body);
+        let mut text = format!("{status}\n{prompt}\n{body}");
+        if status == "done" {
+            if let Some(branch) = crate::organizations::project_git::active_branch(db, child)
+                .ok()
+                .flatten()
+            {
+                text.push_str(&format!(
+                    "\nWorktree branch: {branch} (ready for review and user-approved merge)"
+                ));
+            }
+        }
         db.execute(
             "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
             params![

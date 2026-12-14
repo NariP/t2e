@@ -998,8 +998,11 @@ pub fn turn_with_options(
         crate::today::proposals::note(&tx, tx.last_insert_rowid(), chrono::Utc::now().timestamp())?;
     }
     tx.execute(
-        "UPDATE threads SET draft='' WHERE id=? AND draft=?",
-        params![request.id, request.text],
+        "UPDATE threads SET draft='' WHERE id=?1 AND (draft=?2 OR draft=(
+            SELECT t.prompt FROM tasks t JOIN project_worktrees w ON w.thread=t.child
+            WHERE t.child=?1 AND t.request=?3 AND w.state='active'
+        ))",
+        params![request.id, request.text, request.request],
     )
     .map_err(error)?;
     link_attachments(&tx, &request.id, sent, &options.attachments, true)?;

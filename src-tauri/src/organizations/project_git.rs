@@ -66,7 +66,7 @@ pub(super) fn command_as(
     }
     if matches!(
         args.first(),
-        Some(&"worktree" | &"diff" | &"status" | &"rebase" | &"reset" | &"commit")
+        Some(&"worktree" | &"checkout" | &"diff" | &"status" | &"rebase" | &"reset" | &"commit")
     ) {
         let names = git_process(cwd)
             .args([
@@ -299,6 +299,102 @@ pub(super) fn lock_for_command(root: &Path, thread: &str) -> Result<File> {
     usable_thread(thread)?;
     tree_lock(&data_root(root)?, thread)
 }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct WorktreeIsolation {
+    pub branch: String,
+    pub path: String,
+}
+
+fn pick_branch(source: &Path, thread: &str) -> String {
+    let first = format!("bot/{}", &thread[..8]);
+    if line(
+        source,
+        &["rev-parse", "--verify", &format!("refs/heads/{first}")],
+    )
+    .is_ok()
+    {
+        format!("bot/{}", &thread[..12])
+    } else {
+        first
+    }
+}
+
+pub fn isolate_for_task(
+    root: &Path,
+    db: &Connection,
+    thread: &str,
+) -> Result<Option<WorktreeIsolation>> {
+    usable_thread(thread)?;
+    let raw = db.query_row(
+        "SELECT s.path FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",
+        [thread], |r| r.get::<_,Option<String>>(0),
+    ).optional().map_err(err)?.flatten();
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let source = Path::new(&raw);
+    if !source.try_exists().map_err(err)? {
+        return Ok(None);
+    }
+    let source = source.canonicalize().map_err(err)?;
+    if line(&source, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Ok("true")
+        || line(&source, &["rev-parse", "--verify", "HEAD"]).is_err()
+    {
+        return Ok(None);
+    }
+    let parent = data_root(root)?;
+    let tree = parent.join(thread);
+    let _guard = tree_lock(&parent, thread)?;
+    if !tree.try_exists().map_err(err)? {
+        let branch = pick_branch(&source, thread);
+        let name = tree.to_str().ok_or("Worktree path must be UTF-8.")?;
+        command(
+            &source,
+            &["worktree", "add", "-b", &branch, "--", name, "HEAD"],
+            16384,
+        )?;
+    }
+    let cwd = mapped(&tree, &source)?;
+    let mut branch = line(&tree, &["branch", "--show-current"])?;
+    if branch.is_empty() {
+        branch = pick_branch(&source, thread);
+        command(&tree, &["checkout", "-b", &branch], 16384)?;
+    }
+    worktree_state(db, thread, "active")?;
+    Ok(Some(WorktreeIsolation {
+        branch,
+        path: cwd.to_string_lossy().into_owned(),
+    }))
+}
+
+pub fn active_branch(db: &Connection, thread: &str) -> Result<Option<String>> {
+    if usable_thread(thread).is_err() || registered(db, thread)?.as_deref() != Some("active") {
+        return Ok(None);
+    }
+    let Some(root) = db
+        .path()
+        .filter(|p| !p.is_empty())
+        .and_then(|p| Path::new(p).parent())
+    else {
+        return Ok(None);
+    };
+    let tree = root.join("worktrees").join(thread);
+    if !tree.try_exists().map_err(err)? {
+        return Ok(None);
+    }
+    let branch = line(&tree, &["branch", "--show-current"])?;
+    Ok((!branch.is_empty()).then_some(branch))
+}
+
+pub fn worktree_instruction(info: &WorktreeIsolation) -> String {
+    let WorktreeIsolation { branch, path } = info;
+    format!(
+        "Work only in the isolated Git worktree {path} on branch {branch}. \
+         Commit verified changes to {branch}. Do not merge directly into main or the base branch. \
+         Include the branch in your completion report for review and user approval before merging."
+    )
+}
+
 pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Result<Value> {
     usable_thread(thread)?;
     let mut db = model::database(root)?;
@@ -453,3 +549,7 @@ pub async fn project_git(
     .await
     .map_err(err)?
 }
+
+#[cfg(test)]
+#[path = "project_git_tests.rs"]
+pub(crate) mod tests;
