@@ -158,6 +158,11 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
         let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap();
         db.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,'same','sender',?2,'','','',0,0)",rusqlite::params![source["id"].as_str(),org]).unwrap();
     }
+    db.execute(
+        "INSERT INTO bot_ask(bot,kind) VALUES('bot-shared','send'),('bot-private','merge')",
+        [],
+    )
+    .unwrap();
     let router = http::router(dir.path().into(), ORIGIN.into());
     let data = rpc(
         &router,
@@ -174,6 +179,7 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     );
     assert_eq!(data["projects"][0]["org"], "shared");
     assert_eq!(data["bots"][0]["id"], "bot-shared");
+    assert_eq!(data["bots"][0]["ask"], json!(["send"]));
     let inbox = rpc(&router, &token, "inbox_state", json!({"org":"all"}), 200).await;
     assert_eq!(inbox["items"][0]["org"], "shared");
     let mem = rpc(

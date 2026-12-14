@@ -1,6 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import {
   AUTONOMY,
+  type BotAskKind,
   type BotRow,
   type BotScope,
   type BotWatch,
@@ -9,7 +10,6 @@ import {
 } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
-import { TAGS } from "@/lib/orgs";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { type Project, call } from "@/lib/workspace";
 import { Pause, Play, Shuffle } from "lucide-react";
@@ -22,6 +22,7 @@ import {
   normalizeAvatar,
   pickAvatar,
 } from "./bot-avatar";
+import { BotPermissionsFields, normalizeBotScope } from "./bot-permissions-fields";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input, Textarea } from "./ui/input";
@@ -326,29 +327,25 @@ export function SoulDiffCard({
   );
 }
 
-function switchScope(kind: string, scope: BotScope, projectId: string): BotScope {
-  if (kind === "all") return { kind };
-  if (kind === "orgs") return { kind, orgs: scope.kind === "orgs" ? scope.orgs : [] };
-  const ids = scope.kind === "projects" ? scope.ids : [projectId].filter(Boolean);
-  return { kind: "projects", ids };
-}
 type Draft = {
   name: string;
   responsibility: string;
   memorySections: BotMemorySections;
   provider: BotRow["provider"];
   scope: BotScope;
+  ask: BotAskKind[];
   avatar: BotAvatarSpec;
   watch: BotWatch;
   dailyReport: { enabled: boolean; time: string };
   autonomy: BotRow["autonomy"];
 };
-const draftOf = (bot: BotRow): Draft => ({
+const draftOf = (bot: BotRow, own: Project[]): Draft => ({
   name: bot.name,
   responsibility: bot.responsibility,
   memorySections: parseBotMemory(bot.memory),
   provider: bot.provider,
-  scope: bot.scope ?? { kind: "projects", ids: [bot.projectId] },
+  scope: normalizeBotScope(bot, own),
+  ask: bot.ask ?? [],
   avatar: normalizeAvatar(bot.avatar, bot.id),
   watch: {
     sources: bot.watch?.sources ?? [],
@@ -385,7 +382,11 @@ export function BotSettings({
   onAcknowledgeSoulChange?: (notice: SoulChangeNotice) => void;
   onDone: () => void;
 }) {
-  const [draft, setDraft] = useState(() => draftOf(bot));
+  const own = projects.filter((p) => {
+    const isInScope = !p.assistant && (!bot.org || p.org === bot.org);
+    return isInScope;
+  });
+  const [draft, setDraft] = useState(() => draftOf(bot, own));
   const [memoryTab, setMemoryTab] = useState<BotMemorySlot>("soul");
   const [dismissedProposalId, setDismissedProposalId] = useState<string | null>(null);
   const [ackedNoticeIds, setAckedNoticeIds] = useState<string[]>(() =>
@@ -403,7 +404,6 @@ export function BotSettings({
     .filter((b) => b.id !== bot.id && b.status !== "dismissed")
     .map((b) => normalizeAvatar(b.avatar, b.id));
   const shuffle = () => avatar(pickAvatar([...others, draft.avatar], String(Math.random())));
-  const own = projects.filter((p) => !p.assistant);
   const sources = useInbox("all").state.sources.filter((x) => x.service !== "google-calendar");
   const watch = (patch: Partial<BotWatch>) =>
     setDraft((d) => ({ ...d, watch: { ...d.watch, ...patch } }));
@@ -443,7 +443,10 @@ export function BotSettings({
       },
     );
   }
+  const needsProject = !minimal && draft.scope.kind === "projects" && !draft.scope.ids.length;
+  const canSave = canExecute && !busy && !needsProject && memoryChars <= 8000;
   function save() {
+    if (needsProject) return;
     if (memoryChars > 8000) {
       setError("봇 기억 전체 분량은 8,000자 이하여야 해요.");
       return;
@@ -456,6 +459,7 @@ export function BotSettings({
           provider: draft.provider,
           memory: serializedMemory,
           scope: draft.scope,
+          ask: draft.ask,
           avatar: draft.avatar,
           watch: draft.watch,
           dailyReport: draft.dailyReport,
@@ -463,7 +467,6 @@ export function BotSettings({
         };
     void run("save", patch);
   }
-  const scope = draft.scope;
   return (
     <form
       className="bot-settings"
@@ -553,68 +556,15 @@ export function BotSettings({
               ))}
             </Tabs>
           </fieldset>
-          <fieldset>
-            <legend>범위</legend>
-            <RadioGroup
-              className="bot-choice"
-              label="범위"
-              value={scope.kind}
-              disabled={!canExecute}
-              onValueChange={(kind) => set("scope", switchScope(kind, scope, bot.projectId))}
-            >
-              {(
-                [
-                  ["all", "전체"],
-                  ["orgs", "조직"],
-                  ["projects", "프로젝트"],
-                ] as const
-              ).map(([kind, label]) => (
-                <Radio key={kind} value={kind}>
-                  {label}
-                </Radio>
-              ))}
-            </RadioGroup>
-            {scope.kind === "orgs" && (
-              <div className="bot-choice">
-                {TAGS.map((org) => (
-                  <Checkbox
-                    key={org}
-                    checked={scope.orgs.includes(org)}
-                    disabled={!canExecute}
-                    onChange={(on) =>
-                      set("scope", {
-                        kind: "orgs",
-                        orgs: on ? [...scope.orgs, org] : scope.orgs.filter((o) => o !== org),
-                      })
-                    }
-                  >
-                    {org}
-                  </Checkbox>
-                ))}
-              </div>
-            )}
-            {scope.kind === "projects" && (
-              <div className="bot-project-picks">
-                {own.map((p) => (
-                  <Checkbox
-                    key={p.id}
-                    checked={scope.ids.includes(p.id)}
-                    disabled={!canExecute}
-                    onChange={(on) =>
-                      set("scope", {
-                        kind: "projects",
-                        ids: on ? [...scope.ids, p.id] : scope.ids.filter((id) => id !== p.id),
-                      })
-                    }
-                  >
-                    <span>{p.name}</span>
-                    <small>{p.org}</small>
-                  </Checkbox>
-                ))}
-                {!own.length && <small>연결한 프로젝트가 없어요.</small>}
-              </div>
-            )}
-          </fieldset>
+          <BotPermissionsFields
+            org={bot.org}
+            projects={own}
+            scope={draft.scope}
+            ask={draft.ask}
+            disabled={!canExecute || busy}
+            onScope={(update) => setDraft((d) => ({ ...d, scope: update(d.scope) }))}
+            onAsk={(update) => setDraft((d) => ({ ...d, ask: update(d.ask) }))}
+          />
           <fieldset className="bot-watch">
             <legend>알림 맡기기</legend>
             <small>
@@ -777,7 +727,7 @@ export function BotSettings({
         </p>
       )}
       <div className="bot-actions">
-        <Button disabled={!canExecute || busy || memoryChars > 8000}>저장</Button>
+        <Button disabled={!canSave}>저장</Button>
         <Button type="button" variant="outline" onClick={onDone}>
           닫기
         </Button>

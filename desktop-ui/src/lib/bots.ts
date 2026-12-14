@@ -12,6 +12,29 @@ import { readStoredJson, writeStoredJson } from "./stored";
 import { type Project, type Session, type Workspace, remoteWorkspace } from "./workspace";
 import { workspaceStore } from "./workspace-store";
 
+export type BotAskKind = "publish" | "merge" | "send" | "delete-outside";
+export const BOT_ASK_OPTIONS: { id: BotAskKind; label: string; hint: string }[] = [
+  {
+    id: "publish",
+    label: "배포·게시",
+    hint: "문서·패키지·설정 등을 외부에 올릴 때 다시 묻지 않아요.",
+  },
+  {
+    id: "merge",
+    label: "브랜치 병합",
+    hint: "작업을 마친 코드를 기본 브랜치에 합칠 때 다시 묻지 않아요.",
+  },
+  {
+    id: "send",
+    label: "외부 전송·답장",
+    hint: "정해진 봇 흐름 안의 외부 전송·답장을 다시 묻지 않아요. (커넥터 쓰기는 별도 확인)",
+  },
+  {
+    id: "delete-outside",
+    label: "작업 폴더 밖 삭제",
+    hint: "프로젝트 폴더 바깥 파일을 지울 때 다시 묻지 않아요.",
+  },
+];
 export type BotScope =
   | { kind: "all" }
   | { kind: "orgs"; orgs: string[] }
@@ -117,6 +140,7 @@ export type BotRow = {
   status: "proposed" | "active" | "paused" | "dismissed";
   projectId: string;
   scope: BotScope;
+  ask?: BotAskKind[];
   sessionIds: string[];
   taskInfo: Record<string, BotTaskInfo>;
   chatSessionId?: string;
