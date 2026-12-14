@@ -10,10 +10,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import { attempt } from "../attempt";
-import { selectConnectorKey } from "../organizations/connector-keys";
 import type { Account } from "../organizations/policy";
 import { useDirectory } from "../organizations/store";
 import { Collector } from "./Collector";
+import {
+  accountGuide,
+  buildNotificationConnectorOptions,
+  providerServices,
+  selectedConnector,
+  serviceOptions,
+  sourceAccounts,
+  sourceActions,
+  targetGuide,
+} from "./source-presets";
+import { prepareSource } from "./source-registration";
 
 type Language = "en" | "ko";
 type Source = { partialSearch?: boolean; id: string; name: string; service: string; place: string };
@@ -40,23 +50,25 @@ type Rule = {
 type RuleRow = Rule & { id: number };
 const action = <T,>(request: Record<string, unknown>) =>
   publishOnSuccess("inbox_action", { request }, invoke<T>("inbox_action", { request }));
-const providerServices: Record<string, string> = {
-  googleCalendar: "calendar",
-  googleGmail: "gmail",
-  slack: "slack",
-  notion: "notion",
-  figma: "figma",
-  telegram: "telegram",
-};
-
 export function Sources({
   org,
   language,
   accounts,
   onDone,
-}: { org: string; language: Language; accounts: Account[]; onDone: () => void }) {
+  refreshKey = 0,
+  onVault,
+}: {
+  org: string;
+  language: Language;
+  accounts: Account[];
+  onDone: () => void;
+  refreshKey?: number;
+  onVault?: () => void;
+}) {
+  const { directory } = useDirectory();
   const t = (en: string, ko: string) => (language === "ko" ? ko : en);
   const [items, setItems] = useState<Artifact[]>([]);
+  const [loadedVersion, setLoadedVersion] = useState<number>();
   const [id, idSet] = useState("");
   const [name, setName] = useState("");
   const [service, setService] = useState("generic");
@@ -72,7 +84,10 @@ export function Sources({
     library
       .list({ organization: org })
       .then((list) => {
-        if (live) setItems(list.filter((a) => a.bundle.manifest.kind === "connector"));
+        if (!live) return;
+        setItems(list);
+        setLoadedVersion(refreshKey);
+        setError("");
       })
       .catch((e) => {
         if (live) setError(String(e));
@@ -80,23 +95,26 @@ export function Sources({
     return () => {
       live = false;
     };
-  }, [org]);
-  const item = items.find((v) => v.id === id);
-  const actions = item?.bundle.manifest.actions ?? [];
+  }, [org, refreshKey]);
+  const options = buildNotificationConnectorOptions(items);
+  const item = selectedConnector(options, id);
+  const boundId = directory?.connectorBindings?.find(
+    (b) => b.organization === org && b.connectorId === item?.id,
+  )?.keyId;
+  const available = sourceAccounts(accounts, org, service, boundId);
+  const guide = targetGuide(service);
+  const hint = accountGuide(accounts, org, service, language);
+  const { reads, replies } = sourceActions(item);
   function pick(value: string) {
-    const found = items.find((i) => i.id === value);
+    const found = selectedConnector(options, value);
     idSet(value);
     if (!found) return;
     const m = found.bundle.manifest;
-    const known = String(m.provider ?? "generic");
-    const serviceName = providerServices[known];
-    setService(typeof serviceName === "string" ? serviceName : "generic");
-    setRead(
-      known === "googleCalendar"
-        ? "today"
-        : (m.actions?.find((a) => a.operation === "read")?.id ?? ""),
-    );
-    setReply(m.actions?.find((a) => a.id === "reply" && a.operation === "create")?.id ?? "");
+    setError("");
+    setService(providerServices[m.provider ?? ""] ?? "generic");
+    const next = sourceActions(found);
+    setRead(m.provider === "googleCalendar" ? "today" : (next.reads[0]?.value ?? ""));
+    setReply(next.replies.some((a) => a.value === "reply") ? "reply" : "");
     setName(m.name);
     setAccount("");
     setTarget("");
@@ -108,48 +126,36 @@ export function Sources({
     setBusy(true);
     await attempt(
       async () => {
-        const manifest = item.bundle.manifest;
-        let selected = account || null;
-        if (!selected && manifest.requiresAuth && manifest.baseUrl) {
-          const choice = await selectConnectorKey(
-            item.id,
-            org,
-            new URL(manifest.baseUrl).origin,
-            true,
-          );
-          if (choice.kind !== "ready")
-            throw Error(
-              t(
-                "Choose a bound account for this source.",
-                "이 소스에 연결된 계정을 선택해 주세요.",
-              ),
-            );
-          selected = choice.id;
-        }
+        const source = await prepareSource({
+          item,
+          org,
+          account,
+          accounts: available,
+          boundId,
+          language,
+          onInstall: (installed) => {
+            setItems((rows) => [...rows, installed]);
+            idSet(installed.id);
+          },
+        });
         await action({
           kind: "saveSource",
           organization: org,
           name,
           service,
-          connector: item.id,
-          revision: item.revision,
+          ...source,
           readAction: read,
           replyAction: reply || null,
-          account: selected,
           target,
           place,
         });
         onDone();
       },
-      async (e) => {
-        setError(String(e));
-      },
-      async () => {
-        setBusy(false);
-      },
+      (e) => setError(String(e)),
+      () => setBusy(false),
     );
   }
-  const canRegister = !!read && !!name.trim() && !busy;
+  const canRegister = !!read && !!name.trim() && !busy && loadedVersion === refreshKey;
   return (
     <Card className="gap-4 rounded-[14px] py-5 shadow-none">
       <CardHeader className="px-5">
@@ -162,24 +168,15 @@ export function Sources({
           {t("Connector", "커넥터")}
           <Select
             label={t("Connector", "커넥터")}
-            value={id}
+            disabled={busy || loadedVersion !== refreshKey}
+            value={item?.id ?? ""}
             onValueChange={pick}
             options={[
               { value: "", label: t("Select a connector", "커넥터 선택") },
-              ...items.map((v) => ({ value: v.id, label: v.bundle.manifest.name })),
+              ...options.map((v) => ({ value: v.id, label: v.bundle.manifest.name })),
             ]}
           />
         </Label>
-        {!items.length && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              window.location.hash = "artifacts";
-            }}
-          >
-            {t("Open connector library", "커넥터 목록 열기")}
-          </Button>
-        )}
         {item && (
           <>
             <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
@@ -191,16 +188,12 @@ export function Sources({
               <Select
                 label={t("Service", "서비스")}
                 value={service}
-                onValueChange={setService}
-                options={[
-                  "generic",
-                  "gmail",
-                  "calendar",
-                  "slack",
-                  "notion",
-                  "figma",
-                  "telegram",
-                ].map((k) => ({ value: k, label: k }))}
+                disabled={!!item.bundle.manifest.provider}
+                onValueChange={(value) => {
+                  setService(value);
+                  setAccount("");
+                }}
+                options={serviceOptions}
               />
             </Label>
             <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
@@ -210,9 +203,7 @@ export function Sources({
                 disabled={service === "calendar"}
                 value={read}
                 onValueChange={setRead}
-                options={actions
-                  .filter((a) => a.operation === "read")
-                  .map((a) => ({ value: a.id, label: a.title }))}
+                options={reads}
               />
             </Label>
             <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
@@ -222,12 +213,7 @@ export function Sources({
                 disabled={service === "calendar"}
                 value={reply}
                 onValueChange={setReply}
-                options={[
-                  { value: "", label: t("Read only", "읽기 전용") },
-                  ...actions
-                    .filter((a) => a.operation === "create")
-                    .map((a) => ({ value: a.id, label: a.title })),
-                ]}
+                options={[{ value: "", label: t("Read only", "읽기 전용") }, ...replies]}
               />
             </Label>
             <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
@@ -238,15 +224,24 @@ export function Sources({
                 onValueChange={setAccount}
                 options={[
                   { value: "", label: t("Use connector binding", "커넥터에 연결한 계정") },
-                  ...accounts
-                    .filter((v) => !v.archived && !v.needsReconnect && v.scope.includes(org))
-                    .map((v) => ({ value: v.id, label: v.label })),
+                  ...available.map((v) => ({ value: v.id, label: v.label })),
                 ]}
               />
             </Label>
+            {hint && <p>{hint}</p>}
+            {hint && onVault && (
+              <Button type="button" variant="outline" onClick={onVault}>
+                {t("Add key in Accounts & Vault", "계정·금고에서 키 등록")}
+              </Button>
+            )}
             <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Channel, page or file ID", "채널·페이지·파일 ID")}
-              <Input value={target} onChange={(e) => setTarget(e.currentTarget.value)} />
+              <Input
+                placeholder={guide?.placeholder}
+                value={target}
+                onChange={(e) => setTarget(e.currentTarget.value)}
+              />
+              {guide && <span>{guide[language]}</span>}
             </Label>
             <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
               {t("Channel or location name", "채널 또는 위치 이름")}

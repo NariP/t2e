@@ -7,6 +7,10 @@ const labels: Record<string, string> = {
   failed: "실패",
   stopped: "중단",
 };
+export function shouldShowTodayStatus(session: Pick<Session, "status">): boolean {
+  return ["running", "waiting", "queued", "sleeping"].includes(session.status);
+}
+
 export function sessionStatusLabel(
   session: Pick<Session, "status" | "runId" | "settingsHistory">,
 ): string {

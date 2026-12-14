@@ -15,7 +15,11 @@ type Ticket = {
   label: string;
   choices: { peer: string; title: string }[];
 };
-export function TelegramAccount({ item, organization }: { item: Artifact; organization: string }) {
+export function TelegramAccount({
+  item,
+  organization,
+  onConnected,
+}: { item: Artifact; organization: string; onConnected?: () => void }) {
   const [label, setLabel] = useState("Telegram");
   const [apiId, setApiId] = useState("");
   const [apiHash, setApiHash] = useState("");
@@ -57,6 +61,7 @@ export function TelegramAccount({ item, organization }: { item: Artifact; organi
           setTicket(null);
           setSelected([]);
           setDirect(false);
+          onConnected?.();
         } else setTicket(result);
         setApiHash("");
         setPhone("");
