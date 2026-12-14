@@ -2,9 +2,11 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, useInbox } from "@/lib/inbox-store";
 import { useState } from "react";
+import { Collector } from "../features/inbox/Collector";
 import { Sources } from "../features/inbox/InboxPanel";
 import { useDirectory } from "../features/organizations/store";
 import { GoogleConnect } from "./google-connect";
+import { TelegramConnect } from "./telegram-connect";
 import { NoticeGroups } from "./today-notices";
 export { useInbox } from "@/lib/inbox-store";
 export type { NotificationSource, InboxState } from "@/lib/inbox-store";
@@ -59,6 +61,12 @@ export function NotificationInbox({
   const [message, setMessage] = useState("");
   const [settings, setSettings] = useState(false);
   const { directory } = useDirectory();
+  const [connectorsVersion, setConnectorsVersion] = useState(0);
+  function handleConnected() {
+    setConnectorsVersion((version) => version + 1);
+    void refresh();
+  }
+  const hasOrgSources = org !== "all" && state.sources.some((source) => source.org === org);
   async function act(action: () => Promise<unknown>) {
     setBusy(true);
     setMessage("");
@@ -143,14 +151,12 @@ export function NotificationInbox({
           <h3>수집 계정</h3>
           {org !== "all" && (
             <div className="flex flex-wrap items-start gap-2">
-              <GoogleConnect org={org} onConnected={() => void refresh()} />
-              <GoogleConnect
-                org={org}
-                service="google-calendar"
-                onConnected={() => void refresh()}
-              />
+              <GoogleConnect org={org} onConnected={handleConnected} />
+              <GoogleConnect org={org} service="google-calendar" onConnected={handleConnected} />
+              <TelegramConnect org={org} onConnected={handleConnected} />
             </div>
           )}
+          {hasOrgSources && <Collector key={org} org={org} language="ko" />}
           {state.collector && (
             <output>
               백그라운드 수집기 확인: {new Date(state.collector.checkedAt).toLocaleString("ko-KR")}{" "}
@@ -215,6 +221,8 @@ export function NotificationInbox({
                 org={org}
                 language="ko"
                 accounts={directory.accounts}
+                refreshKey={connectorsVersion}
+                onVault={onVault}
                 onDone={() => void refresh()}
               />
             )
