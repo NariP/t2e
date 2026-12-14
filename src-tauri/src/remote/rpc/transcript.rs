@@ -128,8 +128,12 @@ impl Rpc<'_> {
                 let saved = &prefs["tiers"][tier][runner];
                 if saved.is_object() {
                     *selection = json!({"model":saved["model"],"effort":saved["effort"]});
+                    if let Some(fallback) = saved["fallback"].as_str() {
+                        selection["fallback"] = json!(fallback);
+                    }
                 }
             }
+            providers["preferred"] = json!(prefs["tierRunners"][tier].as_str().unwrap_or_default());
         }
         Ok(defaults)
     }

@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { build } from "esbuild";
+import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import * as prefs from "../src/features/organizations/preferences.ts";
+
+test("tier preferences accept old profiles and validate runner names and roles", () => {
+  const legacy = prefs.readPreferences({ tiers: {} });
+  assert.deepEqual(legacy.tierRunners, {});
+  const saved = prefs.readPreferences({ tierRunners: { design: "gemini", lead: "codex" } });
+  const cleared = prefs.setTierRunner(saved, "design", "");
+  assert.deepEqual(cleared.tierRunners, { lead: "codex" });
+  assert.deepEqual(saved.tierRunners, { design: "gemini", lead: "codex" });
+  for (const tierRunners of [null, [], { design: "unknown" }, { build: "" }, { other: "claude" }]) {
+    assert.throws(() => prefs.readPreferences({ tierRunners }), /Invalid/);
+  }
+});
+
+test("the five grade selectors save preferred AI without dropping model cells and reset together", async (t) => {
+  const src = resolve(import.meta.dirname, "../src");
+  const bundle = await build({
+    stdin: {
+      resolveDir: src,
+      loader: "tsx",
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import { ModelTierSettings } from "./components/model-tier-settings";
+        window.mount = () => createRoot(document.getElementById("root")).render(<ModelTierSettings />);
+      `,
+    },
+    plugins: [
+      {
+        name: "tier-commands",
+        setup(builder) {
+          builder.onLoad({ filter: /\/lib\/workspace\.ts$/ }, () => ({
+            resolveDir: src,
+            contents: `
+            import { rendererTiers } from "./lib/host-settings";
+            export const nativeWorkspace = true, remoteWorkspace = false;
+            window.requests = [];
+            export async function call(name, args) {
+              if (name === "model_catalog") return [];
+              if (name !== "model_tiers") throw Error(name);
+              window.requests.push(args);
+              return rendererTiers(args.operation, args.input);
+            }
+          `,
+          }));
+        },
+      },
+    ],
+    alias: { "@": src },
+    bundle: true,
+    write: false,
+    jsx: "automatic",
+    loader: { ".css": "empty" },
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  let state = prefs.defaults();
+  const view = mountDesktop(bundle.outputFiles[0].text, {
+    async invoke(name: string, args: { value: prefs.Preferences }) {
+      if (name === "read_profile_section") return state;
+      if (name === "write_profile_section") {
+        state = structuredClone(args.value);
+        return;
+      }
+      throw Error(name);
+    },
+  });
+  t.after(() => view.close());
+  const { doc, find } = view;
+  doc.documentElement.lang = "ko";
+  doc.defaultView.mount();
+  await find(() => doc.querySelector(".model-tier-row"), "tier table");
+  const selectors = [...doc.querySelectorAll('[aria-label$=" 우선 AI"]')];
+  assert.deepEqual(
+    selectors.map((el) => el.getAttribute("aria-label")),
+    ["지휘", "설계", "점검", "실행", "가벼움"].map((name) => `${name} 우선 AI`),
+  );
+  assert.ok(selectors.every((el) => el.textContent === "봇 기본"));
+  const design = selectors[1];
+  design.click();
+  const option = await find(
+    () => [...doc.querySelectorAll('[role="option"]')].find((el) => el.textContent === "Gemini"),
+    "Gemini",
+  );
+  option.dispatchEvent(
+    new doc.defaultView.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+  );
+  await find(() => design.textContent === "Gemini" && !design.disabled, "saved design");
+  const save = doc.defaultView.requests.find((r: { operation: string }) => r.operation === "save");
+  assert.equal(save.input.design.preferred, "gemini");
+  assert.equal(save.input.build.preferred, "");
+  assert.deepEqual(state.tierRunners, { design: "gemini" });
+  assert.equal(state.tiers.review?.claude?.fallback, "opus");
+  await view.click("기본값으로 되돌리기");
+  await find(() => design.textContent === "봇 기본" && !design.disabled, "reset");
+  assert.deepEqual(state.tiers, {});
+  assert.deepEqual(state.tierRunners, {});
+});

@@ -298,3 +298,69 @@ fn stopping_a_runner_stops_and_reaps_the_cli_and_its_grandchild() {
     assert!(!alive(child));
     assert!(gone_soon(grandchild));
 }
+
+#[test]
+fn fallback_design_prefers_gemini_but_respects_explicit_models_and_custom_providers() {
+    let home = tempdir().unwrap();
+    ProfileRoot(home.path().to_owned())
+        .write(
+            "preferences",
+            &serde_json::json!({
+                "tierRunners":{"design":"gemini"},
+                "tiers":{"design":{"gemini":{"model":"gemini-design","effort":"high"}}}
+            }),
+        )
+        .unwrap();
+    let options = Options::builtin(RunnerId::Claude).with_tier(home.path(), "design");
+    assert_eq!(options.runner, RunnerId::Gemini);
+    assert_eq!(options.model(), "gemini-design");
+    assert_eq!(options.effort_name(), Some("high"));
+    for input in [
+        serde_json::json!({"runner":"claude","model":"sonnet"}),
+        serde_json::json!({"runner":"claude","model":"","customProviderId":"local"}),
+    ] {
+        let explicit = serde_json::from_value::<Options>(input.clone())
+            .unwrap()
+            .with_tier(home.path(), "design");
+        assert_eq!(explicit.runner, RunnerId::Claude);
+        assert_eq!(explicit.model(), input["model"]);
+        assert_eq!(serde_json::to_value(explicit).unwrap()["tier"], "design");
+    }
+}
+
+#[test]
+fn fallback_design_checks_readiness_in_order_and_keeps_bot_when_none_are_ready() {
+    use RunnerId::{Claude, Codex, Gemini};
+    struct Ready(&'static [RunnerId]);
+    impl model::fallback::RunnerReadiness for Ready {
+        fn is_ready(&self, root: Option<&Path>, candidate: RunnerId) -> bool {
+            assert!(root.is_some());
+            self.0.contains(&candidate)
+        }
+    }
+    let home = tempdir().unwrap();
+    ProfileRoot(home.path().to_owned())
+        .write(
+            "preferences",
+            &serde_json::json!({
+                "tierRunners":{"design":"gemini"},
+                "tiers":{"design":{
+                    "claude":{"model":"haiku","effort":"low"},
+                    "codex":{"model":"codex-design","effort":"medium"},
+                    "gemini":{"model":"gemini-design","effort":"high"}
+                }}
+            }),
+        )
+        .unwrap();
+    for (ready, runner, model) in [
+        (Ready(&[Claude, Codex, Gemini]), Gemini, "gemini-design"),
+        (Ready(&[Claude, Codex]), Claude, "haiku"),
+        (Ready(&[Codex]), Codex, "codex-design"),
+        (Ready(&[]), Claude, "haiku"),
+    ] {
+        let options =
+            Options::builtin(Claude).with_tier_with_readiness(home.path(), "design", &ready);
+        assert_eq!(options.runner, runner);
+        assert_eq!(options.model(), model);
+    }
+}

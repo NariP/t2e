@@ -778,7 +778,7 @@ fn retry_and_cancel_update_the_sender_delivery_receipt() {
 }
 
 #[test]
-fn only_a_confirmed_subscription_limit_switches_to_the_other_runner_once() {
+fn only_a_confirmed_subscription_limit_triggers_fallback_to_each_remaining_runner_once() {
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
     let id = action(
@@ -801,20 +801,19 @@ fn only_a_confirmed_subscription_limit_switches_to_the_other_runner_once() {
         Err(crate::workspace::USAGE_LIMIT.into())
     });
     assert!(failure.is_err());
-    let mut tries = 0;
+    let mut tries = Vec::new();
     followups::drain(
         &mut db,
         &id,
         |db, r, next| {
-            tries += 1;
-            assert_eq!(next.runner, crate::onboarding::RunnerId::Codex);
+            tries.push(next.runner.name());
             assert_eq!(next.model, "");
             super::turn_with_options(db, r, &next, |_| Err(crate::workspace::USAGE_LIMIT.into()))
         },
         || {},
     )
     .unwrap();
-    assert_eq!(tries, 1);
+    assert_eq!(tries, ["codex", "gemini"]);
     let rows = lookup(&db, json!({"kind":"messages","id":id}));
     assert_eq!(
         rows.as_array()

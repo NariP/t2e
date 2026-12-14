@@ -1,12 +1,16 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { TIERS, type TierKey, type TierTable, modelLabel } from "@/lib/model-tiers";
-import type { Provider } from "@/lib/providers";
+import { PROVIDERS, type Provider, isProvider, providerName } from "@/lib/providers";
 import { type ModelChoice, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 
+const runnerOptions = [
+  { value: "", label: "봇 기본" },
+  ...PROVIDERS.map((value) => ({ value, label: providerName(value, true) })),
+];
 const CLAUDE_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 const CODEX_EFFORTS = ["low", "medium", "high", "xhigh"];
 const effortOptions = (list: string[]) => list.map((v) => ({ value: v, label: v || "기본" }));
@@ -72,6 +76,10 @@ export function ModelTierSettings() {
       },
     );
   }
+  function changeRunner(tier: TierKey, preferred: string) {
+    if (!table || (preferred !== "" && !isProvider(preferred))) return;
+    void save({ ...table, [tier]: { ...table[tier], preferred } });
+  }
   function change(
     tier: TierKey,
     provider: Provider,
@@ -95,8 +103,9 @@ export function ModelTierSettings() {
     <section className="settings-section model-tier-settings" aria-label="봇 일 등급">
       <h3>봇 일 등급</h3>
       <p className="settings-hint">
-        평소엔 손댈 필요 없어요. 봇이 일마다 등급을 고르고, 모델은 이 표가 정해요. 바꾸면 새로
-        맡기는 일부터 적용돼요(봇 대화는 다음 답부터).
+        등급별 우선 AI를 고르면 역할마다 다른 AI를 섞어 쓸 수 있고, 한도에 걸리면 같은 등급 행의
+        다른 연결된 AI로 자동 전환돼요. 변경 사항은 새로 맡기는 일부터 적용돼요(봇 대화는 다음
+        답부터).
       </p>
       {error && (
         <p role="alert" className="workspace-error">
@@ -110,6 +119,7 @@ export function ModelTierSettings() {
           <thead>
             <tr className="model-tier-head">
               <th scope="col">등급</th>
+              <th scope="col">우선 AI</th>
               <th scope="col">Claude Code</th>
               <th scope="col">Codex</th>
               <th scope="col">Gemini</th>
@@ -123,6 +133,16 @@ export function ModelTierSettings() {
                   <td className="model-tier-name">
                     <strong>{t.label}</strong>
                     <small>{t.use}</small>
+                  </td>
+                  <td className="model-tier-cell">
+                    <Select
+                      compact
+                      label={`${t.label} 우선 AI`}
+                      value={row.preferred ?? ""}
+                      disabled={saving}
+                      onValueChange={(v) => changeRunner(t.key, v)}
+                      options={runnerOptions}
+                    />
                   </td>
                   <td className="model-tier-cell">
                     <Select
