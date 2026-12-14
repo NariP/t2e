@@ -27,7 +27,7 @@ test("when Claude hits its subscription limit the next installed runner picks up
   await until(
     () =>
       ui
-        .all('[role="combobox"]')
+        .all('button[aria-haspopup="dialog"]')
         .some((el) => el.getAttribute("aria-label") === "실행기 선택: Claude Code"),
     "Claude chosen",
   );
@@ -51,7 +51,7 @@ test("when Claude hits its subscription limit the next installed runner picks up
   await until(
     () =>
       ui
-        .all('[role="combobox"]')
+        .all('button[aria-haspopup="dialog"]')
         .some((el) => el.getAttribute("aria-label") === "실행기 선택: Codex"),
     "the composer follows the runner that continued",
   );

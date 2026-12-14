@@ -38,6 +38,7 @@ const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
 import { AgentMark } from "@/components/agent-mark";
+import { ProviderProfileSelect } from "@/components/provider-profile-select";
 import { Select } from "@/components/ui/select";
 import { claimAddonText, readInstalledAddons } from "@/features/addons/model";
 import {
@@ -1210,29 +1211,11 @@ export function ProjectWorkspace({
                             onChange={setPermission}
                             disabled={!!active || !!session?.reviewOnly}
                           />
-                          <Select
+                          <ProviderProfileSelect
                             label="실행기 선택"
-                            iconOnly
-                            value={provider}
+                            provider={provider}
                             disabled={!!active || busy || sending || !!session?.followUps?.length}
-                            onValueChange={(value) => changeProvider(value as Provider)}
-                            options={[
-                              {
-                                value: "claude",
-                                label: "Claude Code",
-                                icon: <AgentMark provider="claude" />,
-                              },
-                              {
-                                value: "codex",
-                                label: "Codex",
-                                icon: <AgentMark provider="codex" />,
-                              },
-                              {
-                                value: "gemini",
-                                label: "Gemini",
-                                icon: <AgentMark provider="gemini" />,
-                              },
-                            ]}
+                            onChangeProvider={changeProvider}
                           />
                           <fieldset
                             data-block="div"

@@ -94,7 +94,7 @@ async function mount(t: TestContext, native = true) {
     "ui/button": "export const Button=({children})=><button>{children}</button>",
     "ui/toast": "export const appToast={},notifyFailure=()=>{};",
     "lib/runner-profiles":
-      "export const useRunnerProfiles=()=>({}),activateRunnerProfile=()=>{},displayProfileMeta=()=>{},filterVisibleProfiles=()=>[];",
+      "export const useRunnerProfiles=()=>({}),runnerProfileSelection=()=>({effectiveProfile:null});",
     "lib/workspace": "export const nativeWorkspace=globalThis.isTauri,call=async()=>[];",
     "lib/signals": "export const signals={runnerProfilesChange:{useOn(){}}};",
     "lib/host-events": "export const useHostEvent=()=>{};",
