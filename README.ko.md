@@ -1,9 +1,14 @@
 <div align="center">
   <img src="public/brand/t2e-logo.webp" alt="t2e" width="160" />
   <h1>t2e (티투이)</h1>
-  <p><strong>Claude Code · Codex · Gemini · 커스텀 모델을 하나의 창에서 조율하는 로컬 우선 macOS AI 워크벤치</strong></p>
+  <p><strong>Claude Code · Codex · Gemini · 커스텀 모델을 하나의 창에서 조율하는 macOS AI 워크벤치</strong></p>
   <p><a href="README.md">English</a> | 한국어</p>
   <p><code>macOS 14+ (Apple Silicon)</code> · <code>Tauri v2</code> · <code>Rust</code> · <code>React 19</code> · <code>Apache-2.0</code></p>
+</div>
+
+<div align="center">
+  <img src="public/media/t2e-demo-preview.gif" alt="조직마다 다른 Chrome 프로필을 연결해 GitHub 계정을 구분하는 t2e 데모" width="800" />
+  <p>데모 · 조직별 Chrome 프로필 연결 · <a href="https://github.com/NariP/t2e/releases">GitHub Releases에서 t2e 다운로드</a></p>
 </div>
 
 ---
@@ -12,16 +17,26 @@
 
 ### macOS 앱 설치 (Beta)
 
-[GitHub Releases](https://github.com/NariP/t2e/releases)에서 서명과 Apple 공증을 마친 `.dmg`를 내려받아 `t2e.app`을 `/Applications`로 옮긴 뒤 실행하세요. 연결 가이드는 세 단계로 진행됩니다.
+[GitHub Releases](https://github.com/NariP/t2e/releases)에서 서명과 Apple 공증을 마친 `.dmg`를 내려받아 `t2e.app`을 `/Applications`로 옮긴 뒤 실행하세요. 연결 가이드는 네 단계로 진행됩니다.
 
 1. **AI 연결**\
-   CLI 실행기를 선택하고 프로필을 연결하세요. 가이드가 기존 로그인 정보를 찾으면 그대로 이어서 사용할 수 있습니다.
+   Claude Code, Codex, Gemini의 프로필 아바타와 연결 상태를 확인하세요. 연결된 CLI 실행기를 선택해 **계속하기**를 누르거나 새 격리 프로필로 로그인하세요. 대화 중에는 입력창 왼쪽의 **AI 실행기 선택기**를 열고 원하는 프로필의 아바타를 눌러 전환할 수 있습니다.
 2. **표시 언어**\
-   한국어나 영어를 선택하세요.
-3. **크롬 연결 (선택)**\
-   브라우저 작업에 쓸 Chrome 프로필을 연결하거나 **나중에 연결**을 선택하세요.
+   한국어 또는 English를 선택하세요.
+3. **크롬 연결 및 확장 프로그램 설치 (선택)**\
+   AI가 Chrome에서 작업을 자동화하거나 현재 페이지 내용을 대화에 활용하려면 T2E 확장 프로그램이 필요합니다. 나중에 연결하려면 **건너뛰기**를 누르세요.
 
-커스텀 모델을 쓰려면 **설정 → AI · 프로필**에서 제공자를 등록하고 채팅 입력창의 모델 설정에서 선택하세요. macOS 데스크톱을 직접 제어하려면 **시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용**에서 t2e를 허용하세요. 앱 내 업데이트는 `tauri-plugin-updater`가 배포 서명을 검증한 뒤 설치합니다.
+   1. 가이드 3단계 또는 **Chrome 연결** 설정에서 조직을 고르고 **Chrome 프로필 연결**을 누르세요. 프로필을 선택한 뒤 **확장 설치**를 펼쳐 표시된 경로의 확장 프로그램 폴더를 Finder에서 여세요. 경로가 `.zip` 파일을 가리키면 패키지를 앱 밖으로 복사한 뒤 압축을 푸세요.
+   2. 선택한 Chrome 프로필의 주소창에서 `chrome://extensions`를 열고 오른쪽 위 **개발자 모드**를 켜세요.
+   3. **압축해제된 확장 프로그램 로드**를 누르고 `manifest.json`이 있는 확장 프로그램 폴더를 선택하세요.
+   4. Chrome 툴바에서 T2E 확장 아이콘을 누르고 가이드에 표시된 코드를 입력하세요. t2e로 돌아와 **연결 확인**을 눌러 해당 조직에 원하는 Chrome 프로필이 연결됐는지 확인하세요.
+
+4. **Git 프로필 (선택)**\
+   조직을 선택한 뒤 격리된 `gh` 프로필로 GitHub에 로그인하거나 해당 조직에서 쓸 Git 작성자 이름과 이메일을 바로 등록하세요.
+
+커스텀 모델을 쓰려면 **설정 → AI · 프로필**에서 제공자를 등록하고 채팅 입력창의 **모델 설정**에서 제공자와 모델을 선택하세요.
+
+macOS 데스크톱을 직접 제어하려면 **시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용**에서 t2e를 허용하세요. 앱 내 업데이트는 `tauri-plugin-updater`가 배포 서명을 검증한 뒤 설치합니다.
 
 ### 선택형 커넥터 설치
 

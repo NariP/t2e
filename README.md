@@ -1,9 +1,14 @@
 <div align="center">
   <img src="public/brand/t2e-logo.webp" alt="t2e" width="160" />
   <h1>t2e (티투이)</h1>
-  <p><strong>Your local-first macOS workbench for coordinating Claude Code, Codex, Gemini, and custom models side by side.</strong></p>
+  <p><strong>Your macOS AI workbench for coordinating Claude Code, Codex, Gemini, and custom models side by side.</strong></p>
   <p>English | <a href="README.ko.md">한국어</a></p>
   <p><code>macOS 14+ (Apple Silicon)</code> · <code>Tauri v2</code> · <code>Rust</code> · <code>React 19</code> · <code>Apache-2.0</code></p>
+</div>
+
+<div align="center">
+  <img src="public/media/t2e-demo-preview.gif" alt="t2e demo showing how each organization uses its own Chrome profile for GitHub" width="800" />
+  <p>Demo · Match each organization to its Chrome profile · <a href="https://github.com/NariP/t2e/releases">Download t2e from GitHub Releases</a></p>
 </div>
 
 ---
@@ -12,16 +17,26 @@
 
 ### Install on macOS (Beta)
 
-Download the signed and notarized `.dmg` from [GitHub Releases](https://github.com/NariP/t2e/releases), drag `t2e.app` into `/Applications`, and open it. The connection guide takes you through three steps.
+Download the signed and notarized `.dmg` from [GitHub Releases](https://github.com/NariP/t2e/releases), drag `t2e.app` into `/Applications`, and open it. The connection guide has four steps.
 
 1. **Connect AI**\
-   Select a CLI runner and connect a profile. If the guide detects an existing sign-in, you can continue with it.
+   Check the profile avatars and connection status for Claude Code, Codex, and Gemini. Select a connected CLI runner and click **Continue**, or sign in with a new isolated profile. To switch profiles during a chat, open the AI runner picker on the left of the composer and select a profile by its avatar.
 2. **Display language**\
-   Select English or Korean.
-3. **Connect Chrome (optional)**\
-   Pair a Chrome profile for browser tasks or choose **Maybe later**.
+   Choose 한국어 or English.
+3. **Connect Chrome and install the extension (optional)**\
+   Install the T2E extension to let the AI automate tasks in Chrome or use the current page as context. Choose **Skip** to set it up later.
 
-For a custom model, add a provider under **Settings → AI · Profiles**, then select it in the chat composer's model settings. For native desktop controls, grant t2e access under **System Settings → Privacy & Security → Accessibility**. In-app updates use `tauri-plugin-updater` to verify the release signature before installation.
+   1. In step 3 or the **Chrome connection** settings, choose your organization and select **Connect a Chrome profile**. Pick the profile, then expand **Install the extension**. Open the extension folder at the displayed path in Finder. If the path points to a `.zip` package, copy it out of the app and unzip it first.
+   2. In that Chrome profile, open `chrome://extensions` and turn on **Developer mode** in the upper right.
+   3. Click **Load unpacked** and select the extension folder containing `manifest.json`.
+   4. Click the T2E extension icon in the Chrome toolbar and enter the code shown in the guide. Back in t2e, click **Check connection** to confirm the profile is paired with the right organization.
+
+4. **Git profile (optional)**\
+   Choose an organization, then sign in to GitHub with an isolated `gh` profile or enter a Git author name and email for that organization.
+
+To use a custom model, register a provider under **Settings → AI · Profiles**, then choose the provider and model in the composer's **Model settings**.
+
+For native desktop controls, grant t2e access under **System Settings → Privacy & Security → Accessibility**. In-app updates use `tauri-plugin-updater` to verify the release signature before installation.
 
 ### Install optional connectors
 
