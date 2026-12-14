@@ -252,13 +252,19 @@ test("popup saves a reviewable recipe and one redacted receipt after a deliberat
   refresh(true);
   await doc.getElementById("inspect").onclick();
   const button = (s) => [...doc.querySelectorAll("button")].find((el) => el.textContent === s);
-  await button("Review publication").onclick();
+  await button("게시 내용 검토").onclick();
   assert.equal(posts, 0);
-  await button("Confirm publishing selected files").onclick();
-  await button("Save reviewed steps").onclick();
+  assert.match(
+    doc.getElementById("error").textContent,
+    /파일 1개.*https:\/\/site.example.test\/publish/,
+  );
+  assert.equal(button("게시 내용 검토").nextElementSibling, button("선택한 파일 게시 확정"));
+  await button("선택한 파일 게시 확정").onclick();
+  await button("검토한 단계 저장").onclick();
   assert.equal(posts, 1);
   assert.equal(shared.length, 0);
-  await button("Share last step with conversation").onclick();
+  await button("마지막 단계 결과 공유").onclick();
+  assert.equal(doc.getElementById("error").textContent, "대화에서 실행 결과를 확인할 수 있어요.");
   assert.deepEqual(shared, [
     {
       protocol: 1,
@@ -272,8 +278,11 @@ test("popup saves a reviewable recipe and one redacted receipt after a deliberat
   assert.ok(!JSON.stringify(state).includes("private=session"));
   assert.ok(JSON.stringify(state).includes("dispatched"));
   assert.ok(JSON.stringify(state).includes("t2e-browser"));
+  await doc.getElementById("inspect").onclick();
+  await button("저장한 절차 보기").onclick();
+  assert.equal(doc.getElementById("error").textContent, "탭 검토 → 게시");
   state.token = "paired-b";
   await doc.getElementById("inspect").onclick();
-  assert.equal(button("Use saved procedure"), undefined);
+  assert.equal(button("저장한 절차 보기"), undefined);
   win.close();
 });
