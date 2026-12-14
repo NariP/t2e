@@ -212,7 +212,10 @@ test("notification tools come from the app: reads run directly, rule and source 
   }
   for (const action of ["add", "remove"])
     assert.equal(needsAppToolApproval("notice_rules", { action }), true, action);
-  for (const action of ["pause", "resume"])
+  assert.equal(needsAppToolApproval("notification_sources", { action: "candidates" }), false);
+  const sourceTool = declared.find((tool) => tool.name === "notification_sources");
+  assert.deepEqual(sourceTool.batch.actions, ["", "list", "candidates"]);
+  for (const action of ["register", "remove", "pause", "resume", "sync", "collector"])
     assert.equal(needsAppToolApproval("notification_sources", { action }), true, action);
   assert.equal(needsAppToolApproval("inbox_reply", { noticeId: 1, text: "hi" }), false);
   assert.equal(needsAppToolApproval("telegram_read", {}), false);

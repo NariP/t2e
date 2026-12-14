@@ -12,13 +12,22 @@ use std::path::Path;
 use tauri::State;
 use uuid::Uuid;
 
-fn database(root: &Path) -> Result<rusqlite::Connection> {
+pub(crate) fn database(root: &Path) -> Result<rusqlite::Connection> {
     let db = workspace::model::database(root)?;
     model::setup(&db)?;
     db.execute_batch(automation::SCHEMA)
         .map_err(|e| e.to_string())?;
     Ok(db)
 }
+pub(crate) fn provider_service(provider: &str) -> Option<&str> {
+    match provider {
+        "googleGmail" => Some("gmail"),
+        "googleCalendar" => Some("calendar"),
+        "slack" | "notion" | "figma" | "telegram" => Some(provider),
+        _ => None,
+    }
+}
+
 fn validate_connector(root: &Path, org: &str, src: &Source) -> Result<Value> {
     let entry = artifacts::handle(
         root,
@@ -28,13 +37,12 @@ fn validate_connector(root: &Path, org: &str, src: &Source) -> Result<Value> {
         return Err("Source connector changed. Reconnect it.".into());
     }
     let manifest = &entry["bundle"]["manifest"];
-    let format = match manifest["provider"].as_str() {
-        Some("googleGmail") => Some("gmail"),
-        Some("googleCalendar") => Some("calendar"),
-        Some(v @ ("slack" | "notion" | "figma" | "telegram")) => Some(v),
-        Some(_) => return Err("This connector does not provide notifications".into()),
-        None => None,
-    };
+    let format = manifest["provider"]
+        .as_str()
+        .map(|provider| {
+            provider_service(provider).ok_or("This connector does not provide notifications")
+        })
+        .transpose()?;
     if format.is_some_and(|expected| expected != src.service)
         || (src.service == "calendar" && format != Some("calendar"))
     {

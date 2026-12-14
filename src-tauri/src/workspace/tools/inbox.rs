@@ -1,5 +1,11 @@
 use super::{connectors, error, number, organization, word, Context, Result, Scope};
-use crate::{inbox::model::Action, profile::ProfileRoot};
+use crate::{
+    inbox::{
+        self, collector,
+        model::{Action, Source},
+    },
+    profile::ProfileRoot,
+};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -10,16 +16,22 @@ const DETAILS: usize = 1500;
 pub(super) fn call(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> Result<Value> {
     let root = ProfileRoot(ctx.root.to_path_buf());
     let sending = std::env::var_os("T2E_PROFILE_ROOT").is_none();
-    call_with(
+    if action == "notification_sources" && word(args, "action") == "collector" {
+        writable(ctx)?;
+        collector::ensure_scheduling()?;
+    }
+    call_with_collector(
         ctx,
         scope,
         action,
         args,
         &mut |c| crate::artifacts::run_local_action(&root, c),
         sending,
+        &mut collector::configure,
     )
 }
 
+#[cfg(test)]
 pub(super) fn call_with(
     ctx: &Context,
     scope: &Scope,
@@ -28,10 +40,24 @@ pub(super) fn call_with(
     run: &mut dyn FnMut(Value) -> Result<Value>,
     sending: bool,
 ) -> Result<Value> {
+    call_with_collector(ctx, scope, action, args, run, sending, &mut |_| {
+        Err("System scheduling is unavailable in this environment".into())
+    })
+}
+
+pub(super) fn call_with_collector(
+    ctx: &Context,
+    scope: &Scope,
+    action: &str,
+    args: &Value,
+    run: &mut dyn FnMut(Value) -> Result<Value>,
+    sending: bool,
+    configure: &mut dyn FnMut(bool) -> Result<()>,
+) -> Result<Value> {
     match action {
         "inbox_reply" => reply(ctx, scope, args, run, sending),
         "notice_rules" => rules(ctx, scope, args),
-        "notification_sources" => sources(ctx, scope, args),
+        "notification_sources" => sources(ctx, scope, args, run, sending, configure),
         "telegram_read" => telegram(ctx, scope, args, run),
         _ => Err(format!("{action} is not a notification tool.")),
     }
@@ -171,9 +197,185 @@ fn rules(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     }
 }
 
-fn sources(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+fn source_connectors(ctx: &Context, scope: &Scope, args: &Value) -> Result<Vec<Value>> {
+    let context = connectors::context(ctx.root, scope, args)?
+        .ok_or("Choose the account tag (org) for this request.")?;
+    connectors::installed(ctx, &context)
+}
+
+fn action_ids<'a>(manifest: &'a Value, operation: &str) -> Vec<&'a str> {
+    manifest["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|action| action["operation"] == operation)
+        .filter_map(|action| action["id"].as_str())
+        .collect()
+}
+
+fn service(manifest: &Value) -> &str {
+    manifest["provider"]
+        .as_str()
+        .and_then(inbox::provider_service)
+        .unwrap_or("generic")
+}
+
+fn candidates(ctx: &Context, scope: &Scope, args: &Value, org: &str) -> Result<Value> {
+    let connectors: Vec<Value> = source_connectors(ctx, scope, args)?
+        .iter()
+        .filter_map(|item| {
+            let manifest = &item["bundle"]["manifest"];
+            let reads = action_ids(manifest, "read");
+            if reads.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "connectorId":item["id"], "revision":item["revision"], "name":manifest["name"],
+                "provider":manifest["provider"], "service":service(manifest),
+                "readActions":reads, "replyActions":action_ids(manifest,"create"),
+            }))
+        })
+        .collect();
+    let directory = ProfileRoot(ctx.root.to_path_buf())
+        .read("organizations")
+        .map_err(error)?
+        .unwrap_or_default();
+    let accounts: Vec<Value> = directory["accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|account| {
+            account["owner"] == org
+                || account["scope"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == org))
+        })
+        .map(|a| {
+            json!({
+                "id": a["id"].as_str(),
+                "label": a["label"].as_str(),
+                "service": a["service"].as_str(),
+                "kind": a["kind"].as_str(),
+                "needsReconnect": a["needsReconnect"].as_bool().unwrap_or(false)
+            })
+        })
+        .collect();
+    Ok(json!({"org":org,"connectors":connectors,"accounts":accounts}))
+}
+
+fn register(ctx: &Context, scope: &Scope, args: &Value, org: &str) -> Result<Value> {
+    let connector = args["connectorId"]
+        .as_str()
+        .ok_or("Choose a connectorId from candidates.")?;
+    let items = source_connectors(ctx, scope, args)?;
+    let item = items
+        .iter()
+        .find(|c| c["id"] == connector)
+        .ok_or("Choose an installed connector in this organization.")?;
+    let manifest = &item["bundle"]["manifest"];
+    let reads = action_ids(manifest, "read");
+    let read_action = match args["readAction"].as_str() {
+        Some(input) => input,
+        None if reads.contains(&"collect") => "collect",
+        None => match reads.as_slice() {
+            [only] => *only,
+            _ => return Err("Choose a readAction from candidates for this connector.".into()),
+        },
+    };
+    let source = Source {
+        connector: connector.to_owned(),
+        revision: item["revision"]
+            .as_u64()
+            .ok_or("Missing connector revision.")?,
+        name: args["name"]
+            .as_str()
+            .or_else(|| manifest["name"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        service: args["service"]
+            .as_str()
+            .unwrap_or_else(|| service(manifest))
+            .to_owned(),
+        read_action: read_action.to_owned(),
+        reply_action: args["replyAction"].as_str().map(str::to_owned),
+        account: args["account"].as_str().map(str::to_owned),
+        target: args["target"].as_str().unwrap_or_default().to_owned(),
+        place: args["place"].as_str().unwrap_or_default().to_owned(),
+    };
+    let saved = act(
+        ctx,
+        Action::SaveSource {
+            organization: org.to_owned(),
+            source,
+        },
+    )?;
+    Ok(json!({"org":org,"source":saved}))
+}
+
+fn source_id(args: &Value) -> Result<&str> {
+    args["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Name the source id from list.".into())
+}
+
+fn sync_sources(
+    ctx: &Context,
+    org: &str,
+    args: &Value,
+    run: &mut dyn FnMut(Value) -> Result<Value>,
+    sending: bool,
+) -> Result<Value> {
+    if !sending {
+        return Err("Live notification sync is disabled for an isolated profile".into());
+    }
+    let root = ProfileRoot(ctx.root.to_path_buf());
+    if args.get("id").is_some() {
+        let id = source_id(args)?;
+        let count = inbox::sync_with(&root, org, id, run)?;
+        return Ok(json!({"org":org,"synced":[{"id":id,"count":count}],"totalCount":count}));
+    }
+    let rows = act(
+        ctx,
+        Action::Sources {
+            organization: org.to_owned(),
+        },
+    )?;
+    let mut synced = Vec::new();
+    let mut errors = Vec::new();
+    let mut total = 0;
+    for id in rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["enabled"] == true)
+        .filter_map(|s| s["id"].as_str())
+    {
+        match inbox::sync_with(&root, org, id, &mut *run) {
+            Ok(count) => {
+                total += count;
+                synced.push(json!({"id":id,"count":count}));
+            }
+            Err(reason) => errors.push(json!({"id":id,"error":reason})),
+        }
+    }
+    if synced.is_empty() && errors.is_empty() {
+        return Err("Register or resume a notification source in this organization first.".into());
+    }
+    Ok(json!({"org":org,"synced":synced,"errors":errors,"totalCount":total}))
+}
+
+fn sources(
+    ctx: &Context,
+    scope: &Scope,
+    args: &Value,
+    run: &mut dyn FnMut(Value) -> Result<Value>,
+    sending: bool,
+    configure: &mut dyn FnMut(bool) -> Result<()>,
+) -> Result<Value> {
     let org = organization(ctx.root, scope, args)?;
-    let enabled = match word(args, "action").as_str() {
+    let action = word(args, "action");
+    match action.as_str() {
         "" | "list" => {
             let rows = act(
                 ctx,
@@ -194,26 +396,56 @@ fn sources(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
                     })
                 })
                 .collect();
-            return Ok(json!({"org": org, "sources": sources}));
+            let status = collector::status(&inbox::database(ctx.root)?, &org)?;
+            return Ok(json!({"org":org,"sources":sources,"collector":status}));
         }
-        "pause" => false,
-        "resume" => true,
-        _ => return Err("Choose action: list, pause or resume.".into()),
-    };
-    writable(ctx)?;
-    let id = args["id"]
-        .as_str()
-        .ok_or("Name the source id from list.")?
-        .to_owned();
-    act(
-        ctx,
-        Action::SourceEnabled {
-            organization: org.clone(),
-            id: id.clone(),
-            enabled,
-        },
-    )?;
-    Ok(json!({"org": org, "id": id, "enabled": enabled}))
+        "candidates" => return candidates(ctx, scope, args, &org),
+        _ => writable(ctx)?,
+    }
+    match action.as_str() {
+        "register" => register(ctx, scope, args, &org),
+        "remove" => {
+            let id = source_id(args)?;
+            act(
+                ctx,
+                Action::RemoveSource {
+                    organization: org.clone(),
+                    id: id.to_owned(),
+                },
+            )?;
+            Ok(json!({"org":org,"removed":id}))
+        }
+        "pause" | "resume" => {
+            let enabled = action == "resume";
+            let id = source_id(args)?;
+            act(
+                ctx,
+                Action::SourceEnabled {
+                    organization: org.clone(),
+                    id: id.to_owned(),
+                    enabled,
+                },
+            )?;
+            Ok(json!({"org":org,"id":id,"enabled":enabled}))
+        }
+        "sync" => sync_sources(ctx, &org, args, run, sending),
+        "collector" => {
+            let enabled = args["enabled"]
+                .as_bool()
+                .ok_or("Set enabled to true or false.")?;
+            let status = collector::set_enabled(
+                &ProfileRoot(ctx.root.to_path_buf()),
+                &org,
+                enabled,
+                configure,
+            )?;
+            Ok(json!({"org":org,"collector":status}))
+        }
+        _ => Err(
+            "Choose action: list, candidates, register, remove, pause, resume, sync or collector."
+                .into(),
+        ),
+    }
 }
 
 fn telegram(

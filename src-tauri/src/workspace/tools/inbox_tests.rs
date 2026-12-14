@@ -455,3 +455,246 @@ fn telegram_read_reads_only_consented_conversations_of_this_organizations_connec
     assert!(read_telegram(&f, &f.foreign, json!({}), false).is_err());
     assert!(read_telegram(&f, &f.foreign, json!({"connectorId":connector}), false).is_err());
 }
+
+fn install_feed(f: &Fixture, org: &str, package: &str, actions: Value) -> String {
+    let item = crate::artifacts::handle(f.profile.path(),json!({
+        "op":"create","requestId":uuid::Uuid::new_v4(),"context":{"organization":org},
+        "bundle":{"manifest":{"schemaVersion":1,"packageId":package,"name":"Feed","version":"1.0.0",
+        "kind":"connector","baseUrl":"https://feed.example.invalid","actions":actions}}
+    })).unwrap();
+    id(&item)
+}
+
+fn today_feed(f: &Fixture) -> String {
+    let feed = install_feed(
+        f,
+        "personal",
+        "feed",
+        json!([
+            {"id":"list","title":"List","operation":"read","path":"/items"},
+            {"id":"reply","title":"Reply","operation":"create","path":"/reply"}
+        ]),
+    );
+    ProfileRoot(f.profile.path().to_owned()).write("organizations",&json!({
+        "organizations":[{"id":"personal"},{"id":"company"}],
+        "accounts":[
+            {"id":"feed-key","owner":"personal","label":"My feed","scope":["personal"],"service":"feed","kind":"api-key","secretRef":"private-alias","token":"private-token"},
+            {"id":"shared","owner":"company","label":"Shared","scope":["personal","company"],"service":"feed","needsReconnect":true},
+            {"id":"foreign","owner":"company","label":"Private","scope":["company"],"service":"feed"}
+        ],
+        "connectorBindings":[{"organization":"personal","connectorId":feed,"origin":"https://feed.example.invalid","keyId":"feed-key","service":"feed"}]
+    })).unwrap();
+    f.db.execute(
+        "INSERT INTO threads(id,space,title) VALUES('today-chat','today','Today')",
+        [],
+    )
+    .unwrap();
+    feed
+}
+
+#[test]
+fn notification_sources_candidates_list_only_org_connectors_and_non_secret_accounts() {
+    let f = fixture();
+    let feed = today_feed(&f);
+    let other = install_telegram(&f, "company");
+    let write_only = install_feed(
+        &f,
+        "personal",
+        "write-only",
+        json!([{"id":"post","title":"Post","operation":"create","path":"/post"}]),
+    );
+    let sent = RefCell::new(vec![]);
+    let read = |args| {
+        run_as(
+            &f,
+            "today-chat",
+            "notification_sources",
+            args,
+            Run {
+                read_only: true,
+                sending: false,
+                sent: &sent,
+            },
+        )
+    };
+    assert!(read(json!({"action":"candidates"})).is_err());
+    let result = read(json!({"org":"personal","action":"candidates"})).unwrap();
+    assert_eq!(result["org"], "personal");
+    assert_eq!(result["connectors"].as_array().unwrap().len(), 1);
+    let c = &result["connectors"][0];
+    assert_eq!(c["connectorId"], feed);
+    assert_eq!(c["revision"], 1);
+    assert_eq!(c["service"], "generic");
+    assert_eq!(c["readActions"], json!(["list"]));
+    assert_eq!(c["replyActions"], json!(["reply"]));
+    assert_eq!(result["accounts"].as_array().unwrap().len(), 2);
+    assert_eq!(result["accounts"][0]["label"], "My feed");
+    assert_eq!(result["accounts"][1]["needsReconnect"], true);
+    for hidden in [
+        "private-alias",
+        "secretRef",
+        "private-token",
+        "foreign",
+        &other,
+        &write_only,
+    ] {
+        assert!(!result.to_string().contains(hidden));
+    }
+    assert_eq!(
+        read(json!({"org":"personal"})).unwrap()["collector"]["enabled"],
+        false
+    );
+    assert!(sent.borrow().is_empty());
+}
+
+#[test]
+fn notification_sources_resolve_read_actions_and_validate_accounts() {
+    let f = fixture();
+    let feed = today_feed(&f);
+    let actions = json!([{"id":"first","title":"First","operation":"read","path":"/first"},{"id":"second","title":"Second","operation":"read","path":"/second"}]);
+    let multi = install_feed(&f, "personal", "multi", actions.clone());
+    let mut preferred = actions;
+    preferred[1]["id"] = json!("collect");
+    let collect = install_feed(&f, "personal", "preferred", preferred);
+    let sent = RefCell::new(vec![]);
+    let register = |args| run(&f, &f.thread, "notification_sources", args, &sent);
+    assert!(register(json!({"action":"register","connectorId":feed,"account":"foreign"})).is_err());
+    assert!(register(json!({"action":"register","connectorId":multi}))
+        .unwrap_err()
+        .contains("readAction"));
+    for (connector, action, expected) in
+        [(multi, Some("first"), "first"), (collect, None, "collect")]
+    {
+        let result =
+            register(json!({"action":"register","connectorId":connector,"readAction":action}))
+                .unwrap();
+        let source =
+            crate::inbox::model::source(&f.db, "personal", &id(&result["source"])).unwrap();
+        assert_eq!(source.read_action, expected);
+        assert_eq!(source.name, "Feed");
+    }
+    assert!(sent.borrow().is_empty());
+}
+
+#[test]
+fn notification_sources_register_sync_collector_and_remove_work_within_org_and_block_read_only() {
+    let f = fixture();
+    let feed = today_feed(&f);
+    let foreign = install_telegram(&f, "company");
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let thread = "today-chat";
+    let scope = super::super::scope(&f.db, thread).unwrap();
+    let settings = RefCell::new(Vec::new());
+    let sends = std::cell::Cell::new(0);
+    let invoke = |mut args: Value, read_only: bool, sending: bool| {
+        args["org"] = json!("personal");
+        let ctx = Context {
+            db: &f.db,
+            root: f.profile.path(),
+            thread,
+            options: &options,
+            notify: &|_| {},
+            read_only,
+        };
+        call_with_collector(
+            &ctx,
+            &scope,
+            "notification_sources",
+            &args,
+            &mut |c| {
+                assert_eq!(c["context"]["organization"], "personal");
+                assert_eq!(c["id"], feed);
+                assert_eq!(c["account"], "feed-key");
+                assert_eq!(c["action"], "list");
+                sends.set(sends.get() + 1);
+                Ok(
+                    json!({"items":[{"id":format!("item-{}",sends.get()),"title":"Fixture","body":"Alert"}]}),
+                )
+            },
+            sending,
+            &mut |on| {
+                settings.borrow_mut().push(on);
+                Ok(())
+            },
+        )
+    };
+    let write = |args| invoke(args, false, true);
+    let register = json!({"action":"register","connectorId":feed,"account":"feed-key","name":"Updates","replyAction":"reply","place":"Channel"});
+    let enable = json!({"action":"collector","enabled":true});
+    for request in [
+        register.clone(),
+        enable.clone(),
+        json!({"action":"remove","id":f.personal.0}),
+        json!({"action":"sync"}),
+        json!({"action":"resume","id":f.personal.0}),
+    ] {
+        assert_eq!(invoke(request, true, true).unwrap_err(), READ_ONLY);
+    }
+    assert!(write(json!({"action":"register","connectorId":foreign})).is_err());
+    assert!(write(json!({"action":"remove","id":f.company.0})).is_err());
+    assert!(write(json!({"action":"sync","id":f.company.0})).is_err());
+    write(json!({"action":"pause","id":f.personal.0})).unwrap();
+    assert!(write(enable.clone()).is_err());
+    assert!(write(json!({"action":"sync"})).is_err());
+    assert!(settings.borrow().is_empty());
+    let saved = write(register.clone()).unwrap();
+    let source = id(&saved["source"]);
+    assert_eq!(write(register).unwrap()["source"]["id"], source);
+    let listed = invoke(json!({"action":"list"}), true, false).unwrap();
+    let row = listed["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == source)
+        .unwrap();
+    assert_eq!(row["name"], "Updates");
+    assert_eq!(row["service"], "generic");
+    assert_eq!(row["place"], "Channel");
+    assert_eq!(row["canReply"], true);
+    assert!(invoke(json!({"action":"sync"}), false, false)
+        .unwrap_err()
+        .contains("isolated"));
+    assert!(write(json!({"action":"sync","id":false})).is_err());
+    assert_eq!(sends.get(), 0);
+    let single = write(json!({"action":"sync","id":source})).unwrap();
+    assert_eq!(single["synced"], json!([{"id":source,"count":1}]));
+    assert_eq!(single["totalCount"], 1);
+    let all = write(json!({"action":"sync"})).unwrap();
+    assert_eq!(all["synced"], single["synced"]);
+    assert_eq!(all["totalCount"], 1);
+    assert_eq!(all["errors"], json!([]));
+    assert_eq!(
+        f.db.query_row(
+            "SELECT count(*) FROM notices WHERE source=?",
+            [&source],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        2
+    );
+    write(json!({"action":"resume","id":f.personal.0})).unwrap();
+    let partial = write(json!({"action":"sync"})).unwrap();
+    assert_eq!(partial["totalCount"], 1);
+    assert_eq!(partial["errors"][0]["id"], f.personal.0);
+    assert_eq!(sends.get(), 3);
+    assert_eq!(write(enable).unwrap()["collector"]["enabled"], true);
+    assert_eq!(write(json!({})).unwrap()["collector"]["enabled"], true);
+    assert_eq!(
+        write(json!({"action":"collector","enabled":false})).unwrap()["collector"]["enabled"],
+        false
+    );
+    assert_eq!(*settings.borrow(), [true, false]);
+    assert_eq!(
+        write(json!({"action":"remove","id":source})).unwrap()["removed"],
+        source
+    );
+    assert_eq!(
+        write(json!({})).unwrap()["sources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(crate::inbox::model::source(&f.db, "company", &f.company.0).is_ok());
+}

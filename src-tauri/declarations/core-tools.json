@@ -397,13 +397,10 @@
   },
   {
     "name": "notification_sources",
-    "batch": {"actions": ["", "list"]},
-    "description": "notification_sources:{action?:list|pause|resume,org?,id?} reads this organization's notification sources and turns collection off or on. list (default) returns {id,name,service,place,target,enabled,lastChecked,partialSearch,canReply}; lastChecked is the last collection time in UTC or null. pause stops collecting from one source by id until resume; its notifications stay. pause and resume ask the user for approval; read-only conversations only list. Adding a source is done on the notifications screen. In Today pass org.",
+    "batch": {"actions": ["", "list", "candidates"]},
+    "description": "notification_sources:{action?:list|candidates|register|remove|pause|resume|sync|collector,org?,id?,connectorId?,name?,service?,readAction?,replyAction?,account?,target?,place?,enabled?}. In Today pass org. list (default) returns sources {id,name,service,place,target,enabled,lastChecked,partialSearch,canReply} and background collector status. candidates lists installed connectors with readActions and replyActions and scoped account metadata. These two actions are read-only. All changes require user approval. For register use connectorId, optionally a name, service, readAction (defaults to collect or the only read action), replyAction (create), account ID, target and place. If credentials are missing, have the user connect through Connections or the vault first, including browser consent or key entry, then register and sync here. Never request secrets in chat. Use id from list to pause, resume or remove a source. Removal also deletes its local notices. sync collects one source by id or all active sources in this organization when id is omitted. collector requires enabled true or false for background collection every three minutes.",
     "mutating": true,
-    "readOnlyActions": [
-      "",
-      "list"
-    ],
+    "readOnlyActions": ["", "list", "candidates"],
     "botChat": true
   },
   {
