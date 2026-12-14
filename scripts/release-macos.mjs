@@ -4,6 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat } from "n
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { buildTauriFeed } from "./create-tauri-update.mjs";
+import { readReleaseNotes } from "./release-notes.mjs";
 
 const hostArch = process.arch === "arm64" ? "darwin-aarch64" : "darwin-x86_64";
 const targets = {
@@ -49,6 +50,7 @@ export function parseReleaseArgs(argv, env = {}) {
       repo: string,
       version: string,
       notes: string,
+      "notes-file": string,
       arch: string,
       "notary-profile": string,
       "updater-key": string,
@@ -65,12 +67,24 @@ export function parseReleaseArgs(argv, env = {}) {
     arch,
     version: values.version,
     notes: values.notes ?? "",
+    notesFile: values["notes-file"],
     notaryProfile: values["notary-profile"] ?? (env.APPLE_NOTARY_PROFILE || "t2e-notary"),
     preferProfile: Boolean(values["notary-profile"] || env.APPLE_NOTARY_PROFILE),
     updaterKeyPath: values["updater-key"] ?? env.TAURI_UPDATER_KEY_PATH,
     skipNotary: values["skip-notary"] ?? false,
     dryRun: values["dry-run"] ?? false,
   };
+}
+
+export async function resolveReleaseNotes(options, version, cwd = ".") {
+  if (options.notes?.trim()) return options.notes;
+  if (options.notesFile !== undefined) {
+    const notes = (await readFile(resolve(cwd, options.notesFile), "utf8")).trim();
+    if (!notes) throw new Error("Empty release notes file. Provide nonempty --notes-file content.");
+    return notes;
+  }
+  const changelog = join(cwd, "CHANGELOG.md");
+  return existsSync(changelog) ? readReleaseNotes(version, changelog) : "";
 }
 
 export function verifyManifestVersions({
@@ -359,6 +373,7 @@ async function publish(stage, outputDir) {
 }
 
 async function release(plan, options, env) {
+  const { notes } = options;
   const secrets = await credentials(options, env);
   const run = commandRunner(env);
   const parent = dirname(plan.outputDir);
@@ -435,7 +450,7 @@ async function release(plan, options, env) {
         platforms["darwin-aarch64"] = artifact;
         platforms["darwin-x86_64"] = artifact;
       }
-      await buildTauriFeed({ version: plan.version, notes: options.notes, platforms, destination });
+      await buildTauriFeed({ version: plan.version, notes, platforms, destination });
       await rename(archive, join(destination, plan.archiveName));
       await rename(dmg, join(destination, plan.dmgName));
       await publish(stage, plan.outputDir);
@@ -456,8 +471,9 @@ if (import.meta.main) {
   try {
     const options = parseReleaseArgs(process.argv.slice(2), process.env);
     const version = await loadVersions(options.version);
+    const notes = await resolveReleaseNotes(options, version);
     const plan = buildReleasePlan({ ...options, version });
-    if (!plan.dryRun) await release(plan, options, process.env);
+    if (!plan.dryRun) await release(plan, { ...options, notes }, process.env);
     console.log(JSON.stringify(plan, null, 2));
   } catch (error) {
     console.error(error.message);
