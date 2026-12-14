@@ -1,5 +1,5 @@
 use super::{error, Context, Effect, Result, Scope};
-use crate::workspace::model::delegation;
+use crate::{organizations::project_git, workspace::model::delegation};
 use serde_json::{json, Value};
 pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
@@ -52,19 +52,40 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         .map_err(error)?;
     let created = delegation::create(ctx.db, ctx.thread, project, prompt, request)?;
     let child = created["id"].as_str().ok_or("The task was not created.")?;
+    let isolation = if tier == "build" {
+        match project_git::isolate_for_task(ctx.root, ctx.db, child) {
+            Ok(info) => info,
+            Err(reason) => {
+                if !known {
+                    delegation::abandon(ctx.db, child, request, &reason)?;
+                }
+                return Err(reason);
+            }
+        }
+    } else {
+        None
+    };
     if !known {
+        let text = match &isolation {
+            Some(info) => format!("{prompt}\n\n{}", project_git::worktree_instruction(info)),
+            None => prompt.to_owned(),
+        };
         (ctx.notify)(Effect::Start {
             thread: child,
             request,
-            text: prompt,
+            text: &text,
             options: ctx.options.fresh().with_tier(ctx.root, tier),
         });
     }
-    Ok(json!({
+    let mut result = json!({
         "instruction":"To continue when it finishes, call wait_for with kind session and this sessionId, then end your turn.",
         "sessionId":child,
         "started":!known,
-    }))
+    });
+    if let Some(info) = isolation {
+        result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path});
+    }
+    Ok(result)
 }
 pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
     if ctx.read_only {

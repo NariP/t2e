@@ -240,3 +240,80 @@ fn a_bot_chat_is_told_how_proactive_the_bot_should_be() {
         assert!(rule(&db).contains(expected), "{mode}");
     }
 }
+
+#[test]
+fn bot_autonomy_isolates_build_work_but_not_design_or_reviews() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    crate::organizations::project_git::tests::repository(source.path());
+    let mut db = model::database(home.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Project','one',?)",
+        [source.path().to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Planner','one');
+    INSERT INTO threads(id,space,title) VALUES('parent','b','Plan');
+    INSERT INTO bot_config(bot,autonomous) VALUES('b',1);",
+    )
+    .unwrap();
+    ProfileRoot(home.path().to_owned())
+        .write("onboarding", &json!({"runner":"codex"}))
+        .unwrap();
+    for (kind, phase) in [
+        ("review", "build"),
+        ("work", "design"),
+        ("work", "review"),
+        ("work", "build"),
+    ] {
+        let key = format!("{kind}-{phase}");
+        db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES(?1,?1,'b','parent','p',?2,?3,'Task','','ready')",params![key,kind,phase]).unwrap();
+        let start = begin(home.path(), &mut db, false).unwrap().unwrap();
+        start.options.unwrap();
+        let turn = start.job.turn;
+        assert_eq!(turn.request, key);
+        let active: i64 = db
+            .query_row(
+                "SELECT count(*) FROM project_worktrees WHERE state='active'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        if kind == "work" && phase == "build" {
+            assert_eq!(active, 1);
+            let tree = home
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join("worktrees")
+                .join(&turn.id);
+            assert!(tree.join("example").is_file());
+            assert!(turn.text.starts_with("Task\n\n"));
+            assert!(turn.text.contains(tree.to_str().unwrap()));
+            assert!(turn.text.contains(&format!("bot/{}", &turn.id[..8])));
+            assert!(turn
+                .text
+                .contains("Do not merge directly into main or the base branch"));
+            db.execute(
+                "UPDATE threads SET draft='Next task' WHERE id=?",
+                [&turn.id],
+            )
+            .unwrap();
+            model::turn(&mut db, &turn, |ctx| {
+                assert_eq!(ctx.cwd.as_deref(), tree.to_str());
+                Ok("Done".into())
+            })
+            .unwrap();
+            let draft: String = db
+                .query_row("SELECT draft FROM threads WHERE id=?", [&turn.id], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(draft, "Next task");
+        } else {
+            assert_eq!(active, 0);
+            assert_eq!(turn.text, "Task");
+        }
+    }
+}

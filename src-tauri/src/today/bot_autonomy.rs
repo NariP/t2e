@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    organizations::project_git,
     profile::ProfileRoot,
     workspace::{
         self,
@@ -236,10 +237,26 @@ pub fn begin(root: &Path, db: &mut Connection, first: bool) -> Result<Option<Sta
         )
         .map_err(err)?;
     }
-    let Some(job) = claim(db)? else {
+    let Some(mut job) = claim(db)? else {
         return Ok(None);
     };
     let options = (|| -> Result<Options> {
+        let tier = if job.kind == "review" {
+            "lead"
+        } else if ["design", "review", "build"].contains(&job.phase.as_str()) {
+            job.phase.as_str()
+        } else {
+            "build"
+        };
+        if job.kind == "work" && tier == "build" {
+            if let Some(info) = project_git::isolate_for_task(root, db, &job.turn.id)? {
+                job.turn.text = format!(
+                    "{}\n\n{}",
+                    job.turn.text,
+                    project_git::worktree_instruction(&info)
+                );
+            }
+        }
         let d = definition(db, &job.org, &job.bot)?;
         let runner = d
             .runner
@@ -252,13 +269,6 @@ pub fn begin(root: &Path, db: &mut Connection, first: bool) -> Result<Option<Sta
                     .and_then(|v| v.get("runner").cloned())
             })
             .ok_or("Connect an AI before starting the next bot task.")?;
-        let tier = if job.kind == "review" {
-            "lead"
-        } else if ["design", "review", "build"].contains(&job.phase.as_str()) {
-            job.phase.as_str()
-        } else {
-            "build"
-        };
         serde_json::from_value::<Options>(json!({"runner":runner,"model":"","effort":null}))
             .map(|options| options.with_tier(root, tier))
             .map_err(err)
