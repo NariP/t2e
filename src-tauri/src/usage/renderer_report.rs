@@ -1,5 +1,5 @@
 pub use super::pricing::TokenBreakdown as Tokens;
-use chrono::{DateTime, Duration, Local, Utc};
+use chrono::{DateTime, Duration, Local};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -100,12 +100,11 @@ struct Event {
     bucket: Bucket,
 }
 fn date(timestamp: i64) -> Option<String> {
-    Some(
-        DateTime::from_timestamp(timestamp, 0)?
-            .with_timezone(&Local)
-            .format("%Y-%m-%d")
-            .to_string(),
-    )
+    day_in(timestamp, &Local)
+}
+fn day_in<Z: chrono::TimeZone>(timestamp: i64, zone: &Z) -> Option<String> {
+    let at = DateTime::from_timestamp(timestamp, 0)?.with_timezone(zone);
+    Some(at.date_naive().to_string())
 }
 fn price(model: &str, t: &Tokens, long_context: bool) -> Option<f64> {
     super::pricing::calculate(model, t, long_context)
@@ -436,7 +435,7 @@ mod tests {
         assert!(price("new-model", &Tokens::default(), false).is_none());
     }
     #[test]
-    fn pricing_and_korean_midnight_are_correct() {
+    fn prices_are_correct_and_days_follow_the_given_time_zone() {
         let t = Tokens {
             input: 1_000_000,
             cache_read: 1_000_000,
@@ -445,14 +444,11 @@ mod tests {
         };
         assert_eq!(price("gpt-6-astra", &t, false), Some(97.));
         assert_eq!(price("gpt-6-astra", &t, true), Some(97.));
-        assert_eq!(
-            date(
-                DateTime::parse_from_rfc3339("2026-10-26T15:01:00Z")
-                    .unwrap()
-                    .timestamp()
-            ),
-            Some("2026-10-27".into())
-        );
+        let at = DateTime::parse_from_rfc3339("2026-10-26T15:01:00Z").unwrap();
+        for (hours, day) in [(9, "2026-10-27"), (0, "2026-10-26"), (-8, "2026-10-26")] {
+            let zone = chrono::FixedOffset::east_opt(hours * 3600).unwrap();
+            assert_eq!(day_in(at.timestamp(), &zone).as_deref(), Some(day));
+        }
     }
 
     #[test]
