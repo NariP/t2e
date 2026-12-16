@@ -300,7 +300,7 @@ export function RailBots({
               aria-label={`${label}. ${state.line}`}
               onClick={() => onOpen(bot.id)}
             >
-              <BotLiveAvatar bot={bot} size={30} />
+              <BotLiveAvatar bot={bot} size={26} />
               {alerts > 0 ? (
                 <span className="rail-bot-count" aria-hidden="true">
                   {alerts > 9 ? "9+" : alerts}
