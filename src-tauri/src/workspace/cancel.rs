@@ -47,7 +47,22 @@ pub(crate) fn check() -> Result<(), String> {
     }
     Ok(())
 }
-#[tauri::command(async)]
+pub(crate) fn stop_in(root: &std::path::Path, session_id: String) -> Result<(), String> {
+    let running = stop_work(session_id.clone());
+    let mut db = super::database(root)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let cancelled = crate::jobs::cancel_waits(&tx, &session_id)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    if cancelled {
+        crate::jobs::notify_wakes(root);
+        Ok(())
+    } else {
+        running
+    }
+}
+
 pub fn stop_work(session_id: String) -> Result<(), String> {
     let map = running().lock().map_err(|_| "Runner state unavailable")?;
     for flag in map.get(&session_id).ok_or("실행 중인 작업이 없어요.")? {

@@ -352,7 +352,7 @@ fn main() {
                 workspace::workspace_query,
                 workspace::workspace_mutate,
                 workspace::workspace_pick_folder,
-                workspace::cancel::stop_work,
+                workspace::stop_work,
                 workspace::workspace_run,
                 workspace::workspace_drain,
                 workspace::review::workspace_review,

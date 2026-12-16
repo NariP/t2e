@@ -400,7 +400,13 @@ fn settle_watchers(
         if job.state == State::Waiting && job.result.as_ref().is_some_and(|r| r["decision"] == true)
         {
             let complete = state == State::Succeeded;
-            kit::finish(&store, &job, state, json!({"completed":complete}), 0)?;
+            kit::finish(
+                &store,
+                &job,
+                state.clone(),
+                json!({"completed":complete}),
+                0,
+            )?;
         }
         if job.kind == "delegated" {
             signal_tx(
@@ -413,10 +419,18 @@ fn settle_watchers(
             )?;
         }
     }
+    if !crate::routines::model::agent_settled(db, thread)? {
+        return Ok(());
+    }
+    let status = if state == State::Succeeded {
+        "completed"
+    } else {
+        "failed"
+    };
     signal_tx(
         db,
         &WaitFor::Conversation { id: thread.into() },
-        summary,
+        &format!("Conversation {status}: {summary}"),
         now(),
     )
 }
@@ -632,6 +646,9 @@ pub(super) fn next_due(root: &Path) -> Result<Option<i64>> {
         )
         .map_err(err)
     };
+    if exists("wait_resumes")? && !exists("async_results")? {
+        return Ok(Some(0));
+    }
     let waits = if exists("run_jobs")? {
         db.query_row(
             "SELECT MIN(json_extract(record,'$.nextAt')) FROM run_jobs WHERE subject IS NOT NULL",
@@ -650,6 +667,7 @@ pub(super) fn next_due(root: &Path) -> Result<Option<i64>> {
     Ok(waits
         .into_iter()
         .chain(super::resume::next(&db)?)
+        .chain(crate::organizations::background::next(&db)?)
         .chain(archive)
         .chain(super::worker::next(root)?)
         .min())
@@ -730,7 +748,7 @@ pub(super) fn park(
     options: &crate::workspace::Options,
     time: i64,
 ) -> Result<()> {
-    park_until(db, thread, target, minutes, None, options, time)
+    park_until(db, thread, target, minutes, None, (options, ""), time)
 }
 pub(super) fn park_until(
     db: &mut Connection,
@@ -738,14 +756,25 @@ pub(super) fn park_until(
     target: &WaitFor,
     minutes: Option<i64>,
     until: Option<i64>,
-    options: &crate::workspace::Options,
+    (options, reason): (&crate::workspace::Options, &str),
     time: i64,
 ) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
+    crate::workspace::cancel::check()?;
+    cancel_waits(&tx, thread)?;
+    let id = watch_with_until(&tx, thread.to_owned(), target, minutes, until, time)?;
+    super::resume::remember(&tx, &id, options)?;
+    tx.execute("UPDATE run_jobs SET record=json_set(record,'$.payload',json_object('reason',?)) WHERE id=?",params![reason,id]).map_err(err)?;
+    tx.commit().map_err(err)?;
+    CHANGED.1.notify_all();
+    Ok(())
+}
+pub(crate) fn cancel_waits(tx: &Connection, thread: &str) -> Result<bool> {
+    let removed=tx.execute("DELETE FROM followups WHERE thread=? AND state IN ('ready','held') AND id IN (SELECT followup FROM wait_resumes WHERE followup IS NOT NULL)",[thread]).map_err(err)?;
     let mut earlier = tx
-        .prepare("SELECT j.id FROM run_jobs j JOIN wait_resumes w ON w.job=j.id WHERE j.thread=? AND w.followup IS NULL AND j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting'")
+        .prepare("SELECT j.id FROM run_jobs j WHERE j.thread=? AND j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting'")
         .map_err(err)?;
     let replaced = earlier
         .query_map([thread], |r| r.get::<_, String>(0))
@@ -753,11 +782,11 @@ pub(super) fn park_until(
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     drop(earlier);
-    let id = watch_with_until(&tx, thread.to_owned(), target, minutes, until, time)?;
+    let cancelled = removed > 0 || !replaced.is_empty();
     for old in replaced {
-        let job = load(&tx, &old)?;
+        let job = load(tx, &old)?;
         kit::finish(
-            &Selected { db: &tx, id: &old },
+            &Selected { db: tx, id: &old },
             &job,
             State::Cancelled,
             json!({"cancelled":true}),
@@ -768,11 +797,10 @@ pub(super) fn park_until(
             [&old],
         )
         .map_err(err)?;
+        tx.execute("DELETE FROM wait_resumes WHERE job=?", [old])
+            .map_err(err)?;
     }
-    super::resume::remember(&tx, &id, options)?;
-    tx.commit().map_err(err)?;
-    CHANGED.1.notify_all();
-    Ok(())
+    Ok(cancelled)
 }
 #[cfg(test)]
 pub(super) fn wait_for(
@@ -795,7 +823,10 @@ pub(super) fn wait_for(
     Ok(())
 }
 fn is_failure_outcome(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
+    let lower = text
+        .split_once(": ")
+        .map_or(text, |(status, _)| status)
+        .to_ascii_lowercase();
     [
         "failed",
         "cancelled",
@@ -822,18 +853,21 @@ fn validate_single_wait(
         WaitFor::Conversation { id }
             if *id != job.scope && org(tx, id)? == org(tx, &job.scope)? =>
         {
+            completed = super::resume::conversation_result(tx, id)?;
             deadline
         }
         WaitFor::Generation { id }
             if crate::storage::creative::job_state(tx, &org(tx, &job.scope)?, None, id)?
                 .is_some() =>
         {
+            super::resume::reserve(tx, &job.scope, "generation", id)?;
             deadline
         }
         WaitFor::Background { id }
             if crate::organizations::background::job_state(tx, &org(tx, &job.scope)?, id)?
                 .is_some() =>
         {
+            super::resume::reserve(tx, &job.scope, "background", id)?;
             deadline
         }
         WaitFor::Background { id } => {
@@ -896,13 +930,9 @@ fn set_wait_deadline(
         if !(1..=16).contains(&targets.len()) {
             return Err("Wait group must contain between 1 and 16 targets.".into());
         }
-        let mut earliest = deadline;
         let mut completed_items = Vec::new();
         for (idx, item) in targets.iter().enumerate() {
-            let (due, completed) = validate_single_wait(tx, job, item, deadline, time)?;
-            if due < earliest {
-                earliest = due;
-            }
+            let (_, completed) = validate_single_wait(tx, job, item, deadline, time)?;
             if let Some(summary) = completed {
                 completed_items.push((idx as i64, summary));
             }
@@ -915,7 +945,7 @@ fn set_wait_deadline(
             job,
             State::Waiting,
             json!({"for":target}),
-            earliest,
+            deadline,
         )?;
         tx.execute(
             "UPDATE run_jobs SET subject=?,deadline=? WHERE id=?",
@@ -1010,6 +1040,7 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
     if !settled {
         return Ok(());
     }
+    let per_item = 4096 / items.len() - 24;
     let summary = items
         .iter()
         .enumerate()
@@ -1018,7 +1049,15 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
             if snippet.is_empty() {
                 format!("#{i}:{s}")
             } else {
-                format!("#{i}({s}): {snippet}")
+                let length = snippet.chars().count();
+                let shown = if length > per_item {
+                    let head: String = snippet.chars().take(80).collect();
+                    let tail: String = snippet.chars().skip(length - (per_item - 81)).collect();
+                    format!("{head}…{tail}")
+                } else {
+                    snippet.to_owned()
+                };
+                format!("#{i}({s}): {shown}")
             }
         })
         .collect::<Vec<_>>()
@@ -1033,7 +1072,7 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
     .map_err(err)?;
     Ok(())
 }
-fn signal_tx(db: &Connection, target: &WaitFor, result: &str, time: i64) -> Result<()> {
+pub(super) fn signal_tx(db: &Connection, target: &WaitFor, result: &str, time: i64) -> Result<()> {
     let encoded = serde_json::to_string(target).map_err(err)?;
     let truncated = result.chars().take(4096).collect::<String>();
     db.execute(
@@ -1083,10 +1122,11 @@ pub(super) fn signal(db: &mut Connection, target: &WaitFor, result: &str, time: 
     signal_tx(db, target, result, time)
 }
 pub(super) fn wake(db: &mut Connection, time: i64) -> Result<usize> {
+    crate::organizations::background::recover(db)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    super::resume::collect(&tx, time)?;
+    let delivered = super::resume::collect(&tx, time)?;
     let mut st=tx.prepare("SELECT id,subject,result FROM run_jobs WHERE subject IS NOT NULL AND json_extract(record,'$.nextAt')<=? AND json_extract(record,'$.state')='waiting'").map_err(err)?;
     let ready = st
         .query_map([time], |r| {
@@ -1100,7 +1140,7 @@ pub(super) fn wake(db: &mut Connection, time: i64) -> Result<usize> {
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     drop(st);
-    let count = ready.len();
+    let count = ready.len() + delivered;
     for (id, subject, output) in ready {
         let target: WaitFor = serde_json::from_str(&subject).map_err(err)?;
         let content = output.unwrap_or_else(|| {
@@ -1112,6 +1152,10 @@ pub(super) fn wake(db: &mut Connection, time: i64) -> Result<usize> {
         });
         let record = Selected { db: &tx, id: &id };
         let job = load(&tx, &id)?;
+        let content = match job.payload["reason"].as_str().filter(|s| !s.is_empty()) {
+            Some(reason) => format!("Wait reason: {reason}\nResult: {content}"),
+            None => content,
+        };
         kit::finish(&record, &job, State::Succeeded, json!({"wake":content}), 0)?;
         tx.execute(
             "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
@@ -1275,6 +1319,9 @@ fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> 
          CREATE TABLE spaces(id TEXT PRIMARY KEY,org TEXT,connected INTEGER);
          CREATE TABLE threads(id TEXT PRIMARY KEY,space TEXT,archived INTEGER);
          CREATE TABLE messages(thread TEXT,role TEXT,body TEXT);
+         CREATE TABLE deliveries(thread TEXT,state TEXT);
+         CREATE TABLE thread_decisions(thread TEXT,state TEXT);
+         CREATE TABLE conversation_mail(target TEXT,state TEXT);
          INSERT INTO spaces VALUES('project','team',1);
          INSERT INTO threads VALUES('owner','project',0),('peer','project',0),('next','project',0);",
     ).map_err(err)?;
@@ -1310,11 +1357,14 @@ fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> 
     let next = admit(&mut db, "job-next", 11)?.unwrap();
     assert_eq!(active(&db, 11)?.len(), 2);
     finish(&db, &next)?;
+    db.execute("INSERT INTO deliveries VALUES('peer','submitted')", [])
+        .map_err(err)?;
     finish(&db, &peer)?;
     assert!(active(&db, 12)?.is_empty());
     assert_eq!(wake(&mut db, 12)?, 0);
 
-    signal(&mut db, &target, "peer completed", 13)?;
+    db.execute("UPDATE deliveries SET state='done' WHERE thread='peer'", [])
+        .map_err(err)?;
     assert_eq!(wake(&mut db, 13)?, 1);
     assert_eq!((active(&db, 13)?.len(), waiting(&db)?), (0, 0));
     assert_eq!(resume::dispatchable(&mut db, 13)?, ["owner"]);
@@ -1326,7 +1376,7 @@ fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> 
         |db, turn, opts| {
             resumed += 1;
             assert_eq!(opts.runner, Codex);
-            assert!(turn.text.contains("peer completed"));
+            assert!(turn.text.contains("Conversation succeeded"));
             enroll(db, turn, opts.runner, false, 14)?;
             let job = admit(db, &turn.request, 14)?.unwrap();
             assert_eq!(active(db, 14)?.len(), 1);

@@ -13,7 +13,7 @@ pub use core::{
     acknowledge_interrupted_work, awaiting_user, close_left_running, format_interrupted_notice,
     interrupted_work_for_thread, wake_waiting_runs, with_options, with_slot, InterruptedWork,
 };
-pub(crate) use core::{decision_denied, WaitFor, WaitPolicy};
+pub(crate) use core::{cancel_waits, decision_denied, WaitFor, WaitPolicy};
 #[cfg(test)]
 use policy::{Active, Policy};
 use serde::Deserialize;
@@ -131,9 +131,18 @@ pub(crate) fn park_conversation_until(
     minutes: Option<i64>,
     until: Option<i64>,
     options: &crate::workspace::Options,
+    reason: &str,
 ) -> Result<()> {
     let mut db = database(root)?;
-    park_until(&mut db, thread, target, minutes, until, options, now())?;
+    park_until(
+        &mut db,
+        thread,
+        target,
+        minutes,
+        until,
+        (options, reason),
+        now(),
+    )?;
     notify_wakes(root);
     Ok(())
 }
@@ -180,13 +189,13 @@ pub fn start_wakes(app: &AppHandle, root: &Path) {
             },
             Err(_) => return,
         };
-        if !wait.is_zero() {
-            let _ = receive.recv_timeout(wait);
+        if !wait.is_zero() && receive.recv_timeout(wait).is_ok() {
             continue;
         }
         let result = database(&root).and_then(|mut db| {
             let archived = crate::workspace::model::delegation::archive_due(&db, now())?;
             let completed = archived + wake(&mut db, now())? + worker::tick_local(&root, now())?;
+            crate::organizations::background::refill(&root, &db, &app)?;
             for thread in resume::dispatchable(&mut db, now())? {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {

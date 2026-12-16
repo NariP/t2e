@@ -629,7 +629,7 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::organizations::renderer_git::session_git,
             t2e::storage::media_host::archived_preview,
             t2e::storage::media_host::archived_clean,
-            t2e::workspace::cancel::stop_work,
+            t2e::workspace::stop_work,
             t2e::tickets::ticket_review,
             t2e::tickets::ticket_commit,
             t2e::tickets::ticket_cancel,

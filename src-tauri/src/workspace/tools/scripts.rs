@@ -261,6 +261,7 @@ pub(super) fn run(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let started = std::time::Instant::now();
     let mut results: Vec<Value> = vec![];
     let mut failure = None;
+    let mut approval = None;
     let steps = script["steps"].as_array().cloned().unwrap_or_default();
     for (i, step) in steps.iter().enumerate() {
         let env = json!({"inputs": inputs, "steps": results});
@@ -270,6 +271,10 @@ pub(super) fn run(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
                 return Err(format!("{action} cannot run inside a script."));
             }
             let value = super::call(ctx, action, &input);
+            if value["approvalRequired"].is_object() || value["approvalRequired"] == true {
+                approval = Some(value["approvalRequired"].clone());
+                return Err("Approval required. Wait for confirmation before continuing.".into());
+            }
             match value["error"].as_str() {
                 Some(message) => Err(message.to_owned()),
                 None => Ok(value),
@@ -290,7 +295,7 @@ pub(super) fn run(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
             params![ms, failure.is_some() as i64, script["id"].as_str()],
         )
         .map_err(error)?;
-    Ok(match failure {
+    let mut report = match failure {
         None => {
             json!({"ok": true, "script": script["name"], "version": script["version"], "elapsedMs": ms, "results": results})
         }
@@ -304,5 +309,11 @@ pub(super) fn run(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
             "results": results,
             "next": "Do not repeat the completed steps. Continue from the failed step yourself; if the script is wrong, propose a fixed version with script_save.",
         }),
-    })
+    };
+    if let Some(card) = approval {
+        report["approvalRequired"] = card;
+        report["next"] =
+            json!("Request approval for the stopped step. Do not repeat the completed steps.");
+    }
+    Ok(report)
 }

@@ -599,7 +599,12 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
          LEFT JOIN spaces b ON b.id=parent.space AND b.kind='bot' AND b.org=(SELECT org FROM spaces WHERE id=t.space)
          WHERE t.space=? AND t.archived=? AND instr(lower(t.title),lower(?))>0 ORDER BY t.rowid DESC",params![space,archived,search]),
         Query::Thread{id}=>rows(db,"SELECT json_object('id',id,'space',space,'title',title,'draft',draft,'lastRun',json((SELECT settings FROM thread_run_settings WHERE thread=threads.id)),'permission',coalesce((SELECT mode FROM permissions WHERE thread=threads.id),'risky')) FROM threads WHERE id=?",[id])?.as_array_mut().and_then(|v|v.pop()).ok_or_else(||"Conversation not found.".into()),
-        Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM run_activities WHERE thread=? ORDER BY id",[id]),
+        Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM (SELECT *,lead(text) OVER w AS next_text,lead(detail) OVER w AS next_detail
+            FROM run_activities WHERE thread=?1 AND request=coalesce(
+                (SELECT request FROM thread_run_settings WHERE thread=?1),
+                (SELECT request FROM run_activities WHERE thread=?1 ORDER BY id DESC LIMIT 1))
+            WINDOW w AS (ORDER BY id))
+            WHERE NOT (detail='실행 중' AND next_text IS text AND next_detail<>'실행 중') ORDER BY id",[id]),
         Query::Messages{id,before}=>{
             let mut list=rows(db,&format!("SELECT {MESSAGE_JSON} FROM (SELECT * FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
             with_file_types(&mut list);
@@ -639,7 +644,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             decisions::Resolution::Expired(message)=>{tx.commit().map_err(error)?;return Err(message);}
         },
         Mutation::RelayMessage(letter)=>relay::send(&tx,letter)?,
-        Mutation::QueueMessage{id,text,options}=>followups::add(&tx,&id,&text,options)?,
+        Mutation::QueueMessage{id,text,options}=>{crate::jobs::cancel_waits(&tx,&id)?;followups::add(&tx,&id,&text,options)?},
         Mutation::QueueSubmission{thread,request,text,first,attachments}=>{
             uuid::Uuid::parse_str(&request).map_err(error)?;
             let body=json!({"text":text,"attachments":attachments,"first":first}).to_string();
@@ -649,6 +654,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             }else{
                 let settings:String=tx.query_row("SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread=?",[&thread],|r|r.get(0)).map_err(|_|"먼저 대화에서 실행기를 선택해 주세요.")?;
                 let mut opts:super::Options=serde_json::from_str(&settings).map_err(error)?;opts.attachments=attachments;
+                crate::jobs::cancel_waits(&tx,&thread)?;
                 let row=followups::add(&tx,&thread,&text,opts)?;let id=row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
                 if first { followups::control(&tx,&thread,id,followups::Control::First,"",None)?; }
                 tx.execute("INSERT INTO renderer_queue_submissions VALUES(?,?,?,?)",params![request,thread,body,id]).map_err(error)?;
@@ -746,6 +752,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                 .map_err(error)?,
         )?,
         Mutation::LocalExchange { id, text, answer } => {
+            crate::jobs::cancel_waits(&tx,&id)?;
             changed(tx.execute("INSERT INTO messages(thread,role,body) SELECT id,'user',? FROM threads WHERE id=? AND archived=0",params![required(&text,64000)?,id]).map_err(error)?)?;
             tx.execute(
                 "INSERT INTO messages(thread,role,body)VALUES(?,'assistant',?)",

@@ -231,7 +231,7 @@ dispatch! { ctx, scope, action, args;
     "wait_for" => waits::wait_for(ctx, args),
     "journal_list" => super::model::journal::list_with_sources(ctx.db, || journal::list(ctx, scope, args)),
     "journal_save" => super::model::journal::save_with_source(ctx.db, args, || journal::save(ctx, scope, args)),
-    "todo_update" => journal::update(ctx, scope, args),
+    "todo_update" => super::model::journal::save_with_source(ctx.db, args, || journal::update(ctx, scope, args)),
     "journal_delete" => journal::delete(ctx, scope, args),
     "background_tasks" => background::list(ctx),
     "background_run" => background::run(ctx, args),

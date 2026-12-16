@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { openConversation, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { conversationApp } from "./conversation-helpers.mjs";
 
 const organizations = {
   organizations: [
@@ -30,7 +31,11 @@ async function send(view, h, text) {
     "project composer",
   );
   h.type(box, text);
-  h.key(box, "Enter");
+  const submit = await view.find(
+    () => view.doc.querySelector('button[aria-label="이어서 실행"]:enabled'),
+    "ready to send the next request",
+  );
+  submit.click();
 }
 
 async function choose(view, h, label, option) {
@@ -122,7 +127,7 @@ async function write(view, h, kind, { title, tag, project, content }) {
 const messages = (view) => [...view.doc.querySelectorAll("article")].map((a) => a.textContent);
 
 test("the agent searches only its own project memory, asks before remembering, and saves memory and completed todos the screens then show", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await conversationApp(t, { organizations });
   const briefs = await project(app, "Briefs");
   const accounts = await project(app, "Accounts");
   const remember = (space, text) =>

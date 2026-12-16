@@ -70,6 +70,35 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         return update(ctx, scope, args);
     }
     let org = organization(ctx.root, scope, args)?;
+    let message: Option<i64> = ctx
+        .db
+        .query_row(
+            "SELECT max(id) FROM messages WHERE thread=? AND role='user'",
+            [ctx.thread],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let key = args["recordKey"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| args["title"].as_str().map(str::trim))
+        .ok_or("Choose a record key or title.")?;
+    let key = json!([org, project(scope), ctx.thread, message, args["kind"], key]).to_string();
+    let prior: Option<i64> = ctx
+        .db
+        .query_row(
+            "SELECT entry FROM journal_record_keys WHERE key=?",
+            [&key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    if let Some(id) = prior {
+        let mut fields = args.clone();
+        fields["id"] = json!(id);
+        return update(ctx, scope, &fields);
+    }
     let saved = write(
         ctx.db,
         &org,
@@ -83,7 +112,15 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             "title":args["title"],
         }),
     )?;
-    Ok(json!({"id":saved["id"],"saved":true}))
+    let id = saved["id"].as_i64().ok_or("Missing journal id.")?;
+    ctx.db
+        .execute(
+            "INSERT INTO journal_record_keys(key,entry) VALUES(?,?)",
+            params![key, id],
+        )
+        .map_err(error)?;
+    complete(ctx.db, id, &args["kind"], args)?;
+    Ok(json!({"id":id,"saved":true}))
 }
 pub(super) fn update(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
@@ -102,11 +139,18 @@ pub(super) fn update(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value
         }
     }
     write(ctx.db, &org, Some(id), &fields)?;
+    complete(ctx.db, id, &fields["kind"], args)?;
+    Ok(json!({"id":id,"saved":true}))
+}
+fn complete(db: &Connection, id: i64, kind: &Value, args: &Value) -> Result<()> {
     let done = args["done"]
         .as_bool()
         .or_else(|| args["status"].as_str().map(|status| status == "done"));
     if let Some(done) = done {
-        if fields["kind"] != "todo" {
+        if kind != "todo" && !done {
+            return Ok(());
+        }
+        if kind != "todo" {
             return Err("Only a todo can be marked done.".into());
         }
         let evidence = if done {
@@ -114,18 +158,17 @@ pub(super) fn update(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value
                 .as_str()
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
-                .unwrap_or("Marked done by the agent.")
+                .ok_or("Completing a todo requires evidence.")?
         } else {
             ""
         };
-        ctx.db
-            .execute(
-                "UPDATE journal SET evidence=? WHERE id=?",
-                params![evidence, id],
-            )
-            .map_err(error)?;
+        db.execute(
+            "UPDATE journal SET evidence=? WHERE id=?",
+            params![evidence, id],
+        )
+        .map_err(error)?;
     }
-    Ok(json!({"id":id,"saved":true}))
+    Ok(())
 }
 pub(super) fn delete(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
