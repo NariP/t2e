@@ -142,6 +142,7 @@ test("remote settings render the pairing URL as a QR and copy the raw digits", a
   const modules = (root: ParentNode) =>
     root.querySelector("svg path:last-child")?.getAttribute("d");
   assert.ok(modules(expected));
+  await view.find(() => view.doc.querySelector(".pair-code > svg"), "pairing QR code");
   assert.equal(modules(view.doc.querySelector(".pair-code")), modules(expected));
   await view.click("코드 복사");
   assert.equal(copied, "12345678");

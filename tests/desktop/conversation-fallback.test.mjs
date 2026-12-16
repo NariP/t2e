@@ -58,8 +58,26 @@ test("when Claude hits its subscription limit the next installed runner picks up
   assert.deepEqual(problems(app), []);
 });
 
-test("when the runner that took over is also at its limit the conversation stops there and says so", async (t) => {
+test("a limited Codex ends the conversation when Gemini is installed but signed out", async (t) => {
   const app = await conversationApp(t);
+  const ready = { installed: true, subscription: true };
+  await writeFile(
+    join(app.root, "fixture-engines.json"),
+    JSON.stringify({
+      nodeFound: true,
+      claude: ready,
+      codex: ready,
+      gemini: { installed: true, subscription: false },
+    }),
+  );
+  await checkExhaustion(app, ["Codex"]);
+});
+
+test("Claude, Codex and Gemini each reach their limit once before the conversation stops", async (t) => {
+  await checkExhaustion(await conversationApp(t), ["Codex", "Gemini"]);
+});
+
+async function checkExhaustion(app, alternates) {
   const { id: project } = await projectWith(app);
   await writeFile(join(app.root, "fixture-alternate-limited"), "synthetic");
   const view = await app.restart();
@@ -69,18 +87,19 @@ test("when the runner that took over is also at its limit the conversation stops
   await ui.send("Fixture exhausted subscription");
   const calls = await until(async () => {
     const rows = await runs(app);
-    return rows.length === 2 ? rows : null;
-  }, "both runners called");
+    return rows.length >= 1 + alternates.length ? rows : null;
+  }, "all eligible runners called");
   assert.deepEqual(
     calls.map((c) => [c.text, c.options.runner]),
     [
       ["Fixture exhausted subscription", "claude"],
-      [RESUME, "codex"],
+      ...alternates.map((name) => [RESUME, name.toLowerCase()]),
     ],
   );
   await pause(300);
-  assert.equal((await runs(app)).length, 2, "no third runner is tried");
+  assert.equal((await runs(app)).length, calls.length, "no additional runner is tried");
   const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });
+  assert.ok(calls.every((call) => call.thread === thread.id));
   const feed = await ask(app, {
     kind: "messageFeed",
     id: thread.id,
@@ -92,13 +111,16 @@ test("when the runner that took over is also at its limit the conversation stops
     feed.messages.map((m) => [m.role, m.text]),
     [
       ["user", "Fixture exhausted subscription"],
-      ["system", "Subscription limit reached. Continuing this conversation with Codex."],
+      ...alternates.map((name) => [
+        "system",
+        `Subscription limit reached. Continuing this conversation with ${name}.`,
+      ]),
       ["error", "Subscription usage limit reached."],
     ],
   );
   const reopened = await app.restart();
   await openConversation(reopened, "Fixture exhausted subscription");
   const again = dom(reopened);
-  await again.shows("Continuing this conversation with Codex");
+  for (const name of alternates) await again.shows(`Continuing this conversation with ${name}`);
   await again.shows("Subscription usage limit reached.");
-});
+}

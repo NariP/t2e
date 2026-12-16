@@ -537,6 +537,14 @@ test("F08-14 project skills are listed, created, edited and disabled only in the
 });
 
 test("F08-10 Gmail is connected from the account page: the organization's connector is added, sign-in goes to the host's Google flow and the account is saved and bound there", async (t) => {
+  await connectGmail(t, "gmailEdit");
+});
+
+test("F08-10 choosing read-only Gmail requests only the mail reading scope", async (t) => {
+  await connectGmail(t, "gmail");
+});
+
+async function connectGmail(t, expectedService) {
   const { app, view, h } = await connectionsApp(t);
   await page(view, h, "계정·금고");
   await view.click("로그인 관리");
@@ -551,6 +559,16 @@ test("F08-10 Gmail is connected from the account page: the organization's connec
     () => view.doc.querySelector('section[aria-label="Google 계정"]'),
     "Google account section",
   );
+  const permission = await view.find(
+    () => section.querySelector('[role="combobox"][aria-label="Gmail 권한"]'),
+    "Gmail permission select",
+  );
+  assert.equal(permission.textContent.trim(), "메일 보기·발송·삭제");
+  if (expectedService === "gmail") {
+    h.key(permission, "Enter");
+    (await view.find(() => h.byText('[role="option"]', "메일 보기만"), "read-only option")).click();
+    await view.find(() => permission.textContent.trim() === "메일 보기만", "read-only selected");
+  }
   const name = section.querySelector("input");
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(name), "value").set.call(name, "Work mail");
   name.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
@@ -579,7 +597,7 @@ test("F08-10 Gmail is connected from the account page: the organization's connec
       organization: "company-a",
       connector: connector.id,
       label: "Work mail",
-      service: "gmail",
+      service: expectedService,
     },
   );
   const saved = await app.backend.invoke("read_profile_section", { section: "organizations" });
@@ -597,9 +615,9 @@ test("F08-10 Gmail is connected from the account page: the organization's connec
     connector: connector.id,
     finished: account.id,
   });
-});
+}
 
-test("F08-11 Google Calendar is connected with the chosen permission: read-only by default, and choosing edit asks the host for the edit scope", async (t) => {
+test("F08-11 Google Calendar defaults to editing and requests the edit scope after switching back from read-only", async (t) => {
   const { app, view, h } = await connectionsApp(t);
   await page(view, h, "계정·금고");
   await view.click("로그인 관리");
@@ -620,8 +638,11 @@ test("F08-11 Google Calendar is connected with the chosen permission: read-only 
     () => section.querySelector('[role="combobox"][aria-label="캘린더 권한"]'),
     "permission select",
   );
-  assert.ok(permission.textContent.includes("일정 보기"));
+  assert.equal(permission.textContent.trim(), "일정 보기와 편집");
   h.type(section.querySelector("input"), "Team calendar");
+  h.key(permission, "Enter");
+  (await view.find(() => h.byText('[role="option"]', "일정 보기"), "read-only option")).click();
+  await view.find(() => permission.textContent.trim() === "일정 보기", "read-only chosen");
   h.key(permission, "Enter");
   (await view.find(() => h.byText('[role="option"]', "일정 보기와 편집"), "edit option")).click();
   await view.find(() => permission.textContent.includes("일정 보기와 편집"), "edit chosen");

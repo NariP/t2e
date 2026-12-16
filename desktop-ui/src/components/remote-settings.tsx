@@ -4,8 +4,8 @@ import { TAGS, tagLabel } from "@/lib/orgs";
 import { useVisibleInterval } from "@/lib/use-event";
 import { type Project, type Workspace, call, nativeWorkspace } from "@/lib/workspace";
 import { Link2, RefreshCw, Smartphone } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useState } from "react";
+import { RemoteQrCode } from "./remote-qr-code";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import "./remote.css";
@@ -275,10 +275,9 @@ export function RemoteSettings() {
             {remaining > 0 ? (
               <>
                 {status?.url && (
-                  <QRCodeSVG
+                  <RemoteQrCode
                     value={`${status.url}/remote#code=${code.code}`}
                     size={160}
-                    marginSize={4}
                     title="휴대폰 연결 QR 코드"
                   />
                 )}
