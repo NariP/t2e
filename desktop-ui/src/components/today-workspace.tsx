@@ -227,6 +227,7 @@ type Overview = {
   running: number;
   cards: { thread: string; state: string }[];
   openThreads?: OpenThreadItem[];
+  suggestions?: string[];
 };
 const activityKey = perWorkspace((data) =>
   data.sessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.archived}`).join("|"),
@@ -265,6 +266,7 @@ const useBriefing = () => {
     return {
       ...local,
       cards: local.cards.slice(0, 5),
+      suggestions: [] as string[],
       openThreads: [] as OpenThreadItem[],
       refresh,
     };
@@ -274,6 +276,7 @@ const useBriefing = () => {
     projects: overview.projects,
     waiting: overview.waiting,
     running: overview.running,
+    suggestions: overview.suggestions ?? [],
     openThreads: overview.openThreads ?? [],
     refresh,
     cards: local.cards
@@ -443,6 +446,9 @@ function TodayBriefing({
         실행 중 {running} · 확인 대기 {waiting}
         <ArrowRight size={15} />
       </Button>
+      {summary.suggestions.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
     </>
   );
 }
@@ -474,6 +480,7 @@ export function TodayWorkspace({
   useEffect(() => {
     saveDraft("t2e.today.draft", prompt);
   }, [prompt]);
+  const chosenRunnerThread = useRef<string | null>(null);
   const [provider, setProvider] = useState<Provider>("claude");
   const [settings, setSettings] = useState(() => ({
     claude: savedModelSelection("claude"),
@@ -643,6 +650,7 @@ export function TodayWorkspace({
           });
         } else {
           const started = await call<string>("start_assistant", {
+            manualRunner: !!assistantId && chosenRunnerThread.current === assistantId,
             clientMessageId,
             org: assistantProject?.org || org,
             provider: engine,
@@ -654,6 +662,7 @@ export function TodayWorkspace({
             permissionMode: permission,
             attachments,
           });
+          chosenRunnerThread.current = null;
           if (typeof started === "string") submission.landed(clientMessageId, started);
         }
         submission.accepted(clientMessageId);
@@ -1002,6 +1011,9 @@ export function TodayWorkspace({
                 <ComposerTools onAttach={attachment.pick} />
                 <PermissionControl value={permission} onChange={setPermission} disabled={active} />
                 <ProviderProfileSelect
+                  onChooseRunner={() => {
+                    chosenRunnerThread.current = assistantId || null;
+                  }}
                   provider={engine}
                   disabled={active || busy || !!assistant?.followUps?.length}
                   onChangeProvider={setProvider}

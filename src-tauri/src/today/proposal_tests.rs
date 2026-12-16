@@ -1,5 +1,12 @@
 use super::*;
 use chrono::{Days, Local, TimeZone};
+fn scan_day(db: &mut Connection, now: i64) -> Result<Option<i64>> {
+    scan::scan_with(db, now, |item| {
+        Ok(
+            json!({"same":true,"title":item.kind,"summary":"Daily summary","procedure":"Collect reports and summarize."}),
+        )
+    })
+}
 fn at(day: u32, hour: u32) -> i64 {
     Local
         .with_ymd_and_hms(2026, 12, day, hour, 0, 0)
@@ -37,13 +44,13 @@ fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_
             record(&db, "org", thread, "connector", action, at(day, 15)).unwrap();
         }
     }
-    tick(&mut db, at(4, 3)).unwrap();
+    scan_day(&mut db, at(4, 3)).unwrap();
     assert!(pending(&db, "org", &[]).unwrap().is_empty());
-    tick(&mut db, at(4, 4)).unwrap();
+    scan_day(&mut db, at(4, 4)).unwrap();
     assert_eq!(pending(&db, "org", &[]).unwrap().len(), 3);
-    tick(&mut db, at(4, 18)).unwrap();
+    scan_day(&mut db, at(4, 18)).unwrap();
     assert_eq!(pending(&db, "org", &[]).unwrap().len(), 3);
-    tick(&mut db, at(5, 6)).unwrap();
+    scan_day(&mut db, at(5, 6)).unwrap();
     let values = pending(&db, "org", &[]).unwrap();
     assert_eq!(values.len(), 4);
     let kinds = values
@@ -55,13 +62,13 @@ fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_
         ["bot", "routine", "script", "skill"].into_iter().collect()
     );
     assert!(pending(&db, "other", &[]).unwrap().is_empty());
-    let id = values[0].id;
+    let id = values.iter().find(|v| v.kind == "bot").unwrap().id;
     let selector = format!("#{id}");
     assert!(choose(&mut db, "other", "today-b", &selector, &[]).is_err());
     choose(&mut db, "org", "today-a", &selector, &[]).unwrap();
     let first = card(&db, "org", "today-a", &[]).unwrap();
     assert_eq!(first["id"], id);
-    let second = values[1].id;
+    let second = values.iter().find(|v| v.kind == "routine").unwrap().id;
     choose(&mut db, "org", "today-a", &format!("#{second}"), &[]).unwrap();
     assert!(decide(&mut db, "org", "today-a", id, "save", "codex", &[]).is_err());
     decide(&mut db, "org", "today-a", second, "save", "codex", &[]).unwrap();
@@ -70,7 +77,7 @@ fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_
         db.query_row("SELECT count(*) FROM saved_requests", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        1
+        0
     );
     let later = Local
         .timestamp_opt(at(5, 6), 0)
@@ -78,7 +85,7 @@ fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_
         .checked_add_days(Days::new(1))
         .unwrap()
         .timestamp();
-    tick(&mut db, later).unwrap();
+    scan_day(&mut db, later).unwrap();
     assert_eq!(pending(&db, "org", &[]).unwrap().len(), 3);
 }
 
@@ -92,4 +99,283 @@ fn global_today_can_select_an_org_while_scoped_threads_keep_their_own_identity()
     assert!(validate_context(&db, "personal", "work", Some("p")).is_err());
     assert!(validate_context(&db, "personal", "corp-today", None).is_err());
     assert!(validate_context(&db, "corp", "work", Some("p")).is_ok());
+}
+
+#[test]
+fn a_selected_routine_opens_a_prefilled_editor_without_saving_plain_text() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('today:o','today','Today','o');
+    INSERT INTO threads(id,space,title) VALUES('day','today:o','A');
+    INSERT INTO today_proposals(id,org,title,state) VALUES(9,'o','Daily report','pending');
+    INSERT INTO proposal_data VALUES(9,'o','routine','fp','[]','[]');",
+    )
+    .unwrap();
+    choose(&mut db, "o", "day", "#9", &[]).unwrap();
+    let result = decide(&mut db, "o", "day", 9, "save", "claude", &[]).unwrap();
+    assert_eq!(result["open"], "routines");
+    assert_eq!(result["prompt"], "Daily report");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM saved_requests", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn approved_skills_scripts_and_bot_proposals_use_real_stores_only_once() {
+    let home = tempfile::tempdir().unwrap();
+    let db = crate::workspace::model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today'); DROP TABLE proposal_details; DROP TABLE runner_returns;").unwrap();
+    let upgraded = tempfile::tempdir().unwrap();
+    let snapshot = upgraded.path().join("workspace.sqlite3");
+    db.execute("VACUUM INTO ?", [snapshot.to_str().unwrap()])
+        .unwrap();
+    drop(db);
+    let home = upgraded;
+    let mut db = crate::workspace::model::database(home.path()).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM threads WHERE id='day' AND space='today' AND archived=0",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM runner_returns", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let create = json!({"schemaVersion":1,"kind":"connector","name":"Reports","packageId":"reports","version":"1.0.0","baseUrl":"https://catalog.example.invalid","actions":[{"id":"read","title":"Read","operation":"read","path":"/reports"}]});
+    let context = json!({"organization":"personal"});
+    let connector=crate::artifacts::handle(home.path(),json!({"op":"create","requestId":uuid::Uuid::new_v4(),"bundle":{"manifest":create,"files":{}},"context":context})).unwrap();
+    let action = format!("{}/read", connector["id"].as_str().unwrap());
+    for (id, kind) in [(1, "skill"), (2, "script"), (3, "bot")] {
+        let source = if kind == "bot" { "work" } else { "personal" };
+        db.execute(
+            "INSERT INTO today_proposals VALUES(?,?,'Reports','pending')",
+            params![id, source],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO proposal_data VALUES(?,?,?,?,'[]',?)",
+            params![
+                id,
+                source,
+                kind,
+                kind,
+                json!(["read", "read", "read"]).to_string()
+            ],
+        )
+        .unwrap();
+        let data = json!({"summary":"Summarize reports","procedure":"Collect and format reports","evidence":[action,action,action]});
+        db.execute(
+            "INSERT INTO proposal_details VALUES(?,'2026-12-16',?)",
+            params![id, data.to_string()],
+        )
+        .unwrap();
+        let selector = format!("#{id}");
+        let org = super::super::proposal_org(
+            &db,
+            "all".into(),
+            &super::super::Action::SelectSuggestion {
+                thread: "day".into(),
+                selector: selector.clone(),
+            },
+        )
+        .unwrap();
+        let selected = choose(&mut db, &org, "day", &selector, &[]).unwrap();
+        assert_eq!(selected["state"], "pending");
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM bot_proposals", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        if kind == "skill" {
+            assert!(!home.path().join("runner-home").exists());
+        }
+        if kind == "script" {
+            assert!(!home.path().join("studio/scripts/repeat-2").exists());
+        }
+        let result = decide(&mut db, &org, "day", id, "save", "claude", &[]).unwrap();
+        assert_eq!(result["state"], "saved");
+        decide(&mut db, &org, "day", id, "save", "claude", &[]).unwrap();
+        match kind {
+            "skill" => assert!(std::fs::read_to_string(
+                home.path()
+                    .join("runner-home/.claude/skills/repeat-1/SKILL.md")
+            )
+            .unwrap()
+            .contains("Collect and format reports")),
+            "script" => {
+                let script = crate::artifacts::handle(
+                    home.path(),
+                    json!({"op":"get","id":result["script"],"context":context}),
+                )
+                .unwrap();
+                assert_eq!(
+                    script["bundle"]["manifest"]["calls"][2]["connector"],
+                    connector["id"]
+                );
+            }
+            _ => {
+                let action=serde_json::from_value(json!({"kind":"bot","operation":{"kind":"creationCard","space":"today","proposal":1,"approve":null}})).unwrap();
+                let actual = super::super::proposal_org(&db, "personal".into(), &action).unwrap();
+                assert_eq!(actual, "work");
+                assert_eq!(
+                    super::super::dispatch(&mut db, &actual, action).unwrap()["status"],
+                    "proposed"
+                );
+                assert_eq!(
+                    db.query_row(
+                        "SELECT count(*) FROM bot_proposals WHERE state='pending'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                    1
+                );
+                assert_eq!(
+                    db.query_row(
+                        "SELECT count(*) FROM messages WHERE body LIKE '%t2e-bot%'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                    1
+                );
+                assert_eq!(
+                    db.query_row("SELECT count(*) FROM spaces WHERE kind='bot'", [], |r| r
+                        .get::<_, i64>(0))
+                        .unwrap(),
+                    0
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn global_briefing_ends_in_five_visible_text_choices_without_cards() {
+    let home = tempfile::tempdir().unwrap();
+    let root = crate::profile::ProfileRoot(home.path().to_owned());
+    root.write(
+        "preferences",
+        &json!({"privacy":{"enabled":true,"organizations":["private"],"bots":["hidden"]}}),
+    )
+    .unwrap();
+    let mut db = crate::workspace::model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today');")
+        .unwrap();
+    for id in 1..=8 {
+        let org = if id == 8 { "private" } else { "personal" };
+        let spaces = if id == 7 {
+            json!(["hidden"])
+        } else {
+            json!([])
+        };
+        db.execute(
+            "INSERT INTO today_proposals VALUES(?,?,?,'pending')",
+            params![id, org, format!("Report {id}")],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO proposal_data VALUES(?,?,'routine',?,?,'[]')",
+            params![id, org, id.to_string(), spaces.to_string()],
+        )
+        .unwrap();
+    }
+    let req = super::super::dialogue::Request {
+        thread: "day".into(),
+        organization: "all".into(),
+        request: "daily".into(),
+        kind: super::super::dialogue::Kind::Briefing,
+        language: "ko".into(),
+        text: "오늘 브리핑".into(),
+    };
+    super::super::dialogue::respond(&mut db, &req, &[], |prompt| {
+        assert!(!prompt.contains("Report "));
+        Ok("요약".into())
+    })
+    .unwrap();
+    let body: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE role='assistant'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(body.matches("제안 보기").count(), 5);
+    assert!(body.contains("Report 6") && body.ends_with("(제안 보기 #2)"));
+    assert!(
+        !body.contains("t2e-suggestion")
+            && !body.contains("Report 7")
+            && !body.contains("Report 8")
+    );
+    assert!(card(&db, "personal", "day", &[]).unwrap().is_null());
+    assert!(choose(&mut db, "personal", "day", "#7", &["hidden".into()]).is_err());
+}
+
+#[test]
+fn negative_judgments_do_not_create_and_hidden_requests_are_never_rejudged() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T'),('day','today','D');").unwrap();
+    for day in 1..=3 {
+        seed(&db, "t", day, 9, "collect report totals");
+    }
+    let mut calls = 0;
+    scan::scan_with(&mut db, at(4, 6), |_| {
+        calls += 1;
+        Ok(json!({"same":false}))
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    assert!(pending(&db, "org", &[]).unwrap().is_empty());
+    scan_day(&mut db, at(5, 6)).unwrap();
+    let id = pending(&db, "org", &[]).unwrap()[0].id;
+    choose(&mut db, "org", "day", &format!("#{id}"), &[]).unwrap();
+    decide(&mut db, "org", "day", id, "dismiss", "claude", &[]).unwrap();
+    seed(&db, "t", 5, 10, "collect report totals today");
+    scan::scan_with(&mut db, at(6, 6), |_| panic!("dismissed request")).unwrap();
+    assert!(pending(&db, "org", &[]).unwrap().is_empty());
+}
+
+#[test]
+fn light_tier_judges_today_evidence_and_names_the_proposal() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(home.path()).unwrap();
+    let profile = crate::profile::ProfileRoot(home.path().to_owned());
+    profile
+        .write("onboarding", &json!({"runner":"claude"}))
+        .unwrap();
+    profile.write("preferences",&json!({"tierRunners":{"light":"codex"},"tiers":{"light":{"codex":{"model":"test-fast","effort":"low"}}}})).unwrap();
+    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today');")
+        .unwrap();
+    for day in 1..=3 {
+        seed(
+            &db,
+            "day",
+            day,
+            9,
+            "compile report totals contact@example.invalid",
+        );
+    }
+    scan::scan_with(&mut db,at(4,5),|item|scan::judge_with(home.path(),item,|ctx,options|{
+        assert_eq!(options.tier.as_deref(),Some("light"));
+        assert_eq!(options.runner,crate::onboarding::RunnerId::Codex);
+        assert_eq!(options.model(),"test-fast");
+        assert!(ctx.agent.is_none());
+        assert!(!ctx.prompt.contains("contact@example.invalid"));
+        assert_eq!(ctx.prompt.matches("compile report totals").count(),3);
+        Ok(json!({"same":true,"title":"월별 합계","summary":"자료를 모아 합산합니다.","procedure":"목록의 총액을 집계하세요."}).to_string())
+    })).unwrap();
+    let proposals = pending(&db, "personal", &[]).unwrap();
+    assert_eq!(proposals[0].title, "월별 합계");
 }

@@ -11,6 +11,9 @@ import { attempt } from "../attempt";
 import { useText } from "../organizations/language";
 import type { Project } from "./api";
 type Step = {
+  attempts?: number;
+  after?: string[];
+  id?: string;
   kind: "user" | "decision" | "work" | "design" | "review";
   title: string;
   project?: string;
@@ -23,7 +26,14 @@ type Step = {
   answer?: string;
   error?: string;
 };
-type Flow = { id: string; rev: number; state: string; draft: { title: string }; steps: Step[] };
+type Flow = {
+  current?: number;
+  id: string;
+  rev: number;
+  state: string;
+  draft: { title: string };
+  steps: Step[];
+};
 type Snapshot = { flows: Flow[]; templates: { id: string; title: string }[] };
 const FLOW_STATE: Record<string, [string, string]> = {
   draft: ["Draft", "초안"],
@@ -136,6 +146,12 @@ export function BotFlows({
             {t("Flow steps", "플로우 단계")}{" "}
             <Textarea rows={6} value={draft} onChange={(e) => setDraft(e.target.value)} />
           </Label>
+          <p>
+            {t(
+              "Give steps an id. Steps with the same after list run together. Omit after for sequential work.",
+              "단계마다 id를 정하세요. after에 같은 선행 단계 목록을 넣으면 함께 실행돼요. 생략하면 순서대로 실행돼요.",
+            )}
+          </p>
           <div>
             {t(
               "Use work, design, decision or user steps. Project IDs",
@@ -183,7 +199,7 @@ export function BotFlows({
       {snapshot.flows
         .filter((f) => !selectedFlow || f.id === selectedFlow)
         .map((f) => {
-          const step = f.steps.find((s) => s.state !== "done");
+          const step = f.steps[f.current ?? -1] ?? f.steps.find((s) => s.state !== "done");
           const fire = (op: string, extra?: Record<string, unknown>) =>
             void act(() => ({ op, id: f.id, rev: f.rev, ...extra }));
           const asking = f.state === "waiting" && step?.state === "running" && !!step.child;
@@ -197,10 +213,24 @@ export function BotFlows({
               <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[13px]">
                 {f.steps.map((s, i) => (
                   <li key={`${i}-${s.title}`}>
+                    {s.id && <code>{s.id} · </code>}
                     {s.title} ·{" "}
                     {asking && s === step
                       ? t("Waiting for your answer", "답을 기다리는 중")
                       : named(STEP_STATE, s.state)}
+                    {!!s.after?.length && (
+                      <small>
+                        {" "}
+                        · {t("After", "선행")} {s.after.join(", ")}
+                      </small>
+                    )}
+                    {(s.attempts ?? 0) > 1 && (
+                      <small>
+                        {" "}
+                        · {s.attempts}
+                        {t(" attempts", "회 시도")}
+                      </small>
+                    )}
                     {s.branch && (
                       <code>
                         {" "}
@@ -264,7 +294,7 @@ export function BotFlows({
                   </Button>
                 </>
               )}
-              {f.state === "failed" && (
+              {f.state === "failed" && (step?.attempts ?? 0) < 3 && (
                 <Button disabled={busy || readOnly} onClick={() => fire("retry")}>
                   {t("Retry failed step", "실패한 단계 다시 시도")}
                 </Button>
