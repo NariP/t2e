@@ -7,6 +7,7 @@ import { afterCommand, commandSignals, commandTopics } from "../src/lib/command-
 const src = new URL("../src/", import.meta.url).pathname;
 
 const samples: Record<string, Record<string, unknown>> = {
+  chrome_link_settings: { change: { scope: "global", org: "mint", profileId: "Default" } },
   delete_archived_sessions: { sessionIds: ["a", "b"] },
   connector_draft_decide: { id: "d", decision: "register" },
   inbox_todo: { org: "o", id: 1, draft: { title: "t", date: "2026-12-12", content: "" } },
@@ -57,6 +58,7 @@ test("a failed host call publishes nothing and keeps the original error", async 
 });
 
 test("payload topics take their detail from the call arguments", () => {
+  assert.deepEqual(commandTopics("chrome_link_settings"), []);
   assert.deepEqual(commandTopics("delete_archived_sessions", samples.delete_archived_sessions), [
     { topic: "sessionsDeleted", detail: ["a", "b"] },
     { topic: "workspaceChange", detail: undefined },

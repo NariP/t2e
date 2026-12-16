@@ -206,6 +206,7 @@ fn main() {
                 artifacts::pick_artifact_folder,
                 chrome::chrome_pair_start,
                 chrome::chrome_pair_status,
+                chrome::links::chrome_link_settings,
                 chrome::chrome_open_url,
                 chrome::chrome_review_receipts,
                 t2e::browser::browser_control,

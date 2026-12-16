@@ -1,4 +1,4 @@
-import { ORGS, SHARED, isTag, tagLabel } from "@/lib/orgs";
+import { ORGS, isTag } from "@/lib/orgs";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useState } from "react";
 import { BrowserExtensionPanel } from "./browser-extension-panel";
@@ -6,7 +6,7 @@ import { Select } from "./ui/select";
 export function ChromePanel({ scope }: { scope: string; active: boolean }) {
   const [tag = ""] = scope.split(":");
   const local = nativeWorkspace && !remoteWorkspace;
-  const [selected, setSelected] = useState<string>(SHARED);
+  const [selected, setSelected] = useState<string>(ORGS[0]?.id ?? "");
   const org = isTag(tag) ? tag : selected;
   return (
     <section className="tool-pane chrome-panel">
@@ -18,10 +18,7 @@ export function ChromePanel({ scope }: { scope: string; active: boolean }) {
           label="Chrome 계정 태그"
           value={org}
           onValueChange={setSelected}
-          options={[
-            { value: SHARED, label: tagLabel(SHARED) },
-            ...ORGS.map((o) => ({ value: o.id, label: o.personal ? `${o.name} · ${o.id}` : o.id })),
-          ]}
+          options={ORGS.map((o) => ({ value: o.id, label: o.name }))}
         />
       )}
       {local ? (

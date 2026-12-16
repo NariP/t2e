@@ -183,7 +183,7 @@
   {
     "name": "settings",
     "mutating": true,
-    "description": "settings:{} lists every T2E user setting (app, organizations, shared account org scopes, remote access, and installed add-ons) with key, label, current value and allowed values; {key} reads one; {changes:[{key,value}]} changes them and returns where each change applied. Supports org.<id>.name, org.<id>.color, account.<id>.organizations (asks user approval), remote.enabled (asks user approval), and addon.<packageId>.<key>. Use it whenever the user asks about or wants to change a setting in chat, instead of pointing to the settings screen. Call settings:{} first for exact keys; put the returned show block in your answer."
+    "description": "settings:{} lists every T2E user setting (app, organizations, shared account org scopes, remote access, and installed add-ons) with key, label, current value and allowed values; {key} reads one; {changes:[{key,value}]} changes them and returns where each change applied. Supports org.<id>.name, org.<id>.color, account.<id>.organizations (asks user approval), remote.enabled (asks user approval), and addon.<packageId>.<key>. Use it whenever the user asks about or wants to change a setting in chat, instead of pointing to the settings screen. For Chrome link preferences or why a profile opened, first read {key:chrome.links}. Check profiles in pairing order, defaultProfile and organizations. Without a global choice the first active profile opens unscoped links. Explain on questions. For a clear request set {changes:[{key:chrome.links,value:{scope:global|organization,org,profileId}}]} alone and report the result. If ambiguous show active choices and ask first. If none offer the Chrome connection panel. Call settings:{} first for other exact keys; put the returned show block in your answer."
   },
   {
     "name": "script_list",
@@ -436,6 +436,12 @@
       "captcha_snapshot",
       "captcha_click"
     ]
+  },
+  {
+    "name": "open_links",
+    "botChat": true,
+    "mutating": true,
+    "description": "open_links:{urls:string[1..10],org?} opens HTTP(S) pages for the user in foreground Chrome. Use for user requests to open or show pages. Omit org for the conversation or unscoped default. Relay notice once. If a choice is needed, show the returned profiles and save the selection with settings chrome.links before retrying. If unpaired, offer open_panel with panel chrome. Use chrome_profile for task tabs."
   },
   {
     "name": "chrome_profile",

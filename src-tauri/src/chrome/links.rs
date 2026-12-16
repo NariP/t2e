@@ -1,0 +1,129 @@
+use crate::{profile::ProfileRoot, workspace::tools::validate_org};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::Path;
+use t2e_chrome_host as host;
+use tauri::State;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinkChange {
+    scope: String,
+    org: String,
+    profile_id: String,
+}
+
+pub(crate) fn settings(
+    root: &Path,
+    scope: &str,
+    change: Option<LinkChange>,
+) -> Result<Value, String> {
+    let profile = ProfileRoot(root.to_owned());
+    let read = |key| {
+        profile
+            .read(key)
+            .map(|v| v.unwrap_or(Value::Null))
+            .map_err(|e| e.to_string())
+    };
+    let directory = read("organizations")?;
+    let onboarding = read("onboarding")?;
+    let preferences = read("preferences")?;
+    let privacy = &preferences["privacy"];
+    let visible = |org: &str| {
+        (scope.is_empty() || scope == org)
+            && !(privacy["enabled"] == true
+                && privacy["organizations"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|o| o == org)))
+    };
+    if let Some(change) = &change {
+        if !visible(&change.org) {
+            return Err("이 대화에서 사용할 수 있는 조직의 Chrome 프로필을 골라 주세요.".into());
+        }
+        validate_org(root, &change.org)?;
+        host::set_link_default(root, &change.scope, &change.org, &change.profile_id)?;
+    }
+    let mut data = host::link_settings(root)?;
+    if let Some(rows) = data["profiles"].as_array_mut() {
+        rows.retain(|p| p["org"].as_str().is_some_and(visible));
+        for row in rows {
+            let org = row["org"].as_str().unwrap_or_default();
+            let name = directory["organizations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|o| o["id"] == org)
+                .and_then(|o| o["name"].as_str())
+                .unwrap_or(org);
+            let id = &row["profileId"];
+            let label = onboarding["chrome"][org]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|p| p["id"] == *id)
+                .and_then(|p| p["name"].as_str())
+                .or_else(|| id.as_str())
+                .unwrap_or_default();
+            row["label"] = json!(format!("{name} · {label}"));
+        }
+    }
+    if let Some(map) = data["organizations"].as_object_mut() {
+        map.retain(|org, _| visible(org));
+    }
+    if data["defaultProfile"]["org"]
+        .as_str()
+        .is_some_and(|id| !visible(id))
+    {
+        data["defaultProfile"] = Value::Null;
+        data["defaultHidden"] = json!(true);
+    }
+    if let Some(change) = change {
+        let target = if change.scope == "global" {
+            "조직이 없는 링크"
+        } else {
+            "이 조직의 링크"
+        };
+        data["show"] = json!(format!(
+            "{target}는 이제 {} · {} 프로필로 열어요.",
+            change.org, change.profile_id
+        ));
+    }
+    Ok(data)
+}
+
+#[tauri::command(async)]
+pub fn chrome_link_settings(
+    root: State<ProfileRoot>,
+    change: Option<LinkChange>,
+) -> Result<Value, String> {
+    settings(&root.0, "", change)
+}
+
+pub(crate) fn open(
+    root: &Path,
+    org: Option<&str>,
+    profile: Option<&str>,
+    urls: &[String],
+) -> Result<Value, String> {
+    host::open_links(root, org, profile, urls, |organization| {
+        validate_org(root, organization)
+    })
+}
+
+pub(crate) fn guidance(error: &str) -> Option<&'static str> {
+    match error {
+        "Choose the Chrome profile to open this URL" => Some(
+            "이 조직에서 링크를 열 Chrome 프로필을 골라 주세요. 다음부터 이 선택을 기억할게요.",
+        ),
+        "Pair a Chrome profile in this organization first" => {
+            Some("링크를 열려면 먼저 Chrome 프로필을 연결해 주세요.")
+        }
+        "Selected Chrome profile is paused" => Some(
+            "선택한 Chrome 프로필이 일시정지됐어요. 다시 연결하거나 다른 프로필을 골라 주세요.",
+        ),
+        "Selected Chrome profile was disconnected" => Some(
+            "기본 Chrome 프로필의 연결이 해제됐어요. 다시 연결하거나 다른 프로필을 골라 주세요.",
+        ),
+        _ => None,
+    }
+}

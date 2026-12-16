@@ -1,4 +1,5 @@
 import { errorMessage } from "@/lib/error-text";
+import { nativeWorkspace } from "@/lib/workspace";
 import { type FormEvent, useRef, useState } from "react";
 import { GitProfileSettings } from "../features/organizations/GitProfileSettings";
 import {
@@ -9,6 +10,7 @@ import {
 } from "../features/organizations/policy";
 import { updateDirectory, useDirectory } from "../features/organizations/store";
 import { attempt } from "../lib/attempt";
+import { LinkProfiles } from "./link-profiles";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -120,6 +122,7 @@ export function OrganizationManager() {
         </div>
       ))}
       <GitProfileSettings />
+      {nativeWorkspace && <LinkProfiles />}
       {editing !== undefined && <Editor row={editing} close={() => setEditing(undefined)} />}
     </section>
   );
