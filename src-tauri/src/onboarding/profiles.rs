@@ -167,9 +167,7 @@ pub fn ensure_schema(db: &Connection) -> Result<(), String> {
 }
 
 fn open(root: &Path) -> Result<Connection, String> {
-    let db = crate::workspace::model::database(root)?;
-    ensure_schema(&db)?;
-    Ok(db)
+    crate::workspace::model::database(root)
 }
 
 fn map_row(root: &Path, row: &rusqlite::Row<'_>) -> rusqlite::Result<RunnerProfile> {

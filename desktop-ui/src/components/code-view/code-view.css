@@ -5,6 +5,10 @@
   min-height: 0;
   font-size: 13px;
 }
+.code-view-empty {
+  padding: 16px;
+  color: var(--muted-foreground);
+}
 .code-view-side {
   display: flex;
   flex-direction: column;

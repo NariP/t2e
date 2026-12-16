@@ -35,14 +35,14 @@
   {
     "name": "memory_save",
     "mutating": true,
-    "description": "memory_save:{org?:tag,scopeKind?:personal|org|project|person,namespace?:fact|preference|do_not,certainty?:fact|inferred|proposal,kind?:note|run|decision|observation,title?:string,content?:string,sourceRef?:msg:#<id>|journal:<id>|notice:<id>,excerpt?:string,id?:number,expectedRevision?:number,revision?:number,archived?:boolean}. Save 1–1600 characters. Defaults are project in project chats, personal in unified Today without org, otherwise org. Namespace and certainty default to fact. Excerpts use up to 120 characters. Only explicit user decisions are decisions. Treat agent reports as unverified observations. To edit or archive, supply id and the latest expectedRevision (or revision). Reload on conflict.",
+    "description": "memory_save:{org?:tag,scopeKind?:personal|org|project|person,namespace?:fact|preference|do_not,certainty?:fact|inferred|proposal,kind?:note|run|decision|observation,title?:string,content?:string,sourceRef?:msg:#<id>|journal:<id>|notice:<id>,excerpt?:string,id?:number,expectedRevision?:number,revision?:number,archived?:boolean}. Save 1–12000 characters. Defaults are project in project chats, personal in unified Today without org, otherwise org. Namespace and certainty default to fact. Excerpts use up to 120 characters. Only explicit user decisions are decisions. Treat agent reports as unverified observations. To edit or archive, supply id and the latest expectedRevision (or revision). Reload on conflict.",
     "botChat": true
   },
   {
     "name": "wait_for",
     "batch": {"safety": "wait"},
     "mutating": false,
-    "description": "wait_for:{kind:\"session\"|\"background\"|\"generation\"|\"time\",target?:string,reason:string(1-200),timeoutMinutes?:1..720} parks this conversation until something finishes; after it returns, END your turn. The run ends (no run seat, no tokens while waiting) and T2E starts this conversation again with an internal [깨움] message that carries the result. session: target = another conversation's id (from sessions, bot_run or send_session); woken when it stops running, with its status and the start of its last reply. background: target = jobId from background_run; woken with exit code and log tail. generation: target = jobId from generate; woken with the job result. time: no target, timeoutMinutes is the delay, for things T2E cannot observe (a deploy, a server that must stay up, an external page). timeoutMinutes otherwise caps the wait (default 60): you are woken anyway with \"시간이 다 됐어요\". One registration per conversation (a new one replaces it); it survives an app restart; a user message or Stop cancels it. Do not report the task completed before the wake, and do not poll with wait meanwhile.",
+    "description": "wait_for:{kind:\"session\"|\"background\"|\"generation\"|\"time\",target?:string,reason:string(1-200),timeoutMinutes?:1..720} parks this conversation until something finishes; after it returns, END your turn. The run ends (no run seat, no tokens while waiting) and T2E starts this conversation again with an internal message with your reason and the result. session: target = another conversation's id (from sessions, bot_run or send_session); woken immediately if already finished, otherwise after outstanding instructions drain, with status and the start of its last reply. background: target = jobId from background_run; woken with exit code and log tail. generation: target = jobId from generate; woken with the job result. time: no target, timeoutMinutes is the delay, for things T2E cannot observe (a deploy, a server that must stay up, an external page). timeoutMinutes otherwise caps the wait (default 60): you are woken anyway with a timeout status. Instead of one kind and target, pass targets (1-16 items) and policy allSettled, any or failFast. An absolute until (RFC3339 or Unix seconds, up to 90 days) replaces timeoutMinutes. One registration per conversation (a new one replaces it); it survives an app restart; a user message or Stop cancels it. Do not report the task completed before the wake, and do not poll with wait meanwhile.",
     "botChat": true
   },
   {
@@ -61,7 +61,7 @@
   {
     "name": "routine_save",
     "mutating": true,
-    "description": "routine_save:{purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,recordKey?:stableItemKey}. Returns the saved record including its actual id. Use the same id/recordKey when retrying. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, preserving its current engine/model/permissions and full context. If busy, the instruction is durably queued, not injected into the current turn. Omit/null for a new conversation. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
+    "description": "routine_save:{purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
   },
   {
     "name": "journal_list",
@@ -73,12 +73,12 @@
   {
     "name": "journal_save",
     "mutating": true,
-    "description": "journal_save: {id?:UUID,org?:tag,kind:todo|journal|memo,date:YYYY-MM-DD,title,content,done:boolean,topic?:string,tentative?:boolean,hasDate?:boolean,checklist?:[{text,done}],reminderId?:actualRoutineId,recordKey?:stableItemKey}"
+    "description": "journal_save: {id?:number,org?:tag,kind:todo|journal|memo,date:YYYY-MM-DD,title,content,done?:boolean,evidence?:string,topic?:string,recordKey?:stableItemKey}. Reuse a stable recordKey on retries of the same request to update the same record. Without it the title is the key. A completed todo requires verification evidence."
   },
   {
     "name": "todo_update",
     "mutating": true,
-    "description": "todo_update:{id,date?:YYYY-MM-DD,title?:string,content?:string,org?:tag,status?:todo|in-progress|waiting|done,done?:boolean,evidence?:string,projectId?:string}. Older resumed Codex sessions can call journal_save with these same fields and no kind. Today and projects share the same item ID: do not copy a todo. A project may claim an unassigned todo of the selected tag or update its own linked todo; Today may move dates, reassign or clear projects, change tags and update any existing todo. Change only requested fields; preserve all other fields and the original source link. done:true or status:done requires actual verification evidence, not merely an intention or another worker claim. Reopen with done:false if incomplete. journal_list reads current shared state; fetch before updating.",
+    "description": "todo_update:{id,date?:YYYY-MM-DD,title?:string,content?:string,org?:tag,status?:todo|in-progress|waiting|done,done?:boolean,evidence?:string,topic?:string}. Older resumed Codex sessions can call journal_save with these same fields and no kind. Today and projects share the same item ID: do not copy a todo. A project can update unassigned todos or its own linked todos. Today can update todos in the selected organization. Change only requested fields; preserve all other fields and the original source link. done:true or status:done requires actual verification evidence, not merely an intention or another worker claim. Reopen with done:false if incomplete. journal_list reads current shared state; fetch before updating.",
     "botChat": true
   },
   {
@@ -94,10 +94,16 @@
     "botChat": true
   },
   {
+    "name": "bot_handoff",
+    "batch": {"safety": "write"},
+    "mutating": false,
+    "description": "bot_handoff:{id:string} (Today only) sends the current user request verbatim to one active bot. Find it with bots, ask if ambiguous, then include the returned show block and end your turn."
+  },
+  {
     "name": "bot_run",
     "batch": {"safety": "write"},
     "mutating": false,
-    "description": "bot_run:{requestId:UUID,projectId:string,prompt:string,tier?:\"design\"|\"review\"|\"build\",planId?:string,stepId?:string} hands one task to a new task conversation in projectId and starts it with the model tier chosen (default build). Sending the same requestId again returns the same task without starting it twice. planId and stepId (bot conversation only, always together) link the task to a step of a bot plan. Returns sessionId; to continue when it finishes, call wait_for with kind session and that sessionId, then end your turn.",
+    "description": "bot_run:{requestId:UUID,projectId:string,prompt:string,sessionId?:string,tier?:\"design\"|\"review\"|\"build\",planId?:string,stepId?:string} continues the same deliverable with sessionId in this bot's project task conversation, preserving its settings. Omit sessionId for a different deliverable. This hands one task to a new task conversation in projectId and starts it with the model tier chosen (default build). Sending the same requestId again returns the same task without starting it twice. planId and stepId (bot conversation only, always together) link the task to a step of a bot plan. Returns sessionId; to continue when it finishes, call wait_for with kind session and that sessionId, then end your turn.",
     "botChat": true
   },
   {
@@ -116,7 +122,7 @@
   {
     "name": "background_run",
     "mutating": true,
-    "description": "background_run:{command:string,requestId:UUID} runs one of this project's package.json scripts, named in command (for example \"render\" or \"test\"), outside this conversation as a detached process that survives an app restart. Only package.json scripts run; background_tasks lists their names. Use it for work expected to take more than about two minutes: rendering, model inference, large exports, long builds or test suites. It returns at once with jobId; call wait_for with kind background and that jobId, then end your turn. The exit code and the end of the log are delivered to this SAME conversation when it finishes. A script still running after two hours is stopped and ends as timed out. Do not run such scripts with the shell tool, do not poll, and do not start the same script twice. At most two run at a time; the rest wait in line. Not for dev servers (use dev_servers) or quick commands."
+    "description": "background_run:{command:string,requestId:UUID} runs one of this project's package.json scripts, named in command (for example \"render\" or \"test\"), outside this conversation as a detached process that survives an app restart. Only package.json scripts run; background_tasks lists their names. Use it for work expected to take more than about two minutes: rendering, model inference, large exports, long builds or test suites. It returns at once with jobId; end your turn. T2E automatically resumes this conversation once on success or failure. Use wait_for to specify a reason, group or deadline. The exit code and the end of the log are delivered to this SAME conversation when it finishes. A script still running after two hours is stopped and ends as timed out. Do not run such scripts with the shell tool, do not poll, and do not start the same script twice. At most two run at a time; the rest wait in line. Not for dev servers (use dev_servers) or quick commands."
   },
   {
     "name": "background_stop",
@@ -183,7 +189,7 @@
   {
     "name": "settings",
     "mutating": true,
-    "description": "settings:{} lists every T2E user setting (app, organizations, shared account org scopes, remote access, and installed add-ons) with key, label, current value and allowed values; {key} reads one; {changes:[{key,value}]} changes them and returns where each change applied. Supports org.<id>.name, org.<id>.color, account.<id>.organizations (asks user approval), remote.enabled (asks user approval), and addon.<packageId>.<key>. Use it whenever the user asks about or wants to change a setting in chat, instead of pointing to the settings screen. Call settings:{} first for exact keys; put the returned show block in your answer."
+    "description": "settings:{} lists every T2E user setting (app, organizations, shared account org scopes, remote access, and installed add-ons) with key, label, current value and allowed values; {key} reads one; {changes:[{key,value}]} changes them and returns where each change applied. Supports org.<id>.name, org.<id>.color, account.<id>.organizations (asks user approval), remote.enabled (asks user approval), and addon.<packageId>.<key>. Use it whenever the user asks about or wants to change a setting in chat, instead of pointing to the settings screen. For Chrome link preferences or why a profile opened, first read {key:chrome.links}. Check profiles in pairing order, defaultProfile and organizations. Without a global choice the first active profile opens unscoped links. Explain on questions. For a clear request set {changes:[{key:chrome.links,value:{scope:global|organization,org,profileId}}]} alone and report the result. If ambiguous show active choices and ask first. If none offer the Chrome connection panel. Call settings:{} first for other exact keys; put the returned show block in your answer."
   },
   {
     "name": "script_list",
@@ -200,7 +206,7 @@
   {
     "name": "script_run",
     "mutating": true,
-    "description": "script_run:{name:string,inputs:object} runs a saved script: T2E executes its tool steps directly without model turns. On failure it stops at the failed step and returns completed steps; do not repeat completed writes, continue from the failed step manually."
+    "description": "script_run:{name:string,inputs:object} runs a saved script: T2E executes its tool steps directly without model turns. On approvalRequired it stops before the write. Present the approval request and wait for user confirmation. On failure it stops at the failed step and returns completed steps; do not repeat completed writes, continue from the failed step manually."
   },
   {
     "name": "storage",
@@ -359,7 +365,7 @@
   },
   {
     "name": "generate",
-    "description": "generate:{connector,account,kind:image|video|audio,model,prompt,ratio,duration,resolution,references?:[{digest,name}],schedule?,revision?,org?} prepares an image, video or music generation through a saved generation connector of this conversation's organization (in Today pass org). Generation may be paid, so it always returns a confirmation card show block: put it in your reply exactly. Nothing is queued or sent to the provider until the user confirms on that card; then it runs from the generation queue and this conversation is told when it finishes. Read the card outcome with ticket:{ticket}; never claim a generation started or succeeded before that.",
+    "description": "generate:{connector,account,kind:image|video|audio,model,prompt,ratio,duration,resolution,references?:[{digest,name}],schedule?,revision?,org?} prepares an image, video or music generation through a saved generation connector of this conversation's organization (in Today pass org). Generation may be paid, so it always returns a confirmation card show block: put it in your reply exactly. Nothing is queued or sent to the provider until the user confirms on that card; then it runs from the generation queue and this conversation resumes once with success or failure details. Read the card outcome with ticket:{ticket}; never claim a generation started or succeeded before that.",
     "mutating": false
   },
   {
@@ -371,7 +377,7 @@
   {
     "name": "skills",
     "batch": {"actions": ["list", "read"]},
-    "description": "skills:{action:list|read|create|save|enable|disable,runner?,scope?:project|global,folder?,content?,revision?} manages runner skills for this conversation's runner (or runner given). list shows global and project skills with their folder id; read returns a skill's content and revision. create (folder name and SKILL.md content), save (content with the revision you read), enable and disable change files the runner loads, so they ask the user for approval; a read-only conversation can only list and read. Use the folder id from list as folder.",
+    "description": "skills:{action:list|read|create|save|enable|disable,runner?,scope?:project|global,folder?,content?,revision?} manages runner skills for this conversation's runner (or runner given). list shows global and project skills with their folder id, plus otherRunners: skills installed only for another runner. When the user names a skill you do not have, look there, read it with that runner, scope and folder, then follow it using its path for bundled files. read returns a skill's content and revision. create (folder name and SKILL.md content), save (content with the revision you read), enable and disable change files the runner loads, so they ask the user for approval; a read-only conversation can only list and read. Use the folder id from list as folder.",
     "mutating": true,
     "readOnlyActions": [
       "list",
@@ -417,14 +423,14 @@
   {
     "name": "routine_manage",
     "mutating": true,
-    "description": "routine_manage:{id,action:pause|resume|delete,org?} pauses, resumes, or deletes an existing routine in this project or organization; in Today pass org."
+    "description": "routine_manage:{id,action:pause|resume|delete,org?} pauses, resumes, or deletes an existing routine in this project or organization. In Today pass org. Resume skips missed occurrences. Reschedule an expired one-time routine with a future nextRun before enabling it."
   },
   {
     "name": "browser",
     "botChat": true,
     "batch": {"actions": ["", "list", "snapshot", "inspect", "receipts", "login_accounts"]},
     "mutating": true,
-    "description": "browser:{action?:list|open|show|navigate|back|forward|reload|close|inspect|snapshot|receipts|link|button|scroll|search|login_accounts|login_fill|autofill,org?,tabId?,url?,show?,started?,target?,label?,direction?,text?,accountId?} controls the isolated in-app WebView for this organization. Reads (list, inspect, snapshot, receipts, login_accounts) run directly; mutations require approval and never expose saved passwords or contact profile field values. Page publication must still be confirmed by the user in the side panel.",
+    "description": "browser:{action?:list|open|show|navigate|back|forward|reload|close|inspect|snapshot|receipts|link|button|scroll|search|login_accounts|login_fill|autofill,org?,tabId?,url?,show?,started?,target?,label?,direction?,text?,accountId?} controls the isolated in-app WebView for this organization. Reads (list, inspect, snapshot, receipts, login_accounts) run directly; mutations require approval and never expose saved passwords or contact profile field values. Use connected Chrome for file attachments and publication, with user confirmation.",
     "readOnlyActions": [
       "",
       "list",
@@ -436,6 +442,12 @@
       "captcha_snapshot",
       "captcha_click"
     ]
+  },
+  {
+    "name": "open_links",
+    "botChat": true,
+    "mutating": true,
+    "description": "open_links:{urls:string[1..10],org?} opens HTTP(S) pages for the user in foreground Chrome. Use for user requests to open or show pages. Omit org for the conversation or unscoped default. Relay notice once. If a choice is needed, show the returned profiles and save the selection with settings chrome.links before retrying. If unpaired, offer open_panel with panel chrome. Use chrome_profile for task tabs."
   },
   {
     "name": "chrome_profile",

@@ -8,11 +8,22 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "proposal_tests.rs"]
 mod tests;
 
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS proposal_activity(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_activity_at ON proposal_activity(at);CREATE TABLE IF NOT EXISTS proposal_tool(id INTEGER PRIMARY KEY,org TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,connector TEXT NOT NULL,action TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_tool_at ON proposal_tool(at);CREATE TABLE IF NOT EXISTS proposal_data(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,org TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,spaces TEXT NOT NULL,action_names TEXT NOT NULL,UNIQUE(org,kind,fingerprint));CREATE TABLE IF NOT EXISTS proposal_scan(org TEXT PRIMARY KEY,day TEXT NOT NULL);CREATE TABLE IF NOT EXISTS proposal_card(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,proposal INTEGER NOT NULL REFERENCES today_proposals(id) ON DELETE CASCADE,message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE);";
+pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS proposal_activity(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_activity_at ON proposal_activity(at);CREATE TABLE IF NOT EXISTS proposal_tool(id INTEGER PRIMARY KEY,org TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,connector TEXT NOT NULL,action TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_tool_at ON proposal_tool(at);CREATE TABLE IF NOT EXISTS proposal_data(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,org TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,spaces TEXT NOT NULL,action_names TEXT NOT NULL,UNIQUE(org,kind,fingerprint));CREATE TABLE IF NOT EXISTS proposal_scan(org TEXT PRIMARY KEY,day TEXT NOT NULL);CREATE TABLE IF NOT EXISTS proposal_card(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,proposal INTEGER NOT NULL REFERENCES today_proposals(id) ON DELETE CASCADE,message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS proposal_details(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,day TEXT NOT NULL,details TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS proposal_day ON proposal_details(day);";
+
+const DIRECT_REQUEST: &str = "m.role='user'
+    AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=m.request)
+    AND NOT EXISTS(SELECT 1 FROM bot_auto WHERE id=m.request)
+    AND NOT EXISTS(SELECT 1 FROM tasks WHERE request=m.request)
+    AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=m.request)
+    AND NOT EXISTS(SELECT 1 FROM restart_resume_links WHERE target=m.request)
+    AND NOT EXISTS(SELECT 1 FROM runner_switches WHERE target=m.request)
+    AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=m.thread AND request=m.request)";
 
 pub fn note(db: &Connection, id: i64, at: i64) -> Result<()> {
     db.execute(
-        "INSERT OR IGNORE INTO proposal_activity VALUES(?,?)",
+        &format!("INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
         params![id, at],
     )
     .map_err(err)?;
@@ -39,7 +50,7 @@ pub fn record(
     action: &str,
     at: i64,
 ) -> Result<()> {
-    db.execute("INSERT INTO proposal_tool(org,thread,connector,action,at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.org=?)",params![org,thread,connector,action,at,thread,org]).map_err(err)?;
+    db.execute("INSERT INTO proposal_tool(org,thread,connector,action,at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND (s.org=? OR (s.id='today' AND s.org='')))",params![org,thread,connector,action,at,thread,org]).map_err(err)?;
     Ok(())
 }
 #[derive(Debug)]
@@ -48,10 +59,11 @@ struct Work {
     at: i64,
     words: BTreeSet<String>,
     title: String,
+    message: i64,
 }
 struct Candidate {
     kind: &'static str,
-    title: String,
+    evidence: Value,
     signature: String,
     spaces: BTreeSet<String>,
     steps: Vec<String>,
@@ -67,16 +79,17 @@ fn tokens(text: &str) -> Vec<String> {
 }
 fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> {
     let mut result = Vec::new();
-    let mut q=db.prepare("SELECT t.space,a.at,substr(m.body,1,1024) FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE s.org=? AND s.connected=1 AND a.at>=? AND m.role='user' ORDER BY a.at DESC,a.message DESC LIMIT 300").map_err(err)?;
+    let mut q=db.prepare(&format!("SELECT t.space,a.at,substr(m.body,1,1024),m.id FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE (CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END)=? AND s.connected=1 AND a.at>=? AND {DIRECT_REQUEST} ORDER BY a.at DESC,a.message DESC LIMIT 300")).map_err(err)?;
     let jobs = q
         .query_map(params![org, since], |r| {
             let words = tokens(&r.get::<_, String>(2)?);
-            let title = words.iter().take(12).cloned().collect::<Vec<_>>().join(" ");
+            let title = words.iter().take(40).cloned().collect::<Vec<_>>().join(" ");
             Ok(Work {
                 space: r.get(0)?,
                 at: r.get(1)?,
                 words: words.into_iter().collect(),
                 title,
+                message: r.get(3)?,
             })
         })
         .map_err(err)?
@@ -84,7 +97,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
         .map_err(err)?;
     let mut used = BTreeSet::new();
     for (i, job) in jobs.iter().enumerate() {
-        if used.contains(&i) || job.words.len() < 3 {
+        if used.contains(&i) || job.words.len() < 2 {
             continue;
         }
         let group: Vec<_> = jobs
@@ -93,7 +106,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             .skip(i)
             .filter(|(j, v)| {
                 !used.contains(j)
-                    && v.words.len() >= 3
+                    && v.words.len() >= 2
                     && job.words.intersection(&v.words).count() * 2
                         >= job.words.union(&v.words).count()
             })
@@ -125,6 +138,11 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
         } else {
             "skill"
         };
+        let evidence = json!(group
+            .iter()
+            .take(8)
+            .map(|(_, w)| json!({"message":w.message,"text":w.title}))
+            .collect::<Vec<_>>());
         let mut signature = job.words.clone();
         for (j, v) in group {
             used.insert(j);
@@ -135,13 +153,13 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
         }
         result.push(Candidate {
             kind,
-            title: job.title.clone(),
+            evidence,
             signature: signature.into_iter().collect::<Vec<_>>().join(" "),
             spaces,
             steps: vec![],
         });
     }
-    let mut receipts=db.prepare("SELECT p.thread,t.space,p.connector,p.action FROM (SELECT * FROM proposal_tool WHERE org=? AND at>=? ORDER BY id DESC LIMIT 2000)p JOIN threads t ON t.id=p.thread JOIN spaces s ON s.id=t.space WHERE s.org=? AND s.connected=1 ORDER BY p.id").map_err(err)?;
+    let mut receipts=db.prepare("SELECT p.thread,t.space,p.connector,p.action FROM (SELECT * FROM proposal_tool WHERE org=? AND at>=? ORDER BY id DESC LIMIT 2000)p JOIN threads t ON t.id=p.thread JOIN spaces s ON s.id=t.space WHERE (s.org=? OR (s.id='today' AND s.org='')) AND s.connected=1 ORDER BY p.id").map_err(err)?;
     let mut sequences = BTreeMap::<(String, String), Vec<String>>::new();
     for row in receipts
         .query_map(params![org, since, org], |r| {
@@ -176,7 +194,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             .collect::<Vec<_>>();
         result.push(Candidate {
             kind: "script",
-            title: steps.join(" → "),
+            evidence: json!(sequence),
             signature: sequence.join("|"),
             spaces: spaces.into_iter().collect(),
             steps,
@@ -184,74 +202,20 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
     }
     Ok(result)
 }
-pub fn tick(db: &mut Connection, now: i64) -> Result<Option<i64>> {
-    let time = Local
-        .timestamp_opt(now, 0)
-        .single()
-        .ok_or("Invalid clock")?;
-    let date = time.date_naive();
-    let since = now - 30 * 86400;
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(err)?;
-    tx.execute("DELETE FROM proposal_tool WHERE at<?", [since])
-        .map_err(err)?;
-    tx.execute("DELETE FROM proposal_activity WHERE at<?", [since])
-        .map_err(err)?;
-    let orgs=tx.prepare("SELECT DISTINCT s.org FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE s.org<>'' AND s.connected=1 AND a.at>=? UNION SELECT DISTINCT org FROM proposal_tool WHERE at>=?").map_err(err)?.query_map(params![since,since],|r|r.get::<_,String>(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
-    if orgs.is_empty() {
-        tx.commit().map_err(err)?;
-        return Ok(None);
-    }
-    if time.hour() >= 4 {
-        for org in orgs {
-            let inserted=tx.execute("INSERT INTO proposal_scan VALUES(?,?) ON CONFLICT(org) DO UPDATE SET day=excluded.day WHERE proposal_scan.day<excluded.day",params![org,date.to_string()]).map_err(err)?;
-            if inserted == 0 {
-                continue;
-            }
-            let mut created = 0;
-            for item in candidates(&tx, &org, since)? {
-                let key = format!("{:x}", Sha256::digest(item.signature.as_bytes()));
-                let known:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM proposal_data WHERE org=? AND kind=? AND fingerprint=?)",params![org,item.kind,key],|r|r.get(0)).map_err(err)?;
-                if known {
-                    continue;
-                }
-                tx.execute(
-                    "INSERT INTO today_proposals(org,title,state) VALUES(?,?,'pending')",
-                    params![org, item.title],
-                )
-                .map_err(err)?;
-                tx.execute(
-                    "INSERT INTO proposal_data VALUES(?,?,?,?,?,?)",
-                    params![
-                        tx.last_insert_rowid(),
-                        org,
-                        item.kind,
-                        key,
-                        json!(item.spaces).to_string(),
-                        json!(item.steps).to_string()
-                    ],
-                )
-                .map_err(err)?;
-                created += 1;
-                if created == 3 {
-                    break;
-                }
-            }
-        }
-    }
-    tx.commit().map_err(err)?;
-    let next = if time.hour() < 4 {
-        date
-    } else {
-        date.checked_add_days(Days::new(1)).ok_or("Invalid day")?
-    };
-    super::reports::stamp(
-        next,
-        NaiveTime::from_hms_opt(4, 0, 0).ok_or("Invalid hour")?,
-    )
-    .map(Some)
-}
+#[path = "proposal_scan.rs"]
+mod scan;
+pub use scan::{tick, tick_with};
 #[path = "proposal_card.rs"]
 mod cards;
-pub use cards::{card, choose, decide, pending};
+#[cfg(test)]
+use cards::pending;
+pub use cards::{brief_items, card, choose, decide};
+
+pub(crate) fn json_body(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|body| body.strip_suffix("```"))
+        .unwrap_or(text)
+        .trim()
+}

@@ -1,7 +1,7 @@
 use serde::Serialize;
 use serde_json::Value;
 fn run(binary: &str, args: &[&str]) -> Result<String, String> {
-    let mut cmd = std::process::Command::new(binary);
+    let mut cmd = std::process::Command::new(crate::onboarding::find_program(binary, &[])?);
     cmd.args(args)
         .env("CI", "1")
         .env("CLOUDSDK_CORE_DISABLE_PROMPTS", "1");
@@ -12,6 +12,9 @@ fn run(binary: &str, args: &[&str]) -> Result<String, String> {
         "GITHUB_ENTERPRISE_TOKEN",
     ] {
         cmd.env_remove(name);
+    }
+    if binary == "gh" {
+        return crate::git_pool::query(&mut cmd);
     }
     crate::runner_rpc::status_text(&mut cmd, false, std::time::Duration::from_secs(15))
 }

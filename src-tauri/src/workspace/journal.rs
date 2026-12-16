@@ -3,7 +3,8 @@ use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('todo','journal','memo')),org TEXT NOT NULL,project TEXT REFERENCES spaces(id),day TEXT NOT NULL,tag TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,source INTEGER REFERENCES messages(id) ON DELETE SET NULL,evidence TEXT NOT NULL DEFAULT '');
+pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS journal_record_keys(key TEXT PRIMARY KEY,entry INTEGER NOT NULL UNIQUE REFERENCES journal(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('todo','journal','memo')),org TEXT NOT NULL,project TEXT REFERENCES spaces(id),day TEXT NOT NULL,tag TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,source INTEGER REFERENCES messages(id) ON DELETE SET NULL,evidence TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS journal_scope_date ON journal(org,day);";
 
 #[derive(Deserialize)]

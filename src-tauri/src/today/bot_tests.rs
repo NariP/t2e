@@ -274,7 +274,7 @@ fn handoff_uses_same_organization_unique_role_match_and_model_can_only_request_c
 fn read_tools_exclude_foreign_projects_and_roster_renders_the_exact_active_job() {
     let temp = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(temp.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','org'),('p','project','Visible release','org'),('q','project','Private foreign project','elsewhere');INSERT INTO threads(id,space,title) VALUES('thread','bot','Latest review');CREATE TABLE run_jobs(id TEXT PRIMARY KEY,thread TEXT,record TEXT,started INTEGER);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','org'),('p','project','Visible release','org'),('q','project','Private foreign project','elsewhere');INSERT INTO threads(id,space,title) VALUES('thread','bot','Latest review');").unwrap();
     let read = tool(temp.path(), "thread", "bots", json!({}));
     let projects = read["bots"][0]["projects"].to_string();
     assert!(projects.contains("Visible release"));
@@ -287,8 +287,8 @@ fn read_tools_exclude_foreign_projects_and_roster_renders_the_exact_active_job()
     );
     assert!(denied["error"].as_str().unwrap().contains("not connected"));
     db.execute(
-        "INSERT INTO run_jobs VALUES('a','thread',?,100)",
-        [json!({"state":"queued"}).to_string()],
+        "INSERT INTO run_jobs(id,thread,record,started) VALUES('a','thread',?,100)",
+        [json!({"state":"queued","nextAt":0}).to_string()],
     )
     .unwrap();
     assert_eq!(roster(&db).unwrap()[0]["status"], "queued");

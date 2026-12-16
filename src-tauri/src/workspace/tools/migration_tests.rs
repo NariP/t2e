@@ -158,7 +158,26 @@ fn status_and_id_page_work_in_read_only_and_preview_apply_require_approval() {
 
     let mut approved = apply_args;
     approved["confirmToken"] = json!(token);
-    let applied = run(&db, dir.path(), &thread, false, approved.clone()).unwrap();
+    let turn = model::Turn {
+        id: thread.clone(),
+        request: "approved-migration".into(),
+        text: "import".into(),
+    };
+    let mut applied = Value::Null;
+    crate::jobs::with_slot(
+        dir.path(),
+        &turn,
+        crate::onboarding::RunnerId::Codex,
+        false,
+        || {
+            let other = crate::storage::maintenance::execution(dir.path(), "other")?;
+            assert!(run(&db, dir.path(), &thread, false, approved.clone()).is_err());
+            drop(other);
+            applied = run(&db, dir.path(), &thread, false, approved.clone())?;
+            Ok(())
+        },
+    )
+    .unwrap();
     assert_eq!(applied["applied"], true);
     assert_eq!(applied["added"]["project"], 1);
     assert_eq!(applied["added"]["session"], 1);

@@ -180,6 +180,18 @@ test("bot_run help comes from the app declaration without stale steered claims a
   assert.doesNotMatch(handoff, /bot_run:|steered/);
 });
 
+test("every offered tool keeps the line that explains its own arguments", () => {
+  const inBotChat = declared.filter((tool) => tool.botChat);
+  for (const offered of [declared, inBotChat]) {
+    offerAsApp(offered.map((tool) => tool.name));
+    for (const { name, description } of offered) {
+      if (!description.startsWith(`${name}:`)) continue;
+      const usage = description.split(/(?<=[.!?])\s+/)[0];
+      assert.ok(toolHelp(name).instructions.startsWith(usage), name);
+    }
+  }
+});
+
 test("settings skips duplicate bridge approval for read queries and backend-approved changes", () => {
   offerAsApp(["settings"]);
   assert.equal(needsAppToolApproval("settings", {}), false);
@@ -361,6 +373,10 @@ test("web guidance names the isolated browser and paired Chrome tools only", () 
     assert.match(text, /\bbrowser\b/u);
     assert.match(text, /\bchrome_profile\b/u);
     assert.doesNotMatch(text, /playwright_browser|agent_browser/u);
+  }
+  for (const instructions of [web, toolHelp("browser").instructions]) {
+    assert.match(instructions, /connected Chrome/u);
+    assert.doesNotMatch(instructions, /publication[^.]*side panel/u);
   }
   assert.match(web, /WebView/u);
   assert.match(web, /receipts/u);

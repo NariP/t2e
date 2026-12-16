@@ -1,11 +1,20 @@
 import { attempt } from "@/lib/attempt";
+import { useBotRoute } from "@/lib/bot-route";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
 import { captureSourceTarget } from "@/lib/capture-records";
+import { showInCodeView } from "@/lib/code-view";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
-import { useProjectMemories } from "@/lib/project-memories";
+import { setOrganizations } from "@/lib/orgs";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
-import { type Identity, deviceIdentity, usePairingCode } from "@/lib/remote-pairing";
+import {
+  type Identity,
+  actionError,
+  deviceIdentity,
+  phoneError,
+  updateLocation,
+  usePairingCode,
+} from "@/lib/remote-pairing";
 import { linkedSession, remoteTarget } from "@/lib/remote-session-link";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
@@ -25,9 +34,9 @@ import {
 import { type SyncResponse, createWorkspaceSync } from "@/lib/workspace-sync";
 import { ArrowUp, Plus, Square } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
 import { AgentMark } from "./agent-mark";
-import { useLeadLabel } from "./bot-chat-model";
+import { BotNextApproval } from "./bot-next-approval";
+import { BotTierButton } from "./bot-tier-button";
 import { BotsPanel } from "./bots-panel";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
 import { CompactionNotice, ContextIndicator } from "./context-indicator";
@@ -37,7 +46,9 @@ import { FollowupControls } from "./followup-controls";
 import { ModelSettings, savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
 import { PermissionControl } from "./permission-control";
+import { ProjectContextPanel } from "./project-context-panel";
 import { RemoteArtifacts } from "./remote-artifacts";
+import { RemoteCode } from "./remote-code";
 import { RemoteNavigation } from "./remote-navigation";
 import { type Outgoing, RemoteOutgoingMessage } from "./remote-outgoing-message";
 import { RemoteTranscript } from "./remote-transcript";
@@ -53,20 +64,6 @@ import { useRemoteTheme } from "./use-remote-theme";
 import { VoiceInput } from "./voice-input";
 import "./remote.css";
 import { withKeys } from "@/lib/keys";
-function actionError(error: unknown) {
-  return error instanceof TypeError
-    ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
-    : errorMessage(error, "Mac에서 요청을 처리하지 못했어요.");
-}
-function updateLocation(project: string, session = "") {
-  const url = new URL(location.href);
-  if (project) url.searchParams.set("project", project);
-  else url.searchParams.delete("project");
-  if (session) url.searchParams.set("session", session);
-  else url.searchParams.delete("session");
-  window.history.replaceState(null, "", url);
-  if (session) writeStored("t2e.remote.lastConversation", url.search);
-}
 export default function RemoteApp() {
   const [voiceActive, setVoiceActive] = useState(false);
   const [identity, setIdentity] = useState<Identity | null>(null);
@@ -98,12 +95,10 @@ export default function RemoteApp() {
     {},
   );
   const [resumeOpen, setResumeOpen] = useState(false);
-  const memories = useProjectMemories(projectId, data.memoryRevision, page === "memory");
-  const [botPick, setBotPick] = useState({ model: "", effort: "" });
   const theme = useRemoteTheme();
   const home = useHomeScreenInstall();
   const input = useRef<HTMLTextAreaElement>(null);
-  const [permission, setPermission] = useState<PermissionMode>("bypass");
+  const [permission, setPermission] = useState<PermissionMode>("guarded");
   const [outbox, setOutbox] = useState<Outgoing[]>([]);
   const sending = useRef(false);
   const attachment = useComposerAttachments(`remote:${projectId}:${sessionId}`);
@@ -130,12 +125,23 @@ export default function RemoteApp() {
     setMissingLink(false);
     setSessionId(s.id);
     setProvider(s.provider);
-    setPermission(s.permissionMode ?? "bypass");
+    setPermission(s.permissionMode ?? "guarded");
     setPrompt("");
     setSettings((old) => ({
       ...old,
       [s.provider]: { model: s.model ?? "", effort: s.effort ?? "" },
     }));
+  }
+  function changeProject(id: string) {
+    setMissingLink(false);
+    setProjectId(id);
+    setSessionId("");
+    setPrompt("");
+    setPermission("guarded");
+    setTarget("");
+    setHandoff("");
+    setManage(false);
+    updateLocation(id);
   }
   const syncFailures = useRef(0);
   const [syncNotice, setSyncNotice] = useState("");
@@ -169,6 +175,7 @@ export default function RemoteApp() {
         syncFailures.current = 0;
         setSyncNotice("");
         setReady(true);
+        setOrganizations(device.directory);
         setIdentity(device);
         const orgs = device.organizations;
         setDeploymentOrg((o) => (orgs.includes(o) ? o : orgs[0] || ""));
@@ -212,7 +219,7 @@ export default function RemoteApp() {
       (e) => {
         if (version < appliedVersion.current) return;
         appliedVersion.current = version;
-        if (e instanceof RemoteRpcError && [401, 403].includes(e.status)) {
+        if (e instanceof RemoteRpcError && e.status === 401) {
           if (identity) {
             initialized.current = false;
             botChatId.current = "";
@@ -221,6 +228,7 @@ export default function RemoteApp() {
             changeProject("");
             writeStored("t2e.remote.lastConversation", null);
           }
+          setOrganizations([]);
           setIdentity(null);
           setData({ projects: [], sessions: [] });
           publishRemoteWorkspace({ projects: [], sessions: [] });
@@ -232,7 +240,7 @@ export default function RemoteApp() {
           const notice = errorMessage(e, "Mac과 연결하지 못했어요.");
           setSyncNotice(notice === "기기를 연결해 주세요." ? "" : notice);
         } else if (e instanceof RemoteRpcError && e.status < 500) {
-          setSyncNotice(errorMessage(e, "Mac의 최신 내용을 받지 못했어요."));
+          setSyncNotice(phoneError(e, "Mac의 최신 내용을 받지 못했어요."));
         } else {
           syncFailures.current++;
           setSyncNotice(syncFailures.current > 1 ? reconnecting : "");
@@ -263,18 +271,19 @@ export default function RemoteApp() {
     if (!target) return;
     const session = data.sessions.find((s) => s.id === target.sessionId);
     if (session) {
-      setProjectId(session.projectId);
-      setSessionId(session.id);
+      choose(session);
       setPage("work");
     }
   });
+  const matches = (item: Outgoing, m: Session["messages"][number]) =>
+    m.request === item.clientMessageId || m.id === `remote-${item.clientMessageId}`;
   const receipt = (item: Outgoing) =>
     data.sessions.find(
       (s) =>
         s.projectId === item.projectId &&
         (!item.sessionId || s.id === item.sessionId) &&
-        (s.messages.some((m) => m.id === `remote-${item.clientMessageId}`) ||
-          s.followUps?.some((q) => q.message.id === `remote-${item.clientMessageId}`)),
+        (s.messages.some((m) => matches(item, m)) ||
+          s.followUps?.some((q) => matches(item, q.message))),
     );
   const settled = (item: Outgoing) => item.phase !== "sending" && !!receipt(item);
   const sent = outbox.find(
@@ -300,14 +309,8 @@ export default function RemoteApp() {
     setEngineFor(sessionEngine);
     if (session) setProvider(session.provider);
   }
-  const currentProvider = provider;
-  const leadLabel = useLeadLabel(session, currentProvider);
-  const pickScope = `${sessionId}\n${currentProvider}`;
-  const [pickFor, setPickFor] = useState(pickScope);
-  if (pickFor !== pickScope) {
-    setPickFor(pickScope);
-    setBotPick({ model: "", effort: "" });
-  }
+  const bot = useBotRoute(session);
+  const currentProvider = bot?.provider ?? provider;
   const skillCatalog = useEngineCommands(
     currentProvider,
     projectId,
@@ -315,17 +318,6 @@ export default function RemoteApp() {
   );
   const skillMatches = filterEngineCommands(prompt, skillCatalog.commands);
   const skillInvocation = resolveEngineCommand(prompt, skillCatalog.commands);
-  function changeProject(id: string) {
-    setMissingLink(false);
-    setProjectId(id);
-    setSessionId("");
-    setPrompt("");
-    setPermission("bypass");
-    setTarget("");
-    setHandoff("");
-    setManage(false);
-    updateLocation(id);
-  }
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
     setError("");
@@ -402,6 +394,7 @@ export default function RemoteApp() {
       },
     );
   }
+  signals.openBot.useOn((id) => void openBotChat(id));
   const arrived = pendingBotChat ? data.sessions.find((x) => x.id === pendingBotChat) : undefined;
   if (arrived) {
     setPendingBotChat("");
@@ -468,6 +461,7 @@ export default function RemoteApp() {
           provider,
           permissionMode,
           prompt,
+          manualRunner: item.manualRunner,
           model: model || null,
           effort: effort || null,
           attachments: files.map(({ name, dataUrl }) => ({ name, dataUrl })),
@@ -482,7 +476,7 @@ export default function RemoteApp() {
           phase: "failed",
           rejected,
           error: rejected
-            ? errorMessage(e, "Mac이 이 요청을 받지 않았어요.")
+            ? phoneError(e, "Mac이 이 요청을 받지 않았어요.")
             : "Mac의 전송 확인을 받지 못했어요.",
         });
       },
@@ -510,10 +504,10 @@ export default function RemoteApp() {
       projectId,
       sessionId,
       provider: currentProvider,
-      permissionMode: permission,
+      permissionMode: bot?.permission ?? permission,
       prompt: skillInvocation?.text ?? prompt,
       files: attachment.files,
-      ...(botChat ? botPick : settings[currentProvider]),
+      ...(bot?.send ?? settings[currentProvider]),
       phase: "sending",
     };
     setOutbox((items) => [...items.filter((x) => !settled(x)), item]);
@@ -880,22 +874,31 @@ export default function RemoteApp() {
               >
                 <Plus size={18} />
               </Button>
-              <PermissionControl
-                value={permission}
-                onChange={setPermission}
-                disabled={!canChangeSettings}
-              />
+              {!bot && (
+                <PermissionControl
+                  value={permission}
+                  onChange={setPermission}
+                  disabled={!canChangeSettings}
+                />
+              )}
               <Select
                 label="실행기"
                 iconOnly
                 disabled={!canChangeProvider}
                 value={currentProvider}
-                onValueChange={(v) => setProvider(v as typeof provider)}
-                options={PROVIDERS.map((v) => ({
-                  value: v,
-                  label: providerName(v, true),
-                  icon: <AgentMark provider={v} />,
-                }))}
+                onValueChange={(v) => {
+                  if (!v) bot?.reset();
+                  else if (bot) bot.choose(v as typeof provider);
+                  else setProvider(v as typeof provider);
+                }}
+                options={[
+                  ...(bot?.pinned ? [{ value: "", label: "등급표대로 되돌리기" }] : []),
+                  ...PROVIDERS.map((v) => ({
+                    value: v as string,
+                    label: providerName(v, true),
+                    icon: <AgentMark provider={v} />,
+                  })),
+                ]}
               />
               <fieldset
                 data-block="div"
@@ -905,15 +908,8 @@ export default function RemoteApp() {
                 <ContextIndicator
                   session={session?.provider === currentProvider ? session : undefined}
                 />
-                {botChat ? (
-                  <ModelSettings
-                    compact
-                    provider={currentProvider}
-                    {...botPick}
-                    autoLabel={leadLabel}
-                    remember={false}
-                    onChange={setBotPick}
-                  />
+                {bot ? (
+                  <BotTierButton {...bot} />
                 ) : (
                   <ModelSettings
                     compact
@@ -940,6 +936,7 @@ export default function RemoteApp() {
 
   const renderWorkPage = () => {
     const canEditOutgoing = !busy && !prompt && !attachment.files.length && !attachment.loading;
+    const activeBot = botChat && data.bots?.find((b) => b.id === session?.botId);
     const isEmptyBotChat = botChat && !session?.messages.length && !outgoing;
     return (
       <>
@@ -965,6 +962,7 @@ export default function RemoteApp() {
           projectId={projectId}
           name={getTranscriptName()}
         >
+          {activeBot && <BotNextApproval bot={activeBot} canExecute={identity.execute} />}
           {outgoing && !acknowledged && (
             <RemoteOutgoingMessage
               item={outgoing}
@@ -1099,7 +1097,6 @@ export default function RemoteApp() {
       </>
     );
   };
-
   const renderPage = () => {
     switch (page) {
       case "deployments":
@@ -1111,13 +1108,12 @@ export default function RemoteApp() {
                   label="배포 조직"
                   value={deploymentOrg}
                   onValueChange={setDeploymentOrg}
-                  options={identity.organizations.map((o) => ({ value: o, label: o }))}
+                  options={identity.directory.map(({ id, name }) => ({ value: id, label: name }))}
                 />
                 {deploymentOrg && (
                   <DeploymentDashboard
                     key={deploymentOrg}
                     org={deploymentOrg}
-                    context={{ project, session }}
                     canExecute={identity.execute}
                   />
                 )}
@@ -1168,24 +1164,26 @@ export default function RemoteApp() {
       case "memory":
         return (
           <section className="remote-memories">
-            <h2>프로젝트 메모리</h2>
-            {memories.map((m) => (
-              <article className="tool-card" key={m.id}>
-                <h3>{m.title}</h3>
-                <ReactMarkdown>{m.content}</ReactMarkdown>
-              </article>
-            ))}
-            {!memories.length && <p>저장된 프로젝트 메모리가 없어요.</p>}
+            {project && !project.assistant ? (
+              <ProjectContextPanel
+                key={projectId}
+                scope={`${project.org}:project:${projectId}`}
+                kind="memory"
+                canEdit={identity.execute}
+              />
+            ) : (
+              <p>프로젝트를 먼저 선택해 주세요.</p>
+            )}
           </section>
         );
       default:
         return renderWorkPage();
     }
   };
-
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <main ref={viewportRef} className="remote-app" data-page={page}>
+        {projectId && <RemoteCode key={projectId} projectId={projectId} />}
         <RemoteNavigation
           theme={theme}
           data={data}
@@ -1197,6 +1195,8 @@ export default function RemoteApp() {
           busy={busy}
           onConversation={openConversation}
           onPage={(id) => {
+            if (id === "code")
+              return showInCodeView({ sessionId, tab: "changes", path: undefined });
             if (id === "bots") setBotId("");
             setPage(id);
           }}
@@ -1218,6 +1218,7 @@ export default function RemoteApp() {
               setOutbox([]);
               changeProject("");
               writeStored("t2e.remote.lastConversation", null);
+              setOrganizations([]);
               setIdentity(null);
             })
           }

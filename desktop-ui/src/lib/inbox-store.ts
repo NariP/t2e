@@ -22,6 +22,7 @@ export type Notice = {
     status: "ready" | "failed";
     request: string;
     action: string | null;
+    evidence?: string;
     model: string;
     updatedAt: string;
   };

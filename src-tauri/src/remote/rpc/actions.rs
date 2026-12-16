@@ -101,6 +101,13 @@ impl Rpc<'_> {
             }
             None => return Err("Invalid request".into()),
         };
+        if !followup
+            && files.is_empty()
+            && self.session(&id)? == "today"
+            && self.today_shortcut(&id, request, text, args)?
+        {
+            return Ok(json!(id));
+        }
         let mut attachments = Vec::new();
         for file in files {
             let (prefix, data) = field(file, "dataUrl")?
@@ -124,6 +131,8 @@ impl Rpc<'_> {
                 request: request.into(),
                 text: text.into(),
                 first: args["immediate"] == true,
+                provider: parse(args["provider"].clone())?,
+                manual_runner: args["manualRunner"] == true,
                 attachments: parse(json!(attachments))?,
             })?;
             (self.host.resume)(id.clone());
@@ -140,14 +149,14 @@ impl Rpc<'_> {
                 id: id.clone(),
                 mode: mode.into(),
             })?;
-            self.run(
-                Turn {
-                    id: id.clone(),
-                    request: request.into(),
-                    text: text.into(),
-                },
-                options,
-            )?;
+            let turn = Turn {
+                id: id.clone(),
+                request: request.into(),
+                text: text.into(),
+            };
+            let manual = args["manualRunner"] == true;
+            let options = model::fallback::next_options(self.db, &turn, options, manual)?;
+            self.run(turn, options)?;
         }
         Ok(json!(id))
     }
@@ -172,6 +181,10 @@ impl Rpc<'_> {
     }
     pub(super) fn action(&mut self, cmd: &str, args: &Value) -> Result<Value> {
         match cmd {
+            "chat_routine_toggle" | "save_routine" => return self.update_routine(cmd, args),
+            "git_op" => return self.git(args),
+            "mutate_app_record" => return self.change_record(args),
+            "save_project_memory" | "delete_project_memory" => return self.memory(cmd, args),
             "preview_remove" => {
                 previews::remove(self.previews, &self.device.orgs, parse(args["id"].clone())?)?;
                 return Ok(Value::Null);
@@ -215,7 +228,7 @@ impl Rpc<'_> {
         match cmd {
             "sync_external_session" => crate::external_logs::sync_one(&self.root.0, id),
             "stop_work" => {
-                workspace::cancel::stop_work(id.into())?;
+                workspace::cancel::stop_in(&self.root.0, id.into())?;
                 Ok(Value::Null)
             }
             "manage_session" => {
@@ -266,7 +279,94 @@ impl Rpc<'_> {
             }
         }
     }
+    fn today_shortcut(
+        &mut self,
+        id: &str,
+        request: &str,
+        text: &str,
+        args: &Value,
+    ) -> Result<bool> {
+        let prompt = text.trim().to_ascii_lowercase();
+        if let Some((label, number)) = prompt.split_once('#') {
+            if matches!(label.trim_end(), "제안 보기" | "open suggestion")
+                && !number.is_empty()
+                && number.bytes().all(|b| b.is_ascii_digit())
+            {
+                let action = today::Action::SelectSuggestion {
+                    thread: id.into(),
+                    selector: format!("#{number}"),
+                };
+                let org = today::proposal_org(self.db, "all".into(), &action)?;
+                self.org(&org)?;
+                if let Some(app) = &self.host.app {
+                    today::today_control(app.state(), app.clone(), org, action)?;
+                } else {
+                    today::dispatch(self.db, &org, action)?;
+                }
+                return Ok(true);
+            }
+        }
+        if args["customProviderId"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+            || !matches!(
+                prompt.as_str(),
+                "오늘 브리핑" | "데일리 브리핑" | "/briefing" | "daily briefing"
+            )
+        {
+            return Ok(false);
+        }
+        let input = today::dialogue::Request {
+            kind: today::dialogue::Kind::Briefing,
+            thread: id.into(),
+            organization: "all".into(),
+            request: request.into(),
+            language: if prompt == "daily briefing" {
+                "en"
+            } else {
+                "ko"
+            }
+            .into(),
+            text: text.into(),
+        };
+        self.dialogue(
+            input,
+            parse(json!({"runner":field(args,"provider")?,"model":"","effort":null}))?,
+        )?;
+        Ok(true)
+    }
+    fn dialogue(&self, input: today::dialogue::Request, options: Options) -> Result<()> {
+        let path = self.root.0.clone();
+        let host = self.host.clone();
+        let run = move |started: std::sync::mpsc::Sender<Result<()>>| {
+            let notify = move || {
+                let _ = started.send(Ok(()));
+            };
+            if let Some(app) = host.app {
+                return today::dialogue::run_dialogue(path, app, input, options, notify);
+            }
+            #[cfg(test)]
+            if let Some(answer) = host.answer {
+                let hidden = today::dialogue::privacy(&path, &input.organization)?;
+                return today::dialogue::respond_started(
+                    &mut model::database(&path)?,
+                    &input,
+                    &hidden,
+                    notify,
+                    |prompt| answer(prompt),
+                );
+            }
+            Err("Desktop unavailable".into())
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        tauri::async_runtime::spawn_blocking(move || {
+            let outcome = run(tx.clone());
+            let _ = tx.send(outcome);
+        });
+        rx.recv().map_err(|_| "Desktop unavailable")?
+    }
     fn council(&mut self, args: &Value) -> Result<Value> {
+        self.space("today")?;
         let org = field(args, "org")?;
         if org != "all" {
             self.org(org)?;
@@ -288,14 +388,13 @@ impl Rpc<'_> {
         let Some(organization) = matched else {
             return Ok(json!({"council":false}));
         };
-        let target = format!("today:{organization}");
+        let target = "today";
         let request = field(args, "clientMessageId")?;
         let thread = match existing {
-            Some(id) if space.as_deref() == Some(&target) => id.to_owned(),
+            Some(id) if space.as_deref() == Some(target) => id.to_owned(),
             Some(_) => return Err("Wrong organization".into()),
-            None => self.submission(&target, request, text)?,
+            None => self.submission(target, request, text)?,
         };
-        let app = self.host.app.as_ref().ok_or("Desktop unavailable")?;
         let input = today::dialogue::Request {
             kind: today::dialogue::Kind::Meeting,
             thread: thread.clone(),
@@ -307,12 +406,7 @@ impl Rpc<'_> {
         let options = parse(
             json!({"runner":args["provider"].as_str().unwrap_or("claude"),"model":args["model"].as_str().unwrap_or_default(),"effort":null}),
         )?;
-        tauri::async_runtime::block_on(today::dialogue::today_dialogue(
-            app.state(),
-            app.clone(),
-            input,
-            options,
-        ))?;
+        self.dialogue(input, options)?;
         Ok(json!({"council":true,"sessionId":thread}))
     }
 }

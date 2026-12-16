@@ -1,6 +1,9 @@
 import { useLayoutEffect, useState } from "react";
+import { errorMessage } from "./error-text";
 import { normalizeRemoteOrganizations } from "./host-commands";
-import { RemoteRpcError } from "./workspace";
+import { organizationName } from "./orgs";
+import { writeStored } from "./stored";
+import { RemoteRpcError, remoteCall } from "./workspace";
 
 export function usePairingCode() {
   const code = useState(() => {
@@ -23,21 +26,55 @@ export function usePairingCode() {
   return code;
 }
 
-export type Identity = { name: string; execute: boolean; expires: number; organizations: string[] };
+type Directory = { id: string; name: string }[];
+export type Identity = {
+  directory: Directory;
+  name: string;
+  execute: boolean;
+  expires: number;
+  organizations: string[];
+};
 export async function deviceIdentity(): Promise<Identity> {
-  const response = await fetch("/api/command", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ kind: "identity" }),
-  });
+  const [response, rows] = await Promise.all([
+    fetch("/api/command", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "identity" }),
+    }),
+    remoteCall<Directory>("organizations"),
+  ]);
   if (!response.ok) throw new RemoteRpcError("이 기기의 연결을 확인해 주세요.", response.status);
   const row = await response.json();
   const organizations = normalizeRemoteOrganizations(row);
+  const directory = organizations.map((id) => ({ id, name: organizationName(id, rows) }));
   return {
-    name: row.name ?? organizations.join(", "),
+    directory,
+    name: row.name || directory.map((row) => row.name).join(", "),
     execute: row.writable === true,
     expires: row.expires,
     organizations,
   };
+}
+
+export function updateLocation(project: string, session = "") {
+  const url = new URL(location.href);
+  if (project) url.searchParams.set("project", project);
+  else url.searchParams.delete("project");
+  if (session) url.searchParams.set("session", session);
+  else url.searchParams.delete("session");
+  window.history.replaceState(null, "", url);
+  if (session) writeStored("t2e.remote.lastConversation", url.search);
+}
+
+export function phoneError(error: unknown, fallback: string) {
+  if (error instanceof RemoteRpcError && error.status === 400) {
+    return errorMessage(error, fallback, /[가-힣]/u.test(error.message) ? "ko" : "en");
+  }
+  return errorMessage(error, fallback);
+}
+export function actionError(error: unknown) {
+  return error instanceof TypeError
+    ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
+    : phoneError(error, "Mac에서 요청을 처리하지 못했어요.");
 }

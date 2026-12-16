@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { renderProfile } from "../../desktop-ui/render-profile.ts";
 import { ui as panels } from "./addon-helpers.mjs";
 import { conversationApp, dom, until } from "./conversation-helpers.mjs";
@@ -52,10 +53,10 @@ test("turning on the stall meter in settings records a frozen screen and typing 
   );
   assert.ok(record.keys.count >= 1, "typing delay is measured");
   assert.ok(record.dom.nodes > 0 || Object.keys(record.dom).length > 0);
-  assert.deepEqual(
-    stored(await app.backend.invoke("read_app_data", { key: "jank-probe" })),
-    stored(record),
-  );
+  await until(async () => {
+    const kept = stored(await app.backend.invoke("read_app_data", { key: "jank-probe" }));
+    return isDeepStrictEqual(kept, stored(saved(app, "jank-probe").at(-1)));
+  }, "the latest record kept in the profile");
 
   view = await app.restart();
   ui = dom(view);

@@ -169,6 +169,7 @@ export async function runCodex(host: RunHost) {
       else if (i?.type === "commandExecution")
         emit({
           type: "activity",
+          commandId: i.id,
           text: i.command,
           detail: (i.aggregatedOutput || "").slice(-16000),
         });
@@ -182,7 +183,7 @@ export async function runCodex(host: RunHost) {
     if (m.method === "item/started" && p.item?.type === "contextCompaction")
       emit({type:"activity",text:"대화 최적화 중",detail:"t2e:compaction:start"});
     if (m.method === "item/started" && p.item?.type === "commandExecution")
-      emit({ type: "activity", text: p.item.command, detail: "실행 중" });
+      emit({ type: "activity", commandId: p.item.id, text: p.item.command, detail: "실행 중" });
     if (m.method === "thread/tokenUsage/updated")
       emit({ type: "usage", data: p.tokenUsage });
     if (m.method === "turn/started") turnId = p.turn.id;
@@ -314,5 +315,5 @@ export async function runCodex(host: RunHost) {
     sandboxPolicy: permissions.sandboxPolicy,
   });
   turnId = turn.turn.id;
-  if(config.conversationHistory && !prompt.trim().startsWith('/')) emit({type:"context_received"});
+  if((config.conversationHistory || config.contextUpdate) && !prompt.trim().startsWith('/')) emit({type:"context_received"});
 }

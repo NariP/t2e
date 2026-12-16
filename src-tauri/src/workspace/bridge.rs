@@ -11,6 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "run_report.rs"]
+mod run_report;
+
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,digest TEXT NOT NULL);CREATE TABLE IF NOT EXISTS thread_context_sections(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,section TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(thread,runner,section));CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);";
 const LINE_CAP: u64 = 8 * 1024 * 1024;
@@ -99,7 +102,7 @@ fn hidden_organizations(root: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn organizations(root: &Path) -> Value {
+pub(super) fn organizations(root: &Path) -> Value {
     let hidden = hidden_organizations(root);
     let stored = std::fs::File::open(root.join("settings/organizations.json"))
         .ok()
@@ -164,10 +167,13 @@ pub struct Request<'a> {
 
 fn label(section: &str) -> &'static str {
     match section {
+        "bot_rules" => "Bot delegation rules",
         "bot_soul" => "Role and work context",
         "workspace_memory" => "Saved memory",
         "pinned_notes" => "Pinned notes",
         "scripts" => "Scripts",
+        "scope" => "Workspace",
+        "feedback" => "Answer feedback",
         _ => "Open items",
     }
 }
@@ -219,25 +225,66 @@ fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
     Ok((name, open_items(&items, project.as_deref())))
 }
 
-fn context_update(
+#[derive(Default)]
+struct ContextUpdate {
+    text: Option<String>,
+    digests: Vec<(&'static str, String)>,
+    reset: bool,
+    notice: Option<i64>,
+}
+
+impl ContextUpdate {
+    fn received(
+        &mut self,
+        db: &Connection,
+        request: &Request,
+        history: bool,
+    ) -> Result<(), String> {
+        if !history && self.notice.is_none() && self.digests.is_empty() && !self.reset {
+            return Ok(());
+        }
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        if history {
+            tx.execute(
+                "DELETE FROM thread_handoff WHERE thread=?",
+                [request.thread],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if let Some(through) = self.notice.take() {
+            super::model::relay::received(&tx, request.thread, through)?;
+        }
+        if std::mem::take(&mut self.reset) {
+            tx.execute(
+                "DELETE FROM thread_context_sections WHERE thread=?",
+                [request.thread],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for (section, digest) in self.digests.drain(..) {
+            tx.execute("INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
+            params![request.thread,name(request.runner),section,digest]).map_err(|e|e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+}
+fn prepare_update(
     db: &Connection,
     request: &Request,
     resuming: bool,
-) -> Result<Option<String>, String> {
+) -> Result<ContextUpdate, String> {
     use sha2::{Digest, Sha256};
     let runner = name(request.runner);
     let open = open_threads(db, request)?;
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    if !resuming {
-        tx.execute(
-            "DELETE FROM thread_context_sections WHERE thread=?",
-            [request.thread],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    let known: HashMap<String, String> = {
-        let mut stmt = tx
+    let mut update = ContextUpdate {
+        reset: !resuming,
+        ..Default::default()
+    };
+    let known: HashMap<String, String> = if !resuming {
+        HashMap::new()
+    } else {
+        let mut stmt = db
             .prepare(
                 "SELECT section,digest FROM thread_context_sections WHERE thread=? AND runner=?",
             )
@@ -258,26 +305,22 @@ fn context_update(
         if before == Some(&digest) || (before.is_none() && text.is_empty()) {
             continue;
         }
-        tx.execute(
-            "INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
-            params![request.thread, runner, section, digest],
-        )
-        .map_err(|e| e.to_string())?;
+        update.digests.push((*section, digest));
         let body = if text.is_empty() { "(now empty)" } else { text };
         parts.push(format!("## {}\n{body}", label(section)));
     }
-    tx.commit().map_err(|e| e.to_string())?;
-    if parts.is_empty() {
-        return Ok(None);
+    if !parts.is_empty() && !known.is_empty() {
+        parts.insert(
+            0,
+            "Only these context sections changed; each replaces its earlier version.".to_owned(),
+        );
     }
-    let update = parts.join("\n\n");
-    Ok(Some(if known.is_empty() {
-        update
-    } else {
-        format!(
-            "Only these context sections changed; each replaces its earlier version.\n\n{update}"
-        )
-    }))
+    if let Some((through, notice)) = super::model::relay::notices(db, request.thread)? {
+        update.notice = Some(through);
+        parts.push(notice);
+    }
+    update.text = (!parts.is_empty()).then(|| parts.join("\n\n"));
+    Ok(update)
 }
 fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task: bool) -> Value {
     let agent = request.agent;
@@ -723,14 +766,46 @@ fn note_fields(
     .map_err(|e| e.to_string())?;
     Ok(())
 }
-fn note(db: &Connection, request: &Request, event: &Value) -> Result<(), String> {
+fn note(
+    db: &Connection,
+    request: &Request,
+    event: &Value,
+    commands: &mut std::collections::HashMap<String, i64>,
+) -> Result<(), String> {
+    let command = event["commandId"].as_str().filter(|id| !id.is_empty());
+    if let Some(id) = command.and_then(|id| commands.remove(id)) {
+        let detail = event["detail"]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(2000)
+            .collect::<String>();
+        let updated = db
+            .execute(
+                "UPDATE run_activities SET detail=? WHERE id=? AND thread=? AND request=?",
+                params![detail, id, request.thread, request.request],
+            )
+            .map_err(|e| e.to_string())?;
+        if updated == 1 {
+            return Ok(());
+        }
+    }
     note_fields(
         db,
         request.thread,
         request.request,
         event["text"].as_str().unwrap_or(""),
         event["detail"].as_str().unwrap_or(""),
-    )
+    )?;
+    if let Some(id) = command.filter(|_| {
+        event["detail"] == "실행 중"
+            && event["text"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+    }) {
+        commands.insert(id.to_owned(), db.last_insert_rowid());
+    }
+    Ok(())
 }
 const UNCONFIRMED: &str = "실행기의 수신 확인을 받지 못했어요.";
 fn steer_id(request: &str) -> Option<String> {
@@ -765,7 +840,10 @@ pub fn steer(root: &Path, db: &Connection, thread: &str, id: i64) -> Result<bool
     };
     let claimed: Option<(String, String, String)> = db
         .query_row(
-            "UPDATE followups SET state='sending' WHERE thread=?1 AND id=?2 AND state='ready' AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state='sending') RETURNING request,text,options",
+            "UPDATE followups SET state='sending' WHERE thread=?1 AND id=?2 AND state='ready'
+               AND NOT EXISTS(SELECT 1 FROM renderer_queue_submissions q JOIN thread_run_settings s ON s.thread=q.thread
+                  WHERE q.thread=?1 AND q.row_id=?2 AND json_extract(q.body,'$.provider')<>json_extract(s.settings,'$.runner'))
+               AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state='sending') RETURNING request,text,options",
             params![thread, id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -827,6 +905,9 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
                 )
                 .map_err(|e| e.to_string())?;
                 let message = tx.last_insert_rowid();
+                if client != request {
+                    crate::today::proposals::note(&tx, message, chrono::Utc::now().timestamp())?;
+                }
                 if let Ok(options) = serde_json::from_str::<super::Options>(&options) {
                     super::model::link_attachments(
                         &tx,
@@ -925,16 +1006,29 @@ pub(crate) fn run_with_tool(
         let resume = resume(&db, request.thread, request.runner, &profile_id)?;
         (profile_id, resume)
     };
-    let memory = context_update(&db, request, resume.is_some())?;
+    let accepts_context = !request.agent.message.trim_start().starts_with('/');
+    let mut handoff = if accepts_context {
+        super::model::history::handoff(&db, request.thread, request.request, resume.is_some())?
+    } else {
+        None
+    };
+    let mut update = if accepts_context {
+        prepare_update(&db, request, resume.is_some() && handoff.is_none())?
+    } else {
+        ContextUpdate::default()
+    };
     let bot_task = crate::today::bots::task_bot(&db, request.thread)?.is_some();
     let mut payload = start_payload(
         &db,
         request,
         resume.as_deref(),
-        memory.as_deref(),
+        update.text.as_deref(),
         bot_task,
         &crate::organizations::vault::Keychain,
     )?;
+    if let Some(packet) = &handoff {
+        payload["conversationHistory"] = json!(packet);
+    }
     crate::runner_rpc::subscription_only(&mut cmd);
     let mut child = Process(
         cmd.current_dir(request.cwd)
@@ -992,6 +1086,7 @@ pub(crate) fn run_with_tool(
             }
         }
     });
+    let mut commands = std::collections::HashMap::new();
     let mut transcript = Transcript::default();
     let mut usage = Meter::default();
     let mut stopping: Option<Instant> = None;
@@ -1040,6 +1135,7 @@ pub(crate) fn run_with_tool(
             }
             "approval" => {
                 ask(&db, request, &event)?;
+                (request.notify)(super::tools::Effect::Routines);
                 crate::jobs::awaiting_user(request.request, true);
             }
             "resolved" => {
@@ -1048,7 +1144,25 @@ pub(crate) fn run_with_tool(
             }
             "steer_ack" => steer_ack(&db, request.thread, &event)?,
             "usage" => meter(&event["data"], &mut usage),
+            "diagnostic" => {
+                if let Some(text) = event["text"].as_str().filter(|v| !v.trim().is_empty()) {
+                    note_fields(
+                        &db,
+                        request.thread,
+                        request.request,
+                        "Runner diagnostic",
+                        &run_report::diagnostic(text),
+                    )?;
+                }
+            }
+            "context_received" if accepts_context => {
+                update.received(&db, request, handoff.take().is_some())?;
+            }
             "compaction" => {
+                handoff = None;
+                update.digests.clear();
+                update.reset = false;
+                super::model::history::mark(&db, request.thread)?;
                 usage = Meter::default();
                 db.execute(
                     "DELETE FROM thread_context_sections WHERE thread=?",
@@ -1056,7 +1170,7 @@ pub(crate) fn run_with_tool(
                 )
                 .map_err(|e| e.to_string())?;
             }
-            "activity" => note(&db, request, &event)?,
+            "activity" => note(&db, request, &event, &mut commands)?,
             "app_tool" => {
                 let tool_root = request.root.to_path_buf();
                 let tool_thread = request.thread.to_owned();
@@ -1116,6 +1230,10 @@ pub(crate) fn run_with_tool(
                 });
             }
             "done" => {
+                if event["status"] == "completed" {
+                    update.received(&db, request, false)?;
+                    run_report::save(&db, request, &event["outcome"])?;
+                }
                 return match event["status"].as_str() {
                     Some("completed") => Ok(Finished {
                         reply: transcript.text(),
@@ -1125,13 +1243,12 @@ pub(crate) fn run_with_tool(
                     _ if event["code"] == "usage_limit" => {
                         Err(crate::workspace::USAGE_LIMIT.into())
                     }
-                    _ => Err(event["error"]
-                        .as_str()
-                        .filter(|e| !e.trim().is_empty())
-                        .unwrap_or("The runner failed.")
-                        .chars()
-                        .take(2000)
-                        .collect()),
+                    _ => Err(run_report::masked(
+                        event["error"]
+                            .as_str()
+                            .filter(|e| !e.trim().is_empty())
+                            .unwrap_or("The runner failed."),
+                    )),
                 };
             }
             _ => {}

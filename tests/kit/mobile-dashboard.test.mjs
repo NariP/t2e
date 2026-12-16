@@ -15,7 +15,7 @@ test("paired phone views display only scoped results and offer actions only for 
     dispatch,
   );
   assert.match(root.textContent, /Check report/);
-  assert.equal(root.querySelector("button"), null);
+  assert.ok(!root.querySelector("button"));
   display(
     root,
     "notices",
@@ -25,8 +25,8 @@ test("paired phone views display only scoped results and offer actions only for 
     },
     dispatch,
   );
-  assert.equal(root.querySelector("unsafe"), null);
-  assert.equal(root.querySelector("button"), null);
+  assert.ok(!root.querySelector("unsafe"));
+  assert.ok(!root.querySelector("button"));
   display(
     root,
     "notices",
@@ -65,7 +65,7 @@ test("a deployment requires choosing the reviewed repository, run and commit on 
     },
   ];
   display(panel, "deployments", { writable: false, items }, (p) => actions.push(p));
-  assert.equal(panel.querySelector("button"), null);
+  assert.ok(!panel.querySelector("button"));
   display(panel, "deployments", { writable: true, items }, (p) => actions.push(p));
   assert.match(panel.textContent, /work\/site/);
   assert.match(panel.textContent, /42/);

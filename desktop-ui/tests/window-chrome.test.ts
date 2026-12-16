@@ -61,28 +61,41 @@ function style(selector: string, media?: string) {
   return match.style;
 }
 
-test("macOS traffic lights are centered on the 40px overlay header", () => {
+test("the overlay header centers its date and actions on the macOS traffic lights", () => {
   const source = readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8");
   assert.match(source, /\.traffic_light_position\(tauri::LogicalPosition::new\(14\.0, 20\.0\)\)/u);
+  const lightsCenter = 16;
+  const bar = style(topbar);
+  const inset = style(`${overlay} ${topbar}`);
+  assert.equal(
+    (Number.parseFloat(bar.height) - Number.parseFloat(inset.paddingBottom)) / 2,
+    lightsCenter,
+  );
+  const reopen = ".workbench:has(.compact-shell) > .panel-reopen";
+  assert.equal(
+    Number.parseFloat(style(`${overlay} ${reopen}`).top) +
+      Number.parseFloat(style(reopen).height) / 2,
+    lightsCenter,
+  );
 });
 
-test("the compact topbar fits 32px actions and reserves space for reopening the panel", () => {
+test("the compact topbar fits 28px actions and reserves space for reopening the panel", () => {
   const bar = style(topbar);
   assert.equal(bar.height, "40px");
   assert.equal(bar.minHeight, "40px");
   const reopen = style(".workbench:has(.compact-shell) > .panel-reopen");
-  assert.equal(reopen.top, "4px");
+  assert.equal(reopen.top, "6px");
   assert.equal(reopen.right, "8px");
-  assert.equal(reopen.width, "32px");
-  assert.equal(reopen.height, "32px");
-  assert.equal(style(`.workbench:has(> .panel-reopen) ${topbar}`).paddingRight, "44px");
+  assert.equal(reopen.width, "28px");
+  assert.equal(reopen.height, "28px");
+  assert.equal(style(`.workbench:has(> .panel-reopen) ${topbar}`).paddingRight, "40px");
   for (const selector of [
     ".compact-shell .topbar-right > button",
     ".compact-shell .topbar-right .energy-trigger",
   ]) {
     const action = style(selector);
-    assert.equal(action.width, "32px");
-    assert.equal(action.height, "32px");
+    assert.equal(action.width, "28px");
+    assert.equal(action.height, "28px");
     assert.equal(action.padding, "6px");
   }
 });
@@ -90,7 +103,9 @@ test("the compact topbar fits 32px actions and reserves space for reopening the 
 test("the desktop rail and both panel modes start below the same 40px header", () => {
   assert.equal(style(`${overlay} .workbench .compact-shell .sidebar`, desktop).paddingTop, "40px");
   assert.equal(style(`${overlay} .compact-shell .sidebar-heading::before`, desktop).height, "40px");
-  assert.equal(style(`${overlay} ${topbar}`, desktop).paddingLeft, "36px");
+  const rail = Number.parseFloat(style(".compact-shell.icon-rail .sidebar", desktop).width);
+  const inset = Number.parseFloat(style(`${overlay} ${topbar}`, desktop).paddingLeft);
+  assert.equal(rail + inset, 88, "the date stays clear of the traffic lights");
   for (const selector of [
     panel,
     ".workbench.panel-expanded:has(.compact-shell) > .workbench-panel",
@@ -99,6 +114,35 @@ test("the desktop rail and both panel modes start below the same 40px header", (
     assert.equal(pane.marginTop, "40px");
     assert.equal(pane.height, "calc(100dvh - 44px)");
   }
+});
+
+test("the icon rail is 44px wide and everything in it fits", () => {
+  const rail = ".compact-shell.icon-rail";
+  assert.equal(style(`${rail} .sidebar`, desktop).width, "44px");
+  assert.equal(style(`${rail} .main-shell`, desktop).marginLeft, "44px");
+  assert.equal(
+    style(".workbench:has(.compact-shell)", desktop).getPropertyValue("--sidebar-size"),
+    "44px",
+  );
+  for (const selector of [`${rail} .nav-item`, `${rail} .rail-bot`])
+    assert.equal(style(selector, desktop).width, "36px", selector);
+  const icons = readFileSync(
+    new URL("../src/components/sidebar-icon.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(icons, /size = 16/u);
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /<SidebarIcon icon=\{Search\} size=\{17\}/u);
+  assert.match(app, /<SidebarIcon icon=\{Globe\}/u);
+  assert.match(app, /className="nav-item"\s+aria-label="빠르게 찾기"/u);
+});
+
+test("menu items outside a group keep the same gap at every window width", () => {
+  for (const selector of [
+    ".compact-shell .sidebar-navigation > .nav-item",
+    ".compact-shell .sidebar-bottom > .nav-item + .nav-item",
+  ])
+    assert.equal(style(selector).marginTop, "4px", selector);
 });
 
 test("narrow windows clear the traffic lights and use the remaining height for the panel", () => {

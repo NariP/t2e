@@ -50,7 +50,9 @@ pub(super) fn call_with(
     args: &Value,
     host: &dyn MobileHost,
 ) -> Result<Value> {
-    let org = super::organization(ctx.root, scope, args)?;
+    if !scope.org.is_empty() || args.get("org").is_some() {
+        super::organization(ctx.root, scope, args)?;
+    }
     let raw_op = super::word(args, "operation");
     let op = if raw_op.is_empty() {
         "status"
@@ -59,7 +61,7 @@ pub(super) fn call_with(
     };
     match op {
         "list" => host.human(ctx.root, json!({"action": "list"})),
-        "status" => host.human(ctx.root, json!({"action": "sessions", "scope": org})),
+        "status" => host.human(ctx.root, json!({"action": "sessions", "scope": ctx.thread})),
         "request" => {
             let id = args["id"]
                 .as_str()
@@ -138,7 +140,23 @@ pub(super) fn call_with(
                 }
                 _ => unreachable!(),
             };
-            host.agent(ctx.root, &org, id, payload)
+            let mut result = host.agent(ctx.root, ctx.thread, id, payload)?;
+            if action == "frame" {
+                let source = result
+                    .as_object_mut()
+                    .and_then(|object| object.remove("src"));
+                let (mime, data) = source
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .and_then(|src| src.strip_prefix("data:"))
+                    .and_then(|src| src.split_once(";base64,"))
+                    .filter(|(mime, data)| {
+                        matches!(*mime, "image/png" | "image/jpeg") && !data.is_empty()
+                    })
+                    .ok_or("Invalid simulator frame.")?;
+                result["image"] = json!({"mimeType": mime, "data": data});
+            }
+            Ok(result)
         }
         _ => Err("Choose mobile operation status, list, or request.".into()),
     }

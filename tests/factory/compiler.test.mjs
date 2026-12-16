@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { compileReact } from "../../scripts/react-compiler.mjs";
 test("the compiler records successful components and names the component whose props were mutated", async () => {
@@ -15,4 +16,11 @@ test("the compiler records successful components and names the component whose p
   );
   assert.equal(broken.compiled, 0);
   assert.ok(broken.skipped.some((v) => v.file === "src/Broken.tsx" && v.line === 1));
+});
+
+test("the remote app compiles without skipping any component", async () => {
+  const file = "desktop-ui/src/components/remote-app.tsx";
+  const result = await compileReact(file, await readFile(file, "utf8"));
+  assert.equal(result.skipped.length, 0, JSON.stringify(result.skipped));
+  assert.ok(result.compiled > 0);
 });

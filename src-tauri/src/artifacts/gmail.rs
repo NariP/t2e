@@ -1,6 +1,6 @@
 use super::execution::HttpAction;
 use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD},
     Engine,
 };
 use serde::Deserialize;
@@ -94,6 +94,74 @@ fn send_payload(args: &Value) -> Result<Value, String> {
     Ok(payload)
 }
 
+fn body_parts(part: &Value, depth: usize, plain: &mut String, html: &mut String) {
+    if depth > 16
+        || part["filename"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty())
+    {
+        return;
+    }
+    if let Some(parts) = part["parts"].as_array() {
+        for child in parts {
+            body_parts(child, depth + 1, plain, html);
+        }
+        return;
+    }
+    let output = match part["mimeType"].as_str() {
+        Some("text/plain") => plain,
+        Some("text/html") => html,
+        _ => return,
+    };
+    let Some(data) = part["body"]["data"].as_str() else {
+        return;
+    };
+    if output.len() >= 512_000 || data.len() > 4_000_000 {
+        return;
+    }
+    if let Ok(bytes) = URL_SAFE_NO_PAD
+        .decode(data)
+        .or_else(|_| URL_SAFE.decode(data))
+    {
+        output.push_str(&String::from_utf8_lossy(&bytes));
+        output.push('\n');
+    }
+}
+
+fn mail_body(message: &Value) -> String {
+    let mut plain = String::new();
+    let mut html = String::new();
+    body_parts(&message["payload"], 0, &mut plain, &mut html);
+    let text = plain.trim();
+    let placeholder = text.len() < 1200
+        && [
+            "supports html",
+            "html version",
+            "html only",
+            "html-formatted",
+            "html rendering",
+            "html 지원",
+            "html 형식",
+        ]
+        .iter()
+        .any(|hint| text.to_lowercase().contains(hint));
+    if (text.is_empty() || placeholder) && !html.is_empty() {
+        let doc = dom_query::Document::from(html.as_str());
+        doc.select("head,script,style,noscript,template,[hidden]")
+            .remove();
+        let readable = doc.select("body").formatted_text();
+        if !readable.trim().is_empty() {
+            return readable.trim().chars().take(60_000).collect();
+        }
+    }
+    let body = if text.is_empty() {
+        message["snippet"].as_str().unwrap_or_default()
+    } else {
+        text
+    };
+    body.chars().take(60_000).collect()
+}
+
 pub fn run(
     base: &HttpAction,
     action: &str,
@@ -135,7 +203,9 @@ pub fn run(
         .and_then(|midnight| midnight.and_local_timezone(chrono::Local).earliest())
         .map(|t| t.timestamp())
         .ok_or("Local midnight is unavailable")?;
-    let inbox = format!("in:inbox after:{since} -category:promotions -category:social");
+    let inbox = format!(
+        r#"in:inbox after:{since} ((-category:promotions -category:social) OR is:starred OR ({{category:promotions category:social}} {{채용 구인 공고 포지션 리크루터 면접 지원서 hiring recruiter "job alert" "job opening" "job offer"}}))"#
+    );
     let query = match action {
         "unread" => inbox,
         "important" => format!("{inbox} is:important"),
@@ -183,13 +253,7 @@ pub fn run(
             .path_segments_mut()
             .map_err(|()| "Invalid Gmail endpoint")?
             .push(id);
-        request
-            .url
-            .query_pairs_mut()
-            .append_pair("format", "metadata")
-            .append_pair("metadataHeaders", "Subject")
-            .append_pair("metadataHeaders", "From")
-            .append_pair("metadataHeaders", "Date");
+        request.url.query_pairs_mut().append_pair("format", "full");
         let m = send(&request)?;
         let header = |name: &str| {
             m["payload"]["headers"]
@@ -209,7 +273,7 @@ pub fn run(
                 .as_array()
                 .is_some_and(|labels| labels.iter().any(|l| l == target))
         };
-        rows.push(json!({"id":id,"threadId":m["threadId"],"subject":header("Subject"),"from":header("From"),"date":header("Date"),"snippet":m["snippet"],"unread":label("UNREAD"),"important":label("IMPORTANT")}));
+        rows.push(json!({"id":id,"threadId":m["threadId"],"subject":header("Subject"),"from":header("From"),"date":header("Date"),"snippet":m["snippet"],"body":mail_body(&m),"unread":label("UNREAD"),"starred":label("STARRED"),"important":label("IMPORTANT") || label("STARRED")}));
     }
     Ok(json!({"messages":rows,"nextPageToken":result["nextPageToken"]}))
 }

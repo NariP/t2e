@@ -894,6 +894,7 @@ async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable
     let _ = model::database(dir.path()).unwrap();
     let lock = std::sync::Mutex::new(None);
     let resume = super::Host {
+        answer: None,
         resume: std::sync::Arc::new(|_| {}),
         app: None,
     };
@@ -935,6 +936,7 @@ fn remote_issue(root: &std::path::Path, request: serde_json::Value) -> Result<St
     let control = |action| {
         super::control_with(
             Some(super::Host {
+                answer: None,
                 resume: std::sync::Arc::new(|_| {}),
                 app: None,
             }),

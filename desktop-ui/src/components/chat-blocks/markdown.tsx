@@ -7,6 +7,7 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChatLink } from "../chat-link";
 import { MediaPreviewButton } from "../media-preview";
+import { MediaGallery, MediaThumb } from "../media-thumbs";
 import { Pressable } from "../ui/rows";
 import { useWorkbench } from "../workbench";
 import { type BlockContext, type DrawCard, chatCard } from "./cards";
@@ -54,6 +55,11 @@ function Block({ draw, source, ...context }: BlockContext & { draw: DrawCard; so
     () => <Unreadable source={source} />,
   );
 }
+function linkUrl(url: string) {
+  const localRoot = url.startsWith("/") && !url.startsWith("//");
+  const localMedia = /^file:/i.test(url) && mediaReference(url, "", "") !== null;
+  return localRoot || localMedia ? url : defaultUrlTransform(url);
+}
 export function ChatMarkdown({
   text,
   projectId,
@@ -89,7 +95,13 @@ export function ChatMarkdown({
         )
           return <>{children}</>;
         const item = href
-          ? mediaReference(href, projectId, typeof children === "string" ? children : "결과물")
+          ? mediaReference(
+              href,
+              projectId,
+              typeof children === "string" ? children : "",
+              undefined,
+              sessionId,
+            )
           : null;
         return item ? (
           <MediaPreviewButton item={item}>{children}</MediaPreviewButton>
@@ -100,17 +112,15 @@ export function ChatMarkdown({
         );
       },
       img: ({ src, alt }: { src?: string; alt?: string }) => {
-        const item = src ? mediaReference(src, projectId, alt || "이미지", "image") : null;
-        return item ? (
+        const item = src
+          ? mediaReference(src, projectId, alt || "이미지", "image", sessionId)
+          : null;
+        if (!item) return <span>{alt || "이미지 주소를 확인해 주세요."}</span>;
+        if (item.path) return <MediaThumb item={item} />;
+        return (
           <MediaPreviewButton item={item}>
-            {item.path ? (
-              <span>{alt || "이미지"} · 미리보기</span>
-            ) : (
-              <img src={src} alt={alt || "이미지"} loading="lazy" />
-            )}
+            <img src={src} alt={alt || "이미지"} loading="lazy" />
           </MediaPreviewButton>
-        ) : (
-          <span>{alt || "이미지 주소를 확인해 주세요."}</span>
         );
       },
       code: ({ children, className }: { children?: ReactNode; className?: string }) => {
@@ -155,14 +165,11 @@ export function ChatMarkdown({
     [assistant, projectId, sessionId, messageId, canExecute, openFile],
   );
   return (
-    <ReactMarkdown
-      urlTransform={(url) =>
-        url.startsWith("/") && !url.startsWith("//") ? url : defaultUrlTransform(url)
-      }
-      remarkPlugins={[remarkGfm]}
-      components={components}
-    >
-      {text}
-    </ReactMarkdown>
+    <>
+      <ReactMarkdown urlTransform={linkUrl} remarkPlugins={[remarkGfm]} components={components}>
+        {text}
+      </ReactMarkdown>
+      {assistant && <MediaGallery text={text} projectId={projectId} sessionId={sessionId} />}
+    </>
   );
 }

@@ -122,7 +122,7 @@ fn preview(
     op: Operation,
     target: String,
     message: String,
-    upstream: String,
+    mut upstream: String,
 ) -> Result<Plan> {
     let cwd = &loc.cwd;
     let head = oid(cwd, "HEAD")?;
@@ -156,6 +156,13 @@ fn preview(
             || oid(cwd, &format!("{upstream}^{{commit}}"))? != upstream)
     {
         return Err("The prior stack base commit is not available locally.".into());
+    }
+    if op == Operation::Push && upstream.is_empty() {
+        if let Ok(seen) = oid(cwd, &format!("refs/remotes/origin/{current}")) {
+            if line(cwd, &["merge-base", "--is-ancestor", &seen, &head]).is_err() {
+                upstream = seen;
+            }
+        }
     }
     if op == Operation::Push
         && !upstream.is_empty()
@@ -315,6 +322,7 @@ fn send(root: &ProfileRoot, r: RemoteTransfer) -> Result<()> {
     } else {
         cmd.args(["fetch", "--no-tags"]);
     }
+    let _slot = crate::git_pool::acquire();
     let done = cmd
         .arg("--")
         .arg(r.url.as_str())
@@ -413,7 +421,11 @@ impl Cards {
         let outcome = match op {
             Operation::Push | Operation::Pull => match remote_transfer(&loc, &plan, send)? {
                 Some(sha) => command(cwd, &["rebase", &sha], 1024 * 1024),
-                None => Ok(vec![]),
+                None => {
+                    let sent = |key: &str| plan.subject[key].as_str().unwrap_or_default();
+                    let seen = format!("refs/remotes/origin/{}", sent("branch"));
+                    command(cwd, &["update-ref", &seen, sent("head")], 8192)
+                }
             },
             Operation::Rebase => command(cwd, &["rebase", target], 1024 * 1024),
             Operation::Restack => command(
@@ -448,13 +460,15 @@ pub async fn project_git_action(
     action: Action,
 ) -> Result<Value> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        Cards::shared().handle(&root, &thread, action, |r| {
-            send(&ProfileRoot(root.clone()), r)
-        })
+    tauri::async_runtime::spawn_blocking(move || run_card(&root, &thread, action))
+        .await
+        .map_err(err)?
+}
+
+pub(crate) fn run_card(root: &Path, thread: &str, action: Action) -> Result<Value> {
+    Cards::shared().handle(root, thread, action, |r| {
+        send(&ProfileRoot(root.to_owned()), r)
     })
-    .await
-    .map_err(err)?
 }
 
 const CHANGING: [&str; 8] = [
@@ -523,3 +537,7 @@ pub(crate) fn chat_step(root: &Path, thread: &str, name: &str, args: &Value) -> 
         "instruction": "Put the show block in your reply exactly as given.",
     }))
 }
+
+#[cfg(test)]
+#[path = "git_push_tests.rs"]
+mod tests;

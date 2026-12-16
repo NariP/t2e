@@ -7,6 +7,7 @@ export type DataTopic =
   | "connectorsChange"
   | "addonsChange"
   | "runnerProfilesChange"
+  | "modelTiersChange"
   | "noticeChange"
   | "workersChange";
 type Args = Record<string, unknown>;
@@ -27,6 +28,14 @@ const workerRequest = (args: Args) => (workerAction(args).request ?? {}) as Args
 const workerInput = (args: Args) => (workerRequest(args).input ?? {}) as Args;
 
 export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
+  today_control: [
+    {
+      topic: "recordsChange",
+      when: (args) =>
+        ["selectSuggestion", "decideSuggestion"].includes(String(workerAction(args).kind)),
+      detail: (args) => workerAction(args).thread,
+    },
+  ],
   edit_followup: on("workspaceChange"),
   hold_followup: on("workspaceChange"),
   delete_followup: on("workspaceChange"),
@@ -43,6 +52,7 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
       when: (args) => !["list", "get"].includes(String(args.operation ?? "")),
     },
   ],
+  model_tiers: [{ topic: "modelTiersChange", when: (args) => args.operation !== "get" }],
   ticket_commit: on("workspaceChange"),
   delete_archived_sessions: [
     { topic: "sessionsDeleted", detail: (args) => args.sessionIds },
@@ -89,6 +99,7 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
   ],
   save_app_data: [{ topic: "recordsChange", detail: (args) => args.key }],
   mutate_app_record: [{ topic: "recordsChange", detail: (args) => args.key }],
+  chrome_link_settings: [{ topic: "settingsChange", when: (args) => Boolean(args.change) }],
   desktop_pet_set: on("settingsChange"),
   artifact_library: [{ topic: "addonsChange", when: (args) => request(args).op === "install" }],
   runner_profile_create: on("runnerProfilesChange"),

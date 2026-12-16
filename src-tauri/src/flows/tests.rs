@@ -30,7 +30,8 @@ fn a_step_that_asks_the_user_pauses_the_flow_and_continues_from_the_same_task() 
         home.path(),
         "parent",
         act(json!({"op":"approve","id":id,"rev":body(&db, id)["rev"]})),
-        |turn, _| {
+        |turn, options| {
+            assert_eq!(options.tier.as_deref(),Some("build"));
             runs.push((turn.id.clone(), turn.request.clone()));
             model::database(home.path()).unwrap().execute(
                 "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask',?1,?2,?2,'question','Which tone?','[]','{}')",
@@ -41,6 +42,7 @@ fn a_step_that_asks_the_user_pauses_the_flow_and_continues_from_the_same_task() 
         },
     )
     .unwrap();
+    assert!(!advance::due(&db).unwrap().0);
     let paused = body(&db, id);
     assert_eq!(paused["state"], "waiting");
     assert_eq!(paused["steps"][0]["state"], "running");
@@ -92,35 +94,234 @@ fn completed_task_with_an_unsettled_delivery_defers_the_next_step() {
         }
         Ok(())
     };
-    for op in ["approve", "resume"] {
-        handle(
-            home.path(),
-            "parent",
-            act(json!({"op":op,"id":id,"rev":body(&db,id)["rev"]})),
-            &mut run,
-        )
-        .unwrap();
-        assert_eq!(body(&db, id)["state"], "waiting");
-    }
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":body(&db,id)["rev"]})),
+        &mut run,
+    )
+    .unwrap();
+    assert_eq!(body(&db, id)["state"], "running");
+    assert!(advance::due(&db).unwrap().1.is_empty());
     db.execute("UPDATE deliveries SET thread='parent'", [])
         .unwrap();
-    handle(
-        home.path(),
-        "parent",
-        act(json!({"op":"resume","id":id,"rev":body(&db,id)["rev"]})),
-        &mut run,
-    )
-    .unwrap();
-    assert_eq!(body(&db, id)["state"], "waiting");
+    assert!(advance::due(&db).unwrap().1.is_empty());
     db.execute("UPDATE deliveries SET state='done'", [])
         .unwrap();
+    let reopened = model::database(home.path()).unwrap();
+    let (_, actions) = advance::due(&reopened).unwrap();
+    assert_eq!(actions.len(), 1);
+    for (thread, action) in actions {
+        handle(home.path(), &thread, action, &mut run).unwrap();
+    }
+    assert!(!advance::due(&reopened).unwrap().0);
+    assert_eq!(runs, 2);
+    assert_eq!(body(&db, id)["state"], "done");
+}
+
+#[test]
+fn fan_out_retries_in_place_joins_and_wakes_once() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    let id = Uuid::new_v4();
+    let draft = json!({"title":"Publish","steps":[
+      {"id":"base","kind":"work","project":"p","title":"Base","after":[]},
+      {"id":"left","kind":"work","project":"p","title":"Left","after":["base"]},
+      {"id":"right","kind":"work","project":"p","title":"Right","after":["base"]},
+      {"id":"join","kind":"work","project":"p","title":"Join","after":["left","right"]}
+    ]});
+    let act = |v| serde_json::from_value(v).unwrap();
     handle(
         home.path(),
         "parent",
-        act(json!({"op":"resume","id":id,"rev":body(&db,id)["rev"]})),
-        &mut run,
+        act(json!({"op":"propose","id":id,"draft":draft,"options":{"runner":"claude","model":""}})),
+        |_, _| panic!(),
     )
     .unwrap();
-    assert_eq!(runs, 2);
+    let mut calls = Vec::new();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":1})),
+        |turn, _| {
+            let label = turn.text.lines().next().unwrap();
+            calls.push((label.to_string(), turn.id.clone()));
+            if label == "Left" && calls.len() == 2 {
+                let running = db
+                    .query_row("SELECT count(*) FROM tasks WHERE state='ready'", [], |r| {
+                        r.get::<_, i64>(0)
+                    })
+                    .unwrap();
+                assert_eq!(running, 2);
+                return Err("transient".into());
+            }
+            if label == "Join" {
+                assert!(turn.text.contains("Left result") && turn.text.contains("Right result"));
+            }
+            db.execute(
+                "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+                params![turn.id, format!("{label} result")],
+            )
+            .unwrap();
+            model::delegation::report(&db, &turn.id, &turn.request, "ok", "done")
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        calls.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(),
+        ["Base", "Left", "Right", "Left", "Join"]
+    );
+    assert_eq!(calls[1].1, calls[3].1);
     assert_eq!(body(&db, id)["state"], "done");
+    let queue = model::followups::list(&db, "parent").unwrap();
+    assert_eq!(queue.as_array().unwrap().len(), 1);
+    assert!(queue[0]["text"].as_str().unwrap().contains("Publish"));
+}
+
+#[test]
+fn ready_workers_overlap_before_either_finishes() {
+    let (a, from_a) = std::sync::mpsc::channel();
+    let (b, from_b) = std::sync::mpsc::channel();
+    let from_a = std::sync::Mutex::new(from_a);
+    let from_b = std::sync::Mutex::new(from_b);
+    let batch = ["a", "b"].map(|id| {
+        (
+            Turn {
+                id: id.into(),
+                request: id.into(),
+                text: id.into(),
+            },
+            serde_json::from_value(json!({"runner":"claude","model":""})).unwrap(),
+        )
+    });
+    let results = advance::parallel(batch.into(), |turn, _| {
+        let (tx, rx) = if turn.id == "a" {
+            (&a, &from_b)
+        } else {
+            (&b, &from_a)
+        };
+        tx.send(()).unwrap();
+        rx.lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .map_err(err)
+    });
+    assert!(results.into_iter().all(|r| r.is_ok()));
+}
+
+#[test]
+fn dependencies_require_prior_ids_and_design_approval_and_legacy_steps_remain_ordered() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    let draft = |steps: Value| {
+        serde_json::from_value::<Draft>(json!({"title":"Plan","steps":steps})).unwrap()
+    };
+    for bad in [
+        json!([{"kind":"user","title":"A","after":["future"]}]),
+        json!([{"id":"x","kind":"user","title":"A"},{"id":"x","kind":"user","title":"B"}]),
+    ] {
+        assert!(new_steps(&db, "parent", &draft(bad)).is_err());
+    }
+    let steps=new_steps(&db,"parent",&draft(json!([{"id":"plan","kind":"design","project":"p","title":"Plan"},{"kind":"work","project":"p","title":"Build","after":["plan"]}]))).unwrap();
+    assert_eq!(steps[3].dependencies, Some(vec![2]));
+    let id = Uuid::new_v4();
+    let old = json!({"id":id,"rev":1,"state":"running","options":{"runner":"claude","model":""},"draft":{"title":"Old","steps":[]},"steps":[{"kind":"user","title":"A","state":"pending"},{"kind":"user","title":"B","state":"pending"}]});
+    db.execute(
+        "INSERT INTO bot_flows VALUES(?,'parent',?)",
+        params![id.to_string(), old.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    let db = model::database(home.path()).unwrap();
+    let flow = load(&db, "parent", id).unwrap();
+    assert!(!advance::ready(&flow, 1));
+}
+
+#[test]
+fn persistent_failure_stops_after_one_retry_without_waking_or_starting_dependents() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    let id = Uuid::new_v4();
+    let draft = json!({"title":"Publish","steps":[{"kind":"work","project":"p","title":"Base"},{"kind":"work","project":"p","title":"Dependent"}]});
+    let act = |v| serde_json::from_value(v).unwrap();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"propose","id":id,"draft":draft,"options":{"runner":"claude","model":""}})),
+        |_, _| panic!(),
+    )
+    .unwrap();
+    let mut attempts = vec![];
+    drive_flow(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":1})),
+        |batch| {
+            assert_eq!(batch.len(), 1);
+            let turn = &batch[0].0;
+            assert_eq!(turn.text, "Base");
+            attempts.push((turn.id.clone(), turn.request.clone()));
+            vec![Err("unavailable".into())]
+        },
+        || panic!("unexpected wake"),
+    )
+    .unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0].0, attempts[1].0);
+    assert_ne!(attempts[0].1, attempts[1].1);
+    assert_eq!(body(&db, id)["state"], "failed");
+    assert_eq!(body(&db, id)["steps"][1]["state"], "pending");
+    assert_eq!(model::followups::list(&db, "parent").unwrap(), json!([]));
+}
+
+#[test]
+fn p78_a4_inherited_lead_model_yields_to_design_then_review() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    let id = Uuid::new_v4();
+    let act = |v| serde_json::from_value(v).unwrap();
+    handle(home.path(),"parent",act(json!({"op":"propose","id":id,"draft":{"title":"Release","steps":[{"kind":"design","title":"Draft","project":"p"}]},"options":{"runner":"claude","model":"lead-picked","tier":"lead"}})),|_,_|panic!()).unwrap();
+    let mut tiers = Vec::new();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":body(&db,id)["rev"]})),
+        |turn, opts| {
+            assert_ne!(opts.model(), "lead-picked");
+            tiers.push(opts.tier.unwrap());
+            model::delegation::report(&db, &turn.id, &turn.request, "ok", "done")
+        },
+    )
+    .unwrap();
+    assert_eq!(tiers, ["design", "review"]);
+    assert!(!advance::due(&db).unwrap().0);
+}
+
+#[test]
+fn a_flow_waits_quietly_until_its_bot_has_a_free_seat() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    for key in ["one", "two", "three"] {
+        model::delegation::create(&db, "parent", "p", "Other work", key).unwrap();
+    }
+    let id = Uuid::new_v4();
+    let act = |v| serde_json::from_value(v).unwrap();
+    handle(home.path(),"parent",act(json!({"op":"propose","id":id,"draft":{"title":"Release","steps":[{"kind":"work","title":"Draft","project":"p"}]},"options":{"runner":"claude","model":""}})),|_,_|panic!()).unwrap();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":body(&db,id)["rev"]})),
+        |_, _| panic!("no seat is free"),
+    )
+    .unwrap();
+    let (pending, actions) = advance::due(&db).unwrap();
+    assert!(pending && actions.is_empty());
+    db.execute("UPDATE tasks SET state='done' WHERE request='one'", [])
+        .unwrap();
+    assert_eq!(advance::due(&db).unwrap().1.len(), 1);
 }

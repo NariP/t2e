@@ -58,6 +58,7 @@ jobs:
       - run: cargo fetch --manifest-path integrations/chrome-host/Cargo.toml --locked
       - run: cargo fetch --manifest-path integrations/worker/Cargo.toml --locked
       - run: cargo fetch --manifest-path quality/rust-properties/Cargo.toml --locked
+      - run: node scripts/build-agent-desktop.mjs --fetch-only
       - run: |
           pnpm exec playwright-core install chromium
           node --input-type=module -e 'import { chromium } from "playwright-core"; console.log("T2E_BROWSER_EXECUTABLE=" + chromium.executablePath())' >> "$GITHUB_ENV"

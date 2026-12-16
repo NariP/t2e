@@ -230,7 +230,8 @@ fn open_receipts_and_revoke_enforce_url_validation_and_read_only() {
 
 #[test]
 fn today_conversation_requires_org_for_chrome_profile() {
-    let (dir, db, thread, _) = setup(false, "org-a");
+    let (dir, db, _, _) = setup(false, "org-a");
+    let thread = model::new_thread(&db, "today", "Overview").unwrap();
     let options: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let opts = options;
@@ -251,4 +252,145 @@ fn today_conversation_requires_org_for_chrome_profile() {
     let fake = FakeChrome::new();
     let err = call_with(&ctx, &today_scope, &json!({}), &fake).unwrap_err();
     assert!(err.contains("org"));
+    let request = json!({"action":"open","org":"org-a","url":"https://example.invalid/"});
+    assert_eq!(
+        call_with(&ctx, &today_scope, &request, &fake).unwrap()["grouped"],
+        true
+    );
+    assert_eq!(fake.opened.borrow()[0].3.as_deref(), Some("Overview"));
+    let receipts = json!({"action":"receipts","org":"org-a"});
+    assert_eq!(
+        call_with(&ctx, &today_scope, &receipts, &fake).unwrap()["receipts"],
+        fake.receipts
+    );
+    crate::profile::ProfileRoot(dir.path().into())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"organizations":["org-a"]}}),
+        )
+        .unwrap();
+    assert!(call_with(&ctx, &today_scope, &request, &fake).is_err());
+    assert!(call_with(&ctx, &today_scope, &receipts, &fake).is_err());
+    assert_eq!(fake.opened.borrow().len(), 1);
+}
+
+#[test]
+fn open_links_is_dispatched_and_shares_user_defaults_with_settings() {
+    let (dir, db, thread, _) = setup(false, "");
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let mut ctx = Context {
+        db: &db,
+        root: dir.path(),
+        thread: &thread,
+        options: &options,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let open =
+        |ctx: &Context, urls: Value| super::super::call(ctx, "open_links", &json!({"urls":urls}));
+    assert!(super::super::available().contains(&"open_links"));
+    for urls in [
+        json!([]),
+        json!(vec!["https://example.invalid"; 11]),
+        json!(["https://example.invalid", "file:///secret"]),
+        json!(["https://user:pw@example.invalid"]),
+    ] {
+        assert!(open(&ctx, urls)["error"].is_string());
+    }
+    let urls = json!(["https://example.invalid"]);
+    let missing = open(&ctx, urls.clone());
+    assert_eq!(missing["opened"], 0);
+    assert!(
+        missing.get("error").is_none(),
+        "bridge drops other fields on error"
+    );
+    assert!(missing["reason"].as_str().unwrap().contains("연결"));
+    assert_eq!(missing["panelHint"], "open_panel:{panel:\"chrome\"}");
+    let code = host::issue(dir.path(), "mint", "Default", host::now()).unwrap();
+    host::exchange(
+        dir.path(),
+        json!({"protocol":1,"action":"pair","code":code}),
+        host::now(),
+    )
+    .unwrap();
+    let settings = |args: Value| super::super::call(&ctx, "settings", &args);
+    let read = settings(json!({"key":"chrome.links"}));
+    assert_eq!(read["profiles"][0]["profileId"], "Default", "{read}");
+    assert!(read["defaultProfile"].is_null());
+    let write = settings(
+        json!({"changes":[{"key":"chrome.links","value":{"scope":"global","org":"mint","profileId":"Default"}}]}),
+    );
+    assert_eq!(write["defaultProfile"]["org"], "mint", "{write}");
+    assert_eq!(
+        settings(json!({"key":"chrome.links"}))["defaultProfile"],
+        write["defaultProfile"]
+    );
+    ctx.read_only = true;
+    assert!(open(&ctx, urls)["error"]
+        .as_str()
+        .unwrap()
+        .contains("read-only"));
+}
+
+#[test]
+fn chrome_link_settings_enforce_scope_and_hide_private_profiles() {
+    let (dir, db, thread, _) = setup(false, "mint");
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &db,
+        root: dir.path(),
+        thread: &thread,
+        options: &options,
+        notify: &|_| {},
+        read_only: false,
+    };
+    for (org, id) in [
+        ("mint", "Default"),
+        ("mint", "Profile 2"),
+        ("rose", "Profile 3"),
+    ] {
+        let code = host::issue(dir.path(), org, id, host::now()).unwrap();
+        host::exchange(
+            dir.path(),
+            json!({"protocol":1,"action":"pair","code":code}),
+            host::now(),
+        )
+        .unwrap();
+    }
+    let call = |name: &str, args: Value| super::super::call(&ctx, name, &args);
+    let list = call("settings", json!({"key":"chrome.links"}));
+    assert_eq!(list["profiles"].as_array().unwrap().len(), 2);
+    let denied = call(
+        "settings",
+        json!({"changes":[{"key":"chrome.links","value":{"org":"rose","profileId":"Profile 3","scope":"organization"}}]}),
+    );
+    assert!(denied["error"].is_string());
+    let choice = call("open_links", json!({"urls":["https://example.invalid/"]}));
+    assert_eq!(choice["opened"], 0);
+    assert_eq!(choice["profiles"].as_array().unwrap().len(), 2);
+    let saved = call(
+        "settings",
+        json!({"changes":[{"key":"chrome.links","value":{"org":"mint","profileId":"Profile 2","scope":"organization"}}]}),
+    );
+    assert_eq!(saved["organizations"]["mint"], "Profile 2");
+    assert_eq!(
+        crate::chrome::links::settings(dir.path(), "", None).unwrap()["organizations"]["mint"],
+        "Profile 2"
+    );
+    let denied = call(
+        "open_links",
+        json!({"org":"rose","urls":["https://example.invalid/"]}),
+    );
+    assert!(denied["error"].as_str().unwrap().contains("scoped"));
+    crate::profile::ProfileRoot(dir.path().to_owned())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"organizations":["mint"]}}),
+        )
+        .unwrap();
+    let private = crate::chrome::links::settings(dir.path(), "", None).unwrap();
+    assert_eq!(private["profiles"].as_array().unwrap().len(), 1);
+    assert!(private["organizations"].get("mint").is_none());
 }

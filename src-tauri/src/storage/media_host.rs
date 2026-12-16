@@ -24,11 +24,9 @@ struct Upload {
     updated: Instant,
 }
 pub(super) fn db(root: &Path) -> Result<Connection> {
-    let db = crate::workspace::model::database(root)?;
-    media::setup(&db)?;
-    Ok(db)
+    crate::workspace::model::database(root)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn media_begin(
     root: State<ProfileRoot>,
     state: State<Maintenance>,
@@ -67,7 +65,7 @@ pub fn media_begin(
     );
     Ok(id)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn media_append(
     state: State<Maintenance>,
     id: String,
@@ -149,16 +147,16 @@ pub fn media_selection(
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn media_abort(state: State<Maintenance>, id: String) -> Result<()> {
     lock(&state.media)?.uploads.remove(&id);
     Ok(())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn media_list(root: State<ProfileRoot>, thread: String) -> Result<Vec<media::Media>> {
     media::list(&db(&root.0)?, &thread)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn media_chunk(
     root: State<ProfileRoot>,
     thread: String,
@@ -172,7 +170,7 @@ pub fn media_chunk(
         index,
     )?))
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn archived_report(root: State<ProfileRoot>) -> Result<Vec<media::Session>> {
     media::archived(&db(&root.0)?)
 }
@@ -182,7 +180,7 @@ pub struct ArchiveReview {
     sessions: Vec<media::Session>,
     attachments: Vec<media::Media>,
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn archived_preview(
     root: State<ProfileRoot>,
     state: State<Maintenance>,
@@ -207,6 +205,7 @@ pub fn archived_clean(
     state: State<Maintenance>,
     ticket: String,
 ) -> Result<()> {
+    let _maintenance = super::maintenance::exclusive(&root.0)?;
     let mut state = lock(&state.media)?;
     if state.review.as_ref().is_none_or(|(id, _)| *id != ticket) {
         return Err("Review the selected sessions again".into());

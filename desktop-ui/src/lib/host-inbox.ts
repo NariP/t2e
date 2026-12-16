@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { visibleOrganizations } from "./host-workspace";
-import { mapInboxNoticeMeta } from "./inbox-notice-map";
+import { type InboxNoticeRow, mapInboxNoticeMeta } from "./inbox-notice-map";
 import type { InboxState, Notice, NotificationSource } from "./inbox-store";
 
 type Source = {
@@ -12,16 +12,12 @@ type Source = {
   account?: string;
   target?: string;
 };
-type Item = {
+type Item = InboxNoticeRow & {
   id: number;
   source: string;
   sourceName: string;
-  sender: string;
   title: string;
   body: string;
-  place: string;
-  bucket: string;
-  score: number;
   unread: boolean;
   archived: boolean;
   timestamp?: number | null;

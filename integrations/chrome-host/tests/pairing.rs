@@ -394,16 +394,12 @@ fn plain_links_launch_the_selected_profile_once_without_a_live_socket() {
 }
 
 #[test]
-fn failed_send_removes_the_stale_socket_and_launches_the_profile_once() {
+fn stale_socket_cannot_intercept_a_plain_link() {
     let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
     let token = root.pair("mint", "Profile 12");
     let (_peer, server) = root.subscribe(&token);
     server.shutdown(std::net::Shutdown::Write).unwrap();
     assert_plain_launch(&root);
-    assert_eq!(
-        group_error(&root),
-        "Open or resume the paired Chrome profile, then try again"
-    );
 }
 
 fn assert_plain_launch(root: &TestProfile) {
@@ -438,7 +434,10 @@ fn group_error(root: &TestProfile) -> String {
         "https://example.invalid",
         Some((&"a".repeat(64), "Weekly report")),
         Duration::ZERO,
-        |_, _| panic!("A group needs the extension"),
+        |profile, url| {
+            assert_eq!((profile, url), ("Profile 12", ""));
+            Ok(())
+        },
     )
     .unwrap_err()
 }
@@ -449,11 +448,14 @@ fn groups_never_launch_directly_even_when_the_socket_breaks() {
     let token = root.pair("mint", "Profile 12");
     assert_eq!(
         group_error(&root),
-        "Open or resume the paired Chrome profile, then try again"
+        "Chrome 확장이 연결되지 않아 작업 탭을 열지 않았어요. 프로필과 확장 연결을 확인해 주세요."
     );
     let (_peer, server) = root.subscribe(&token);
     server.shutdown(std::net::Shutdown::Write).unwrap();
-    assert_eq!(group_error(&root), "Browser connection closed");
+    assert_eq!(
+        group_error(&root),
+        "Chrome 확장이 연결되지 않아 작업 탭을 열지 않았어요. 프로필과 확장 연결을 확인해 주세요."
+    );
 }
 
 #[test]
@@ -486,7 +488,7 @@ fn inactive_or_unpaired_profiles_never_launch() {
 }
 
 #[test]
-fn a_sent_link_is_not_reopened_when_confirmation_times_out() {
+fn a_sent_group_is_not_reopened_when_confirmation_times_out() {
     let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
     let (mut peer, _) = root.subscribe(&root.pair("mint", "Default"));
     let error = open_in_group_with(
@@ -494,7 +496,7 @@ fn a_sent_link_is_not_reopened_when_confirmation_times_out() {
         "mint",
         None,
         "https://example.invalid",
-        None,
+        Some((&"b".repeat(64), "Review")),
         Duration::ZERO,
         |_, _| panic!("A delivered tab request must not be repeated"),
     )
@@ -543,4 +545,141 @@ fn grouped_tab_rejections_distinguish_missing_permission_from_other_declines() {
         assert_eq!(error, expected);
     }
     revoke(&root.0, "mint", "Default").unwrap();
+}
+
+#[test]
+fn plain_link_bypasses_even_a_live_or_unresponsive_extension() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let (mut peer, _) = root.subscribe(&root.pair("mint", "Profile 12"));
+    assert_plain_launch(&root);
+    peer.set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    assert!(read_frame(&mut peer).is_err());
+    revoke(&root.0, "mint", "Profile 12").unwrap();
+}
+
+#[test]
+fn group_wakes_profile_without_url_and_waits_for_the_matching_listener() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let token = root.pair("mint", "Profile 12");
+    let (mut unrelated, _) = root.subscribe(&root.pair("rose", "Default"));
+    std::thread::scope(|scope| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let response = scope.spawn(|| {
+            open_in_group_with(
+                &root.0,
+                "mint",
+                None,
+                "https://example.invalid/task",
+                Some((&"c".repeat(64), "Review")),
+                Duration::from_secs(2),
+                move |profile, url| {
+                    assert_eq!((profile, url), ("Profile 12", ""));
+                    tx.send(()).unwrap();
+                    Ok(())
+                },
+            )
+        });
+        rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let (mut peer, _) = root.subscribe(&token);
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let req = read_frame(&mut peer).unwrap();
+        assert_eq!(req["url"], "https://example.invalid/task");
+        assert_eq!(req["group"]["title"], "Review");
+        let (mut cli, serv) = UnixStream::pair().unwrap();
+        write_frame(&mut cli,&json!({"protocol":1,"action":"ackOpen","token":token,"request":req["request"],"opened":true})).unwrap();
+        serve_one(&root.0, serv).unwrap();
+        assert_eq!(read_frame(&mut cli).unwrap()["ok"], true);
+        response.join().unwrap().unwrap();
+    });
+    unrelated
+        .set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    assert!(read_frame(&mut unrelated).is_err());
+    revoke(&root.0, "mint", "Profile 12").unwrap();
+    revoke(&root.0, "rose", "Default").unwrap();
+}
+
+#[test]
+fn link_selection_survives_legacy_state_and_never_substitutes_another_account() {
+    use t2e_chrome_host::{link_settings, open_links_with, set_link_default};
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let first = root.pair("mint", "Default");
+    root.pair("rose", "Profile 2");
+    let file = root.0.join("chrome/pairings.json");
+    let mut legacy: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    legacy.as_object_mut().unwrap().remove("links");
+    std::fs::write(&file, legacy.to_string()).unwrap();
+    let urls = [
+        "https://EXAMPLE.invalid".to_owned(),
+        "https://example.invalid/".to_owned(),
+    ];
+    let open = |org: Option<&str>| {
+        open_links_with(&root.0, org, None, &urls, |_, _, targets| {
+            assert_eq!(targets, ["https://example.invalid/"]);
+            Ok(())
+        })
+    };
+    assert!(open_links_with(&root.0, None, None, &urls, |_, _, _| Err("failed".into())).is_err());
+    assert!(open(None).unwrap()["notice"].is_string());
+    assert_eq!(open(None).unwrap()["notice"], serde_json::Value::Null);
+    assert_eq!(open(None).unwrap()["org"], "mint");
+    assert!(open(Some("missing")).is_err());
+    set_link_default(&root.0, "global", "rose", "Profile 2").unwrap();
+    assert_eq!(open(None).unwrap()["org"], "rose");
+    assert_eq!(open(Some("mint")).unwrap()["org"], "mint");
+    root.pair("mint", "Profile 3");
+    assert!(open(Some("mint")).unwrap_err().contains("Choose"));
+    set_link_default(&root.0, "organization", "mint", "Default").unwrap();
+    assert_eq!(open(Some("mint")).unwrap()["profileId"], "Default");
+    exchange(
+        &root.0,
+        json!({"protocol":1,"action":"pause","token":first}),
+        now(),
+    )
+    .unwrap();
+    assert!(open(Some("mint")).unwrap_err().contains("paused"));
+    assert!(set_link_default(&root.0, "global", "mint", "Default").is_err());
+    revoke(&root.0, "rose", "Profile 2").unwrap();
+    assert!(open(None).is_err());
+    assert!(!link_settings(&root.0)
+        .unwrap()
+        .to_string()
+        .contains("digest"));
+    set_link_default(&root.0, "global", "mint", "Profile 3").unwrap();
+    assert_eq!(open(None).unwrap()["profileId"], "Profile 3");
+}
+
+#[test]
+fn batch_validates_before_launch_and_skips_paused_automatic_profiles() {
+    use t2e_chrome_host::open_links_with;
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let token = root.pair("mint", "Default");
+    root.pair("rose", "Profile 2");
+    exchange(
+        &root.0,
+        json!({"protocol":1,"action":"pause","token":token}),
+        now(),
+    )
+    .unwrap();
+    for urls in [
+        vec![],
+        vec!["https://example.invalid".into(); 11],
+        vec![
+            "https://example.invalid".into(),
+            "javascript:alert(1)".into(),
+        ],
+    ] {
+        assert!(open_links_with(&root.0, None, None, &urls, |_, _, _| panic!()).is_err());
+    }
+    let ten: Vec<_> = (0..10)
+        .map(|i| format!("http://example.invalid/{i}"))
+        .collect();
+    open_links_with(&root.0, None, None, &ten, |org, profile, targets| {
+        assert_eq!((org, profile), ("rose", "Profile 2"));
+        assert_eq!(targets, ten);
+        Ok(())
+    })
+    .unwrap();
 }

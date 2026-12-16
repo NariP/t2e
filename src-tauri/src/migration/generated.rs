@@ -121,6 +121,7 @@ pub(super) fn stage(
 }
 pub(super) fn restore(
     tx: &Transaction,
+    source: &rusqlite::Connection,
     files: &[Output],
     orgs: &BTreeMap<String, String>,
 ) -> Result<u64, String> {
@@ -133,17 +134,37 @@ pub(super) fn restore(
         let org = orgs
             .get(&f.org)
             .ok_or("Choose a generation destination organization.")?;
-        let thread = if let Some(session) = &f.session {
-            tx.query_row("SELECT t.id FROM migration_ids m JOIN threads t ON t.id=m.target JOIN spaces s ON s.id=t.space WHERE m.kind='session' AND m.source=? AND s.org=?",params![session,org],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?.ok_or("The original generation conversation is missing from the selected organization.")?
+        let original = if let Some(session) = &f.session {
+            let thread = tx.query_row("SELECT t.id FROM migration_ids m JOIN threads t ON t.id=m.target JOIN spaces s ON s.id=t.space WHERE m.kind='session' AND m.source=? AND s.org=?",params![session,org],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;
+            if thread.is_none() {
+                let global:bool=source.query_row("SELECT EXISTS(SELECT 1 FROM workspace_entities t
+                    JOIN workspace_entities p ON p.kind='project' AND p.id=json_extract(t.body,'$.projectId')
+                    WHERE t.kind='session' AND t.id=? AND json_extract(t.body,'$.kind') IS NOT 'bot-chat'
+                    AND json_extract(p.body,'$.assistant')=1 AND json_extract(p.body,'$.org')='all')",[session],|r|r.get(0)).map_err(|e|e.to_string())?;
+                if !global {
+                    return Err("The original generation conversation is missing from the selected organization.".into());
+                }
+            }
+            thread
         } else {
-            let space = format!("today:{org}");
+            None
+        };
+        let thread = if let Some(original) = original {
+            original
+        } else {
+            let space = super::workspace::organization_today(tx, org)?;
             let thread = super::workspace::target_id("generated-archive", org);
-            tx.execute(
-                "INSERT OR IGNORE INTO spaces(id,org,name,kind) VALUES(?,?,'Today','today')",
-                params![space, org],
-            )
-            .map_err(|e| e.to_string())?;
             tx.execute("INSERT OR IGNORE INTO threads(id,space,title) VALUES(?,?,'Imported generation results')",params![thread,space]).map_err(|e|e.to_string())?;
+            let valid: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=?)",
+                    params![thread, space],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if !valid {
+                return Err("The generation archive belongs to another organization.".into());
+            }
             thread
         };
         let key = format!("{}/{}/{}", f.org, f.job, f.name);

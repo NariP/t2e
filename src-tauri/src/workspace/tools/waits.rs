@@ -90,6 +90,7 @@ pub(super) fn wait_for(ctx: &Context, args: &Value) -> Result<Value> {
         minutes,
         until,
         ctx.options,
+        reason,
     )?;
     Ok(json!({
         "instruction":"End your turn now. t2e starts this conversation again with the result.",

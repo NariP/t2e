@@ -8,6 +8,7 @@ import {
   type UsageReport,
   type UsageRow,
   dollars,
+  estimateLabel,
   shortNumber,
   summary,
   tokenTotal,
@@ -21,7 +22,10 @@ export { AgentMark } from "@/components/agent-mark";
 function usageMetrics(loading: boolean, available: boolean, usage: ReturnType<typeof summary>) {
   if (loading) return { cost: "···", tokens: "기록 확인 중" };
   if (!available) return { cost: "—", tokens: "연결 대기" };
-  return { cost: dollars(usage.cost), tokens: `${shortNumber(usage.total)} tokens` };
+  return {
+    cost: estimateLabel(usage.unpriced && !usage.priced ? null : usage.cost),
+    tokens: `${shortNumber(usage.total)} tokens`,
+  };
 }
 export function UsageCard({
   provider,
@@ -56,7 +60,7 @@ export function UsageCard({
       </div>
       <div className={`metric ${loading ? "pulse" : ""}`}>
         {metrics.cost}
-        <span>API 환산액{s.unpriced > 0 ? " · 일부 모델" : ""}</span>
+        <span>API 환산액{s.unpriced > 0 && s.priced > 0 ? " · 일부 모델" : ""}</span>
       </div>
       <div className="usage-bottom">
         <span>{metrics.tokens}</span>
@@ -173,6 +177,7 @@ export function UsageOverview({
     orgId ? (orgs.find((o) => o.id === orgId)?.name ?? orgId) : null;
   const hasGemini = rows.some((r) => r.provider === "gemini");
   const total = summary(rows);
+  const cost = estimateLabel(total.unpriced && !total.priced ? null : total.cost);
   const providers = new Map<string, (typeof rows)[number]["provider"]>();
   for (const r of rows) if (!providers.has(r.model)) providers.set(r.model, r.provider);
   const models = [...providers]
@@ -203,16 +208,19 @@ export function UsageOverview({
             <RefreshCw size={15} className={loading ? "spin" : ""} />
           </Button>
         </div>
-        {error ? (
+        {error && (
           <div className="inline-error">
             <Info size={16} />
             {error}
           </div>
-        ) : (
+        )}
+        {!error && (
           <>
             <div className="chart-summary">
-              <strong>{loading && !report ? "···" : dollars(total.cost)}</strong>
-              <span>API 단가 환산액{total.unpriced > 0 && " · 가격 확인 모델만"}</span>
+              <strong>{loading && !report ? "···" : cost}</strong>
+              <span>
+                API 단가 환산액{total.unpriced > 0 && total.priced > 0 && " · 가격 확인 모델만"}
+              </span>
               <div className="chart-legend">
                 <span>
                   <i className="legend-claude" />
@@ -268,7 +276,7 @@ export function UsageOverview({
                           {p.kind === "terminal" && <Badge variant="secondary">외부 터미널</Badge>}
                         </div>
                         <div className="usage-profile-stats">
-                          <strong>{p.estimatedUsd === null ? "—" : dollars(p.estimatedUsd)}</strong>
+                          <strong>{estimateLabel(p.estimatedUsd, p.hasUnpriced)}</strong>
                           <span>
                             {shortNumber(tokenTotal(p.tokens))} 토큰 · 요청{" "}
                             {p.requests.toLocaleString()}회
@@ -334,9 +342,7 @@ export function UsageOverview({
                       <td>{shortNumber(m.input + m.cached + m.writes)}</td>
                       <td>{shortNumber(m.output)}</td>
                       <td>{m.requests.toLocaleString()}</td>
-                      <td>
-                        {m.unpriced ? <span className="muted">단가 미등록</span> : dollars(m.cost)}
-                      </td>
+                      <td>{estimateLabel(m.priced ? m.cost : null, m.unpriced > 0)}</td>
                     </tr>
                   ))}
                   {!models.length && (
@@ -359,7 +365,7 @@ export function UsageOverview({
               제외합니다.
             </p>
             <p>
-              단가 확인: {report?.pricingDate ?? "2026-10-27"} · 마지막 수집:{" "}
+              단가 확인: {report?.pricingDate ?? "—"} · 마지막 수집:{" "}
               {report
                 ? new Date(report.collectedAt).toLocaleString("ko-KR", {
                     timeZone: "Asia/Seoul",

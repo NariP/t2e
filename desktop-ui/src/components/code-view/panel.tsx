@@ -1,3 +1,5 @@
+import { useWorkspaceSelect } from "@/lib/bots";
+import { type CodePlace, type CodeScope, codePlaces, samePlaces } from "@/lib/code-places";
 import {
   type ChangedFile,
   type DiffMode,
@@ -9,10 +11,20 @@ import {
 } from "@/lib/code-view";
 import { errorMessage } from "@/lib/error-text";
 import { RefreshCw } from "lucide-react";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { MenuButton } from "../ui/rows";
+import { Select } from "../ui/select";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import "./code-view.css";
 const CodeEditor = lazy(() => import("./editor"));
@@ -35,10 +47,16 @@ function ChangeSummary({ file: f }: { file: ChangedFile }) {
 
 function ChangeList({
   changes,
+  failed,
   path,
   pick,
-}: { changes: Changes | null; path: string; pick: (path: string) => void }) {
-  if (!changes) return <output>불러오는 중…</output>;
+}: {
+  changes: Changes | null;
+  failed: boolean;
+  path: string;
+  pick: (path: string) => void;
+}) {
+  if (!changes) return failed ? null : <output>불러오는 중…</output>;
   if (!changes.files.length) return <p>바뀐 파일이 없어요.</p>;
   return (
     <ul className="code-view-list">
@@ -61,11 +79,60 @@ function ChangeList({
   );
 }
 export function CodeViewPanel({ projectId }: { projectId: string }) {
-  const target = useCodeTarget();
-  const where = useMemo(
-    () => ({ sessionId: target.sessionId, projectId }),
-    [target.sessionId, projectId],
+  const { sessionId } = useCodeTarget();
+  const { direct, places } = useWorkspaceSelect(
+    (data) => codePlaces(data, projectId, sessionId),
+    samePlaces,
   );
+  const [picked, setPicked] = useState({ from: "", value: "" });
+  const from = `${projectId}\n${sessionId ?? ""}`;
+  const chosen = picked.from === from ? picked.value : "";
+  const place = places.find((p) => p.value === chosen) ?? places[0];
+  const scope = direct ?? place;
+  if (!scope) return <p className="code-view-empty">이 대화에 연결된 프로젝트가 없어요.</p>;
+  return (
+    <CodeBrowser
+      key={place ? `${from}\n${place.value}` : projectId}
+      scope={scope}
+      startFresh={!!chosen}
+      picker={
+        place && (
+          <PlacePicker
+            places={places}
+            value={place.value}
+            onChange={(value) => setPicked({ from, value })}
+          />
+        )
+      }
+    />
+  );
+}
+
+function PlacePicker({
+  places,
+  value,
+  onChange,
+}: { places: CodePlace[]; value: string; onChange: (value: string) => void }) {
+  return (
+    <Select
+      compact
+      required
+      label="코드를 볼 곳"
+      value={value}
+      onValueChange={onChange}
+      options={places.map(({ value, label }) => ({ value, label }))}
+    />
+  );
+}
+
+function CodeBrowser({
+  scope,
+  startFresh,
+  picker,
+}: { scope: CodeScope; startFresh: boolean; picker?: ReactNode }) {
+  const target = useCodeTarget();
+  const { sessionId, projectId } = scope;
+  const where = useMemo(() => ({ sessionId, projectId }), [sessionId, projectId]);
   const [tab, setTab] = useState<Tab>("changes");
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
   const [whole, setWhole] = useState(false);
@@ -78,7 +145,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
   const [error, setError] = useState("");
   const changesSeq = useRef(0);
   const pairSeq = useRef(0);
-  const [appliedTarget, setAppliedTarget] = useState(-1);
+  const [appliedTarget, setAppliedTarget] = useState(startFresh ? target.nonce : -1);
   if (appliedTarget !== target.nonce) {
     setAppliedTarget(target.nonce);
     if (target.path) {
@@ -93,6 +160,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
     setLoadedFrom(where);
     setError("");
     setFiles(null);
+    setChanges(null);
   }
   const loadChanges = useCallback(async () => {
     const seq = ++changesSeq.current;
@@ -105,8 +173,8 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
       })
       .catch((e) => {
         if (seq === changesSeq.current) {
-          setChanges({ base: null, files: [] });
-          setError(errorMessage(e, "파일을 저장하지 못했어요."));
+          setChanges(null);
+          setError(errorMessage(e, "바뀐 파일을 불러오지 못했어요."));
         }
       });
   }, [where]);
@@ -145,7 +213,8 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
         if (seq === pairSeq.current) setPair(v);
       })
       .catch((e) => {
-        if (seq === pairSeq.current) setError(errorMessage(e, "파일을 불러오지 못했어요."));
+        if (seq === pairSeq.current)
+          setError((shown) => shown || errorMessage(e, "파일을 불러오지 못했어요."));
       });
   }, [where, path, asDiff]);
   useEffect(() => {
@@ -166,13 +235,14 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
     return (files || []).filter((f) => !q || f.toLowerCase().includes(q)).slice(0, 400);
   }, [files, query]);
   const pick = (p: string) => {
+    setError("");
     setPath(p);
     setLine(undefined);
     setWhole(false);
   };
   function renderEditor() {
     if (!path) return null;
-    if (!pair) return <output>불러오는 중…</output>;
+    if (!pair) return error ? null : <output>불러오는 중…</output>;
     const skipped = pair.after.skipped || pair.before?.skipped;
     if (skipped) return <p>{skippedText[skipped]}</p>;
     return (
@@ -190,6 +260,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
   return (
     <div className="code-view">
       <aside className="code-view-side">
+        {picker}
         <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
           <TabsList aria-label="보기">
             <TabsTrigger value="changes">
@@ -206,7 +277,7 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
                 <RefreshCw />
               </Button>
             </p>
-            <ChangeList changes={changes} path={path} pick={pick} />
+            <ChangeList changes={changes} failed={!!error} path={path} pick={pick} />
           </>
         ) : (
           <>
@@ -218,9 +289,8 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            {!files ? (
-              <output>불러오는 중…</output>
-            ) : (
+            {!files && !error && <output>불러오는 중…</output>}
+            {files && (
               <ul className="code-view-list">
                 {shown.map((f) => (
                   <li key={f}>

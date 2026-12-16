@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { openApp } from "./app.mjs";
+import { botApp, helpers, screen } from "./bot-helpers.mjs";
 import {
   act,
   dom,
@@ -80,9 +81,14 @@ test("pictures, a video and audio in a conversation answer open full-window in s
     "full-window picture",
   );
   assert.ok((await bytesOf(img.getAttribute("src"))).equals(card));
+  assert.ok(opener("card-1.png").querySelector("img"), "thumbnail drawn in the answer");
+  const gallery = view.doc.querySelector('.media-gallery[aria-label="미리보기"]');
+  assert.equal(gallery.querySelectorAll("li").length, 1, "only the linked video is listed below");
+  assert.match(gallery.querySelector("video").getAttribute("src"), /^blob:.*#t=0\.1$/);
   assert.deepEqual(JSON.parse(JSON.stringify(reads[0])), {
     projectId: project,
     path: join(path, "card-1.png"),
+    sessionId: id,
   });
   assert.equal(box().getAttribute("role"), "dialog");
   assert.match(box().textContent, /1 \/ 4/);
@@ -123,4 +129,45 @@ test("pictures, a video and audio in a conversation answer open full-window in s
   assert.ok((await bytesOf(pinned.getAttribute("src"))).equals(clip));
   assert.match(panel.textContent, /clip\.mp4/);
   assert.deepEqual(problems(app), []);
+});
+
+test("pictures and videos a bot saved in its own folder show as thumbnails under its answer, and a deleted file says so", async (t) => {
+  const app = await botApp(t, {
+    commands: {
+      engines_status: () => {
+        const ready = { installed: true, subscription: true };
+        return { nodeFound: true, claude: ready, codex: ready, gemini: ready };
+      },
+      artifact_preview: async (_args, forward) => Uint8Array.from(await forward()).buffer,
+    },
+  });
+  const h = helpers(app);
+  const s = screen(app);
+  const bot = await h.act({ kind: "newBot", org: "personal", name: "Editor" });
+  const chat = await h.act({ kind: "newThread", space: bot.id, title: "Pilot" });
+  const home = join(await realpath(app.root), "agent-home", chat.id, "cuts");
+  await mkdir(home, { recursive: true });
+  for (const [name, , bytes] of files) await writeFile(join(home, name), bytes);
+  await rm(join(home, "card-2.png"));
+  await h.act({
+    kind: "localExchange",
+    id: chat.id,
+    text: "Make the pilot",
+    answer: files.map(([name]) => `- [${name}](file://${encodeURI(join(home, name))})`).join("\n"),
+  });
+  await app.restart();
+  Object.assign(s.w().URL, {
+    createObjectURL: () => "blob:https://fixture.invalid/thumb",
+    revokeObjectURL: () => {},
+  });
+  await s.openBot("Editor");
+  const gallery = await until(() => s.doc().querySelector(".media-gallery"), "thumbnails");
+  await until(
+    () => gallery.querySelector("img") && gallery.querySelector("video"),
+    "picture and video",
+  );
+  await until(() => gallery.textContent.includes("파일이 지워졌어요"), "deleted file notice");
+  assert.equal(gallery.querySelectorAll("li").length, 3, "audio stays a link");
+  gallery.querySelector('[aria-label="clip.mp4 크게 보기"]').click();
+  await until(() => s.doc().querySelector(".media-lightbox video"), "video opened large");
 });

@@ -64,6 +64,30 @@ fn skills_are_listed_and_read_directly_and_changes_stay_in_scope() {
         refused["error"].as_str().unwrap().contains("read-only"),
         "{refused}"
     );
+    let shared = folder.path().join(".codex/skills/share-preview");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(
+        shared.join("SKILL.md"),
+        "---\nname: share-preview\n---\nShare it.",
+    )
+    .unwrap();
+    let wide = call(json!({"action":"list"}), true);
+    let found = wide["otherRunners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "share-preview")
+        .unwrap_or_else(|| panic!("{wide}"));
+    assert_eq!(found["runner"], "codex");
+    assert!(std::path::Path::new(found["path"].as_str().unwrap())
+        .join("SKILL.md")
+        .is_file());
+    let borrowed = call(
+        json!({"action":"read","runner":"codex","scope":found["scope"],"folder":found["folder"]}),
+        true,
+    );
+    assert!(borrowed["content"].as_str().unwrap().contains("Share it."));
+    std::fs::remove_dir_all(shared).unwrap();
     let codex = call(json!({"action":"list","runner":"codex"}), true);
     assert!(codex["skills"]
         .as_array()

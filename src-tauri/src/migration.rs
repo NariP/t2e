@@ -6,12 +6,15 @@ mod accounts;
 mod attachments;
 mod bots;
 mod generated;
+mod links;
 mod preferences;
 pub(crate) mod report;
+mod sessions;
 #[cfg(test)]
 mod tests;
 mod workspace;
 
+pub(crate) use bots::recover_imported_bots;
 pub use workspace::Preview;
 
 static SELECTION: Mutex<Option<workspace::Staged>> = Mutex::new(None);
@@ -41,7 +44,10 @@ pub fn preview_selected(
     if path.starts_with(target) || target.starts_with(&path) {
         return Err("Choose a separate backup folder.".into());
     }
-    let staged = workspace::prepare(&path)?;
+    let mut staged = workspace::prepare(&path)?;
+    if let Some(db) = report::database(target, "spaces")? {
+        staged.preview_connections(&db)?;
+    }
     let report = staged.preview.clone();
     *SELECTION
         .lock()
@@ -53,6 +59,16 @@ pub fn apply_selected(
     target: &std::path::Path,
     ticket: &str,
     organizations: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, u64>, String> {
+    let guard = crate::storage::maintenance::exclusive(target)?;
+    apply_locked(target, ticket, organizations, guard)
+}
+
+pub(crate) fn apply_locked(
+    target: &std::path::Path,
+    ticket: &str,
+    organizations: &BTreeMap<String, String>,
+    guard: crate::storage::maintenance::Exclusive,
 ) -> Result<BTreeMap<String, u64>, String> {
     let mut selection = SELECTION
         .lock()
@@ -76,7 +92,7 @@ pub fn apply_selected(
         }
     }
     let mut db = crate::workspace::model::database(target)?;
-    let added = workspace::apply(staged, &mut db, organizations)?;
+    let added = workspace::apply_locked(staged, &mut db, organizations, guard)?;
     *selection = None;
     Ok(added)
 }
@@ -93,7 +109,7 @@ pub async fn migration_apply(
         .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn migration_cancel(ticket: String) -> Result<(), String> {
     let mut selection = SELECTION
         .lock()

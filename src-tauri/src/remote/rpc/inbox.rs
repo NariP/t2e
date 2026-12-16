@@ -20,6 +20,11 @@ fn notice(org: &str, source: &Value, row: &Value) -> Value {
     } else {
         bucket.as_str().unwrap_or_default()
     };
+    let classification = if row["classification"].is_object() {
+        row["classification"].clone()
+    } else {
+        json!({"label":label,"score":row["score"],"confidence":1,"rule":true})
+    };
     let kind = if service == "gmail" {
         "mail"
     } else {
@@ -28,7 +33,7 @@ fn notice(org: &str, source: &Value, row: &Value) -> Value {
     json!({"org":org,"sourceId":source["id"],"service":service,"id":row["id"].to_string(),
         "title":row["title"],"body":row["body"],"url":row["url"].as_str().unwrap_or_default(),
         "timestamp":iso(&row["timestamp"]),"read":row["unread"]!=true,"archived":row["archived"]==true,
-        "important":important,"reason":bucket,"classification":{"label":label,"score":row["score"],"confidence":1,"rule":true},
+        "important":important,"reason":bucket,"classification":classification,"summary":row["summary"],
         "context":{"sender":row["sender"],"location":row["place"],"kind":kind,"mentionedYou":null}})
 }
 impl Rpc<'_> {

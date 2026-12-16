@@ -110,5 +110,5 @@ test("Use current Mac location asks the host for the location with permission an
   await view.click("현재 Mac 위치 사용");
   const alert = await view.find(() => body().querySelector('[role="alert"]'), "location error");
   assert.ok(!/Location access was denied/.test(alert.textContent), alert.textContent);
-  assert.equal(body().querySelector(".weather-temperature"), null);
+  assert.ok(!body().querySelector(".weather-temperature"));
 });

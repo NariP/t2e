@@ -240,9 +240,11 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
               <Button variant="ghost" disabled={busy} onClick={() => void show(p.id)}>
                 열기
               </Button>
-              <Button variant="ghost" disabled={busy} onClick={() => void create(p.source)}>
-                갱신
-              </Button>
+              {canEdit && (
+                <Button variant="ghost" disabled={busy} onClick={() => void create(p.source)}>
+                  갱신
+                </Button>
+              )}
               {canEdit && (
                 <Button variant="ghost" disabled={busy} onClick={() => setPending(p.id)}>
                   제거
@@ -252,7 +254,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
           ))}
         </section>
       )}
-      {pending && (
+      {canEdit && pending && (
         <div className="tool-card">
           <p>미리보기 복사본과 링크를 제거할까요? 원본 파일은 유지됩니다.</p>
           <Button disabled={busy} onClick={() => void remove(pending)}>
@@ -273,9 +275,11 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
                 {item.kind} · {(item.size / 1024).toFixed(0)} KB
               </small>
             </div>
-            <Button variant="outline" disabled={busy} onClick={() => void create(item.path)}>
-              미리보기
-            </Button>
+            {canEdit && (
+              <Button variant="outline" disabled={busy} onClick={() => void create(item.path)}>
+                미리보기
+              </Button>
+            )}
           </div>
         ))}
         {!items.length && <p>이 날짜의 결과물이 없습니다.</p>}

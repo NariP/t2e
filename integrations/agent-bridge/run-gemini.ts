@@ -33,7 +33,7 @@ export async function runGemini(host: RunHost) {
   child.on('error', e => finish('failed', e.message));
   child.on('close', code => {
     tools?.close();
-    if (config.conversationHistory) emit({type: 'context_received'});
+    if ((config.conversationHistory || config.contextUpdate) && !stopped && state.result?.status === 'SUCCESS' && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
     const r = state.result;
     if (stopped || ['CANCELED', 'INTERRUPTED'].includes(r?.status ?? '')) return finish('stopped');
     if (r?.status === 'SUCCESS') return finish('completed');

@@ -8,7 +8,7 @@ fn options() -> crate::workspace::Options {
 fn call(db: &Connection, thread: &str, action: &str, args: &Value) -> Value {
     call_noting(db, thread, action, args, &|_| {})
 }
-fn call_noting(
+pub(super) fn call_noting(
     db: &Connection,
     thread: &str,
     action: &str,
@@ -17,7 +17,7 @@ fn call_noting(
 ) -> Value {
     call_as(db, thread, action, args, notify, false)
 }
-fn call_as(
+pub(super) fn call_as(
     db: &Connection,
     thread: &str,
     action: &str,
@@ -1417,4 +1417,108 @@ fn codemode_batch_accepts_only_static_read_actions_on_mixed_tools() {
     );
     assert_eq!(result["status"], "executed", "{result}");
     assert_eq!(result["completed"][1]["output"]["total"], 2);
+}
+
+#[test]
+fn script_stops_before_approval_and_does_not_run_the_next_write() {
+    let f = fixture();
+    let folder = tempdir().unwrap();
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "script_save",
+        &json!({"name":"Connect","steps":[
+            {"action":"start_project","input":{"action":"connect","path":folder.path(),"org":"personal"}},
+            {"action":"journal_save","input":{"kind":"todo","date":"2030-01-01","title":"Later"}}
+        ]}),
+    );
+    assert_eq!(saved["version"], 1, "{saved}");
+    let result = call(&f.db, &f.thread, "script_run", &json!({"name":"Connect"}));
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(result["failedStep"], 0);
+    assert!(result["approvalRequired"]["token"].is_string(), "{result}");
+    assert_eq!(
+        call(&f.db, &f.thread, "journal_list", &json!({}))["records"],
+        json!([])
+    );
+    assert_eq!(
+        f.db.query_row(
+            "SELECT count(*) FROM spaces WHERE path=?",
+            [folder.path().canonicalize().unwrap().to_str().unwrap()],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn journal_retries_update_the_scoped_key_and_completion_needs_evidence() {
+    let f = fixture();
+    let save = |thread: &str, kind: &str, title: &str| {
+        call(
+            &f.db,
+            thread,
+            "journal_save",
+            &json!({"recordKey":"followup","kind":kind,"date":"2030-01-01","title":title}),
+        )
+    };
+    let row = save(&f.thread, "todo", "One");
+    assert!(row["id"].is_number(), "{row}");
+    assert_eq!(save(&f.thread, "todo", "Two"), row);
+    assert_ne!(save(&f.foreign, "todo", "Three"), row);
+    let memo = save(&f.thread, "journal", "First");
+    assert_ne!(memo, row);
+    assert_eq!(save(&f.thread, "journal", "Second"), memo);
+    for action in ["todo_update", "journal_save"] {
+        let refused = call(
+            &f.db,
+            &f.thread,
+            action,
+            &json!({"id":row["id"],"title":"Rejected","done":true,"evidence":" "}),
+        );
+        assert!(refused["error"].is_string(), "{refused}");
+    }
+    let listed = call(&f.db, &f.thread, "journal_list", &json!({}));
+    assert_eq!(listed["records"].as_array().unwrap().len(), 2);
+    assert!(listed.to_string().contains("Two"));
+    let rejected = call(
+        &f.db,
+        &f.thread,
+        "journal_save",
+        &json!({"kind":"todo","date":"2030-01-01","title":"Invalid","status":"done"}),
+    );
+    assert!(rejected["error"].is_string());
+    assert_eq!(call(&f.db, &f.thread, "journal_list", &json!({})), listed);
+    f.db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'user','Another request')",
+        [&f.thread],
+    )
+    .unwrap();
+    assert_ne!(save(&f.thread, "todo", "New"), row);
+}
+
+#[test]
+fn a_new_user_message_retires_the_parked_wait() {
+    let mut f = fixture();
+    let wait = call(
+        &f.db,
+        &f.thread,
+        "wait_for",
+        &json!({"kind":"time","reason":"Review later","timeoutMinutes":2}),
+    );
+    assert_eq!(wait["waiting"], true);
+    act(
+        &mut f.db,
+        json!({"kind":"queueMessage","id":f.thread,"text":"Instead","options":options()}),
+    );
+    assert_eq!(
+        f.db.query_row(
+            "SELECT count(*) FROM run_jobs WHERE subject IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
 }

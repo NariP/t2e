@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 pub mod addon_drafts;
 mod background;
 mod bot_calls;
+mod bot_handoff;
 mod bots;
 mod briefing;
 mod browser;
@@ -231,12 +232,13 @@ dispatch! { ctx, scope, action, args;
     "wait_for" => waits::wait_for(ctx, args),
     "journal_list" => super::model::journal::list_with_sources(ctx.db, || journal::list(ctx, scope, args)),
     "journal_save" => super::model::journal::save_with_source(ctx.db, args, || journal::save(ctx, scope, args)),
-    "todo_update" => journal::update(ctx, scope, args),
+    "todo_update" => super::model::journal::save_with_source(ctx.db, args, || journal::update(ctx, scope, args)),
     "journal_delete" => journal::delete(ctx, scope, args),
     "background_tasks" => background::list(ctx),
     "background_run" => background::run(ctx, args),
     "background_stop" => background::stop(ctx, args),
     "bots" => bots::list(ctx, scope),
+    "bot_handoff" => bot_handoff::handoff(ctx, scope, args),
     "bot_run" => bot_calls::run_step(ctx, args),
     "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan" | "bot_next" => bot_calls::call(ctx, action, args),
     "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),
@@ -272,6 +274,7 @@ dispatch! { ctx, scope, action, args;
     "session_inquiry" => inquiries::call(ctx, scope, args),
     "project_reconnect" => reconnect::call(ctx, scope, args),
     "browser" => browser::call(ctx, scope, args),
+    "open_links" => chrome::open_links(ctx,scope,args),
     "chrome_profile" => chrome::call(ctx, scope, args),
     "mobile" => mobile::call(ctx, scope, args),
     "preview_share" => previews::call(ctx, scope, args),

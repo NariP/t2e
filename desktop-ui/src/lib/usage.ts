@@ -17,6 +17,7 @@ export type UsageRow = {
   requests: number;
   sessions: number;
   estimatedUsd: number | null;
+  hasUnpriced?: boolean;
   appTokens?: TokenUsage;
   appRequests?: number;
   appUsd?: number | null;
@@ -32,6 +33,7 @@ export type UsageProfileRow = {
   requests: number;
   sessions: number;
   estimatedUsd: number | null;
+  hasUnpriced?: boolean;
 };
 export type UsageCacheAlert = {
   entity: string;
@@ -88,6 +90,10 @@ export const dollars = (n: number) =>
     currency: "USD",
     maximumFractionDigits: 2,
   }).format(n);
+export function estimateLabel(cost: number | null, partial = false) {
+  if (cost === null) return "단가 미등록";
+  return partial ? `${dollars(cost)} · 가격 확인 모델만` : dollars(cost);
+}
 export function summary(rows: UsageRow[]) {
   return rows.reduce(
     (s, r) => ({
@@ -97,7 +103,8 @@ export function summary(rows: UsageRow[]) {
       writes: s.writes + r.tokens.cacheWrite + r.tokens.cacheWriteHour,
       output: s.output + r.tokens.output,
       cost: s.cost + (r.estimatedUsd ?? 0),
-      unpriced: s.unpriced + (r.estimatedUsd === null ? 1 : 0),
+      priced: s.priced + (r.estimatedUsd === null ? 0 : 1),
+      unpriced: s.unpriced + (r.estimatedUsd === null || r.hasUnpriced ? 1 : 0),
       requests: s.requests + r.requests,
       appTotal: s.appTotal + (r.appTokens ? tokenTotal(r.appTokens) : 0),
       appCost: s.appCost + (r.appUsd ?? 0),
@@ -110,6 +117,7 @@ export function summary(rows: UsageRow[]) {
       writes: 0,
       output: 0,
       cost: 0,
+      priced: 0,
       unpriced: 0,
       requests: 0,
       appTotal: 0,

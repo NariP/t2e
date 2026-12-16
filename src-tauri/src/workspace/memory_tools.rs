@@ -70,9 +70,9 @@ pub fn apply(
             }))
         }
         Request::Remember { category, text } => {
-            let Ok(note) = required(&text, 1600) else {
+            let Ok(note) = required(&text, 12000) else {
                 return Ok(plain(
-                    "A project memory request accepts 1–1600 characters.".into(),
+                    "A project memory request accepts 1–12000 characters.".into(),
                 ));
             };
             if !["decision", "note", "run", "observation"].contains(&category.as_str()) {
@@ -85,7 +85,7 @@ pub fn apply(
             let prompt = format!("Save to project memory ({category})?\n{note}");
             let card = json!({"kind":"approval","prompt":prompt});
             let raw = format!("```t2e-decision\n{card}\n```");
-            let preview = decisions::from_reply(db, thread, source, root, &raw, opts)?
+            let preview = decisions::record_card(db, thread, source, root, &raw, opts, 12100)?
                 .ok_or("Could not create memory review")?;
             db.execute("INSERT INTO memory_proposals(decision,space,category,body) SELECT id,?,?,? FROM thread_decisions WHERE thread=? AND source=?",params![space,category,note,thread,source]).map_err(error)?;
             Ok(Some(Reply {

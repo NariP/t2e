@@ -2,7 +2,7 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import type { Notice } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
-import { tagLabel } from "@/lib/orgs";
+import { OrganizationName } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
 import { Check, ListPlus } from "lucide-react";
 import { useState } from "react";
@@ -90,7 +90,7 @@ export function NoticeTodo({ notice }: { notice: Notice }) {
         <DialogContent className="notice-todo-dialog">
           <DialogTitle>알림에서 할 일 추가</DialogTitle>
           <DialogDescription>
-            원문 링크와 {tagLabel(notice.org)} 태그가 함께 저장돼요.
+            원문 링크와 <OrganizationName id={notice.org} /> 태그가 함께 저장돼요.
           </DialogDescription>
           {saved ? (
             <output data-block="div" className="notice-todo-saved">

@@ -6,7 +6,20 @@ use t2e::{
 };
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+fn raise_file_limit() {
+    use rustix::process::{getrlimit, setrlimit, Resource};
+    let mut limit = getrlimit(Resource::Nofile);
+    let target = limit.maximum.unwrap_or(u64::MAX).min(10240);
+    if limit.current.is_some_and(|value| value < target) {
+        limit.current = Some(target);
+        if let Err(reason) = setrlimit(Resource::Nofile, limit) {
+            eprintln!("Could not raise the file descriptor limit: {reason}");
+        }
+    }
+}
+
 fn main() {
+    raise_file_limit();
     if let Some(result) = organizations::background::headless() {
         if let Err(e) = result {
             eprintln!("{e}");
@@ -206,6 +219,7 @@ fn main() {
                 artifacts::pick_artifact_folder,
                 chrome::chrome_pair_start,
                 chrome::chrome_pair_status,
+                chrome::links::chrome_link_settings,
                 chrome::chrome_open_url,
                 chrome::chrome_review_receipts,
                 t2e::browser::browser_control,
@@ -263,7 +277,6 @@ fn main() {
                 organizations::gh_login::gh_login_cancel,
                 organizations::gh_login::gh_login_open,
                 organizations::clone::clone_git_repository,
-                t2e::native_controls::native_control,
                 organizations::store_key,
                 organizations::vault::vault_control,
                 organizations::vault_transfer::choose_vault_transfer,
@@ -338,8 +351,8 @@ fn main() {
                 workspace::workspace_query,
                 workspace::workspace_mutate,
                 workspace::workspace_pick_folder,
-                workspace::cancel::stop_work,
-                workspace::workspace_run,
+                workspace::stop_work,
+                workspace::model::fallback::workspace_run,
                 workspace::workspace_drain,
                 workspace::review::workspace_review,
                 t2e::speech_input::speech_input_start,

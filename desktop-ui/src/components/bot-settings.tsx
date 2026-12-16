@@ -10,6 +10,7 @@ import {
 } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
+import { OrganizationName } from "@/lib/orgs";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { type Project, call } from "@/lib/workspace";
 import { Pause, Play, Shuffle } from "lucide-react";
@@ -404,7 +405,9 @@ export function BotSettings({
     .filter((b) => b.id !== bot.id && b.status !== "dismissed")
     .map((b) => normalizeAvatar(b.avatar, b.id));
   const shuffle = () => avatar(pickAvatar([...others, draft.avatar], String(Math.random())));
-  const sources = useInbox("all").state.sources.filter((x) => x.service !== "google-calendar");
+  const sources = useInbox("all").state.sources.filter(
+    (x) => x.service !== "google-calendar" && x.org === bot.org,
+  );
   const watch = (patch: Partial<BotWatch>) =>
     setDraft((d) => ({ ...d, watch: { ...d.watch, ...patch } }));
   const serializedMemory = serializeBotMemory(draft.memorySections);
@@ -568,8 +571,8 @@ export function BotSettings({
           <fieldset className="bot-watch">
             <legend>알림 맡기기</legend>
             <small>
-              고른 연결로 알림이 오면 이 봇에 표시돼요. 예: CS 메일 계정만 골라 두면, 새 문의 메일이
-              오면 봇이 편지를 들고 알려 줘요.
+              구독한 뒤 도착한 새 알림만 받아요. ‘알아서’는 답장 초안을, ‘제안’은 답장 방향을 대화에
+              올려요. ‘조용히’는 알림만 표시해요. 전송 전에는 항상 확인받아요.
             </small>
             {sources.length ? (
               <div className="bot-project-picks">
@@ -588,7 +591,7 @@ export function BotSettings({
                   >
                     <span>{x.label || x.accountId}</span>
                     <small>
-                      {x.service} · {x.org}
+                      {x.service} · <OrganizationName id={x.org} />
                     </small>
                   </Checkbox>
                 ))}
@@ -598,6 +601,13 @@ export function BotSettings({
             )}
             {draft.watch.sources.length > 0 && (
               <div className="bot-settings-row bot-watch-filters">
+                <Checkbox
+                  checked={!!draft.watch.importantOnly}
+                  disabled={!canExecute}
+                  onChange={(on) => watch({ importantOnly: on })}
+                >
+                  중요한 알림만 받기 (Slack은 답이 필요한 알림만)
+                </Checkbox>
                 <label>
                   보낸 사람
                   <Input

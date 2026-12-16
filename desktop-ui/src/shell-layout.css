@@ -26,6 +26,7 @@
   position: relative;
 }
 :root[data-window-chrome="macos-overlay"] .compact-shell .main-shell > .topbar {
+  padding-bottom: 8px;
   user-select: none;
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
@@ -58,14 +59,14 @@
   gap: 2px;
 }
 .workbench:has(> .panel-reopen) .compact-shell .main-shell > .topbar {
-  padding-right: 44px;
+  padding-right: 40px;
 }
 .workbench:has(.compact-shell) > .panel-reopen {
   z-index: 46;
-  top: 4px;
+  top: 6px;
   right: 8px;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -73,17 +74,26 @@
   border: 0;
   background: transparent;
 }
+:root[data-window-chrome="macos-overlay"] .workbench:has(.compact-shell) > .panel-reopen {
+  top: 2px;
+}
 .workbench:has(.compact-shell) > .panel-reopen:hover {
   background: var(--secondary);
 }
 .compact-shell .topbar-right > button,
 .compact-shell .topbar-right .energy-trigger {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   padding: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+.compact-shell .topbar-right > button > svg,
+.compact-shell .topbar-right .energy-trigger > svg,
+.workbench:has(.compact-shell) > .panel-reopen > svg {
+  width: 16px;
+  height: 16px;
 }
 .compact-shell .main-shell > main {
   flex: 1;
@@ -137,6 +147,10 @@
 }
 .compact-shell .sidebar-bottom .nav-item {
   margin: 0;
+}
+.compact-shell .sidebar-navigation > .nav-item,
+.compact-shell .sidebar-bottom > .nav-item + .nav-item {
+  margin-top: 4px;
 }
 .compact-shell .header-overflow-trigger[data-state="open"],
 .compact-shell .nav-item[data-state="open"] {
@@ -192,36 +206,52 @@
     height: 40px;
   }
   :root[data-window-chrome="macos-overlay"] .compact-shell .main-shell > .topbar {
-    padding-left: 36px;
+    padding-left: 44px;
   }
   .compact-shell.icon-rail .sidebar {
-    width: 52px;
+    width: 44px;
     padding-left: 4px;
     padding-right: 4px;
   }
   .compact-shell.icon-rail .main-shell {
-    margin-left: 52px;
+    margin-left: 44px;
   }
-  .compact-shell.icon-rail .nav-item,
-  .compact-shell.icon-rail .search-trigger {
-    width: 44px;
+  .compact-shell.icon-rail .nav-item {
+    width: 36px;
     min-height: 40px;
-    padding: 10px 13px;
+    padding: 10px;
     justify-content: center;
     gap: 0;
   }
+  .compact-shell.icon-rail .nav-item > .important-notice-badge,
+  .compact-shell.icon-rail .rail-bot-count {
+    top: -1px;
+    right: -1px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 2px;
+    font-size: 9px;
+  }
+  .compact-shell.icon-rail .rail-bot {
+    width: 36px;
+    height: 36px;
+  }
+  .compact-shell.icon-rail .rail-bot-more-chip {
+    width: 26px;
+    height: 26px;
+  }
   .compact-shell .brand-compact {
-    width: 34px;
-    height: 34px;
+    width: 28px;
+    height: 28px;
   }
   .compact-shell .sidebar .brand {
     padding: 0;
     justify-content: center;
-    width: 44px;
+    width: 36px;
     min-height: 32px;
   }
   .workbench:has(.compact-shell) {
-    --sidebar-size: 52px;
+    --sidebar-size: 44px;
   }
   .workbench:has(.compact-shell) > .workbench-panel {
     margin: 40px 4px 4px 0;
@@ -280,16 +310,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
   overflow: visible;
 }
 .compact-shell .sidebar .sidebar-icon > svg {
-  position: absolute;
-  inset: 0;
-  width: 18px;
-  height: 18px;
+  flex: none;
 }
 .compact-shell .sidebar .sidebar-icon-back,
 .compact-shell .sidebar .sidebar-icon-detail {

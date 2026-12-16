@@ -3,7 +3,7 @@ pub mod open_threads;
 pub mod overview;
 pub use bots::autonomy::dispatch as dispatch_bot_task;
 pub(crate) mod proposals;
-pub use proposals::tick as scan_proposals;
+pub use proposals::{tick as scan_proposals, tick_with as scan_proposals_with};
 mod reports;
 use reports::set_report;
 pub use reports::{pending_reports, report_tick, summarize_reports, DAILY_EN, DAILY_KO};
@@ -216,6 +216,38 @@ fn dispatch_visible(
         }
     }
 }
+pub(crate) fn proposal_org(db: &Connection, org: String, action: &Action) -> Result<String> {
+    if let Action::Bot { operation } = action {
+        if let bots::Action::CreationCard {
+            space, proposal, ..
+        } = operation.as_ref()
+        {
+            if space == "today" {
+                let actual=db.query_row("SELECT p.org FROM bot_creation_requests r JOIN bot_proposals p ON p.id=r.proposal JOIN threads t ON t.id=r.thread WHERE t.space='today' AND r.proposal=? AND r.request LIKE 'key:repeat-%'",[proposal],|r|r.get::<_,String>(0)).optional().map_err(err)?;
+                return Ok(actual.unwrap_or(org));
+            }
+        }
+    }
+    if org != "all" {
+        return Ok(org);
+    }
+    let (thread, id) = match action {
+        Action::SelectSuggestion { thread, selector } => (
+            thread,
+            Some(
+                selector
+                    .trim_start_matches('#')
+                    .parse::<i64>()
+                    .map_err(err)?,
+            ),
+        ),
+        Action::SelectedSuggestion { thread } | Action::DecideSuggestion { thread, .. } => {
+            (thread, None)
+        }
+        _ => return Ok(org),
+    };
+    db.query_row("SELECT p.org FROM threads t JOIN today_proposals p ON p.id=coalesce(?1,(SELECT proposal FROM proposal_card WHERE thread=t.id)) WHERE t.id=?2 AND t.space='today' AND t.archived=0",params![id,thread],|r|r.get(0)).map_err(|_|"Choose a visible suggestion.".into())
+}
 #[tauri::command(async)]
 pub fn today_control(
     root: State<ProfileRoot>,
@@ -225,6 +257,7 @@ pub fn today_control(
 ) -> Result<Value> {
     let changed = match &action {
         Action::SetReport { .. } => true,
+        Action::Bot { operation } if bots::reads_suggestions(operation) => false,
         Action::Bot { operation } => !matches!(
             operation.as_ref(),
             bots::Action::CreationCard { approve: None, .. }
@@ -233,8 +266,10 @@ pub fn today_control(
         ),
         _ => false,
     };
+    let mut db = database(&root.0)?;
+    let organization = proposal_org(&db, organization, &action)?;
     let hidden = dialogue::privacy(&root.0, &organization)?;
-    let out = dispatch_visible(&mut database(&root.0)?, &organization, action, &hidden)?;
+    let out = dispatch_visible(&mut db, &organization, action, &hidden)?;
     if changed {
         crate::routines::start(&app, &root.0)
     }

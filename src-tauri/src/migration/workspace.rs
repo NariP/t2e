@@ -38,7 +38,20 @@ pub struct Staged {
     bots: Vec<(String, String)>,
     journal: Vec<(String, String)>,
     routines: Vec<(String, String)>,
+    links: super::links::Links,
     pub preview: Preview,
+}
+
+impl Staged {
+    pub(super) fn preview_connections(&mut self, db: &Connection) -> Result<()> {
+        let source = read_only(&self.file)?;
+        self.preview.deferred.extend(
+            super::links::projects(&source, db)?
+                .iter()
+                .map(|p| p.notice()),
+        );
+        Ok(())
+    }
 }
 
 fn read_only(path: &Path) -> Result<Connection> {
@@ -265,6 +278,13 @@ pub fn prepare(source: &Path) -> Result<Staged> {
         deferred.push(format!("{deferred_jobs} generation jobs have no local copy. Recover completed results from their original provider before switching."));
     }
     deferred.extend(deferred_accounts);
+    deferred.extend(
+        preferences.keys().map(|key| {
+            format!("Preference {key} — reapply this setting in the destination profile.")
+        }),
+    );
+    let links = super::links::collect(&db, &journal, &routines, &mut deferred)?;
+    super::sessions::preview(&db, &mut deferred)?;
     deferred.sort();
     Ok(Staged {
         _directory: directory,
@@ -274,6 +294,7 @@ pub fn prepare(source: &Path) -> Result<Staged> {
         bots,
         journal,
         routines,
+        links,
         preview: Preview {
             ticket: uuid::Uuid::new_v4().to_string(),
             counts,
@@ -307,20 +328,45 @@ fn mapped_id(db: &Connection, kind: &str, source: &str) -> Result<String> {
     .map_err(|_| format!("The backup refers to a missing {kind}."))
 }
 
-fn organization_today(db: &Connection, org: &str) -> Result<String> {
+pub(super) fn organization_today(db: &Connection, org: &str) -> Result<String> {
     let space = format!("today:{org}");
     db.execute(
         "INSERT OR IGNORE INTO spaces(id,org,kind,name) VALUES(?,?,'today','Today')",
         params![space, org],
     )
     .map_err(reason)?;
+    let valid: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND kind='today' AND org=?)",
+            params![space, org],
+            |r| r.get(0),
+        )
+        .map_err(reason)?;
+    if !valid {
+        return Err("The destination Today space belongs to another organization.".into());
+    }
     Ok(space)
 }
 
+#[cfg(test)]
 pub fn apply(
     staged: &Staged,
     db: &mut Connection,
     orgs: &BTreeMap<String, String>,
+) -> Result<Counts> {
+    let root = db
+        .path()
+        .and_then(|p| Path::new(p).parent())
+        .ok_or("Missing workspace profile.")?;
+    let guard = crate::storage::maintenance::exclusive(root)?;
+    apply_locked(staged, db, orgs, guard)
+}
+
+pub(super) fn apply_locked(
+    staged: &Staged,
+    db: &mut Connection,
+    orgs: &BTreeMap<String, String>,
+    _guard: crate::storage::maintenance::Exclusive,
 ) -> Result<Counts> {
     if staged
         .preview
@@ -334,11 +380,16 @@ pub fn apply(
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(reason)?;
+    let mut connected = super::links::projects(&source, &tx)?
+        .into_iter()
+        .map(|p| p.resolve(orgs))
+        .collect::<Result<BTreeMap<_, _>>>()?;
     crate::storage::media::setup(&tx)?;
     crate::routines::model::install(&tx)?;
     crate::today::install(&tx)?;
     let mut routine_specs = Vec::new();
     tx.execute_batch("CREATE TABLE IF NOT EXISTS migration_ids(kind TEXT NOT NULL, source TEXT NOT NULL,target TEXT NOT NULL,digest BLOB NOT NULL,PRIMARY KEY(kind,source));").map_err(reason)?;
+    super::bots::recover(&tx)?;
     let mut added = Counts::new();
     let mut existing = Counts::new();
     for kind in [
@@ -421,6 +472,17 @@ pub fn apply(
                 }
                 continue;
             }
+            if kind == "project" {
+                if let Some(existing_id) = connected.remove(id) {
+                    tx.execute(
+                        "INSERT INTO migration_ids VALUES(?,?,?,?)",
+                        params![kind, key, existing_id, digest],
+                    )
+                    .map_err(reason)?;
+                    *existing.entry(kind.into()).or_default() += 1;
+                    continue;
+                }
+            }
             let mapped = match kind {
                 "project" => {
                     let org = &orgs[field(&body, "org")?];
@@ -449,8 +511,7 @@ pub fn apply(
                         .get(&source_org)
                         .ok_or("Choose the bot's destination organization.")?;
                     let memory = body["memory"].as_str().unwrap_or("");
-                    let enabled = body["status"].as_str() == Some("active");
-                    tx.execute("INSERT INTO spaces(id,kind,name,org,memory,connected) VALUES(?,'bot',?,?,?,?)",params![target,field(&body,"name")?,owner,memory,enabled]).map_err(reason)?;
+                    tx.execute("INSERT INTO spaces(id,kind,name,org,memory,connected) VALUES(?,'bot',?,?,?,1)",params![target,field(&body,"name")?,owner,memory]).map_err(reason)?;
                     super::bots::restore(
                         &tx,
                         &body,
@@ -499,21 +560,28 @@ pub fn apply(
                         ],
                     )
                     .map_err(reason)?;
+                    super::sessions::restore(&tx, &target, &body)?;
                     target
                 }
                 "routine" => {
                     let legacy_project = field(&body, "projectId")?;
-                    let project = mapped_id(&tx, "project", legacy_project)?;
+                    let mut project = mapped_id(&tx, "project", legacy_project)?;
                     let org:String=source.query_row("SELECT json_extract(body,'$.org') FROM workspace_entities WHERE kind='project' AND id=?",[legacy_project],|row|row.get(0)).map_err(reason)?;
                     let organization = orgs
                         .get(&org)
                         .ok_or("Choose a destination for the routine.")?;
                     let target = target_id(kind, id);
-                    let thread = body["targetSessionId"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
+                    let thread = staged
+                        .links
+                        .routines
+                        .get(id)
                         .map(|s| mapped_id(&tx, "session", s))
                         .transpose()?;
+                    if let Some(thread) = &thread {
+                        if let Some(bot) = tx.query_row("SELECT s.id FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.kind='bot' AND s.org=?", params![thread,organization],|r|r.get::<_,String>(0)).optional().map_err(reason)? {
+                            project=bot;
+                        }
+                    }
                     let trigger = if let Some(parent) =
                         body["afterRoutine"].as_str().filter(|p| !p.is_empty())
                     {
@@ -540,23 +608,16 @@ pub fn apply(
                         .map(|p| mapped_id(&tx, "project", p))
                         .transpose()?
                         .filter(|id| id != "today" && !id.starts_with("today:"));
-                    let origin = match (
-                        body["source"]["sessionId"].as_str(),
-                        body["source"]["messageId"].as_str(),
-                    ) {
-                        (Some(session), Some(message))
-                            if !session.is_empty() && !message.is_empty() =>
-                        {
-                            let key:String=source.query_row("SELECT id FROM workspace_entities WHERE kind='message' AND id>=? AND id<? AND json_extract(body,'$.id')=?",
-                                params![format!("{session}/"),format!("{session}0"),message],|row|row.get(0)).map_err(|_| "Restore the original message referred to by the journal entry and retry.")?;
-                            Some(
-                                mapped_id(&tx, "message", &key)?
-                                    .parse::<i64>()
-                                    .map_err(reason)?,
-                            )
-                        }
-                        _ => None,
-                    };
+                    let origin = staged
+                        .links
+                        .journal
+                        .get(id)
+                        .map(|key| {
+                            mapped_id(&tx, "message", key)?
+                                .parse::<i64>()
+                                .map_err(reason)
+                        })
+                        .transpose()?;
                     let day = field(&body, "date")?;
                     let valid: bool = tx
                         .query_row(
@@ -588,8 +649,13 @@ pub fn apply(
                         .as_str()
                         .ok_or("A message has no text field.")?;
                     tx.execute(
-                        "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
-                        params![target, field(&body, "role")?, text],
+                        "INSERT INTO messages(thread,role,body,internal) VALUES(?,?,?,?)",
+                        params![
+                            target,
+                            field(&body, "role")?,
+                            text,
+                            body["internal"].as_bool().unwrap_or(false)
+                        ],
                     )
                     .map_err(|_| "A message could not be linked to its conversation.")?;
                     let message = tx.last_insert_rowid();
@@ -605,7 +671,7 @@ pub fn apply(
             *added.entry(kind.into()).or_default() += 1;
         }
     }
-    let restored = super::generated::restore(&tx, &staged.generated, orgs)?;
+    let restored = super::generated::restore(&tx, &source, &staged.generated, orgs)?;
     if restored > 0 {
         added.insert("generated".into(), restored);
     }

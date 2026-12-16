@@ -68,7 +68,6 @@ pub async fn routines_control(
 }
 pub fn control(root: &Path, organization: &str, action: Action) -> Result<Value> {
     let mut db = database(root)?;
-    model::install(&db)?;
     match action {
         Action::List => (),
         Action::PromoteWeeklyMemories { project } => {
@@ -205,10 +204,10 @@ fn now() -> i64 {
 }
 fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     let mut db = database(root)?;
-    model::install(&db)?;
     model::reconcile(&mut db, now(), first)?;
-    crate::today::install(&db)?;
+    crate::jobs::notify_wakes(root);
     let autonomy = crate::today::bots::autonomy::advance(app, root, &mut db, first)?;
+    let flows = crate::flows::resume_due(app, root, &db)?.then(|| now() + 5);
     let suggestions = crate::today::scan_proposals(&mut db, now())?;
     let before = db.total_changes();
     let reports = crate::today::report_tick(&mut db, now())?;
@@ -254,6 +253,7 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
         .chain(reports)
         .chain(suggestions)
         .chain(autonomy)
+        .chain(flows)
         .min())
 }
 pub fn start(app: &AppHandle, root: &Path) {

@@ -4,6 +4,16 @@ use rusqlite::OptionalExtension;
 use std::{fs, os::unix::fs::PermissionsExt};
 use tempfile::tempdir;
 
+fn context_update(
+    db: &Connection,
+    request: &Request,
+    resuming: bool,
+) -> Result<Option<String>, String> {
+    let mut update = prepare_update(db, request, resuming)?;
+    update.received(db, request, false)?;
+    Ok(update.text)
+}
+
 struct Fixture {
     profile: tempfile::TempDir,
     folder: tempfile::TempDir,
@@ -1288,4 +1298,45 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
         }
     }
     indexed(&db, "SELECT m.id,m.category,m.body", "memories_by_space");
+}
+
+include!("context_tests.rs");
+
+#[test]
+fn two_requests_show_only_current_activities_pairing_by_command_identity() {
+    let f = fixture();
+    let first = r#"{"type":"activity","text":"old","detail":"old output"}"#;
+    let second = r#"{"type":"activity","text":"check","detail":"실행 중","commandId":"a"}
+{"type":"activity","text":"check","detail":"실행 중","commandId":"b"}
+{"type":"activity","text":"check","detail":"second","commandId":"b"}
+{"type":"activity","text":"check","detail":"first","commandId":"a"}"#;
+    for (key, events) in [("first", first), ("second", second)] {
+        capture(
+            &f,
+            RunnerId::Codex,
+            key,
+            key,
+            &format!("{events}\n{RECEIVED}"),
+        );
+    }
+    let db = database(f.profile.path()).unwrap();
+    let rows = model::query(
+        &db,
+        model::Query::Activities {
+            id: f.thread.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 2, "{rows}");
+    assert_eq!(rows[0]["detail"], "first");
+    assert_eq!(rows[1]["detail"], "second");
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM run_activities WHERE request='first'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
 }

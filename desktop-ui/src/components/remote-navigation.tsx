@@ -1,3 +1,4 @@
+import { type Org, OrganizationName, organizationName, useOrganizations } from "@/lib/orgs";
 import type { Project, Session, Workspace } from "@/lib/workspace";
 import {
   Bell,
@@ -5,6 +6,7 @@ import {
   Bot,
   CalendarDays,
   ChevronRight,
+  Code,
   Folder,
   Image,
   LogOut,
@@ -28,6 +30,7 @@ import type { useRemoteTheme } from "./use-remote-theme";
 
 const tools = [
   { id: "artifacts", label: "결과물", icon: Image },
+  { id: "code", label: "코드 보기", icon: Code },
   { id: "memory", label: "메모리", icon: BookOpen },
   { id: "bots", label: "봇", icon: Bot },
   { id: "inbox", label: "알림함", icon: Bell },
@@ -49,10 +52,10 @@ type Props = {
   home: ReturnType<typeof useHomeScreenInstall>;
   onLogout: () => void;
 };
-function scopeLabel(project?: Project) {
+function scopeLabel(orgs: Org[], project?: Project) {
   if (!project) return "티투이";
   if (project.assistant && project.org === "all") return "오늘";
-  return [project.org, project.assistant ? "오늘" : project.name].join(" / ");
+  return [organizationName(project.org, orgs), project.name].join(" / ");
 }
 
 function byLatestUpdate(a: Session, b: Session) {
@@ -81,13 +84,13 @@ export function RemoteNavigation({
     page === "work"
       ? session?.title || conversationTitle
       : tools.find((item) => item.id === page)?.label;
-  const today = data.projects.find((p) => p.assistant && p.org === "all");
+  const today = data.projects.find((p) => p.assistant && p.id === "today");
   const todaySession =
     today &&
     data.sessions
       .filter((s) => s.projectId === today.id && !s.archived && !s.kind)
       .sort(byLatestUpdate)[0];
-  const scope = scopeLabel(project);
+  const scope = scopeLabel(useOrganizations(), project);
   const closeAfter = (action: () => void) => {
     action();
     setOpen(false);
@@ -100,8 +103,8 @@ export function RemoteNavigation({
       <details key={p.id} className="remote-folder" open={p.id === project?.id || undefined}>
         <summary>
           <ChevronRight size={14} />
-          {p.assistant ? <CalendarDays size={16} /> : <Folder size={16} />}
-          <span>{p.assistant ? p.org : p.name}</span>
+          <Folder size={16} />
+          <span>{p.name}</span>
         </summary>
         {rows.map((s) => (
           <MenuButton
@@ -137,6 +140,7 @@ export function RemoteNavigation({
     );
   }
   const projects = data.projects.filter((p) => !p.assistant);
+  const visibleTools = project || session ? tools : tools.filter((t) => t.id !== "code");
   return (
     <header className="remote-topbar">
       <div className="remote-heading">
@@ -184,7 +188,7 @@ export function RemoteNavigation({
                   <ImportantNoticeBadge />
                 </MenuButton>
               )}
-              {data.projects.filter((p) => p.assistant && p.org !== "all").map(conversations)}
+              {!today && <small>오늘을 쓰려면 모든 조직을 공유해 다시 연결해 주세요</small>}
             </section>
             {!!data.bots?.some((b) => b.status === "active" || b.status === "paused") && (
               <section className="remote-bots">
@@ -198,13 +202,15 @@ export function RemoteNavigation({
               <h2>프로젝트</h2>
               {[...new Set(projects.map((p) => p.org))].map((org) => (
                 <div key={org}>
-                  <h3>{org}</h3>
+                  <h3>
+                    <OrganizationName id={org} />
+                  </h3>
                   {projects.filter((p) => p.org === org).map(conversations)}
                 </div>
               ))}
             </section>
             <section>
-              {tools.map(({ id, label, icon: Icon }) => (
+              {visibleTools.map(({ id, label, icon: Icon }) => (
                 <MenuButton
                   size="lg"
                   key={id}

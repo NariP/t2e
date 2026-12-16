@@ -160,3 +160,15 @@ test("F07-02 the conversation's paired Chrome group opens the proposed page and 
     "shared result in the draft",
   );
 });
+
+for (const action of ["chooseFile", "publish"]) {
+  test(`F07-02 ${action} directs users to connected Chrome without running an in-app step`, async (t) => {
+    const { app, card } = await conversationCard(t, { action, url: page });
+    assert.match(card.textContent, /연결된 Chrome/);
+    assert.doesNotMatch(card.textContent, /제안한 브라우저 작업 검토|숨긴 탭에서 실행/);
+    assert.equal(
+      app.backend.calls.some((call) => call.command === "browser_page"),
+      false,
+    );
+  });
+}

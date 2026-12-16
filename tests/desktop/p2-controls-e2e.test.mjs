@@ -73,9 +73,9 @@ test("/insights opens the local diagnostics beside the conversation and sends no
   await until(() => metrics()["분석 세션"] === "1개", "the saved conversation counted");
   assert.deepEqual(Object.keys(metrics()), [
     "분석 세션",
-    "누적 컨텍스트 토큰",
+    "현재 컨텍스트 합계",
     "평균 캐시 히트율",
-    "후속 수정·재시도",
+    "대기 중인 후속 요청",
   ]);
   assert.ok(panel.querySelector('[aria-label="토큰 핫스팟 세션"]'));
   assert.equal((await ui.composer()).value, "");
@@ -150,7 +150,7 @@ test("settings keep custom providers with their capability limits, and refuse an
     assert.match(cloud.text, /Tools.*Vision.*Code Mode/);
     assert.doesNotMatch(cloud.text, /미지원/);
   };
-  assert.equal(registry().querySelector('[role="alert"]'), null);
+  assert.ok(!registry().querySelector('[role="alert"]'));
   check();
   await openSettingsTab("일반");
   await until(() => !registry(), "another settings tab");

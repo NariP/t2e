@@ -154,7 +154,7 @@ test("create a scoped board, add a task, lease it and report completion with pat
     artifacts: ["dist/a.js", "out/b.txt"],
   });
   assert.ok(ui.text().includes("out/b.txt"));
-  assert.equal(ui.doc.querySelector('[role="alert"]'), null);
+  assert.ok(!ui.doc.querySelector('[role="alert"]'));
 });
 
 test("open by ID, send a handoff and acknowledge only checked mentions as this thread", async (t) => {
@@ -201,7 +201,7 @@ test("board access errors are visible and non-project scopes cannot invoke IPC",
   const ui = await fixture(t, "alpha:assistant:today:thread-a");
   assert.match(ui.text(), /프로젝트 대화/);
   ui.show("alpha:project:repo:new-pane");
-  assert.equal(ui.doc.querySelector("input"), null);
+  assert.ok(!ui.doc.querySelector("input"));
   assert.deepEqual(ui.calls, []);
   ui.show(projectScope);
   await ui.field("보드 ID", "foreign");

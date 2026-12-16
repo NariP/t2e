@@ -2,7 +2,7 @@ import { AddonFrame } from "@/features/addons/AddonFrame";
 import { isAddonView } from "@/features/addons/frame-document";
 import { library } from "@/features/artifacts/client";
 import { type AddonDraftReview, KIND_NAMES, draftChanges, draftRows } from "@/lib/addon-draft";
-import { call } from "@/lib/workspace";
+import { call, remoteWorkspace } from "@/lib/workspace";
 import { useState } from "react";
 import { requestSettingsTab } from "../settings-panel";
 import { Button } from "../ui/button";
@@ -122,7 +122,8 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
             {review.base ? "원본에 반영했어요." : "원본으로 저장했어요."} 내보내야 배포본이
             바뀌어요.
           </output>
-          {canExecute && review.artifactId && (
+          {canExecute && review.artifactId && remoteWorkspace && <p>Mac에서 열어 주세요.</p>}
+          {canExecute && review.artifactId && !remoteWorkspace && (
             <div className="addon-draft-buttons">
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void exportIt()}>
                 내보내기

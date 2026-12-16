@@ -106,15 +106,10 @@ pub async fn project_github_account(
             &program,
             |id| vault::read_secret(&root.0, &vault::Keychain, id),
             |cmd| {
-                let out = cmd.output().map_err(|_| "Cannot start GitHub CLI.")?;
-                if !out.status.success() {
-                    return Err(
-                        "GitHub CLI could not verify this repository with the selected account."
-                            .into(),
-                    );
-                }
-                serde_json::from_slice(&out.stdout)
-                    .map_err(|_| "Invalid GitHub CLI response.".into())
+                let out = crate::git_pool::query(cmd).map_err(|_| {
+                    "GitHub CLI could not verify this repository with the selected account."
+                })?;
+                serde_json::from_str(&out).map_err(|_| "Invalid GitHub CLI response.".into())
             },
         )
     })

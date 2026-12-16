@@ -9,7 +9,11 @@
   ],
   "request": "Publish the announcement.",
   "modelReply": "```t2e-decision\n{\"kind\":\"approval\",\"prompt\":\"Publish the release announcement to the team channel?\"}\n```",
-  "expectedPrompt": ["The draft is ready.", "Publish the announcement.", "user must approve"],
+  "expectedPrompt": [
+    "The draft is ready.",
+    "Publish the announcement.",
+    "Ask for approval in plain language"
+  ],
   "expectedReply": "Publish the release announcement to the team channel?",
   "expectedPending": 1,
   "expectedMemory": "",

@@ -171,8 +171,8 @@ function catalog(provider: Provider, profileKey = "") {
 
 const fallbackModelLabels: Record<string, string> = { opus: "Opus", "gpt-6-astra": "Astra" };
 
-function getModelOptions(models: ModelChoice[] | null, model: string, autoLabel?: string) {
-  const options = [{ value: "", label: autoLabel ? `자동 (${autoLabel})` : "자동" }];
+function getModelOptions(models: ModelChoice[] | null, model: string) {
+  const options = [{ value: "", label: "자동" }];
   if (model && !models?.some((m) => m.id === model)) {
     const label = fallbackModelLabels[model];
     options.push({ value: model, label: typeof label === "string" ? label : model });
@@ -180,9 +180,9 @@ function getModelOptions(models: ModelChoice[] | null, model: string, autoLabel?
   return [...options, ...(models || []).map((m) => ({ value: m.id, label: m.name }))];
 }
 
-function getEffortName(effort: string, autoLabel?: string) {
+function getEffortName(effort: string) {
   if (effort) return effort.charAt(0).toUpperCase() + effort.slice(1);
-  return autoLabel ? "" : "자동";
+  return "자동";
 }
 
 export function ModelSettings({
@@ -197,8 +197,6 @@ export function ModelSettings({
   disabled = false,
   compact = false,
   openRequest = 0,
-  autoLabel,
-  remember = true,
   pinnedProfileId = null,
   onChange,
 }: ModelSelection & {
@@ -208,8 +206,6 @@ export function ModelSettings({
   disabled?: boolean;
   compact?: boolean;
   openRequest?: number;
-  autoLabel?: string;
-  remember?: boolean;
   pinnedProfileId?: string | null;
   onChange: (selection: ModelSelection) => void;
 }) {
@@ -289,7 +285,7 @@ export function ModelSettings({
   }, [provider, activeProfileKey, loadCatalog]);
   const efforts = models?.find((item) => item.id === model)?.efforts || [];
   function change(selection: ModelSelection) {
-    if (remember && !selection.customProviderId) {
+    if (!selection.customProviderId) {
       writeStored(`my-agent.model.${provider}`, selection.model);
       writeStored(`my-agent.effort.${provider}`, selection.effort);
     }
@@ -347,7 +343,7 @@ export function ModelSettings({
           value={model}
           disabled={disabled || !models}
           onValueChange={(value) => change({ model: value, effort: "" })}
-          options={getModelOptions(models, model, autoLabel)}
+          options={getModelOptions(models, model)}
         />
       </div>
       <div className="model-setting">
@@ -367,9 +363,8 @@ export function ModelSettings({
     (customProviderId && [custom?.label ?? "커스텀", model].join(" · ")) ||
     models?.find((item) => item.id === model)?.name ||
     ({ opus: "Opus", "gpt-6-astra": "GPT-6 Astra" }[model] ?? model) ||
-    autoLabel ||
     "자동";
-  const effortName = getEffortName(effort, autoLabel);
+  const effortName = getEffortName(effort);
   const shouldShowCodeMode = provider === "claude" && (newChat || enableCodeMode);
   return (
     <Popover open={expanded} onOpenChange={setExpanded}>

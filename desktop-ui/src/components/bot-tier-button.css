@@ -1,0 +1,35 @@
+.bot-tier-popover h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.bot-tier-popover ul {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.bot-tier-popover li {
+  display: grid;
+  grid-template-columns: 52px 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  font-size: 13px;
+}
+.bot-tier-popover li > span:first-child,
+.bot-tier-popover li > small {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.bot-tier-popover li .agent-mark,
+.bot-tier-popover li .agent-mark img {
+  width: 18px;
+  height: 18px;
+}
+.bot-tier-popover > button {
+  height: auto;
+  padding: 0;
+  font-size: 12px;
+}

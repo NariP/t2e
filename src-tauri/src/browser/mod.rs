@@ -186,7 +186,9 @@ fn display(
     let store = scope(app, org)?;
     let label = tab_label(store, tab);
     let url = web_url(raw)?;
-    hide(app)?;
+    if !hidden {
+        hide(app)?;
+    }
     let view = if let Some(v) = app.get_webview(&label) {
         v
     } else {
@@ -204,6 +206,7 @@ fn display(
         let popup_org = org.to_owned();
         let main = app.clone();
         let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+            .focused(!hidden)
             .data_store_identifier(store)
             .on_navigation(|url| web_url(url.as_str()).is_ok())
             .on_document_title_changed(move |view, title| {

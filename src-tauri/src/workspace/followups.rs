@@ -81,6 +81,7 @@ pub fn control(
                     |r| r.get(0),
                 )
                 .map_err(error)?;
+            super::delegation::retry_revision(db, thread, &original, &new)?;
             db.execute(
                 "UPDATE conversation_mail SET queue_request=?,state='queued' WHERE queue_request=?",
                 params![new, original],
@@ -105,6 +106,7 @@ pub fn control(
             .map_err(error)?;
         }
         Control::Delete => {
+            super::delegation::close_revision(db, &original, "cancelled")?;
             db.execute(
                 "UPDATE conversation_mail SET state='cancelled' WHERE queue_request=?",
                 [original],
@@ -149,6 +151,9 @@ pub fn finish(db: &Connection, item: &Claim, result: std::result::Result<(), &st
         Ok(())=>db.execute("DELETE FROM followups WHERE id=? AND request=? AND state='running'",params![item.id,item.request]),
         Err(reason)=>db.execute("UPDATE followups SET state='failed',error=? WHERE id=? AND request=? AND state='running'",params![reason,item.id,item.request])
     }.map_err(error)?;
+    if result.is_err() {
+        super::delegation::close_revision(db, &item.request, "failed")?;
+    }
     Ok(())
 }
 pub fn recover(db: &Connection, thread: &str) -> Result<()> {
@@ -156,6 +161,25 @@ pub fn recover(db: &Connection, thread: &str) -> Result<()> {
     db.execute("UPDATE followups SET state='failed',error='전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요.' WHERE thread=? AND state='running'",[thread]).map_err(error)?;
     db.execute("UPDATE followups SET state='failed',error='실행기의 수신 확인을 받지 못했어요.' WHERE thread=? AND state='sending'",[thread]).map_err(error)?;
     Ok(())
+}
+
+fn selected_options(db: &Connection, turn: &super::Turn, item: &Claim) -> Result<Options> {
+    if !super::table_exists(db, "renderer_queue_submissions")? {
+        return Ok(item.options.clone());
+    }
+    let manual: Option<bool> = db
+        .query_row(
+            "SELECT json_extract(body,'$.manualRunner') FROM renderer_queue_submissions
+         WHERE thread=? AND row_id=? AND json_extract(body,'$.provider') IS NOT NULL",
+            params![turn.id, item.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    match manual {
+        Some(manual) => super::fallback::next_options(db, turn, item.options.clone(), manual),
+        None => Ok(item.options.clone()),
+    }
 }
 
 pub fn drain(
@@ -171,7 +195,8 @@ pub fn drain(
             request: item.request.clone(),
             text: item.text.clone(),
         };
-        let mut outcome = dispatch(db, &turn, item.options.clone());
+        let mut outcome =
+            selected_options(db, &turn, &item).and_then(|options| dispatch(db, &turn, options));
         if outcome
             .as_ref()
             .err()

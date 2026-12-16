@@ -46,11 +46,12 @@ fn one_occurrence_keeps_thread_and_waits_for_real_terminal_receipt() {
     assert_eq!(first.turn.id, "thread");
     assert_eq!(first.turn.text, "make report");
     assert!(claim(&mut db, 101).unwrap().is_none());
-    db.execute_batch("CREATE TABLE run_jobs(id TEXT PRIMARY KEY,record TEXT);")
-        .unwrap();
     db.execute(
-        "INSERT INTO run_jobs VALUES(?,?)",
-        params![first.turn.request, json!({"state":"waiting"}).to_string()],
+        "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+        params![
+            first.turn.request,
+            json!({"state":"waiting","nextAt":0}).to_string()
+        ],
     )
     .unwrap();
     reconcile(&mut db, 101, false).unwrap();
@@ -177,11 +178,12 @@ fn a_following_routine_waits_for_the_run_that_resumes_after_a_wait() {
     )
     .unwrap();
     let first = claim(&mut db, 100).unwrap().unwrap();
-    db.execute_batch("CREATE TABLE run_jobs(id TEXT PRIMARY KEY,record TEXT);CREATE TABLE wait_resumes(job TEXT PRIMARY KEY,options TEXT NOT NULL,followup INTEGER UNIQUE,lease INTEGER NOT NULL DEFAULT 0);")
-        .unwrap();
     db.execute(
-        "INSERT INTO run_jobs VALUES(?,?)",
-        params![first.turn.request, json!({"state":"succeeded"}).to_string()],
+        "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+        params![
+            first.turn.request,
+            json!({"state":"succeeded","nextAt":0}).to_string()
+        ],
     )
     .unwrap();
     db.execute(
@@ -226,8 +228,7 @@ fn listing_an_organization_routines_uses_the_organization_index() {
 fn busy_rejection_is_terminal_and_does_not_starve_an_idle_target() {
     let (_root, mut db) = setup();
     db.execute_batch(
-        "CREATE TABLE run_jobs(id TEXT PRIMARY KEY,thread TEXT,record TEXT);
-        INSERT INTO run_jobs VALUES('user','thread','{\"state\":\"running\"}');",
+        "INSERT INTO run_jobs(id,thread,record) VALUES('user','thread','{\"state\":\"running\",\"nextAt\":0}');",
     )
     .unwrap();
     let mut raw = serde_json::to_value(spec("Busy", clock(10))).unwrap();
@@ -242,6 +243,12 @@ fn busy_rejection_is_terminal_and_does_not_starve_an_idle_target() {
     .unwrap();
     let mut idle = spec("Idle", clock(11));
     idle.thread = None;
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('idle','project','Idle','org')",
+        [],
+    )
+    .unwrap();
+    idle.project = "idle".into();
     let id = save(&mut db, "org", None, idle, true).unwrap();
     assert_eq!(claim(&mut db, 11).unwrap().unwrap().routine, id);
     let last = list(&db, "org").unwrap()[0]["last"].clone();
@@ -383,4 +390,161 @@ fn skipped_and_rejected_occurrences_report_their_final_outcome() {
     assert_eq!(changes[1].status, "rejected");
     assert_eq!(changes[1].reason, "target_busy");
     assert!(claim_due(&mut db, 3).unwrap().1.is_empty());
+}
+
+#[test]
+fn resuming_missed_clocks_skips_backlog_and_requires_a_new_once_time() {
+    let (_root, mut db) = setup();
+    let now = Local::now().timestamp();
+    let daily = spec(
+        "Recurring",
+        json!({"kind":"clock","at":now-200000,"repeat":"daily"}),
+    );
+    let id = save(&mut db, "org", None, daily, false).unwrap();
+    toggle(&mut db, "org", &id, true).unwrap();
+    let at: i64 = db
+        .query_row("SELECT next_at FROM routines WHERE id=?", [&id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(at > now && at <= now + 90000);
+    assert!(claim(&mut db, now).unwrap().is_none());
+    let once = save(&mut db, "org", None, spec("Once", clock(now - 100)), false).unwrap();
+    assert!(toggle(&mut db, "org", &once, true).is_err());
+    assert!(save(
+        &mut db,
+        "org",
+        Some(&once),
+        spec("Once", clock(now - 1)),
+        true
+    )
+    .is_err());
+    save(
+        &mut db,
+        "org",
+        Some(&once),
+        spec("Once", clock(now + 10)),
+        true,
+    )
+    .unwrap();
+    assert_eq!(claim(&mut db, now + 10).unwrap().unwrap().routine, once);
+}
+
+#[test]
+fn new_conversation_waits_for_the_other_run_in_its_folder() {
+    let (_root, mut db) = setup();
+    let mut new = spec("Fresh", clock(100));
+    new.thread = None;
+    save(&mut db, "org", None, new, true).unwrap();
+    db.execute_batch("INSERT INTO run_jobs(id,thread,record) VALUES('live','thread',json_object('state','running','nextAt',0))").unwrap();
+    assert!(claim(&mut db, 100).unwrap().is_none());
+    db.execute_batch("DELETE FROM run_jobs").unwrap();
+    assert_ne!(claim(&mut db, 101).unwrap().unwrap().turn.id, "thread");
+}
+
+#[test]
+fn p78_a5_follows_the_last_of_two_switches() {
+    let (_home, mut db) = setup();
+    let parent = save(&mut db, "org", None, spec("Parent", clock(100)), true).unwrap();
+    let then = save(
+        &mut db,
+        "org",
+        None,
+        spec("Then", after(&parent, "success")),
+        true,
+    )
+    .unwrap();
+    let id = claim(&mut db, 100).unwrap().unwrap().turn.request;
+    db.execute("INSERT INTO runner_switches VALUES(?1,'second','thread',?1),('second','final','thread',?1)",[&id]).unwrap();
+    for (request, state) in [
+        (id.as_str(), "failed"),
+        ("second", "failed"),
+        ("final", "succeeded"),
+    ] {
+        db.execute(
+            "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+            params![request, json!({"nextAt":0,"state":state}).to_string()],
+        )
+        .unwrap();
+        if request == "second" {
+            db.execute("INSERT INTO followups(thread,text,options,rank,request) VALUES('thread','resume','{}',0,'final')",[]).unwrap();
+            reconcile(&mut db, 105, false).unwrap();
+            assert_eq!(
+                db.query_row("SELECT status FROM routine_runs WHERE id=?", [&id], |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap(),
+                "waiting"
+            );
+            db.execute("DELETE FROM followups WHERE request='final'", [])
+                .unwrap();
+        }
+    }
+    reconcile(&mut db, 110, false).unwrap();
+    assert_eq!(claim(&mut db, 110).unwrap().map(|v| v.routine), Some(then));
+}
+#[test]
+fn p78_a13_wait_resumed_job_determines_failure() {
+    let (_home, mut db) = setup();
+    let parent = save(&mut db, "org", None, spec("Parent", clock(100)), true).unwrap();
+    let then = save(
+        &mut db,
+        "org",
+        None,
+        spec("Then", after(&parent, "failure")),
+        true,
+    )
+    .unwrap();
+    let id = claim(&mut db, 100).unwrap().unwrap().turn.request;
+    for (request, state) in [(id.as_str(), "succeeded"), ("wait", "waiting")] {
+        db.execute(
+            "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+            params![request, json!({"nextAt":0,"state":state}).to_string()],
+        )
+        .unwrap();
+    }
+    db.execute("INSERT INTO wait_roots VALUES('wait',?)", [&id])
+        .unwrap();
+    reconcile(&mut db, 110, false).unwrap();
+    assert_eq!(
+        db.query_row("SELECT status FROM routine_runs WHERE id=?", [&id], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "waiting"
+    );
+    db.execute(
+        "UPDATE run_jobs SET record=json_set(record,'$.state','succeeded') WHERE id='wait'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO restart_resume_links VALUES('final','thread',?)",
+        [&id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO run_jobs(id,thread,record) VALUES('final','thread',?)",
+        [json!({"nextAt":0,"state":"failed"}).to_string()],
+    )
+    .unwrap();
+    reconcile(&mut db, 120, false).unwrap();
+    assert_eq!(claim(&mut db, 120).unwrap().map(|v| v.routine), Some(then));
+}
+
+#[test]
+fn p78_a10_scheduled_prompt_is_not_a_user_repeat() {
+    let (_home, mut db) = setup();
+    save(&mut db, "org", None, spec("Routine", clock(100)), true).unwrap();
+    let run = claim(&mut db, 100).unwrap().unwrap();
+    crate::workspace::model::turn_with_options(&mut db, &run.turn, &run.spec.options, |_| {
+        Ok("ok".into())
+    })
+    .unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM proposal_activity", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
 }

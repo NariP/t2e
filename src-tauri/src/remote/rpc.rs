@@ -1,7 +1,10 @@
 mod actions;
 mod bots;
+mod cards;
 mod deployment;
 mod inbox;
+mod mobile;
+mod review;
 mod snapshot;
 mod transcript;
 use super::{previews, store::Device, Host};
@@ -9,6 +12,7 @@ use crate::{
     profile::ProfileRoot,
     workspace::model::{self, Query, Result},
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -90,23 +94,39 @@ impl Rpc<'_> {
         !self.hidden.iter().any(|v| v == id)
     }
     fn space(&self, id: &str) -> Result<String> {
-        let org: String = self
+        let (kind, org): (String, String) = self
             .db
             .query_row(
-                "SELECT org FROM spaces WHERE id=? AND connected=1",
+                "SELECT kind,org FROM spaces WHERE id=? AND connected=1",
                 [id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(|_| "Unknown project")?;
-        self.org(&org)?;
+        if kind == "today" {
+            if id != "today" || !org.is_empty() || !self.shares_all()? {
+                return Err("Outside device scope".into());
+            }
+        } else {
+            self.org(&org)?;
+        }
         if !self.visible(id) {
             return Err("Hidden space".into());
         }
         Ok(org)
     }
     fn session(&self, id: &str) -> Result<String> {
-        let (space,bot):(String,Option<String>)=self.db.query_row("SELECT t.space,b.id FROM threads t LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads p ON p.id=a.parent LEFT JOIN spaces b ON b.id=p.space AND b.kind='bot' WHERE t.id=?",[id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Unknown conversation")?;
+        let (space,bot):(String,Option<String>)=self.db.query_row(
+            "WITH RECURSIVE parents(id,space,org,kind,depth) AS (
+                SELECT t.id,t.space,s.org,s.kind,0 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=?1
+                UNION ALL
+                SELECT t.id,t.space,s.org,s.kind,p.depth+1 FROM parents p JOIN tasks a ON a.child=p.id JOIN threads t ON t.id=a.parent JOIN spaces s ON s.id=t.space
+                WHERE p.depth<7 AND p.kind!='bot' AND (s.kind='bot' OR (s.org=p.org AND t.archived=0))
+            ) SELECT space,(SELECT space FROM parents WHERE kind='bot' AND depth>0 LIMIT 1) FROM parents WHERE depth=0",
+            [id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Unknown conversation")?;
         self.space(&space)?;
+        if space == "today" && model::active_today(self.db)?.as_deref() != Some(id) {
+            return Err("Outside device scope".into());
+        }
         if let Some(bot) = bot {
             self.space(&bot)?;
         }
@@ -117,6 +137,29 @@ impl Rpc<'_> {
             "workspace_state" | "workspace_sync" => {
                 self.snapshot(cmd == "workspace_sync", &args["request"])
             }
+            "ticket_review"
+            | "ticket_cancel"
+            | "ticket_commit"
+            | "storage_review"
+            | "storage_clean_reviewed"
+            | "connector_draft_review"
+            | "connector_draft_decide"
+            | "addon_draft_review"
+            | "addon_draft_decide" => self.card(cmd, args),
+            "session_git" => {
+                let ids: Vec<String> = parse(args["ids"].clone())?;
+                if ids.len() > 12 {
+                    return Err("Choose at most 12 conversations.".into());
+                }
+                for id in &ids {
+                    self.session(id)?;
+                }
+                crate::organizations::renderer_git::session_git_for(
+                    &self.root,
+                    ids,
+                    args["pr"].as_bool(),
+                )
+            }
             "organizations" => self.organizations(),
             "bots" => Ok(self.snapshot(false, &Value::Null)?["bots"].take()),
             "model_tiers" if args["operation"] == "get" => self.tiers(),
@@ -126,10 +169,19 @@ impl Rpc<'_> {
             }
             "read_app_data" if args["key"] == "journal" => self.journal(),
             "list_routines" => self.routines(),
+            "chat_routine" => self.routine_card(args),
+            "code_view" | "project_diff" => self.code(cmd, args),
+            "cloud_build_prepare"
+            | "cloud_build_commit"
+            | "cloud_release_prepare"
+            | "cloud_release_commit"
+            | "github_actions_prepare"
+            | "github_actions_commit" => self.change_deployment(cmd, args),
             "project_artifacts"
             | "preview_list"
             | "preview_open"
             | "preview_create"
+            | "artifact_preview"
             | "attachment_media"
             | "attachment_image"
             | "project_memories"
@@ -148,6 +200,19 @@ impl Rpc<'_> {
             | "cloud_release_list"
             | "cloud_build_list"
             | "cloud_build_regions" => self.deployment(cmd, args),
+            "bot_route" => {
+                let id = field(args, "sessionId")?;
+                self.session(id)?;
+                model::query(
+                    self.db,
+                    Query::LeadRoute {
+                        id: id.into(),
+                        runner: parse(args["provider"].clone())?,
+                        manual: args["manual"] == true,
+                    },
+                )
+            }
+            "bot_suggestions" => self.suggestions(args),
             "bot_control" => self.bot(args),
             "reply_snapshot" => {
                 let id = field(args, "sessionId")?;
@@ -177,6 +242,20 @@ impl Rpc<'_> {
             "preview_create" => {
                 self.write()?;
                 previews::create(root, self.previews, self.origin, id, field(args, "path")?)
+            }
+            "artifact_preview" => {
+                let session = args["sessionId"].as_str();
+                if let Some(session) = session {
+                    if self.session(session)? != id {
+                        return Err("Wrong project".into());
+                    }
+                }
+                let path = field(args, "path")?;
+                let (bytes, mime) = renderer_files::conversation_media(root, id, session, path)?;
+                Ok(Value::String(format!(
+                    "data:{mime};base64,{}",
+                    STANDARD.encode(bytes)
+                )))
             }
             "attachment_image" | "attachment_media" => {
                 Ok(Value::String(renderer_files::attachment(
@@ -231,22 +310,40 @@ impl Rpc<'_> {
         }
         Ok(json!({"commands":commands,"agents":[],"servers":[],"note":""}))
     }
-    fn organizations(&self) -> Result<Value> {
-        let directory = self
+    fn directory(&self) -> Result<Vec<Value>> {
+        let mut directory = self
             .root
             .read("organizations")
             .map_err(|e| e.to_string())?
-            .unwrap_or_default();
-        let rows = directory["organizations"].as_array();
+            .unwrap_or_else(|| json!({"organizations":[{"id":"personal","name":"Personal"}]}));
+        match directory["organizations"].take() {
+            Value::Array(rows) => Ok(rows),
+            _ => Err("Invalid organization directory".into()),
+        }
+    }
+    fn shares_all(&self) -> Result<bool> {
+        let rows = self.directory()?;
+        Ok(!rows.is_empty()
+            && rows.iter().all(|row| {
+                row["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && self.org(id).is_ok())
+            }))
+    }
+    fn organizations(&self) -> Result<Value> {
+        let rows = self.directory()?;
         Ok(Value::Array(
             self.device
                 .orgs
                 .iter()
                 .map(|org| {
                     let name = rows
-                        .and_then(|rows| rows.iter().find(|r| r["id"] == *org))
+                        .iter()
+                        .find(|r| r["id"] == *org)
                         .and_then(|r| r["name"].as_str())
-                        .unwrap_or(org);
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty() && uuid::Uuid::parse_str(name).is_err())
+                        .unwrap_or("알 수 없는 조직");
                     json!({"id":org,"name":name})
                 })
                 .collect(),

@@ -12,6 +12,7 @@ import { rendererSettings, rendererTiers } from "./host-settings";
 import { skillCommand } from "./host-skills";
 import { connectorResources, engineCapabilities, sessionServers } from "./host-tools";
 import { botOwner, readWorkspace, visibleOrganizations, workspaceSnapshot } from "./host-workspace";
+import { noticeLink } from "./inbox-notice-map";
 import { ORGS } from "./orgs";
 import type { Memory } from "./workspace";
 import type { SyncRequest } from "./workspace-sync";
@@ -311,19 +312,12 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     case "preview_remove":
       return invoke("remote_control", { action: { kind: "revokePreview", id: args.id } });
     case "inbox_open": {
-      const service = await invoke<string>("inbox_action", {
-        request: { kind: "service", organization: args.org, id: Number(args.id) },
+      const original = await invoke<{ service: string; url: string | null }>("inbox_action", {
+        request: { kind: "original", organization: args.org, id: Number(args.id) },
       });
-      const urls: Record<string, string> = {
-        slack: "https://app.slack.com/",
-        gmail: "https://mail.google.com/",
-        notion: "https://www.notion.so/",
-        figma: "https://www.figma.com/files/",
-        telegram: "https://web.telegram.org/",
-        calendar: "https://calendar.google.com/",
-      };
-      if (!urls[service]) throw Error("이 수집 소스에는 등록된 서비스 주소가 없어요.");
-      return invoke("chrome_open_url", { organizationId: args.org, url: urls[service] });
+      const url = noticeLink(original.service, original.url);
+      if (!url) throw Error("이 알림의 원문 주소를 확인할 수 없어요.");
+      return invoke("chrome_open_url", { organizationId: args.org, url });
     }
     case "inbox_save": {
       const src = args.source as { org: string; id: string; enabled: boolean };
@@ -371,6 +365,15 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       );
       return Object.fromEntries(results);
     }
+    case "bot_route":
+      return invoke("workspace_query", {
+        request: {
+          kind: "leadRoute",
+          id: args.sessionId,
+          runner: args.provider,
+          manual: args.manual === true,
+        },
+      });
     case "model_tiers":
       return rendererTiers(args.operation, args.input);
     case "update_preferences":
@@ -480,12 +483,16 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         | {
             id?: string;
             ids?: string[];
+            gateId?: string;
+            notice?: number;
+            approve?: boolean;
             org?: string;
             organization?: string;
             revision?: number;
             patch?: unknown;
             projectId?: string;
             requestId?: string;
+            sessionId?: string;
             prompt?: string;
           }
         | undefined;
@@ -538,6 +545,22 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         const bot = input.id;
         const organization = botOwner(bot);
         const operation = String(args.operation);
+        if (operation === "watchAlert") {
+          const result = await invoke<{ sessionId: string; queued: boolean }>("today_control", {
+            organization,
+            action: { kind: "bot", operation: { kind: "watchAlert", bot, notice: input.notice } },
+          });
+          if (result.queued) await invoke("workspace_drain", { id: result.sessionId });
+          return result;
+        }
+        if (operation === "decideNext" && input.gateId && typeof input.approve === "boolean")
+          return invoke("today_control", {
+            organization,
+            action: {
+              kind: "bot",
+              operation: { kind: "decideNext", bot, id: input.gateId, approve: input.approve },
+            },
+          });
         if (["save", "pause", "activate", "get"].includes(operation))
           return invoke("today_control", {
             organization,
@@ -553,6 +576,20 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             },
           });
         if (operation === "run") {
+          if (input.sessionId !== undefined) {
+            const task = await invoke<{ sessionId: string; started: boolean }>("workspace_mutate", {
+              request: {
+                kind: "resumeTask",
+                bot,
+                project: input.projectId || args.projectId,
+                child: input.sessionId,
+                text: input.prompt,
+                request: input.requestId,
+              },
+            });
+            if (task.started) ignoreOptional(invoke("workspace_drain", { id: task.sessionId }));
+            return task;
+          }
           const { sessionId } = await invoke<{ sessionId: string }>("today_control", {
             organization,
             action: { kind: "bot", operation: { kind: "openChat", bot } },

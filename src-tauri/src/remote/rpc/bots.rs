@@ -13,6 +13,51 @@ impl Rpc<'_> {
             today::dispatch(self.db, org, action)
         }
     }
+    pub(super) fn suggestions(&mut self, args: &Value) -> Result<Value> {
+        if !self.shares_all()? {
+            return Err("봇 제안은 모든 조직을 공유한 기기에서만 볼 수 있어요.".into());
+        }
+        let operation = field(args, "operation")?;
+        match operation {
+            "list" => {
+                let mut rows = Vec::new();
+                for org in self.directory()? {
+                    let org = field(&org, "id")?;
+                    let group =
+                        self.bot_operation(org, json!({"kind":"suggestions","operation":"list"}))?;
+                    rows.extend(
+                        group
+                            .as_array()
+                            .ok_or("Invalid suggestion list")?
+                            .iter()
+                            .cloned(),
+                    );
+                }
+                return Ok(Value::Array(rows));
+            }
+            "draft" => {}
+            "accept" | "dismiss" => self.write()?,
+            _ => return Err("Unsupported suggestion action".into()),
+        }
+        let raw = field(args, "id")?;
+        let id = raw
+            .strip_prefix("proposal-")
+            .unwrap_or(raw)
+            .parse::<i64>()
+            .map_err(|_| "Invalid proposal")?;
+        let org: String = self
+            .db
+            .query_row(
+                "SELECT org FROM bot_proposals WHERE id=? AND state='pending'",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(|_| "Choose a pending suggestion.")?;
+        self.bot_operation(
+            &org,
+            json!({"kind":"suggestions","operation":operation,"id":id,"patch":args["patch"]}),
+        )
+    }
     pub(super) fn bot(&mut self, args: &Value) -> Result<Value> {
         let input = &args["input"];
         let op = field(args, "operation")?;
@@ -55,6 +100,7 @@ impl Rpc<'_> {
             let proposal = number.parse::<i64>().map_err(|_| "Invalid request")?;
             let space = field(args, "projectId")?;
             let org = self.space(space)?;
+            let org = if space == "today" { "personal" } else { &org };
             let approve = match op {
                 "get" => None,
                 "activate" => Some(true),
@@ -67,7 +113,7 @@ impl Rpc<'_> {
             if let Some(target) = organization {
                 self.org(target)?;
             }
-            return self.bot_operation(&org,json!({"kind":"creationCard","space":space,"proposal":proposal,"approve":approve,"organization":organization}));
+            return self.bot_operation(org,json!({"kind":"creationCard","space":space,"proposal":proposal,"approve":approve,"organization":organization}));
         }
         let org = self.space(bot)?;
         let project = input["projectId"]
@@ -80,6 +126,12 @@ impl Rpc<'_> {
             }
         }
         match op {
+            "watchAlert"=>{
+                let result=self.bot_operation(&org,json!({"kind":"watchAlert","bot":bot,"notice":input["notice"]}))?;
+                if result["queued"]==true{(self.host.resume)(field(&result,"sessionId")?.into());}
+                Ok(result)
+            }
+            "decideNext" => self.bot_operation(&org,json!({"kind":"decideNext","bot":bot,"id":field(input,"gateId")?,"approve":input["approve"]})),
             "chat" => self.bot_operation(&org, json!({"kind":"openChat","bot":bot})),
             "save" | "pause" | "activate" | "get" => {
                 let settings = json!({"kind":"rendererSettings","bot":bot,"op":op,"revision":input["revision"],"patch":input["patch"]});
@@ -88,6 +140,21 @@ impl Rpc<'_> {
             "run" => {
                 let request = field(input, "requestId")?;
                 let text = field(input, "prompt")?;
+                if input.get("sessionId").is_some() {
+                    let child = field(input, "sessionId")?;
+                    self.session(child)?;
+                    let result = self.mutate(model::Mutation::ResumeTask {
+                        bot: bot.into(),
+                        project: project.ok_or("Choose a project")?.into(),
+                        child: child.into(),
+                        text: text.into(),
+                        request: request.into(),
+                    })?;
+                    if result["started"] == true {
+                        (self.host.resume)(child.into());
+                    }
+                    return Ok(result);
+                }
                 let chat = self.bot_operation(&org, json!({"kind":"openChat","bot":bot}))?;
                 let details = self.bot_operation(&org, json!({"kind":"details","bot":bot}))?;
                 let mut id = field(&chat, "sessionId")?.to_string();

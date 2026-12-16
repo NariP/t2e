@@ -17,11 +17,16 @@ type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-const SCHEMA:&str="CREATE TABLE IF NOT EXISTS background_commands(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,recipe TEXT NOT NULL,script TEXT NOT NULL,cwd TEXT NOT NULL,state TEXT NOT NULL,pid INTEGER,started INTEGER,output TEXT NOT NULL DEFAULT '',code INTEGER);CREATE INDEX IF NOT EXISTS background_queue ON background_commands(state);";
+pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS background_commands(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,recipe TEXT NOT NULL,script TEXT NOT NULL,cwd TEXT NOT NULL,state TEXT NOT NULL,pid INTEGER,started INTEGER,output TEXT NOT NULL DEFAULT '',code INTEGER);CREATE INDEX IF NOT EXISTS background_queue ON background_commands(state);
+CREATE TRIGGER IF NOT EXISTS background_receipt AFTER UPDATE OF state ON background_commands
+WHEN old.state IN ('running','starting') AND new.state IN ('complete','failed','interrupted')
+BEGIN
+    INSERT INTO async_results(thread,kind,target,summary) VALUES(new.thread,'background',new.id,
+    new.recipe||' · '||new.state||coalesce(', exit '||new.code,'')||char(10)||substr(new.output,-2000))
+    ON CONFLICT(thread,kind,target) DO UPDATE SET summary=excluded.summary;
+END;";
 fn open(root: &Path) -> Result<Connection> {
-    let db = model::database(root)?;
-    db.execute_batch(SCHEMA).map_err(err)?;
-    Ok(db)
+    model::database(root)
 }
 fn recipes(cwd: &Path) -> Result<BTreeMap<String, String>> {
     let p = cwd.join("package.json");
@@ -118,7 +123,16 @@ fn finish(
     }
     tx.commit().map_err(err)
 }
-fn recover(db: &mut Connection) -> Result<()> {
+pub(crate) fn next(db: &Connection) -> Result<Option<i64>> {
+    if !installed(db)? {
+        return Ok(None);
+    }
+    db.query_row("SELECT min(CASE WHEN state='queued' THEN unixepoch()+2 ELSE min(started+?1,unixepoch()+5) END) FROM background_commands WHERE state IN ('queued','starting','running')",[LIMIT_SECONDS],|r|r.get(0)).map_err(err)
+}
+pub(crate) fn recover(db: &mut Connection) -> Result<()> {
+    if !installed(db)? {
+        return Ok(());
+    }
     let active: Vec<(String, Option<i32>)> = {
         let mut s=db.prepare("SELECT id,pid FROM background_commands WHERE state IN('running','starting') AND started<unixepoch()-30").map_err(err)?;
         let rows = s
@@ -128,7 +142,7 @@ fn recover(db: &mut Connection) -> Result<()> {
     };
     let late: Vec<(String, Option<i32>)> = {
         let mut s = db
-            .prepare("SELECT id,pid FROM background_commands WHERE state='running' AND started<unixepoch()-?")
+            .prepare("SELECT id,pid FROM background_commands WHERE state IN ('running','starting') AND started<=unixepoch()-?")
             .map_err(err)?;
         let rows = s
             .query_map([LIMIT_SECONDS], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -154,6 +168,19 @@ fn recover(db: &mut Connection) -> Result<()> {
                 "The worker stopped. Review the project output before retrying.",
             )?
         }
+    }
+    Ok(())
+}
+pub(crate) fn refill(root: &Path, db: &Connection, app: &tauri::AppHandle) -> Result<()> {
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM background_commands WHERE state='queued')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(err)?
+    {
+        dispatch(root, &std::env::current_exe().map_err(err)?, Some(app))?;
     }
     Ok(())
 }
@@ -321,7 +348,27 @@ fn work(root: &Path, id: &str, program: &Path) -> Result<()> {
     let Some((thread, cwd, recipe, script)) = row else {
         return Ok(());
     };
-    match execute(root, &thread, &cwd, &recipe, &script) {
+    let (done, watch) = std::sync::mpsc::channel::<()>();
+    let profile = root.to_owned();
+    let job = id.to_owned();
+    thread::spawn(move || {
+        if matches!(
+            watch.recv_timeout(std::time::Duration::from_secs(LIMIT_SECONDS as u64)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ) {
+            if let Ok(mut db) = open(&profile) {
+                if let Err(error) =
+                    finish(&mut db, &job, "failed", None, "Stopped after two hours.")
+                {
+                    eprintln!("Background timeout: {error}");
+                }
+            }
+            kill_group(i32::try_from(std::process::id()).ok());
+        }
+    });
+    let result = execute(root, &thread, &cwd, &recipe, &script);
+    drop(done);
+    match result {
         Ok((code, out)) => finish(
             &mut db,
             id,
@@ -360,13 +407,15 @@ pub async fn project_background(
 ) -> Result<Value> {
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        handle_with(
+        let result = handle_with(
             &root,
             &thread,
             action,
             &std::env::current_exe().map_err(err)?,
             Some(&app),
-        )
+        );
+        crate::jobs::start_wakes(&app, &root);
+        result
     })
     .await
     .map_err(err)?

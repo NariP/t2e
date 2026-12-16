@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
+import { build, transformSync } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -11,6 +12,14 @@ const bundle = build({
     loader: "tsx",
     contents: `
       import {createRoot} from "react-dom/client";
+      import {CloudBuildApprovals} from "./components/cloud-build-approvals";
+      window.approvals = (org,canExecute) => createRoot(document.getElementById("root")).render(<CloudBuildApprovals org={org} project="sample" accountId="cloud" canExecute={canExecute} />);
+      import {gitOp} from "./lib/session-git";
+      window.gitOp = gitOp;
+      import {openBotPage} from "./lib/bots";
+      import {openCaptureSource} from "./lib/capture-records";
+      window.openBotPage=openBotPage;
+      window.openCaptureSource=openCaptureSource;
       import RemoteApp from "./components/remote-app";
       import {QRCodeSVG} from "qrcode.react";
       import {renderToStaticMarkup} from "react-dom/server";
@@ -141,6 +150,7 @@ test("remote settings render the pairing URL as a QR and copy the raw digits", a
   const modules = (root: ParentNode) =>
     root.querySelector("svg path:last-child")?.getAttribute("d");
   assert.ok(modules(expected));
+  await view.find(() => view.doc.querySelector(".pair-code > svg"), "pairing QR code");
   assert.equal(modules(view.doc.querySelector(".pair-code")), modules(expected));
   await view.click("코드 복사");
   assert.equal(copied, "12345678");
@@ -169,5 +179,617 @@ test("RemoteApp fills leading zeros and scrubs pairing credentials without losin
     assert.equal(w.location.search, "?project=test");
     assert.equal(w.location.hash, "");
     assert.ok(view.doc.querySelector('img[src="/brand/t2e-face-128.webp"][alt="티투이"]'));
+  }
+});
+
+const first = "aaaaaaaa-1111-4222-8333-444444444444";
+const second = "bbbbbbbb-1111-4222-8333-444444444444";
+async function paired(t: TestContext, full: boolean, writable: boolean, withBot = false) {
+  const view = mountDesktop(
+    (await bundle).outputFiles[0].text,
+    {},
+    { path: "/remote", visible: true },
+  );
+  t.after(() => view.close());
+  const w = view.doc.defaultView;
+  w.HTMLCanvasElement.prototype.getContext = () => null;
+  const calls = new Set<string>();
+  const organizations = full ? [first, second, "personal"] : [first];
+  const projects: { id: string; name: string; org: string; path: string; assistant?: boolean }[] = [
+    { id: "project", name: "Notes", org: first, path: "" },
+  ];
+  projects.push({ id: `today:${first}`, name: "Legacy", org: first, path: "", assistant: true });
+  if (full) projects.push({ id: "today", name: "오늘", org: "all", path: "", assistant: true });
+  const session = {
+    id: "desktop",
+    projectId: "today",
+    provider: "codex",
+    title: "Daily",
+    messages: [],
+    status: writable ? "idle" : "running",
+    runId: "turn",
+    updatedAt: "2026-01-01",
+    activities: [],
+    approvals: [{ id: "approval", kind: "approval", title: "Approve?", details: "" }],
+    settingsHistory: [],
+    context: "",
+  };
+  const task = {
+    ...session,
+    id: "nested",
+    projectId: "project",
+    title: "Task",
+    kind: "bot-task",
+    botId: "writer",
+    approvals: [{ id: "nested-request", kind: "approval", title: "Nested task?", details: "" }],
+  };
+  const botChat = {
+    ...session,
+    id: "chat",
+    projectId: "writer",
+    title: "Writer",
+    botId: "writer",
+    kind: "bot-chat",
+    approvals: [],
+  };
+  const source = {
+    ...session,
+    id: "source",
+    projectId: "project",
+    title: "Source",
+    approvals: [],
+    provider: "claude",
+    model: "opus",
+    permissionMode: "ask",
+  };
+  if (withBot) projects.push({ id: "writer", org: first, path: "", name: "Writer" });
+  const sessions = full ? [session] : [];
+  if (withBot) sessions.push(task, botChat, source);
+  const decisions: string[] = [];
+  const messages = [{ id: "1", role: "user", text: "From desktop", request: "previous" }];
+  const sent: {
+    prompt: string;
+    projectId: string;
+    sessionId: string;
+    permissionMode: string;
+    model: string;
+    provider: string;
+  }[] = [];
+  let name = "First Team";
+  let syncError = 0;
+  const frames: string[] = [];
+  new w.MutationObserver(() => frames.push(view.doc.body.textContent)).observe(view.doc.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+  w.fetch = async (url: string, init: RequestInit) => {
+    const { command, args } = JSON.parse(String(init.body));
+    const ok = (value: unknown) => ({ ok: true, json: async () => value });
+    if (url === "/api/command") return ok({ organizations, writable });
+    calls.add(command);
+    const result = (value: unknown) => ok({ result: value });
+    if (command === "organizations") {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return result(
+        [
+          { id: first, name },
+          { id: "personal", name: "Personal" },
+          { id: second, name: second },
+        ].filter((row) => organizations.includes(row.id)),
+      );
+    }
+    if (command === "bot_control") {
+      if (args.operation === "decideNext") decisions.push(args.input.gateId);
+      return result({ sessionId: "chat" });
+    }
+    if (command === "start_work") {
+      sent.push(args);
+      messages.push({
+        id: String(messages.length + 1),
+        role: "user",
+        text: args.prompt,
+        request: args.clientMessageId,
+      });
+      return result(session.id);
+    }
+    if (command === "workspace_sync" && syncError) {
+      return {
+        ok: false,
+        status: syncError,
+        json: async () => ({
+          error:
+            syncError === 400
+              ? "Choose a pending suggestion."
+              : "This action is unavailable for this device",
+        }),
+      };
+    }
+    if (command === "workspace_sync")
+      return result({
+        epoch: "test",
+        revision: 1,
+        reset: true,
+        projects,
+        sessions,
+        bots: [
+          {
+            id: "writer",
+            responsibility: "Draft",
+            name: "Writer",
+            org: first,
+            scope: { kind: "orgs", orgs: [first] },
+            status: "active",
+            sessionIds: withBot ? ["nested"] : [],
+            chatSessionId: withBot ? "chat" : undefined,
+            next: withBot
+              ? [
+                  {
+                    id: "gate",
+                    phase: "review",
+                    text: "Review next",
+                    recommendation: "Wait",
+                    risk: "read",
+                  },
+                ]
+              : [],
+            chatHistory: [],
+            taskInfo: {},
+            plans: [],
+            order: 0,
+          },
+        ],
+        order: { projects: projects.map((p) => p.id), sessions: sessions.map((s) => s.id) },
+        details: Object.hasOwn(args.request.details, "desktop")
+          ? [
+              {
+                id: "desktop",
+                metadata: session,
+                reset: true,
+                messageCount: messages.length,
+                messages: messages.map((message, index) => ({ index, message })),
+              },
+            ]
+          : [],
+      });
+    if (command === "reply_snapshot")
+      return result({
+        sessionId: args.sessionId,
+        runId: "turn",
+        sequence: 1,
+        updatedAt: "2026-01-01T00:00:01Z",
+        messages: [{ id: "live:turn", role: "assistant", text: "Live answer" }],
+      });
+    if (command === "project_memories")
+      return result([
+        { id: "10", projectId: "project", title: "Memory", content: "Notes", kind: "note" },
+      ]);
+    if (command === "code_view") {
+      if (args.what === "file") return result({ after: { text: "Phone example" } });
+      return result({ files: [{ path: "notes.txt" }] });
+    }
+    if (command === "project_diff")
+      return result({ status: "M notes.txt", diff: "+ Example diff" });
+    if (command === "deployment_dashboard")
+      return result({
+        org: args.org,
+        accounts: [
+          {
+            account: { id: "cloud", label: "Release account", service: "vercel", org: args.org },
+            rows: [],
+            groups: [],
+            checkedAt: null,
+          },
+        ],
+      });
+    if (command === "answer_work") {
+      if (args.sessionId === "nested" && args.approvalId === "nested-request" && args.allow) {
+        decisions.push(args.sessionId);
+        task.approvals = [];
+      }
+      const isApproved =
+        args.sessionId === "desktop" && args.approvalId === "approval" && args.allow;
+      if (isApproved) session.approvals = [];
+      return result({});
+    }
+    if (command === "inbox_state") return result({ items: [], sources: [] });
+    return result([]);
+  };
+  w.phone();
+  return {
+    ...view,
+    calls,
+    sent,
+    frames,
+    decisions,
+    rejectSync(status: number) {
+      syncError = status;
+      w.dispatchEvent(new w.Event("online"));
+    },
+    rename() {
+      name = "Renamed Team";
+      w.dispatchEvent(new w.Event("online"));
+    },
+  };
+}
+
+function checkPhoneCommands(calls: Set<string>) {
+  const rpc = ["rpc.rs", "rpc/actions.rs"]
+    .map((file) => readFileSync(resolve(src, "../../src-tauri/src/remote", file), "utf8"))
+    .join("\n");
+  for (const command of calls)
+    assert.match(rpc, new RegExp(`"${command}"\\s*(?:\\||=>|if )`), command);
+}
+
+test("phone keeps a draft after 403 and unpairs after 401", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const w = view.doc.defaultView;
+  const input = view.doc.querySelector(".remote-compose-dock textarea");
+  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
+    input,
+    "Draft",
+  );
+  input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  view.rejectSync(400);
+  await view.find(() => view.doc.querySelector(".remote-sync-notice"), "business error");
+  assert.match(
+    view.doc.querySelector(".remote-sync-notice").textContent,
+    /Choose a pending suggestion/u,
+  );
+  view.rejectSync(403);
+  await view.find(() => {
+    const notice = view.doc.querySelector(".remote-sync-notice");
+    return notice && !notice.textContent.includes("Choose a pending suggestion");
+  }, "access notice");
+  assert.equal(view.doc.querySelector(".remote-compose-dock textarea").value, "Draft");
+  view.rejectSync(401);
+  await view.find(() => view.doc.body.textContent.includes("연결 코드를 입력"), "unpaired");
+  assert.ok(!view.doc.querySelector(".remote-compose-dock textarea"));
+});
+test("a bot link opens next approvals and answers delegated tasks on the right thread", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  view.doc.defaultView.openBotPage("writer");
+  await view.find(() => view.doc.body.textContent.includes("Review next"), "next gate");
+  view.doc.querySelector(".bot-next-approval button").click();
+  await view.find(() => view.decisions.includes("gate"), "gate decision");
+  await view.find(() => view.doc.body.textContent.includes("Nested task?"), "nested approval");
+  await view.click("이번만 허용");
+  await view.find(() => view.decisions.includes("nested"), "nested decision");
+});
+test("source links reset model and permission before sending", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  w.openCaptureSource({ sessionId: "source", messageId: "1" });
+  await view.find(() => w.location.search.includes("source"), "source conversation");
+  const input = view.doc.querySelector(".remote-compose-dock textarea");
+  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
+    input,
+    "from card",
+  );
+  input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  await view.click("전송");
+  await view.find(() => view.sent.length > 0, "source send");
+  const { sessionId, provider, permissionMode, model } = view.sent[0];
+  assert.deepEqual(
+    { sessionId, provider, permissionMode, model },
+    { sessionId: "source", provider: "claude", permissionMode: "ask", model: "opus" },
+  );
+});
+test("partial phone loads names before rendering and explains why Today is unavailable", async (t) => {
+  const view = await paired(t, false, true);
+  await view.click("메뉴 열기");
+  await view.find(
+    () => view.doc.querySelector(".remote-drawer nav > section > div > h3"),
+    "project group",
+  );
+  assert.match(view.doc.body.textContent, /오늘을 쓰려면 모든 조직을 공유해 다시 연결해 주세요/);
+  assert.doesNotMatch(view.doc.body.textContent, /오늘 대화|Legacy/);
+  assert.equal(view.doc.querySelectorAll(".remote-folder").length, 1);
+  assert.equal(view.doc.querySelector(".remote-heading small").textContent, "First Team / Notes");
+  assert.equal(
+    view.doc.querySelector(".remote-drawer nav > section > div > h3").textContent,
+    "First Team",
+  );
+  assert.equal(view.doc.querySelector(".remote-bots h4").textContent, "First Team");
+  view.rename();
+  await view.find(
+    () => view.doc.querySelector(".remote-bots h4")?.textContent === "Renamed Team",
+    "bot group rename",
+  );
+  await view.find(() => view.doc.body.textContent.includes("Renamed Team"), "renamed organization");
+  assert.ok(view.frames.every((frame) => !frame.includes(first) && !frame.includes(second)));
+  assert.ok(view.calls.has("organizations"));
+  checkPhoneCommands(view.calls);
+});
+
+test("read-only phone opens one global Today and streams the desktop reply", async (t) => {
+  const view = await paired(t, true, false);
+  await view.click("메뉴 열기");
+  await view.button("오늘 대화");
+  assert.equal(view.doc.body.textContent.match(/오늘 대화/g)?.length, 1);
+  assert.match(view.doc.body.textContent, /알 수 없는 조직/);
+  assert.ok(view.frames.every((frame) => !frame.includes(first) && !frame.includes(second)));
+  await view.click("오늘 대화");
+  await view.find(() => view.doc.body.textContent.includes("Live answer"), "live reply");
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop history");
+  assert.ok(view.doc.querySelector("textarea").disabled);
+  assert.ok(view.calls.has("reply_snapshot"));
+  assert.ok(view.doc.querySelector(".tool-card button").disabled);
+  checkPhoneCommands(view.calls);
+});
+
+test("phone sends consecutive messages to the same desktop Today using numeric message receipts", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop conversation");
+  await view.click("승인·답변");
+  await view.find(() => !view.doc.body.textContent.includes("Approve?"), "desktop approval");
+  assert.ok(view.calls.has("answer_work"));
+  const w = view.doc.defaultView;
+  const set = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set;
+  for (const prompt of ["First message", "Another message"]) {
+    const input = view.doc.querySelector(".remote-compose-dock textarea");
+    set?.call(input, prompt);
+    input.dispatchEvent(new w.Event("input", { bubbles: true }));
+    await view.click("전송");
+    await view.find(() => view.sent.some((s) => s.prompt === prompt), "phone submission");
+    await view.find(() => view.doc.body.textContent.includes(prompt), "sent message");
+  }
+  assert.deepEqual(
+    view.sent.map((s) => [s.projectId, s.sessionId, s.permissionMode]),
+    [
+      ["today", "desktop", "guarded"],
+      ["today", "desktop", "guarded"],
+    ],
+  );
+  checkPhoneCommands(view.calls);
+});
+
+test("deployment picker renders the shared name and refreshes without displaying its ID", async (t) => {
+  const view = await paired(t, true, false);
+  await view.click("메뉴 열기");
+  await view.click("배포");
+  const picker = await view.find(
+    () => view.doc.querySelector(".remote-deployments [role=combobox]"),
+    "deployment organization",
+  );
+  assert.match(picker.textContent, /First Team/);
+  view.rename();
+  await view.find(
+    () => picker.textContent.includes("Renamed Team"),
+    "deployment organization rename",
+  );
+  assert.ok(view.frames.every((frame) => !frame.includes(first) && !frame.includes(second)));
+  checkPhoneCommands(view.calls);
+});
+
+test("mobile deployment and project controls call registered phone commands", () => {
+  const commands = new Set<string>();
+  const screens = [
+    "components/remote-app.tsx",
+    "components/remote-code.tsx",
+    "components/deployment-dashboard.tsx",
+    "components/cloud-build-approvals.tsx",
+    "components/cloud-releases.tsx",
+    "components/github-actions.tsx",
+    "components/chat-blocks/git.tsx",
+    "components/chat-blocks/routine.tsx",
+    "components/capture-panel.tsx",
+    "components/project-context-panel.tsx",
+    "lib/code-view.ts",
+    "lib/project-memories.ts",
+    "lib/session-git.ts",
+    "lib/records.ts",
+  ];
+  for (const file of screens) {
+    const raw = readFileSync(resolve(src, file), "utf8");
+    const { code } = transformSync(raw, { loader: file.endsWith(".tsx") ? "tsx" : "ts" });
+    const helpers: Record<string, string> = {
+      "lib/session-git.ts": "gitOp",
+      "lib/records.ts": "mutateRecord",
+    };
+    const helper = helpers[file];
+    const source = helper ? code.slice(code.indexOf(`function ${helper}(`)) : code;
+    for (const match of source.matchAll(
+      /\b(?:call|poll)\(\s*(?:[\w.]+\s*\?\s*"([a-z_]+)"\s*:\s*)?"([a-z_]+)"/gu,
+    )) {
+      if (match[1]) commands.add(match[1]);
+      commands.add(match[2]);
+    }
+  }
+  for (const name of [
+    "cloud_build_prepare",
+    "cloud_build_commit",
+    "cloud_release_prepare",
+    "cloud_release_commit",
+    "github_actions_prepare",
+    "github_actions_commit",
+    "chat_routine",
+    "chat_routine_toggle",
+    "save_routine",
+    "git_op",
+    "code_view",
+    "project_diff",
+    "mutate_app_record",
+    "save_project_memory",
+    "delete_project_memory",
+  ])
+    assert.ok(commands.has(name), name);
+  checkPhoneCommands(commands);
+});
+
+test("phone Git reviews the preview before submitting its confirmation token", async (t) => {
+  const view = await paired(t, false, true);
+  const w = view.doc.defaultView;
+  const requests: Record<string, unknown>[] = [];
+  let approve = false;
+  const fetch = w.fetch;
+  w.fetch = async (url: string, init: RequestInit) => {
+    const { command, args } = JSON.parse(String(init.body));
+    if (command !== "git_op") return fetch(url, init);
+    requests.push(args);
+    const result = args.token
+      ? { result: "done" }
+      : { token: "reviewed", subject: { branch: "topic" } };
+    return { ok: true, json: async () => ({ result }) };
+  };
+  w.confirm = (text: string) => {
+    assert.match(text, /topic/);
+    return approve;
+  };
+  await assert.rejects(w.gitOp("session", "reset"), /취소/);
+  assert.equal(requests.length, 1);
+  approve = true;
+  assert.equal((await w.gitOp("session", "reset")).result, "done");
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].token, "reviewed");
+});
+
+test("phone memory editor is available only to writable devices", async (t) => {
+  for (const writable of [true, false]) {
+    const view = await paired(t, false, writable);
+    await view.click("메뉴 열기");
+    await view.click("메모리");
+    await view.find(() => view.calls.has("project_memories"), "memories");
+    assert.equal(view.doc.body.textContent.includes("메모리 추가"), writable);
+    if (writable) {
+      await view.click("메모리 추가");
+      for (const [label, value] of [
+        ["메모리 제목", "Example"],
+        ["메모리 내용", "Draft"],
+      ]) {
+        const input = view.doc.querySelector(`[aria-label="${label}"]`);
+        assert.ok(input);
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set?.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
+      }
+      await view.click("저장");
+      await view.find(() => view.calls.has("save_project_memory"), "save memory");
+      await view.click("삭제");
+      assert.ok(!view.calls.has("delete_project_memory"));
+      await view.click("삭제 확인");
+      await view.find(() => view.calls.has("delete_project_memory"), "delete memory");
+    }
+    checkPhoneCommands(view.calls);
+  }
+});
+
+test("the phone deployment menu offers cloud releases without a previous chat and keeps Compose on Mac", async (t) => {
+  const view = await paired(t, false, true);
+  await view.click("메뉴 열기");
+  await view.click("배포");
+  await view.find(() => view.calls.has("deployment_dashboard"), "deployment request");
+  await view.find(() => view.doc.querySelector(".release-controls"), "release controls");
+  assert.match(view.doc.body.textContent, /Release account/);
+  assert.match(view.doc.body.textContent, /Mac에서/);
+  checkPhoneCommands(view.calls);
+});
+
+test("the phone opens a project's code from Today, which has no folder of its own", async (t) => {
+  const view = await paired(t, true, true);
+  await view.click("메뉴 열기");
+  await view.click("코드 보기");
+  await view.find(() => view.doc.querySelector('[aria-label="코드를 볼 곳"]'), "place picker");
+  await view.click("notes.txt");
+  await view.find(() => view.doc.body.textContent.includes("Phone example"), "file text");
+  checkPhoneCommands(view.calls);
+});
+
+test("read-only phone opens changes, a file and the project diff without writing", async (t) => {
+  const view = await paired(t, false, false);
+  await view.click("메뉴 열기");
+  await view.click("코드 보기");
+  await view.click("notes.txt");
+  await view.find(() => view.doc.body.textContent.includes("Phone example"), "file text");
+  await view.click("프로젝트 변경점");
+  await view.find(() => view.doc.body.textContent.includes("+ Example diff"), "project diff");
+  assert.ok(!view.calls.has("git_op"));
+  checkPhoneCommands(view.calls);
+});
+
+test("Cloud Build on a phone sends a ticket only after explicit confirmation", async (t) => {
+  for (const writable of [false, true]) {
+    const view = mountDesktop(
+      (await bundle).outputFiles[0].text,
+      {},
+      { path: "/remote", visible: true },
+    );
+    t.after(() => view.close());
+    const w = view.doc.defaultView;
+    const calls = new Set<string>();
+    const writes: Record<string, unknown>[] = [];
+    const account = { id: "cloud", identity: "mock", label: "Sample" };
+    const build = {
+      id: "build",
+      project: "sample",
+      region: "global",
+      repository: "Repo",
+      branch: "topic",
+      commit: "1234",
+    };
+    w.fetch = async (url: string, init: RequestInit) => {
+      assert.equal(url, "/api/rpc");
+      const { command, args } = JSON.parse(String(init.body));
+      calls.add(command);
+      const result = (value: unknown) => ({ ok: true, json: async () => ({ result: value }) });
+      if (command === "cloud_build_list")
+        return result({
+          account,
+          org: "work",
+          project: "sample",
+          region: "global",
+          rows: [build],
+          checkedAt: "2026-01-01",
+          canApprove: true,
+        });
+      if (command === "cloud_build_regions") return result({ options: [] });
+      writes.push(args);
+      if (command === "cloud_build_prepare")
+        return result({
+          org: "work",
+          ticket: "one-use",
+          expiresAt: Date.now() + 60000,
+          account,
+          build,
+          decision: "APPROVED",
+        });
+      return result({
+        confirmed: true,
+        decision: "APPROVED",
+        build,
+        message: "done",
+        auditSaved: true,
+      });
+    };
+    w.approvals("work", writable);
+    const approve = await view.find(
+      () => [...view.doc.querySelectorAll("button")].find((el) => el.textContent.trim() === "승인"),
+      "review approval",
+    );
+    assert.equal(approve.disabled, !writable);
+    if (writable) {
+      await view.click("승인");
+      await view.button("승인하고 빌드 시작");
+      assert.ok(view.doc.body.textContent.includes("Work · Sample"));
+      assert.deepEqual(writes, [
+        {
+          org: "work",
+          accountId: "cloud",
+          project: "sample",
+          region: "global",
+          buildId: "build",
+          decision: "APPROVED",
+        },
+      ]);
+      await view.click("승인하고 빌드 시작");
+      await view.find(() => writes.length === 2, "commit ticket");
+      assert.deepEqual(writes[1], { org: "work", accountId: "cloud", ticket: "one-use" });
+    } else assert.deepEqual(writes, []);
+    checkPhoneCommands(calls);
   }
 });

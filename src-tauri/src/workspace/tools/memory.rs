@@ -335,8 +335,8 @@ impl Save {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        if body.is_empty() || body.chars().count() > 1600 {
-            return Err("A memory accepts 1 to 1600 characters.".into());
+        if body.is_empty() || body.chars().count() > 12000 {
+            return Err("A memory accepts 1 to 12000 characters.".into());
         }
         Ok(Some(body))
     }
@@ -553,6 +553,22 @@ mod tests {
         fn list(&self, thread: &str, args: Value) -> Value {
             self.call(thread, "memory_list", args)
         }
+    }
+
+    #[test]
+    fn parity_memory_accepts_twelve_thousand_unicode_characters() {
+        let w = Workspace::new();
+        let text = "한".repeat(12000);
+        let id = w.save("alpha", json!({"content":text}));
+        assert_eq!(w.list("alpha", json!({"id":id}))["content"], text);
+        assert_ne!(
+            w.call(
+                "alpha",
+                "memory_save",
+                json!({"content":format!("{text}x")})
+            )["saved"],
+            true
+        );
     }
 
     #[test]

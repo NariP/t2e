@@ -1,3 +1,4 @@
+pub mod links;
 #[cfg(test)]
 mod tests;
 use crate::profile::ProfileRoot;
@@ -53,7 +54,7 @@ pub struct PairCode {
     expires_in_seconds: u32,
     package_path: PathBuf,
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chrome_pair_start(
     app: AppHandle,
     root: State<'_, ProfileRoot>,
@@ -101,7 +102,7 @@ pub fn pair_start(
         package_path,
     })
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chrome_pair_status(
     root: State<'_, ProfileRoot>,
     organization_id: String,
@@ -109,7 +110,7 @@ pub fn chrome_pair_status(
 ) -> Result<String, String> {
     host::status(&root.0, &organization_id, &profile_id, host::now())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chrome_pair_revoke(
     root: State<'_, ProfileRoot>,
     organization_id: String,
@@ -124,10 +125,11 @@ pub(crate) fn conversation_group(
     thread: &str,
 ) -> Result<(String, String), String> {
     use sha2::{Digest, Sha256};
+    crate::workspace::tools::validate_org(root, org)?;
     let hidden = crate::today::dialogue::privacy(root, org)?;
     let db = crate::workspace::model::database(root)?;
     let (space,title):(String,String)=db.query_row(
-        "SELECT s.id,substr(t.title,1,60) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.org=? AND t.archived=0 AND s.connected=1",
+        "SELECT s.id,substr(t.title,1,60) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND (s.org=? OR (s.kind='today' AND s.id='today' AND s.org='')) AND t.archived=0 AND s.connected=1",
         rusqlite::params![thread,org],
         |r|Ok((r.get(0)?,r.get(1)?)),
     ).map_err(|_|"Choose a conversation in this organization")?;
@@ -154,26 +156,33 @@ pub fn chrome_review_receipts(
 #[tauri::command]
 pub async fn chrome_open_url(
     root: State<'_, ProfileRoot>,
-    organization_id: String,
+    organization_id: Option<String>,
     profile_id: Option<String>,
     thread_id: Option<String>,
     url: String,
-) -> Result<(), String> {
+) -> Result<serde_json::Value, serde_json::Value> {
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let group = thread_id
-            .as_deref()
-            .map(|thread| conversation_group(&root, &organization_id, thread))
-            .transpose()?;
+        let org = organization_id.as_deref().filter(|id| !id.is_empty());
+        let Some(thread) = thread_id else {
+            return links::open(&root, org, profile_id.as_deref(), &[url]);
+        };
+        let org = org.ok_or("Choose the conversation organization")?;
+        let (key, title) = conversation_group(&root, org, &thread)?;
         host::open_in_group(
             &root,
-            &organization_id,
+            org,
             profile_id.as_deref(),
             &url,
-            group.as_ref().map(|(k, t)| (k.as_str(), t.as_str())),
+            Some((&key, &title)),
             std::time::Duration::from_secs(6),
-        )
+        )?;
+        Ok(json!({"opened":1}))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| json!(e.to_string()))?
+    .map_err(|error| match links::guidance(&error) {
+        Some(message) => json!({"code":"chrome_profile_required","message":message}),
+        None => json!(error),
+    })
 }

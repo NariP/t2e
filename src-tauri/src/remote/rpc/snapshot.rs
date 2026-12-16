@@ -1,20 +1,60 @@
 use super::{field, model, Query, Result, Rpc};
+use model::sync;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Mutex,
+};
 
 fn rows(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
-fn ids(values: &[Value]) -> Vec<&Value> {
-    values.iter().map(|v| &v["id"]).collect()
+#[derive(Clone, Default)]
+struct Feed {
+    cursor: Value,
+    ids: Vec<i64>,
+    history: u64,
 }
-fn summary(t: &Value, approvals: Vec<Value>) -> Value {
+static FEEDS: Mutex<VecDeque<(u64, Feed)>> = Mutex::new(VecDeque::new());
+fn task_owners(threads: &[Value]) -> HashMap<&str, &str> {
+    let mut owners = HashMap::new();
+    let mut children: HashMap<&str, Vec<&Value>> = HashMap::new();
+    let mut queue = VecDeque::new();
+    for row in threads {
+        if row["spaceKind"] == "bot" {
+            continue;
+        }
+        if let Some(parent) = row["taskParent"].as_str() {
+            children.entry(parent).or_default().push(row);
+        }
+        if let (Some(id), Some(bot)) = (row["id"].as_str(), row["botId"].as_str()) {
+            owners.insert(id, bot);
+            queue.push_back((row, id, bot, 0));
+        }
+    }
+    while let Some((row, id, bot, depth)) = queue.pop_front() {
+        if row["archived"] == true || depth >= 6 {
+            continue;
+        }
+        for child in children.remove(id).unwrap_or_default() {
+            let Some(key) = child["id"].as_str() else {
+                continue;
+            };
+            if child["org"] == row["org"] && !owners.contains_key(key) {
+                owners.insert(key, bot);
+                queue.push_back((child, key, bot, depth + 1));
+            }
+        }
+    }
+    owners
+}
+fn summary(t: &Value, approvals: Vec<Value>, owner: Option<&str>) -> Value {
     let (kind, bot) = if t["spaceKind"] == "bot" {
-        ("bot-chat", &t["projectId"])
-    } else if !t["botId"].is_null() {
-        ("bot-task", &t["botId"])
+        ("bot-chat", t["projectId"].as_str())
+    } else if owner.is_some() {
+        ("bot-task", owner)
     } else {
-        ("", &Value::Null)
+        ("", None)
     };
     let status = match t["status"].as_str().unwrap_or("idle") {
         "ready" => "queued",
@@ -34,7 +74,13 @@ fn summary(t: &Value, approvals: Vec<Value>) -> Value {
         "remoteId":t["remoteId"],"reviewOnly":t["reviewOnly"],"context":"","usage":null,"error":null})
 }
 
-fn bot(b: &Value, order: usize, sessions: &[Value], projects: &[Value]) -> Value {
+fn bot(
+    b: &Value,
+    order: usize,
+    sessions: &[Value],
+    projects: &[Value],
+    task_rows: &HashMap<&str, &Value>,
+) -> Value {
     let mut chats = Vec::new();
     let mut tasks = Vec::new();
     let mut info = json!({});
@@ -43,7 +89,14 @@ fn bot(b: &Value, order: usize, sessions: &[Value], projects: &[Value]) -> Value
             chats.push(&s["id"]);
         } else if let Some(id) = s["id"].as_str() {
             tasks.push(id);
-            info[id] = json!({"projectId":s["projectId"],"requestId":s["runId"].as_str().unwrap_or(""),"createdAt":"","origin":""});
+            let task = task_rows[id];
+            info[id] = json!({"projectId":s["projectId"],"requestId":task["taskRequest"].as_str().unwrap_or(""),"createdAt":"","origin":""});
+            if let Some(parent) = task["taskParent"]
+                .as_str()
+                .filter(|parent| task_rows.contains_key(parent))
+            {
+                info[id]["parent"] = json!(parent);
+            }
         }
     }
     let d = &b["definition"];
@@ -79,8 +132,8 @@ fn bot(b: &Value, order: usize, sessions: &[Value], projects: &[Value]) -> Value
         "responsibility":d["duty"].as_str().unwrap_or(""),"reason":"","skills":rows(&d["skills"]),"revision":b["revision"].as_i64().unwrap_or_default(),
         "sessionIds":tasks,"chatSessionId":chats.first(),"chatHistory":chats,"taskInfo":info,
         "dailyReport":b["dailyReport"].as_object().map_or_else(||json!({"enabled":false,"time":"18:00"}),|v|json!(v)),
-        "autonomy":autonomy,"avatar":b["meta"]["avatar"],"watch":b["meta"]["watch"],
-        "chain":0,"order":order,"plans":rows(&b["plans"])})
+        "autonomy":autonomy,"avatar":b["meta"]["avatar"],"watch":b["meta"]["watch"],"watchAfter":b["watchAfter"],"watchSeen":b["watchSeen"],
+        "next":rows(&b["next"]),"chain":0,"order":order,"plans":rows(&b["plans"])})
 }
 
 fn approval(d: &Value) -> Value {
@@ -123,6 +176,13 @@ impl Rpc<'_> {
             .filter(|p| allowed(p))
             .cloned()
             .collect();
+        let today = if self.space("today").is_ok() {
+            projects
+                .push(json!({"id":"today","name":"오늘","org":"all","path":"","assistant":true}));
+            model::active_today(self.db)?
+        } else {
+            None
+        };
         let mut approvals_by_thread: HashMap<&str, Vec<Value>> = HashMap::new();
         for decision in rows(&index["approvals"]) {
             approvals_by_thread
@@ -131,20 +191,28 @@ impl Rpc<'_> {
                 .push(approval(decision));
         }
         let mut sessions = Vec::new();
+        let mut task_rows = HashMap::new();
+        let owners = task_owners(rows(&index["sessions"]));
         for t in rows(&index["sessions"]) {
-            if !allowed(t)
+            let owner = owners.get(field(t, "id")?).copied();
+            let in_scope = if t["spaceKind"] == "today" {
+                t["projectId"] == "today" && today.as_deref() == Some(field(t, "id")?)
+            } else {
+                allowed(t)
+            };
+            if !in_scope
                 || !self.visible(field(t, "projectId")?)
-                || !self.visible(t["botId"].as_str().unwrap_or_default())
+                || !self.visible(owner.unwrap_or_default())
             {
                 continue;
-            }
-            if t["spaceKind"] == "today" && !projects.iter().any(|p| p["id"] == t["projectId"]) {
-                projects.push(json!({"id":t["projectId"],"name":"오늘","org":t["org"],"path":"","assistant":true}));
             }
             let approvals = approvals_by_thread
                 .remove(field(t, "id")?)
                 .unwrap_or_default();
-            sessions.push(summary(t, approvals));
+            if owner.is_some() {
+                task_rows.insert(field(t, "id")?, t);
+            }
+            sessions.push(summary(t, approvals, owner));
         }
         let bots: Vec<_> = rows(&index["bots"])
             .iter()
@@ -156,52 +224,131 @@ impl Rpc<'_> {
                         .is_none_or(|id| self.space(id).is_ok())
             })
             .enumerate()
-            .map(|(order, b)| bot(b, order, &sessions, &projects))
+            .map(|(order, b)| bot(b, order, &sessions, &projects, &task_rows))
             .collect();
         if !sync {
             return Ok(json!({"projects":projects,"sessions":sessions,"bots":bots}));
         }
-        let by_id: HashMap<_, _> = sessions
-            .iter()
-            .filter_map(|s| Some((s["id"].as_str()?, s)))
-            .collect();
-        let mut details = Vec::new();
-        for id in request["details"]
+        let mut selected: HashSet<_> = request["details"]
             .as_object()
             .into_iter()
-            .flat_map(|map| map.keys())
-        {
-            let s = by_id.get(id.as_str()).ok_or("Outside device scope")?;
-            details.push(self.detail(id, s)?);
+            .flat_map(|map| map.keys().map(String::as_str))
+            .collect();
+        sync::mark_details(self.db, &mut sessions, &selected)?;
+        let scope = format!("mobile:{}", self.device.id);
+        let prior = request["since"]
+            .as_u64()
+            .filter(|_| request["epoch"] == self.device.id)
+            .and_then(|rev| sync::previous(rev, &scope));
+        let mut details = Vec::new();
+        for session in &sessions {
+            let id = field(session, "id")?;
+            if !selected.remove(id) {
+                continue;
+            }
+            let previous = prior
+                .as_ref()
+                .filter(|index| request["details"][id].as_u64() == Some(index.revision))
+                .and_then(|index| index.sessions.get(id));
+            let mark = sync::fingerprint(session);
+            if previous == Some(&mark) {
+                continue;
+            }
+            let key = |hash: u64| sync::fingerprint(&json!([scope, id, hash]));
+            let history = session["historyKey"].as_u64().unwrap_or_default();
+            let old = previous.and_then(|hash| {
+                FEEDS
+                    .lock()
+                    .ok()?
+                    .iter()
+                    .find(|(k, f)| *k == key(*hash) && f.history == history)
+                    .map(|(_, f)| f.clone())
+            });
+            let (patch, feed) = self.detail(id, session, old, history)?;
+            details.push(patch);
+            let mut cache = FEEDS.lock().map_err(|_| "Feed unavailable")?;
+            let current = key(mark);
+            cache.retain(|(k, _)| *k != current);
+            cache.push_front((current, feed));
+            cache.truncate(32);
         }
-        let revision = chrono::Utc::now().timestamp_millis();
-        Ok(
-            json!({"epoch":self.device.id,"revision":revision,"reset":true,"memoryRevision":revision,
-            "botsRevision":revision,"projects":projects,"sessions":sessions,"bots":bots,"suggestions":[],
-            "order":{"projects":ids(&projects),"sessions":ids(&sessions)},"details":details}),
-        )
+        let mut response = json!({"projects":projects,"sessions":sessions,"bots":bots});
+        if self.shares_all()? {
+            response["suggestionKey"] = sync::suggestion_key(self.db)?;
+        }
+        let (next, order) = sync::delta(&mut response, prior.as_deref(), &scope)?;
+        if let Some(fields) = response.as_object_mut() {
+            fields.remove("suggestionKey");
+        }
+        response["epoch"] = json!(self.device.id);
+        response["revision"] = json!(next.revision);
+        response["reset"] = json!(prior.is_none());
+        response["details"] = json!(details);
+        if let Some(ids) = order {
+            response["orderKey"] = json!(sync::fingerprint(&ids).to_string());
+            response["order"] = ids;
+        }
+        if prior.is_none() {
+            response["suggestions"] = json!([]);
+        }
+        if response.get("bots").is_some() {
+            response["botsRevision"] = json!(next.bots);
+        }
+        Ok(response)
     }
-    fn detail(&self, id: &str, s: &Value) -> Result<Value> {
+    fn detail(
+        &self,
+        id: &str,
+        s: &Value,
+        old: Option<Feed>,
+        history: u64,
+    ) -> Result<(Value, Feed)> {
         let mut metadata = s.clone();
+        let reset = old.is_none();
+        let mut feed = old.unwrap_or_default();
+        feed.history = history;
         let mut pages = Vec::new();
         let mut before = None;
         loop {
-            let mut page = model::feed::page(self.db, id, None, before, None)?;
-            if before.is_none() && !page["context"].is_null() {
+            let cursor = if reset {
+                None
+            } else {
+                Some(super::parse(feed.cursor.clone())?)
+            };
+            let mut page =
+                model::feed::page(self.db, id, cursor, before, feed.ids.first().copied())?;
+            if pages.is_empty() || !reset {
+                feed.cursor = page["cursor"].take();
+            }
+            if pages.is_empty() && !page["context"].is_null() {
                 let c = &page["context"];
                 metadata["usage"] = json!({"context":{"usedTokens":c["used"],"windowTokens":c["window"]},"cache_read_input_tokens":c["cached"],"input_tokens":c["input"]});
             }
-            before = page["messages"][0]["id"].as_i64();
+            if reset {
+                before = page["messages"][0]["id"].as_i64();
+            }
             let more = page["more"] == true;
             pages.push(page["messages"].take());
-            if !more || before.is_none() {
+            if !more || (reset && before.is_none()) {
                 break;
             }
         }
-        let messages:Vec<_>=pages.iter().rev().flat_map(rows).enumerate().map(|(index,m)|{
-            let message=json!({"id":m["id"].to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"attachments":m["attachments"]});
-            json!({"index":index,"message":message})
-        }).collect();
+        if reset {
+            pages.reverse();
+        }
+        let mut messages = Vec::new();
+        for m in pages.iter().flat_map(rows) {
+            let mid = m["id"].as_i64().ok_or("Invalid message")?;
+            let index = match feed.ids.binary_search(&mid) {
+                Ok(index) => index,
+                Err(index) => {
+                    feed.ids.push(mid);
+                    index
+                }
+            };
+            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"internal":m["internal"],"attachments":m["attachments"]});
+            messages.push(json!({"index":index,"message":message}));
+        }
         let queue = model::followups::list(self.db, id)?;
         metadata["followUps"]=Value::Array(rows(&queue).iter().map(|q|{
             let state=match q["state"].as_str().unwrap_or_default(){"ready"=>"pending","held"=>"editing",other=>other};
@@ -214,8 +361,9 @@ impl Rpc<'_> {
                 .map(|a| json!({"text":a["text"],"detail":a["detail"]}))
                 .collect(),
         );
-        Ok(
-            json!({"id":id,"reset":true,"metadata":metadata,"messageCount":messages.len(),"messages":messages}),
-        )
+        Ok((
+            json!({"id":id,"reset":reset,"metadata":metadata,"messageCount":feed.ids.len(),"messages":messages}),
+            feed,
+        ))
     }
 }

@@ -12,13 +12,13 @@ struct Card {
     #[serde(default)]
     choices: Vec<String>,
 }
-fn card(raw: &str) -> Option<Card> {
+fn card(raw: &str, limit: usize) -> Option<Card> {
     let data = raw
         .trim()
         .strip_prefix("```t2e-decision\n")?
         .strip_suffix("```")?;
     let mut value: Card = serde_json::from_str(data.trim()).ok()?;
-    if required(&value.prompt, 2000).is_err()
+    if required(&value.prompt, limit).is_err()
         || value.choices.len() > 12
         || value
             .choices
@@ -92,7 +92,18 @@ pub fn from_reply(
     reply: &str,
     opts: &Options,
 ) -> Result<Option<String>> {
-    let Some(card) = card(reply) else {
+    record_card(db, thread, source, root, reply, opts, 2000)
+}
+pub(super) fn record_card(
+    db: &Connection,
+    thread: &str,
+    source: &str,
+    root: &str,
+    reply: &str,
+    opts: &Options,
+    limit: usize,
+) -> Result<Option<String>> {
+    let Some(card) = card(reply, limit) else {
         return Ok(None);
     };
     let id = uuid::Uuid::new_v4().to_string();

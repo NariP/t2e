@@ -23,8 +23,10 @@ type Props = {
   label?: string;
   disabled?: boolean;
   pinnedProfileId?: string | null;
+  onChooseRunner?: () => void;
   onChangeProvider: (provider: Provider) => void;
   onSelectPinnedProfile?: (profileId: string | null) => void;
+  onFollowTable?: () => void;
 };
 
 function ProfileAvatar({
@@ -62,8 +64,10 @@ export function ProviderProfileSelect({
   label = "실행기",
   disabled = false,
   pinnedProfileId,
+  onChooseRunner,
   onChangeProvider,
   onSelectPinnedProfile,
+  onFollowTable,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -87,6 +91,7 @@ export function ProviderProfileSelect({
     await attempt(
       async () => {
         await switchRunnerProfile(runner, item, onSelectPinnedProfile);
+        onChooseRunner?.();
         if (runner !== provider) onChangeProvider(runner);
         setOpen(false);
       },
@@ -173,6 +178,20 @@ export function ProviderProfileSelect({
             })}
           </section>
         ))}
+        {onFollowTable && (
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            disabled={blocked}
+            onClick={() => {
+              onFollowTable();
+              setOpen(false);
+            }}
+          >
+            등급표대로 되돌리기
+          </Button>
+        )}
         <Button
           type="button"
           variant="link"

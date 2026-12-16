@@ -66,7 +66,7 @@ export function noticeCardDisplay(notice: Notice) {
     return {
       ...display,
       title: notice.summary.request,
-      body: "",
+      body: notice.summary.evidence ? `근거 · ${notice.summary.evidence}` : "",
       action: notice.summary.action,
       summaryState: "ready" as const,
     };

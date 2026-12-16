@@ -22,7 +22,7 @@ mod tiers;
 pub mod tools;
 use model::{database, Mutation, Query, RunContext, Turn};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workspace_query(
     profile: State<'_, ProfileRoot>,
     request: Query,
@@ -44,7 +44,7 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
         root: std::path::PathBuf,
         db: rusqlite::Connection,
         version: i64,
-        revision: String,
+        revision: Value,
     }
     static INDEX: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
     let mut guard = INDEX.lock().map_err(|_| "Could not read the workspace.")?;
@@ -53,7 +53,7 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
             root: root.into(),
             db: database(root)?,
             version: -1,
-            revision: String::new(),
+            revision: Value::Null,
         });
     }
     let cached = guard.as_mut().ok_or("Workspace unavailable.")?;
@@ -61,18 +61,29 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
         .db
         .query_row("PRAGMA data_version", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
-    if known == Some(&cached.revision) && version == cached.version {
-        return Ok(serde_json::json!({"revision": cached.revision}));
+    let mut state = known
+        .map(|key| {
+            serde_json::from_str::<Value>(key)
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| Value::String(key.into()))
+        })
+        .unwrap_or_default();
+    if state == cached.revision && version == cached.version && !state.is_null() {
+        let revision = state["revision"].as_str().or(known);
+        return Ok(serde_json::json!({"revision":revision}));
     }
     let response = model::conditional_query(&cached.db, Query::RendererIndex, true, known)?;
     cached.version = version;
-    cached.revision = response["revision"]
-        .as_str()
-        .ok_or("Missing workspace revision.")?
-        .to_owned();
+    cached.revision = if state.is_object() {
+        state["revision"] = response["revision"].clone();
+        state
+    } else {
+        response["revision"].clone()
+    };
     Ok(response)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workspace_mutate<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     processes: State<'_, crate::organizations::process::Processes>,
@@ -92,7 +103,14 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         &request,
         Mutation::SaveEntry { .. } | Mutation::DeleteEntry { .. }
     );
-    let decision = matches!(&request, Mutation::AnswerDecision { .. });
+    let wake_changed = matches!(
+        &request,
+        Mutation::AnswerDecision { .. }
+            | Mutation::QueueControl { .. }
+            | Mutation::QueueSubmission { .. }
+            | Mutation::QueueMessage { .. }
+            | Mutation::LocalExchange { .. }
+    );
     let first = match &request {
         Mutation::QueueControl {
             thread,
@@ -107,13 +125,20 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         } => Some((thread.clone(), None)),
         _ => None,
     };
+    let resumed = match &request {
+        Mutation::ResumeTask { child, .. } => Some(child.clone()),
+        _ => None,
+    };
     let value = processes.mutate(&mut db, request)?;
+    if let (Some(child), Some(queue)) = (resumed, value["queue"].as_i64()) {
+        bridge::steer(&profile.0, &db, &child, queue)?;
+    }
     if let Some((thread, id)) = first {
         if let Some(id) = id.or_else(|| value["id"].as_i64()) {
             bridge::steer(&profile.0, &db, &thread, id)?;
         }
     }
-    if decision {
+    if wake_changed {
         crate::jobs::notify_wakes(&profile.0);
     }
     if journal {
@@ -162,7 +187,6 @@ enum Effort {
     Ultra,
 }
 impl Options {
-    #[cfg(test)]
     pub(crate) fn model(&self) -> &str {
         &self.model
     }
@@ -211,6 +235,13 @@ impl Options {
             return Err("A custom profile requires a custom provider.".into());
         }
         Ok(self)
+    }
+    pub(crate) fn flow_step(&self, root: &Path, tier: &str) -> Self {
+        if self.tier.is_some() && self.custom_provider_id.is_none() {
+            self.fresh().with_tier(root, tier)
+        } else {
+            self.clone().with_tier(root, tier)
+        }
     }
     pub(crate) fn with_tier(self, root: &Path, tier: &str) -> Self {
         #[cfg(not(test))]
@@ -399,44 +430,34 @@ fn execute_agent(
             agent,
             attachments,
             options,
-            notify: &|effect| {
-                use tauri::Manager;
-                match effect {
-                    tools::Effect::Drain(thread) => {
-                        let app = app.clone();
-                        let thread = thread.to_owned();
-                        tauri::async_runtime::spawn(async move {
-                            let _ =
-                                workspace_drain(app.clone(), app.state::<ProfileRoot>(), thread)
-                                    .await;
-                        });
-                    }
-                    tools::Effect::Routines => crate::routines::start(app, root),
-                    tools::Effect::Start {
-                        thread,
-                        request,
-                        text,
-                        options: task,
-                    } => {
-                        let turn = Turn {
-                            id: thread.to_owned(),
-                            request: request.to_owned(),
-                            text: text.to_owned(),
-                        };
-                        let (app, root, options) = (app.clone(), root.to_owned(), task);
-                        std::thread::spawn(move || {
-                            if let Err(reason) = run_locally(&app, &root, &turn, options, true) {
-                                if let Ok(db) = database(&root) {
-                                    let _ = model::delegation::abandon(
-                                        &db,
-                                        &turn.id,
-                                        &turn.request,
-                                        &reason,
-                                    );
-                                }
+            notify: &|effect| match effect {
+                tools::Effect::Drain(thread) => schedule_drain(app, thread.to_owned()),
+                tools::Effect::Routines => crate::routines::start(app, root),
+                tools::Effect::Start {
+                    thread,
+                    request,
+                    text,
+                    options: task,
+                } => {
+                    let turn = Turn {
+                        id: thread.to_owned(),
+                        request: request.to_owned(),
+                        text: text.to_owned(),
+                    };
+                    let (app, root, options) = (app.clone(), root.to_owned(), task);
+                    std::thread::spawn(move || {
+                        if let Err(reason) = run_locally(&app, &root, &turn, options, true) {
+                            if let Ok(db) = database(&root) {
+                                let _ = model::delegation::abandon(
+                                    &db,
+                                    &turn.id,
+                                    &turn.request,
+                                    &reason,
+                                );
+                                crate::routines::start(&app, &root);
                             }
-                        });
-                    }
+                        }
+                    });
                 }
             },
         },
@@ -445,7 +466,7 @@ fn execute_agent(
     finished.meter.save(&database(root)?, &turn.id)?;
     Ok(finished.reply.trim().to_owned())
 }
-fn validate_model(model: &str) -> Result<(), String> {
+pub(crate) fn validate_model(model: &str) -> Result<(), String> {
     if model.len() <= 150
         && model
             .bytes()
@@ -584,39 +605,122 @@ fn execute_stream(
     Ok(answer.trim().to_owned())
 }
 
-#[tauri::command]
-pub async fn workspace_run(
-    app: tauri::AppHandle,
+#[tauri::command(async)]
+pub fn stop_work(profile: State<'_, ProfileRoot>, session_id: String) -> Result<(), String> {
+    cancel::stop_in(&profile.0, session_id)
+}
+#[cfg(test)]
+#[path = "workspace/async_tests.rs"]
+mod async_tests;
+pub trait TurnRuntime: tauri::Runtime {
+    fn enabled() -> bool;
+    fn execute_turn(
+        app: &tauri::AppHandle<Self>,
+        root: &Path,
+        ctx: RunContext,
+        options: Options,
+        turn: &Turn,
+    ) -> Result<String, String>;
+    fn wake(app: &tauri::AppHandle<Self>, root: &Path);
+}
+impl TurnRuntime for tauri::Wry {
+    fn enabled() -> bool {
+        !crate::dev::isolated() && std::env::var_os("T2E_PROFILE_ROOT").is_none()
+    }
+    fn execute_turn(
+        app: &tauri::AppHandle<Self>,
+        root: &Path,
+        ctx: RunContext,
+        options: Options,
+        turn: &Turn,
+    ) -> Result<String, String> {
+        let _guard = crate::storage::local_work(app);
+        execute(root, ctx, options, app, turn)
+    }
+    fn wake(app: &tauri::AppHandle<Self>, root: &Path) {
+        crate::jobs::start_wakes(app, root);
+        crate::routines::start(app, root);
+    }
+}
+pub async fn workspace_run<R: TurnRuntime>(
+    app: tauri::AppHandle<R>,
     profile: State<'_, ProfileRoot>,
     request: Turn,
     options: Options,
 ) -> Result<(), String> {
     let root = profile.0.clone();
+    let (ready, started) = tokio::sync::oneshot::channel();
     tauri::async_runtime::spawn_blocking(move || {
-        let db = database(&root)?;
-        let delegated = model::delegation::is_task(&db, &request.id, &request.request)?;
-        run_locally(&app, &root, &request, options, delegated)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        use tauri::Emitter;
+        let mut ready = Some(ready);
+        let result = (|| {
+            model::required(&request.text, 64000)?;
+            model::required(&request.request, 128)?;
+            if options.custom_provider_id.is_none() {
+                validate_model(&options.model)?;
+            }
+            let _lock = reserve_thread::<R>(&root, &request.id)?;
+            let _maintenance = crate::storage::maintenance::execution(&root, &request.id)?;
+            let db = database(&root)?;
+            let delegated = model::delegation::is_task(&db, &request.id, &request.request)?;
+            if !delegated {
+                let tx = rusqlite::Transaction::new_unchecked(
+                    &db,
+                    rusqlite::TransactionBehavior::Immediate,
+                )
+                .map_err(|e| e.to_string())?;
+                let replay=tx.query_row("SELECT EXISTS(SELECT 1 FROM run_jobs WHERE id=?1 UNION ALL SELECT 1 FROM deliveries WHERE request=?1)",[&request.request],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?;
+                if !replay {
+                    crate::jobs::cancel_waits(&tx, &request.id)?;
+                }
+                tx.commit().map_err(|e| e.to_string())?;
+            }
+            run_reserved(&app, &root, &request, options, delegated, &mut ready)
+        })();
+        if let Some(ready) = ready {
+            let _ = ready.send(result);
+        } else if let Err(reason) = result {
+            let _ = app.emit(
+                "t2e:run-error",
+                serde_json::json!({"thread":request.id,"request":request.request,"reason":reason}),
+            );
+        }
+        let _ = app.emit("t2e:jobs", ());
+    });
+    started
+        .await
+        .map_err(|_| "The conversation worker stopped before starting.".to_owned())?
 }
-pub(crate) fn run_locally(
-    app: &tauri::AppHandle,
+type Started = Option<tokio::sync::oneshot::Sender<Result<(), String>>>;
+fn reserve_thread<R: TurnRuntime>(root: &Path, id: &str) -> Result<std::fs::File, String> {
+    if !R::enabled() {
+        return Err("Personal AI is disabled in isolated profiles.".into());
+    }
+    let lock = thread_lock(root, id)?;
+    lock.try_lock()
+        .map_err(|_| "This conversation is already running.".to_owned())?;
+    Ok(lock)
+}
+pub(crate) fn run_locally<R: TurnRuntime>(
+    app: &tauri::AppHandle<R>,
     root: &Path,
     request: &Turn,
     options: Options,
     delegated: bool,
 ) -> Result<(), String> {
-    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("Personal AI is disabled in isolated profiles.".into());
-    }
-    if request.id.len() != 32 || !request.id.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid conversation.".into());
-    }
-    let lock = thread_lock(root, &request.id)?;
-    lock.try_lock()
-        .map_err(|_| "This conversation is already running.".to_owned())?;
-    let result = run_locked(app, root, request, options, delegated);
+    let _lock = reserve_thread::<R>(root, &request.id)?;
+    let _maintenance = crate::storage::maintenance::execution(root, &request.id)?;
+    run_reserved(app, root, request, options, delegated, &mut None)
+}
+fn run_reserved<R: TurnRuntime>(
+    app: &tauri::AppHandle<R>,
+    root: &Path,
+    request: &Turn,
+    options: Options,
+    delegated: bool,
+    ready: &mut Started,
+) -> Result<(), String> {
+    let result = run_locked(app, root, request, options, delegated, ready);
     if result.as_ref().err().is_none_or(|e| e != USAGE_LIMIT) {
         return result;
     }
@@ -624,7 +728,7 @@ pub(crate) fn run_locally(
         &mut database(root)?,
         request,
         result,
-        |_, turn, options| run_locked(app, root, turn, options, delegated),
+        |_, turn, options| run_locked(app, root, turn, options, delegated, ready),
     )
 }
 pub(crate) fn thread_lock(root: &Path, id: &str) -> Result<std::fs::File, String> {
@@ -642,12 +746,20 @@ pub(crate) fn thread_lock(root: &Path, id: &str) -> Result<std::fs::File, String
         .map_err(|e| e.to_string())?;
     Ok(lock)
 }
-fn run_locked(
-    app: &tauri::AppHandle,
+fn schedule_drain<R: TurnRuntime>(app: &tauri::AppHandle<R>, thread: String) {
+    use tauri::Manager;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = workspace_drain(app.clone(), app.state::<ProfileRoot>(), thread).await;
+    });
+}
+fn run_locked<R: TurnRuntime>(
+    app: &tauri::AppHandle<R>,
     root: &Path,
     request: &Turn,
     options: Options,
     delegated: bool,
+    ready: &mut Started,
 ) -> Result<(), String> {
     let mut db = database(root)?;
     model::query(
@@ -665,14 +777,33 @@ fn run_locked(
         options
     };
     let options = options.pin_for_run(&db, &request.id)?;
+    if options.custom_provider_id.is_none() {
+        validate_model(&options.model)?;
+    }
     let result = crate::jobs::with_options(root, request, &options.clone(), delegated, || {
-        let _guard = crate::storage::local_work(app);
         model::turn_with_options(&mut db, request, &options.clone(), |ctx| {
-            execute(root, ctx, options, app, request)
+            if let Some(tx) = ready.take() {
+                let _ = tx.send(Ok(()));
+            }
+            R::execute_turn(app, root, ctx, options, request)
         })
     });
-    crate::jobs::start_wakes(app, root);
-    crate::routines::start(app, root);
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM followups WHERE thread=? AND state='ready')",
+            [&request.id],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(|e| e.to_string())?
+    {
+        schedule_drain(app, request.id.clone());
+    }
+    if result.is_ok() {
+        if let Some(source) = model::relay::answered_source(&db, &request.id, &request.request)? {
+            schedule_drain(app, source);
+        }
+    }
+    R::wake(app, root);
     result
 }
 #[cfg(test)]
@@ -682,8 +813,8 @@ mod runner_golden_tests;
 #[path = "workspace/runner_tests.rs"]
 mod runner_tests;
 #[tauri::command]
-pub async fn workspace_drain(
-    app: tauri::AppHandle,
+pub async fn workspace_drain<R: TurnRuntime>(
+    app: tauri::AppHandle<R>,
     profile: State<'_, ProfileRoot>,
     id: String,
 ) -> Result<(), String> {
@@ -695,7 +826,7 @@ pub async fn workspace_drain(
     use tauri::Emitter;
     static ACTIVE: LazyLock<Mutex<HashMap<(PathBuf, String), bool>>> =
         LazyLock::new(Mutex::default);
-    if crate::dev::isolated() {
+    if !R::enabled() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
     let root = profile.0.clone();
@@ -708,11 +839,18 @@ pub async fn workspace_drain(
         }
         workers.insert(key.clone(), false);
     }
+    let (ready, started) = tokio::sync::oneshot::channel();
     tauri::async_runtime::spawn_blocking(move || {
-        let result = (|| {
+        let mut ready = Some(ready);
+        let result: Result<(), String> = (|| {
             let lock = thread_lock(&root, &id)?;
-            lock.lock().map_err(|e| e.to_string())?;
             let mut db = database(&root)?;
+            model::query(&db, Query::Thread { id: id.clone() })?;
+            if let Some(tx) = ready.take() {
+                let _ = tx.send(Ok(()));
+            }
+            lock.lock().map_err(|e| e.to_string())?;
+            let _maintenance = crate::storage::maintenance::execution(&root, &id)?;
             model::followups::recover(&db, &id)?;
             loop {
                 model::followups::drain(
@@ -721,12 +859,13 @@ pub async fn workspace_drain(
                     |db, turn, options| {
                         let request = model::decisions::root_request(db, &turn.id, &turn.request)?;
                         let delegated = model::delegation::is_task(db, &turn.id, &request)?;
-                        run_locked(&app, &root, turn, options, delegated)
+                        run_locked(&app, &root, turn, options, delegated, &mut None)
                     },
                     || {
                         let _ = app.emit("t2e:jobs", ());
                     },
                 )?;
+                crate::jobs::notify_wakes(&root);
                 let mut workers = ACTIVE.lock().map_err(|e| e.to_string())?;
                 if workers.get(&key) == Some(&true) {
                     workers.insert(key.clone(), false);
@@ -736,13 +875,19 @@ pub async fn workspace_drain(
                 return Ok(());
             }
         })();
-        if result.is_err() {
+        if let Err(reason) = result {
             if let Ok(mut workers) = ACTIVE.lock() {
                 workers.remove(&key);
             }
+            if let Some(tx) = ready {
+                let _ = tx.send(Err(reason));
+            } else {
+                let _ = model::resume_failed(&root, &id, &reason);
+                let _ = app.emit("t2e:jobs", ());
+            }
         }
-        result
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    });
+    started
+        .await
+        .map_err(|_| "The queue worker stopped before starting.".to_owned())?
 }

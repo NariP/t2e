@@ -81,43 +81,36 @@ fn only_local_app_document_can_navigate_or_invoke_from_the_shell() {
 }
 
 #[test]
-fn browser_publish_receipt_preserves_uncertain_delivery_and_never_repeats_a_ticket() {
-    use std::cell::Cell;
+fn p78_builtin_actions_exclude_upload_and_publication() {
+    for input in [
+        json!({"kind":"chooseFile", "started":1}),
+        json!({"kind":"publish","started":1,"ticket":Uuid::new_v4()}),
+    ] {
+        assert!(serde_json::from_value::<page::Action>(input).is_err());
+    }
+    for input in [
+        json!({"kind":"inspect"}),
+        json!({"kind":"button","started":1,"label":"Next"}),
+        json!({"kind":"search","started":1,"text":"example"}),
+        json!({"kind":"scroll","started":1,"direction":"down"}),
+        json!({"kind":"link","started":1,"target":"https://example.test"}),
+    ] {
+        assert!(serde_json::from_value::<page::Action>(input).is_ok());
+    }
+}
+
+#[test]
+fn browser_preserves_legacy_receipts_without_exposing_other_organizations() {
     let root = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(root.path()).unwrap();
-    let ticket = Uuid::new_v4();
-    let count = Cell::new(0);
-    let attempt = || {
-        count.set(count.get() + 1);
-        Err("Tab navigated before acknowledgement".into())
-    };
-    for _ in 0..2 {
-        let value =
-            page::publish(&db, "acme", ticket, "https://site.example.test", attempt).unwrap();
-        assert_eq!(value["state"], "uncertain");
-    }
-    assert_eq!(count.get(), 1);
-    assert_eq!(
-        page::receipts(&db, "acme")
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(page::receipts(&db, "other")
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .is_empty());
-    let next = Uuid::new_v4();
-    assert_eq!(
-        page::publish(&db, "acme", next, "https://site.example.test", || Ok(
-            json!({"ok":true,"submitted":true})
-        ))
-        .unwrap()["state"],
-        "dispatched"
-    );
+    assert_eq!(page::receipts(&db, "acme").unwrap(), json!([]));
+    db.execute_batch("INSERT INTO browser_publications(ticket,org,origin,state,created) VALUES ('1','acme','https://site.example.test','uncertain',1),('2','acme','https://site.example.test','dispatched',2)").unwrap();
+    drop(db);
+    let db = crate::workspace::model::database(root.path()).unwrap();
+    let old = page::receipts(&db, "acme").unwrap();
+    assert_eq!(old[0]["state"], "dispatched");
+    assert_eq!(old[1]["state"], "uncertain");
+    assert_eq!(page::receipts(&db, "other").unwrap(), json!([]));
 }
 #[test]
 fn a_named_login_space_belongs_to_its_organization_whatever_the_add_on() {

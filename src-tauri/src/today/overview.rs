@@ -7,8 +7,10 @@ fn err(e: impl ToString) -> String {
     e.to_string()
 }
 pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
+    localized_summary(root, org, true)
+}
+pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool) -> Result<Value> {
     let mut db = database(&root.0)?;
-    crate::jobs::prepare_overview(&db)?;
     let prefs = root
         .read("preferences")
         .map_err(err)?
@@ -71,6 +73,7 @@ pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
         &hidden_bots,
         now.timestamp(),
     )?;
+    let suggestions = super::proposals::brief_items(&tx, org, &hidden_orgs, &hidden_bots, ko)?;
     tx.commit().map_err(err)?;
     let groups = open_threads::group_by_due_bucket(&items, now);
     let snapshot = open_threads::render_groups(&groups, 1500);
@@ -80,7 +83,7 @@ pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
         .collect();
     Ok(
         json!({"projects":projects,"waiting":waiting,"running":running,"cards":cards,
-        "openThreads":items,"openThreadBuckets":ids,"openThreadsSnapshot":snapshot}),
+        "openThreads":items,"openThreadBuckets":ids,"openThreadsSnapshot":snapshot,"suggestions":suggestions}),
     )
 }
 #[tauri::command(async)]

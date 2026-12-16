@@ -1584,3 +1584,49 @@ fn slack_profile_budget_counts_failed_lookups_and_the_personal_seed() {
         assert_eq!(data["messages"][0]["text"], mentions);
     }
 }
+
+#[test]
+fn gmail_reads_full_mime_and_includes_starred_and_recruiting_candidates() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let mut query = String::new();
+    let mut formats = vec![];
+    let data=super::gmail::run(&gmail_base(),"unread",&json!({}),&mut |call|{
+        if call.url.path().ends_with("messages") {
+            query=call.url.query_pairs().find(|(k,_)|k=="q").unwrap().1.into_owned();
+            return Ok(json!({"messages":[{"id":"a"},{"id":"b"}]}));
+        }
+        formats.push(call.url.query_pairs().find(|(k,_)|k=="format").unwrap().1.into_owned());
+        let text=|s:&str|URL_SAFE_NO_PAD.encode(s.as_bytes());
+        let html=json!({"mimeType":"text/html","body":{"data":text("<style>hide</style><p>채용 &amp; 면접</p><script>hidden</script>")}});
+        if call.url.path().ends_with("/a") {
+            return Ok(json!({"id":"a","snippet":"short","labelIds":["STARRED"],"payload":{"parts":[html,{"parts":[{"mimeType":"text/plain","body":{"data":text("전체 내용 금요일까지")}}]},{"filename":"private.txt","mimeType":"text/plain","body":{"data":text("attachment")}}]}}));
+        }
+        Ok(json!({"id":"b","payload":html}))
+    }).unwrap();
+    assert_eq!(formats, ["full", "full"]);
+    assert!(query.contains("채용") && query.contains("recruiter") && query.contains("is:starred"));
+    assert_eq!(data["messages"][0]["important"], true);
+    assert_eq!(data["messages"][0]["body"], "전체 내용 금요일까지");
+    assert_eq!(data["messages"][1]["body"], "채용 & 면접");
+}
+
+#[test]
+fn personal_search_reports_only_my_reply_coordinates_including_dms() {
+    let data = collect_slack("", |path, arg| match path {
+        "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U00000001"})),
+        "/api/users.info" => Ok(json!({"ok":true,"user":{}})),
+        "/api/search.messages" if arg.starts_with("from:me") => {
+            Ok(json!({"ok":true,"messages":{"matches":[
+                {"user":"U00000001","channel":{"id":"C1"},"ts":"22.0","thread_ts":"20.0","text":"private"},
+                {"user":"U00000001","channel":{"id":"D1"},"ts":"23.0"},
+                {"user":"U00000002","channel":{"id":"C1"},"ts":"24.0"}
+            ]}}))
+        }
+        "/api/search.messages" => Ok(json!({"ok":true,"messages":{"matches":[]}})),
+        _ => panic!("unexpected call"),
+    });
+    assert_eq!(
+        data["ownReplies"],
+        json!([{"channel":"C1","root":"20.0","ts":"22.0"},{"channel":"D1","root":"23.0","ts":"23.0"}])
+    );
+}

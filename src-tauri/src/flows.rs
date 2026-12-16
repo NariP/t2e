@@ -25,6 +25,10 @@ enum Kind {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Seed {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after: Option<Vec<String>>,
     kind: Kind,
     title: String,
     project: Option<String>,
@@ -44,6 +48,10 @@ pub struct Draft {
 struct Step {
     #[serde(flatten)]
     seed: Seed,
+    #[serde(default)]
+    attempts: u8,
+    #[serde(default)]
+    dependencies: Option<Vec<usize>>,
     state: String,
     child: Option<String>,
     answer: Option<String>,
@@ -55,6 +63,8 @@ struct Step {
 struct Flow {
     id: Uuid,
     rev: u32,
+    #[serde(default)]
+    current: Option<usize>,
     state: String,
     draft: Draft,
     steps: Vec<Step>,
@@ -137,13 +147,31 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
     let mut result = vec![];
     let step = |seed| Step {
         seed,
+        attempts: 0,
+        dependencies: None,
         state: "pending".into(),
         child: None,
         answer: None,
         result: None,
         error: None,
     };
-    for seed in &draft.steps {
+    let mut ids = std::collections::HashMap::<String, usize>::new();
+    for (index, seed) in draft.steps.iter().enumerate() {
+        let key = seed.id.clone().unwrap_or_else(|| format!("s{}", index + 1));
+        if !label(&key, 128) || ids.contains_key(&key) {
+            return Err("Each flow step needs a unique ID.".into());
+        }
+        let mut item = step(seed.clone());
+        if let Some(after) = &seed.after {
+            let mut deps = Vec::new();
+            for id in after {
+                let dependency = *ids.get(id).ok_or("after must name an earlier flow step.")?;
+                if !deps.contains(&dependency) {
+                    deps.push(dependency);
+                }
+            }
+            item.dependencies = Some(deps);
+        }
         if !label(&seed.title, 500)
             || seed.branch.as_ref().is_some_and(|v| !branch(v))
             || seed
@@ -170,9 +198,11 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
         if seed.kind == Kind::Decision && seed.choices.len() < 2 {
             return Err("A decision needs at least two choices.".into());
         }
-        result.push(step(seed.clone()));
+        result.push(item);
         if seed.kind == Kind::Design {
             result.push(step(Seed {
+                id: None,
+                after: None,
                 kind: Kind::Review,
                 title: "Review design".into(),
                 project: seed.project.clone(),
@@ -181,6 +211,8 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                 choices: vec![],
             }));
             result.push(step(Seed {
+                id: None,
+                after: None,
                 kind: Kind::Decision,
                 title: "Design review outcome".into(),
                 project: None,
@@ -189,6 +221,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                 choices: vec!["Continue to implementation".into(), "Stop here".into()],
             }));
         }
+        ids.insert(key, result.len() - 1);
     }
     Ok(result)
 }
@@ -204,6 +237,7 @@ fn load(db: &Connection, thread: &str, id: Uuid) -> Result<Flow> {
 }
 fn save(db: &Connection, f: &mut Flow) -> Result<()> {
     f.rev += 1;
+    f.current = idx(f);
     db.execute(
         "UPDATE bot_flows SET body=? WHERE id=?",
         params![serde_json::to_string(f).map_err(err)?, f.id.to_string()],
@@ -215,6 +249,7 @@ fn insert(db: &Connection, thread: &str, id: Uuid, draft: Draft, options: Option
     let f = Flow {
         id,
         rev: 1,
+        current: None,
         state: "draft".into(),
         steps: new_steps(db, thread, &draft)?,
         draft,
@@ -244,13 +279,40 @@ fn listing(db: &Connection, thread: &str) -> Result<Value> {
     )
 }
 fn idx(f: &Flow) -> Option<usize> {
-    f.steps.iter().position(|s| s.state != "done")
+    if f.state == "failed" {
+        return f.steps.iter().position(|s| s.state == "failed");
+    }
+    f.steps
+        .iter()
+        .position(|s| s.state == "running")
+        .or_else(|| (0..f.steps.len()).find(|&i| advance::ready(f, i)))
 }
 pub fn handle(
     root: &Path,
     thread: &str,
     action: Action,
     mut run: impl FnMut(&Turn, Options) -> Result<()>,
+) -> Result<Value> {
+    drive_flow(
+        root,
+        thread,
+        action,
+        |batch| {
+            batch
+                .into_iter()
+                .map(|(turn, opts)| run(&turn, opts))
+                .collect()
+        },
+        || {},
+    )
+}
+type Batch = Vec<(Turn, Options)>;
+fn drive_flow(
+    root: &Path,
+    thread: &str,
+    action: Action,
+    mut run: impl FnMut(Batch) -> Vec<Result<()>>,
+    wake: impl FnOnce(),
 ) -> Result<Value> {
     let active_id = match &action {
         Action::Approve { id, .. }
@@ -361,6 +423,9 @@ pub fn handle(
                 }
                 Action::Retry { .. } if f.state == "failed" => {
                     let i = current.ok_or("No failed step")?;
+                    if f.steps[i].attempts >= 3 {
+                        return Err("Flow step attempt limit reached.".into());
+                    }
                     f.steps[i].state = "pending".into();
                     f.steps[i].error = None;
                     f.state = "running".into();
@@ -381,7 +446,9 @@ pub fn handle(
     }
     tx.commit().map_err(err)?;
     if let Some(id) = drive {
-        advance(&mut db, thread, id, &mut run)?;
+        if advance(&mut db, thread, id, &mut run)? {
+            wake();
+        }
     }
     listing(&db, thread)
 }
@@ -400,10 +467,59 @@ pub async fn bot_flow(
 ) -> Result<Value> {
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        handle(&root, &thread, action, |turn, opts| {
-            workspace::run_locally(&app, &root, turn, opts, true)
-        })
+        let changed = !matches!(action, Action::List);
+        let result = drive_desktop(&app, &root, thread, action);
+        if changed {
+            crate::routines::start(&app, &root);
+        }
+        result
     })
     .await
     .map_err(err)?
+}
+
+pub(crate) fn resume_due(app: &tauri::AppHandle, root: &Path, db: &Connection) -> Result<bool> {
+    let (pending, actions) = advance::due(db)?;
+    for (thread, action) in actions {
+        let app = app.clone();
+        let root = root.to_owned();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(reason) = drive_desktop(&app, &root, thread, action) {
+                eprintln!("Automatic flow resume skipped: {reason}");
+            }
+            use tauri::Emitter;
+            let _ = app.emit("t2e:jobs", ());
+        });
+    }
+    Ok(pending)
+}
+
+fn drive_desktop(
+    app: &tauri::AppHandle,
+    root: &Path,
+    thread: String,
+    action: Action,
+) -> Result<Value> {
+    drive_flow(
+        root,
+        &thread,
+        action,
+        |batch| {
+            advance::parallel(batch, |turn, opts| {
+                workspace::run_locally(app, root, turn, opts, true)
+            })
+        },
+        || {
+            use tauri::Manager;
+            let app = app.clone();
+            let thread = thread.clone();
+            tauri::async_runtime::spawn(async move {
+                let profile = app.state::<crate::profile::ProfileRoot>();
+                if let Err(reason) = workspace::workspace_drain(app.clone(), profile, thread).await
+                {
+                    eprintln!("Flow report delivery failed: {reason}");
+                }
+            });
+        },
+    )
 }

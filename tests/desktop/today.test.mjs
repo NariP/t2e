@@ -114,7 +114,7 @@ test("Today greets with confirmation and running counts across every organizatio
   });
   const view = await app.restart();
   const greeting = await view.find(() => view.doc.querySelector(".t2e-message"), "T2E greeting");
-  assert.equal(view.doc.querySelector('[aria-label="오늘 기록 바로가기"]'), null);
+  assert.ok(!view.doc.querySelector('[aria-label="오늘 기록 바로가기"]'));
   assert.ok(
     ![...view.doc.querySelectorAll("button")].some((b) => b.textContent.trim() === "알림함 보기"),
   );
@@ -405,4 +405,50 @@ test("saved request drafts are listed in My work, open from quick search and mov
     ["saved-build"],
   );
   assert.equal(host.calls.filter((c) => c.command === "workspace_run").length, 0);
+});
+
+test("Today queues Enter and followup controls while the current run's model settings are pending", async (t) => {
+  const route = Promise.withResolvers();
+  let loading = false;
+  const app = await openApp(t, {
+    language: "ko",
+    visible: true,
+    sections: { organizations: { ...organizations, current: null } },
+    commands: {
+      workspace_query: ({ request }, forward) => {
+        if (request.kind !== "thread") return forward();
+        loading = true;
+        return route.promise;
+      },
+    },
+  });
+  const { view } = app;
+  const h = ui(view);
+  await view.click("오늘");
+  try {
+    await send(view, "Fixture long run: Today");
+    await view.find(() => loading, "pending chat settings");
+    const box = () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)');
+    const input = await view.find(box, "active composer");
+    h.type(input, "First followup");
+    h.key(input, "Enter");
+    const queued = () =>
+      app.backend.calls.filter((c) => c.args.request?.kind === "queueSubmission");
+    await view.find(() => queued().length === 1, "Enter while running");
+    h.type(box(), "Second followup");
+    await view.click("다음 차례에 보내기");
+    await view.find(() => queued().length === 2, "followup control while running");
+    const started = app.backend.calls.find((c) => c.command === "workspace_run");
+    for (const { args } of queued()) {
+      assert.equal(args.request.provider, started.args.options.runner);
+      assert.equal(args.request.manualRunner, false);
+    }
+    assert.deepEqual(
+      queued().map((c) => c.args.request.text),
+      ["First followup", "Second followup"],
+    );
+    assert.equal(app.backend.calls.filter((c) => c.command === "workspace_run").length, 1);
+  } finally {
+    route.resolve({ lastRun: null });
+  }
 });

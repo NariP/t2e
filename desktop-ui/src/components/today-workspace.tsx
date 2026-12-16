@@ -5,6 +5,12 @@ import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { type JournalEntry, setTodoStatus } from "@/lib/journal-view";
+import {
+  OPEN_THREAD_DUE_META,
+  OPEN_THREAD_SOURCE_LABEL,
+  type OpenThreadItem,
+  classifyOpenThreadDue,
+} from "@/lib/open-threads";
 import { tagLabel } from "@/lib/orgs";
 import type { Provider } from "@/lib/providers";
 import { mutateRecord, readRecords } from "@/lib/records";
@@ -23,7 +29,7 @@ import { InterruptedWorkBanner, extractInterruptedWorkForThread } from "./sessio
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { Textarea } from "./ui/input";
 import { Item, inputGroup } from "./ui/rows";
-import { StatusBadge, type StatusTone } from "./ui/status-badge";
+import { StatusBadge } from "./ui/status-badge";
 import { VoiceInput } from "./voice-input";
 const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
@@ -49,7 +55,7 @@ import {
   useWorkspaceProjects,
 } from "@/lib/use-workspace";
 import { type PermissionMode, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
-import { workspaceStore } from "@/lib/workspace-store";
+import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { ArrowRight, ArrowUp, FolderOpen, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
@@ -63,6 +69,7 @@ import type { WorkSeed } from "./project-workspace";
 import { ProviderProfileSelect } from "./provider-profile-select";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
+import { TodayBriefList } from "./today-brief-list";
 import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
@@ -70,6 +77,7 @@ import { Button } from "./ui/button";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { LazyDetails } from "./work-activities";
 import { useWorkbench } from "./workbench";
+export { classifyOpenThreadDue };
 type Launch = (text: string, projectId?: string, sessionId?: string, provider?: Provider) => void;
 const briefing = perWorkspace((data) => {
   const scope = orgScope("all", data);
@@ -96,50 +104,6 @@ const briefing = perWorkspace((data) => {
   };
 });
 type Briefing = ReturnType<typeof briefing>;
-export type OpenThreadItem = {
-  id: string;
-  org: string;
-  sourceKind: "journal" | "notice" | "routine" | string;
-  sourceId: string;
-  sourceRef: string;
-  title: string;
-  dueAt?: string | null;
-  projectId?: string | null;
-  routineId?: string | null;
-};
-
-export type OpenThreadDueState = "overdue" | "soon" | "scheduled" | "none";
-
-export function classifyOpenThreadDue(
-  dueAt: string | null | undefined,
-  now = Date.now(),
-): OpenThreadDueState {
-  const raw = dueAt?.trim();
-  if (!raw) return "none";
-  const ts = /^\d{4}-\d{2}-\d{2}$/.test(raw)
-    ? new Date(`${raw}T23:59:59`).getTime()
-    : Date.parse(raw);
-  if (!Number.isFinite(ts)) return "none";
-  if (ts < now) return "overdue";
-  if (ts - now <= 24 * 60 * 60 * 1000) return "soon";
-  return "scheduled";
-}
-
-const OPEN_THREAD_SOURCE_LABEL: Record<string, string> = {
-  journal: "할 일",
-  notice: "답장 필요",
-  routine: "리마인더",
-};
-
-const OPEN_THREAD_DUE_META: Record<
-  Exclude<OpenThreadDueState, "none">,
-  { label: string; tone: StatusTone }
-> = {
-  overdue: { label: "마감 지남", tone: "error" },
-  soon: { label: "마감 임박", tone: "warning" },
-  scheduled: { label: "예정", tone: "info" },
-};
-
 export function OpenThreadsCard({
   items,
   busyId = "",
@@ -227,6 +191,7 @@ type Overview = {
   running: number;
   cards: { thread: string; state: string }[];
   openThreads?: OpenThreadItem[];
+  suggestions?: string[];
 };
 const activityKey = perWorkspace((data) =>
   data.sessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.archived}`).join("|"),
@@ -265,6 +230,7 @@ const useBriefing = () => {
     return {
       ...local,
       cards: local.cards.slice(0, 5),
+      suggestions: [] as string[],
       openThreads: [] as OpenThreadItem[],
       refresh,
     };
@@ -274,6 +240,7 @@ const useBriefing = () => {
     projects: overview.projects,
     waiting: overview.waiting,
     running: overview.running,
+    suggestions: overview.suggestions ?? [],
     openThreads: overview.openThreads ?? [],
     refresh,
     cards: local.cards
@@ -390,7 +357,6 @@ function TodayBriefing({
           });
         }
         refresh();
-        close?.();
       },
       (e) => {
         const message = archive
@@ -402,6 +368,27 @@ function TodayBriefing({
     );
   }
 
+  if (close)
+    return (
+      <TodayBriefList
+        waiting={waiting}
+        running={running}
+        chats={cards}
+        openThreads={openThreads}
+        suggestions={summary.suggestions}
+        threadBusy={threadBusy}
+        threadError={threadError}
+        close={close}
+        onAgents={onAgents}
+        onOpenChat={(id) => {
+          const chat = cards.find((card) => card.id === id);
+          if (chat) onOpen("", chat.projectId, chat.id, chat.provider);
+        }}
+        onOpenSource={openSource}
+        onComplete={(item) => void updateThread(item, "complete")}
+        onArchive={(item) => void updateThread(item, "archive")}
+      />
+    );
   return (
     <>
       <div className="briefing-cards">
@@ -443,6 +430,9 @@ function TodayBriefing({
         실행 중 {running} · 확인 대기 {waiting}
         <ArrowRight size={15} />
       </Button>
+      {summary.suggestions.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
     </>
   );
 }
@@ -474,6 +464,7 @@ export function TodayWorkspace({
   useEffect(() => {
     saveDraft("t2e.today.draft", prompt);
   }, [prompt]);
+  const chosenRunnerThread = useRef<string | null>(null);
   const [provider, setProvider] = useState<Provider>("claude");
   const [settings, setSettings] = useState(() => ({
     claude: savedModelSelection("claude"),
@@ -571,6 +562,7 @@ export function TodayWorkspace({
           .slice(0, 6);
   useAutoGrow(input, queueEdit.value ?? prompt);
   useAppToolEvents(assistant, true, open, pinMedia);
+  const runError = useRunError(assistantId);
   const submission = useSubmittedDraft(`today:${historyId || "all"}`, data.assistantSessions);
   const conversation =
     !!assistant?.messages.length || !!submission.pending.length || !!submission.failedItems.length;
@@ -588,7 +580,7 @@ export function TodayWorkspace({
       ? setHistoryId("")
       : setError("오늘은 한 대화로 이어져요. 새 세션은 프로젝트에서 열 수 있어요.");
   async function sendDraft(input: string | FailedEntry, immediate = false) {
-    if (voiceActive || route.pending || route.error) return;
+    if (voiceActive || (!active && route.pending) || route.error) return;
     if (!submission.claim()) return;
     const draft =
       typeof input === "string"
@@ -597,6 +589,7 @@ export function TodayWorkspace({
     const { text } = draft;
     stick.current = true;
     setBusy(true);
+    runError.clear();
     setError("");
     const clientMessageId = submission.begin(draft, assistant);
     if (typeof input === "string") {
@@ -638,11 +631,14 @@ export function TodayWorkspace({
             sessionId: assistant.id,
             clientMessageId,
             prompt: text,
+            provider: engine,
+            manualRunner: !!assistantId && chosenRunnerThread.current === assistantId,
             immediate,
             attachments,
           });
         } else {
           const started = await call<string>("start_assistant", {
+            manualRunner: !!assistantId && chosenRunnerThread.current === assistantId,
             clientMessageId,
             org: assistantProject?.org || org,
             provider: engine,
@@ -654,6 +650,7 @@ export function TodayWorkspace({
             permissionMode: permission,
             attachments,
           });
+          chosenRunnerThread.current = null;
           if (typeof started === "string") submission.landed(clientMessageId, started);
         }
         submission.accepted(clientMessageId);
@@ -918,9 +915,9 @@ export function TodayWorkspace({
           >
             <CompactionNotice session={assistant} />
             {route.error && <p role="alert">{route.error}</p>}
-            {error && (
+            {(error || runError.reason) && (
               <p className="attachment-error" role="alert">
-                {error}
+                {error || runError.reason}
               </p>
             )}
             {quote && assistant && !queueEdit.editing && (
@@ -1002,6 +999,9 @@ export function TodayWorkspace({
                 <ComposerTools onAttach={attachment.pick} />
                 <PermissionControl value={permission} onChange={setPermission} disabled={active} />
                 <ProviderProfileSelect
+                  onChooseRunner={() => {
+                    chosenRunnerThread.current = assistantId || null;
+                  }}
                   provider={engine}
                   disabled={active || busy || !!assistant?.followUps?.length}
                   onChangeProvider={setProvider}

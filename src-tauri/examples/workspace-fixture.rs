@@ -74,7 +74,8 @@ fn runner_tools(
                 "result": result,
             });
             db.execute(
-                "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
+                "INSERT INTO run_activities(thread,request,text,detail,at)
+                 VALUES(?1,coalesce((SELECT request FROM thread_run_settings WHERE thread=?1),?2),?3,?4,unixepoch())",
                 rusqlite::params![
                     thread,
                     id,
@@ -629,7 +630,7 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::organizations::renderer_git::session_git,
             t2e::storage::media_host::archived_preview,
             t2e::storage::media_host::archived_clean,
-            t2e::workspace::cancel::stop_work,
+            t2e::workspace::stop_work,
             t2e::tickets::ticket_review,
             t2e::tickets::ticket_commit,
             t2e::tickets::ticket_cancel,
@@ -657,6 +658,7 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::onboarding::onboarding_candidates,
             chrome_pair_start,
             t2e::chrome::chrome_pair_status,
+            t2e::chrome::links::chrome_link_settings,
             t2e::chrome::chrome_pair_revoke,
             migration_preview,
             t2e::migration::migration_apply,
@@ -829,7 +831,7 @@ fn main() -> Result<(), String> {
                         })
                     },
                 ),
-                "fixture_proposal_scan" => t2e::today::scan_proposals(&mut db,args["at"].as_i64().ok_or("Synthetic date required")?).map(|next|json!(next)),
+                "fixture_proposal_scan" => t2e::today::scan_proposals_with(&mut db,args["at"].as_i64().ok_or("Synthetic date required")?,|item|{let sample=item["samples"][0]["text"].as_str().or(item["samples"][0].as_str()).ok_or("Synthetic sample required")?;Ok(json!({"same":true,"title":sample,"summary":"Repeated request","procedure":"Repeat the saved steps."}))}).map(|next|json!(next)),
                 "today_dialogue" => {
                     let data = serde_json::from_value(args["request"].clone())
                         .map_err(|e| e.to_string())?;
@@ -885,7 +887,7 @@ fn main() -> Result<(), String> {
                 "bot_flow"=>t2e::flows::handle(&root.0,args["thread"].as_str().ok_or("Missing thread")?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|turn,opts|{
                     let mut flow=model::database(&root.0)?;
                     model::turn_with_options(&mut flow,turn,&opts,|_|{
-                        if turn.text.starts_with("Ask first"){Ok(format!("```t2e-decision\n{}\n```",json!({"kind":"question","prompt":"Which tone?","choices":["Formal","Casual"]})))}else if turn.text.starts_with("Design report"){Ok("Design result for report".into())}else if turn.text.starts_with("Review design"){Ok("Peer review passed".into())}else if turn.text.starts_with("Fail once") && !root.0.join("flow-attempted").exists(){std::fs::write(root.0.join("flow-attempted"),b"1").unwrap();Err("Synthetic failure".into())}else{Ok("Step result".into())}
+                        if turn.text.starts_with("Ask first"){Ok(format!("```t2e-decision\n{}\n```",json!({"kind":"question","prompt":"Which tone?","choices":["Formal","Casual"]})))}else if turn.text.starts_with("Design report"){Ok("Design result for report".into())}else if turn.text.starts_with("Review design"){Ok("Peer review passed".into())}else if turn.text.starts_with("Fail once") && std::fs::read(root.0.join("flow-attempted")).map_or(0,|b|b.len())<2{let seen=std::fs::read(root.0.join("flow-attempted")).map_or(0,|b|b.len());std::fs::write(root.0.join("flow-attempted"),vec![b'1';seen+1]).unwrap();Err("Synthetic failure".into())}else{Ok("Step result".into())}
                     })
                 }),
                 "artifact_market" =>t2e::artifacts::market::handle_with_recommended(serde_json::from_value(component).map_err(|e|e.to_string())?,|url|{
@@ -906,9 +908,17 @@ fn main() -> Result<(), String> {
                 }
                 "google_import_client" => Ok(json!(true)),
                 "google_receipts" => Ok(json!([])),
-                "google_authorize" => Ok(
-                    json!({"id":uuid::Uuid::new_v4(),"organization":args["organization"],"label":args["label"],"connector":args["connector"],"service":if args["service"]=="gmail"{"google-gmail"}else{"google-calendar"}}),
-                ),
+                "google_authorize" => {
+                    let service = match args["service"].as_str() {
+                        Some("gmail" | "gmailEdit") => "google-gmail",
+                        Some("calendarRead" | "calendarEdit") => "google-calendar",
+                        _ => return Err("Invalid Google permission".into()),
+                    };
+                    Ok(json!({
+                        "id":uuid::Uuid::new_v4(),"organization":args["organization"],
+                        "label":args["label"],"connector":args["connector"],"service":service
+                    }))
+                }
                 "google_cancel" => Ok(Value::Null),
                 "telegram_account"=>telegram.handle(&root.0,args["organization"].as_str().ok_or("Missing org")?,serde_json::from_value(args["connector"].clone()).map_err(|e|e.to_string())?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|op,_,_|Ok(match op{
                   "begin"=>json!({"stage":"code","session":"native-only","phoneCodeHash":"fixture"}),
@@ -977,14 +987,6 @@ fn main() -> Result<(), String> {
                 ),
                 "choose_vault_transfer"=>{let preview=t2e::organizations::vault_transfer::Transfer::review(&root.0,&root.0.join("transfer-source"))?;let value=preview.summary();transfer=Some(preview);Ok(value)},
                 "apply_vault_transfer"=>{let p=transfer.as_ref().ok_or("Missing selected source")?;if p.summary()["ticket"]!=args["ticket"]{return Err("Bad ticket".into())}p.apply(&root.0,&organization_fixture::TestKey,&organization_fixture::TestKey,&serde_json::from_value::<Vec<String>>(args["ids"].clone()).map_err(|e|e.to_string())?)?;Ok(Value::Null)},
-                "native_control"=>t2e::native_controls::handle(&root.0,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|input|{
-                    match input["op"].as_str(){
-                        Some("apps")=>Ok(json!({"trusted":true,"apps":[{"id":"com.apple.calculator","name":"Calculator"}]})),
-                        Some("inspect") if input["bundle"]=="com.apple.calculator"=>Ok(json!({"pid":42,"window":"Synthetic calculator","controls":[{"id":"0.1","role":"AXButton","label":"Clear"}]})),
-                        Some("press") if input["bundle"]=="com.apple.calculator"&&input["pid"]==42&&input["label"]=="Clear"=>Ok(json!({"pressed":true})),
-                        _=>Err("Unknown synthetic control".into())
-                    }
-                }),
                 "project_github_account" | "vault_control" | "choose_env_credentials" | "choose_password_csv"
                 | "import_env_credentials"
                 | "store_key"

@@ -1,3 +1,4 @@
+import { noticeLink } from "@/lib/inbox-notice-map";
 import type { Notice } from "@/lib/inbox-store";
 import {
   Archive,
@@ -43,11 +44,12 @@ export function NoticeActions({
   onOpen: (event: React.MouseEvent<HTMLAnchorElement>) => void;
   onMark: (change: { read?: boolean; archived?: boolean }) => void;
 }) {
+  const original = noticeLink(n.service, n.url);
   const readLabel = n.read ? "읽지 않음으로 표시" : "읽음으로 표시";
   return (
     <TooltipProvider delayDuration={250}>
       <div className="notice-card-actions">
-        {/^https:\/\//.test(n.url) && (
+        {original && (
           <Hint label="원문 보기">
             <Button
               asChild
@@ -55,7 +57,7 @@ export function NoticeActions({
               size={showOriginalLabel ? "default" : "icon"}
               aria-label="원문 보기"
             >
-              <a href={n.url} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
+              <a href={original} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
                 <ExternalLink size={16} />
                 {showOriginalLabel && "원문 보기"}
               </a>

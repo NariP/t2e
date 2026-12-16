@@ -114,6 +114,7 @@ impl WorktreeLock {
         let root = path.canonicalize().map_err(error)?;
         let mut db = Connection::open(profile.path().ok_or("Missing workspace database.")?)
             .map_err(error)?;
+        crate::workspace::model::configure_connection(&db)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(error)?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)

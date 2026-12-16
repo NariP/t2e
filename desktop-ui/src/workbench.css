@@ -1504,8 +1504,7 @@ details > summary:focus-visible {
   .icon-rail .main-shell {
     margin-left: 60px;
   }
-  .icon-rail .nav-item,
-  .icon-rail .search-trigger {
+  .icon-rail .nav-item {
     padding: 10px;
   }
   .icon-rail .brand-compact {

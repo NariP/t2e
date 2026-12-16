@@ -1,5 +1,18 @@
 use super::{Result, Source};
 use serde_json::{json, Value};
+use std::sync::LazyLock;
+
+#[derive(serde::Deserialize)]
+struct NoticeLinks {
+    gmail: String,
+    notion: String,
+    figma: String,
+}
+
+static LINKS: LazyLock<NoticeLinks> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../connectors/notice-links.json"))
+        .expect("invalid connector notice link prefixes")
+});
 
 pub(super) struct Event {
     pub id: String,
@@ -110,14 +123,16 @@ pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
             "gmail" => {
                 e.sender = string(raw, "from");
                 e.title = string(raw, "subject");
-                e.body = string(raw, "snippet");
+                if e.body.trim().is_empty() {
+                    e.body = string(raw, "snippet");
+                }
                 let can_build_link = e.url.is_none()
                     && !e.id.is_empty()
                     && e.id
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
                 if can_build_link {
-                    e.url = Some(format!("https://mail.google.com/mail/u/0/#inbox/{}", e.id));
+                    e.url = Some(format!("{}{}", LINKS.gmail, e.id));
                 }
             }
             "slack" => {
@@ -172,10 +187,7 @@ pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
                 e.title = cut(&e.body, 150);
                 e.target = string(raw, "discussion_id");
                 if e.url.is_none() && uuid::Uuid::parse_str(&src.target).is_ok() {
-                    e.url = Some(format!(
-                        "https://www.notion.so/{}",
-                        src.target.replace('-', "")
-                    ));
+                    e.url = Some(format!("{}{}", LINKS.notion, src.target.replace('-', "")));
                 }
             }
             "figma" => {
@@ -187,8 +199,7 @@ pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
                 }
                 let can_build_link = e.url.is_none() && !src.target.is_empty() && !e.id.is_empty();
                 if can_build_link {
-                    let mut url = url::Url::parse("https://www.figma.com/file/")
-                        .map_err(|_| "Invalid Figma URL")?;
+                    let mut url = url::Url::parse(&LINKS.figma).map_err(|_| "Invalid Figma URL")?;
                     url.path_segments_mut()
                         .map_err(|_| "Invalid Figma file path")?
                         .pop_if_empty()

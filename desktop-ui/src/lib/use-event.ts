@@ -52,7 +52,7 @@ export function useDocumentEvent(
 ) {
   useListener(theDocument, type, handler as (event: Event) => void, options);
 }
-const watchVisible = (listener: () => void) => {
+export const watchVisible = (listener: () => void) => {
   document.addEventListener("visibilitychange", listener);
   return () => document.removeEventListener("visibilitychange", listener);
 };

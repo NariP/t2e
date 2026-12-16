@@ -1,6 +1,7 @@
 import { type StoreApi, createStore } from "zustand/vanilla";
 import { errorMessage } from "./error-text.ts";
 import { mark } from "./jank-probe.ts";
+import { watchVisible } from "./use-event.ts";
 export type Polled<T> = { data: T; error: string };
 export type PollStore<T> = StoreApi<Polled<T>> & {
   getSnapshot: () => Polled<T>;
@@ -26,6 +27,7 @@ export function createPollStore<T>(
   let heard = false;
   let again = false;
   let stop: (() => void) | undefined;
+  let stopVisibility: (() => void) | undefined;
   let stopReady: (() => void) | undefined;
   function publish(next: Polled<T>) {
     const started = performance.now();
@@ -43,8 +45,17 @@ export function createPollStore<T>(
         heard && live ? live.slow() : interval(),
       );
   }
+  const hidden = () => typeof document !== "undefined" && document.hidden;
+  function visibility() {
+    if (hidden()) {
+      again = false;
+      schedule();
+    } else if (pending) again = true;
+    else void refresh();
+  }
   function changed() {
     heard = true;
+    if (hidden()) return;
     if (pending) again = true;
     else void refresh();
   }
@@ -83,6 +94,7 @@ export function createPollStore<T>(
     const off = store.subscribe(listener);
     watchers += 1;
     if (watchers === 1) {
+      if (live && typeof document !== "undefined") stopVisibility = watchVisible(visibility);
       stop = live?.on(changed);
       stopReady = live?.ready?.(ready);
       void refresh();
@@ -91,6 +103,8 @@ export function createPollStore<T>(
       off();
       watchers -= 1;
       if (!watchers) {
+        stopVisibility?.();
+        stopVisibility = undefined;
         stop?.();
         stop = undefined;
         stopReady?.();

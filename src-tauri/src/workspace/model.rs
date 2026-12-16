@@ -11,7 +11,7 @@ pub mod feed;
 #[path = "followups.rs"]
 pub mod followups;
 #[path = "history.rs"]
-mod history;
+pub(crate) mod history;
 #[path = "imported_folders.rs"]
 pub(crate) mod imported_folders;
 #[path = "journal.rs"]
@@ -22,13 +22,17 @@ mod memory_tools;
 pub mod relay;
 #[path = "reminders.rs"]
 pub mod reminders;
+#[path = "run_context.rs"]
+mod run_context;
+#[path = "sync.rs"]
+pub(crate) mod sync;
 use rusqlite::{params, Connection, OptionalExtension, Params};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 pub type Result<T> = std::result::Result<T, String>;
-pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
+pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
 pub(crate) fn with_file_types(list: &mut Value) {
     for message in list.as_array_mut().into_iter().flatten() {
         for file in message["attachments"].as_array_mut().into_iter().flatten() {
@@ -54,11 +58,57 @@ fn table_exists(db: &Connection, table: &str) -> Result<bool> {
     .map_err(error)
 }
 
+pub(crate) fn configure_connection(db: &Connection) -> Result<()> {
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )
+    .map_err(error)?;
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=16777216;")
+        .map_err(error)
+}
+
 pub fn database(root: &Path) -> Result<Connection> {
     std::fs::create_dir_all(root).map_err(error)?;
-    let mut db = Connection::open(root.join("workspace.sqlite3")).map_err(error)?;
+    use std::{
+        collections::HashMap,
+        os::unix::fs::MetadataExt,
+        path::PathBuf,
+        sync::{Arc, LazyLock, Mutex},
+    };
+    type Init = Arc<Mutex<Option<(u64, u64)>>>;
+    static PROFILES: LazyLock<Mutex<HashMap<PathBuf, Init>>> = LazyLock::new(Default::default);
+    let path = root
+        .canonicalize()
+        .map_err(error)?
+        .join("workspace.sqlite3");
+    let init = PROFILES
+        .lock()
+        .map_err(error)?
+        .entry(path.clone())
+        .or_default()
+        .clone();
+    let mut ready = init.lock().map_err(error)?;
+    let mut db = Connection::open(&path).map_err(error)?;
     db.busy_timeout(Duration::from_secs(4)).map_err(error)?;
-    db.execute_batch("PRAGMA foreign_keys=ON;
+    configure_connection(&db)?;
+    let file = path.metadata().map_err(error)?;
+    let identity = (file.dev(), file.ino());
+    if *ready != Some(identity) || !table_exists(&db, "threads")? {
+        let mode: String = db
+            .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
+            .map_err(error)?;
+        if mode != "wal" {
+            return Err("Workspace requires WAL support.".into());
+        }
+        initialize(&mut db, root)?;
+        *ready = Some(identity);
+    }
+    Ok(db)
+}
+
+fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
+    db.execute_batch("
         CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS threads_by_space ON threads(space,archived);
@@ -72,7 +122,7 @@ pub fn database(root: &Path) -> Result<Connection> {
         CREATE INDEX IF NOT EXISTS deliveries_by_thread ON deliveries(thread,state);
         INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
         CREATE TABLE IF NOT EXISTS message_attachments(message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(message,digest,name));").map_err(error)?;
-    crate::storage::media::setup(&db)?;
+    crate::storage::media::setup(db)?;
     db.execute_batch(crate::external_logs::SCHEMA)
         .map_err(error)?;
     db.execute_batch(decisions::SCHEMA).map_err(error)?;
@@ -84,19 +134,20 @@ pub fn database(root: &Path) -> Result<Connection> {
     db.execute_batch(history::SCHEMA).map_err(error)?;
     db.execute_batch(crate::workspace::bridge::SCHEMA)
         .map_err(error)?;
-    add_thread_session_profile(&db)?;
-    crate::onboarding::profiles::ensure_schema(&db)?;
-    feed::migrate(&db)?;
-    add_message_request(&db)?;
-    migrate_memories(&db)?;
+    add_thread_session_profile(db)?;
+    crate::onboarding::profiles::ensure_schema(db)?;
+    feed::migrate(db)?;
+    add_message_columns(db)?;
+    migrate_memories(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL,row_id INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS thread_activity(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,updated TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS renderer_thread_created AFTER INSERT ON threads BEGIN
         INSERT INTO thread_activity VALUES(new.id,strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;
         DROP TRIGGER IF EXISTS renderer_message_added;").map_err(error)?;
-    crate::today::install(&db)?;
+    crate::today::install(db)?;
     db.execute_batch(crate::usage::context::SCHEMA)
         .map_err(error)?;
+    db.execute_batch(run_context::SCHEMA).map_err(error)?;
     db.execute_batch(relay::SCHEMA).map_err(error)?;
     db.execute_batch(followups::SCHEMA).map_err(error)?;
     db.execute_batch(followups::LINKS).map_err(error)?;
@@ -107,24 +158,54 @@ pub fn database(root: &Path) -> Result<Connection> {
         .map_err(error)?;
     db.execute_batch(crate::organizations::run_records::SCHEMA)
         .map_err(error)?;
-    crate::organizations::run_records::prune_due(&db, root)?;
-    imported_folders::setup(&mut db)?;
-    Ok(db)
-}
-fn add_message_request(db: &Connection) -> Result<()> {
-    let sql = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='request')";
-    let present: bool = db.query_row(sql, [], |r| r.get(0)).map_err(error)?;
-    if present {
-        return Ok(());
-    }
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+    crate::organizations::run_records::prune_due(db, root)?;
+    imported_folders::setup(db)?;
+    crate::migration::recover_imported_bots(db)?;
+    sync::install(db)?;
+    crate::usage::setup(db)?;
+    crate::tickets::setup(db)?;
+    crate::inbox::model::setup(db)?;
+    db.execute_batch(crate::inbox::automation::SCHEMA)
         .map_err(error)?;
-    let present: bool = tx.query_row(sql, [], |r| r.get(0)).map_err(error)?;
-    if !present {
-        tx.execute_batch("ALTER TABLE messages ADD COLUMN request TEXT")
+    crate::runners::custom::ensure_schema(db)?;
+    crate::jobs::swarm_board::ensure_schema(db)?;
+    crate::jobs::prepare_overview(db)?;
+    crate::today::bots::autonomy::install(db)?;
+    crate::routines::model::install(db)?;
+    db.execute_batch(crate::skill_delivery::SCHEMA)
+        .map_err(error)?;
+    db.execute_batch(crate::organizations::background::SCHEMA)
+        .map_err(error)?;
+    db.execute_batch(crate::renderer::catalog::SCHEMA)
+        .map_err(error)?;
+    Ok(())
+}
+fn add_message_columns(db: &Connection) -> Result<()> {
+    let sql = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name=?)";
+    for (name, statement) in [
+        ("request", "ALTER TABLE messages ADD COLUMN request TEXT"),
+        (
+            "internal",
+            "ALTER TABLE messages ADD COLUMN internal INTEGER NOT NULL DEFAULT 0",
+        ),
+    ] {
+        if db
+            .query_row(sql, [name], |r| r.get::<_, bool>(0))
+            .map_err(error)?
+        {
+            continue;
+        }
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
+        if !tx
+            .query_row(sql, [name], |r| r.get::<_, bool>(0))
+            .map_err(error)?
+        {
+            tx.execute_batch(statement).map_err(error)?;
+        }
+        tx.commit().map_err(error)?;
     }
-    tx.commit().map_err(error)
+    Ok(())
 }
 fn migrate_memories(db: &Connection) -> Result<()> {
     let had_fts: bool = db
@@ -314,6 +395,12 @@ pub enum Query {
     Thread {
         id: String,
     },
+    LeadRoute {
+        id: String,
+        runner: crate::onboarding::RunnerId,
+        #[serde(default)]
+        manual: bool,
+    },
     Messages {
         id: String,
         before: Option<i64>,
@@ -337,6 +424,9 @@ pub enum Mutation {
         request: String,
         text: String,
         first: bool,
+        provider: Option<crate::onboarding::RunnerId>,
+        #[serde(default, rename = "manualRunner")]
+        manual_runner: bool,
         attachments: Vec<crate::storage::runner_files::Selected>,
     },
     QueueMessage {
@@ -350,6 +440,13 @@ pub enum Mutation {
         op: followups::Control,
         expected: Option<String>,
         text: String,
+    },
+    ResumeTask {
+        bot: String,
+        project: String,
+        child: String,
+        text: String,
+        request: String,
     },
     Delegate {
         from: String,
@@ -451,7 +548,7 @@ fn rows(db: &Connection, sql: &str, args: impl Params) -> Result<Value> {
     }
     Ok(Value::Array(values))
 }
-fn required(s: &str, max: usize) -> Result<&str> {
+pub(super) fn required(s: &str, max: usize) -> Result<&str> {
     let text = s.trim();
     if text.is_empty() || text.chars().count() > max {
         return Err(format!("Enter between 1 and {max} characters."));
@@ -481,6 +578,9 @@ pub fn conditional_query(
         return Err("Conditional reads apply to workspace lists".into());
     }
     use sha2::{Digest, Sha256};
+    if matches!(request, Query::RendererIndex) {
+        return sync::conditional(db, query(db, request)?, known);
+    }
     let rows = query(db, request)?;
     let mut hash = Sha256::new();
     serde_json::to_writer(&mut hash, &rows).map_err(error)?;
@@ -491,9 +591,10 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
-pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) OR EXISTS(SELECT 1 FROM bot_design_reviews br WHERE br.review=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent,'taskRequest',a.request,'runId',r.request,'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(activity.updated,''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
               FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
               LEFT JOIN thread_run_settings r ON r.thread=t.id
+              LEFT JOIN run_outcomes o ON o.thread=t.id AND o.request=r.request
               LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
               LEFT JOIN spaces b ON b.id=parent.space AND b.kind='bot' AND b.org=s.org
               ORDER BY t.rowid DESC";
@@ -527,8 +628,14 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
          LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
          LEFT JOIN spaces b ON b.id=parent.space AND b.kind='bot' AND b.org=(SELECT org FROM spaces WHERE id=t.space)
          WHERE t.space=? AND t.archived=? AND instr(lower(t.title),lower(?))>0 ORDER BY t.rowid DESC",params![space,archived,search]),
+        Query::LeadRoute{id,runner,manual}=>fallback::lead_route(db,&id,runner,manual),
         Query::Thread{id}=>rows(db,"SELECT json_object('id',id,'space',space,'title',title,'draft',draft,'lastRun',json((SELECT settings FROM thread_run_settings WHERE thread=threads.id)),'permission',coalesce((SELECT mode FROM permissions WHERE thread=threads.id),'risky')) FROM threads WHERE id=?",[id])?.as_array_mut().and_then(|v|v.pop()).ok_or_else(||"Conversation not found.".into()),
-        Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM run_activities WHERE thread=? ORDER BY id",[id]),
+        Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM (SELECT *,lead(text) OVER w AS next_text,lead(detail) OVER w AS next_detail
+            FROM run_activities WHERE thread=?1 AND request=coalesce(
+                (SELECT request FROM thread_run_settings WHERE thread=?1),
+                (SELECT request FROM run_activities WHERE thread=?1 ORDER BY id DESC LIMIT 1))
+            WINDOW w AS (ORDER BY id))
+            WHERE NOT (detail='실행 중' AND next_text IS text AND next_detail<>'실행 중') ORDER BY id",[id]),
         Query::Messages{id,before}=>{
             let mut list=rows(db,&format!("SELECT {MESSAGE_JSON} FROM (SELECT * FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
             with_file_types(&mut list);
@@ -536,6 +643,17 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
         }
     }
 }
+pub(crate) fn active_today(db: &Connection) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT t.id FROM threads t LEFT JOIN thread_activity a ON a.thread=t.id
+         WHERE t.space='today' AND t.archived=0 ORDER BY a.updated DESC,t.rowid DESC LIMIT 1",
+        [],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(error)
+}
+
 pub(crate) fn new_thread(tx: &Connection, space: &str, title: &str) -> Result<String> {
     if let Some(org) = space.strip_prefix("today:") {
         tx.execute(
@@ -557,16 +675,28 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             decisions::Resolution::Expired(message)=>{tx.commit().map_err(error)?;return Err(message);}
         },
         Mutation::RelayMessage(letter)=>relay::send(&tx,letter)?,
-        Mutation::QueueMessage{id,text,options}=>followups::add(&tx,&id,&text,options)?,
-        Mutation::QueueSubmission{thread,request,text,first,attachments}=>{
+        Mutation::QueueMessage{id,text,options}=>{crate::jobs::cancel_waits(&tx,&id)?;followups::add(&tx,&id,&text,options)?},
+        Mutation::QueueSubmission{thread,request,text,first,attachments,provider,manual_runner}=>{
             uuid::Uuid::parse_str(&request).map_err(error)?;
-            let body=json!({"text":text,"attachments":attachments,"first":first}).to_string();
+            let mut body=json!({"text":text,"attachments":attachments,"first":first});
+            if let Some(runner)=provider{
+                body["provider"]=json!(runner.name());
+                body["manualRunner"]=json!(manual_runner);
+            }
+            let body=body.to_string();
             let previous:Option<(String,String,i64)>=tx.query_row("SELECT thread,body,row_id FROM renderer_queue_submissions WHERE request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?;
             if let Some((owner,prior,id))=previous {
                 if owner!=thread||prior!=body{return Err("다른 대기 메시지에 사용된 요청 ID입니다.".into());}json!({"id":id})
             }else{
                 let settings:String=tx.query_row("SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread=?",[&thread],|r|r.get(0)).map_err(|_|"먼저 대화에서 실행기를 선택해 주세요.")?;
-                let mut opts:super::Options=serde_json::from_str(&settings).map_err(error)?;opts.attachments=attachments;
+                let mut opts:super::Options=serde_json::from_str(&settings).map_err(error)?;
+                if let Some(runner)=provider {
+                    if runner!=opts.runner||crate::today::bots::calls::this_bot(&tx,&thread)?.is_some() {
+                        opts=super::Options::builtin(runner);
+                    }
+                }
+                opts.attachments=attachments;
+                crate::jobs::cancel_waits(&tx,&thread)?;
                 let row=followups::add(&tx,&thread,&text,opts)?;let id=row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
                 if first { followups::control(&tx,&thread,id,followups::Control::First,"",None)?; }
                 tx.execute("INSERT INTO renderer_queue_submissions VALUES(?,?,?,?)",params![request,thread,body,id]).map_err(error)?;
@@ -575,6 +705,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         },
         Mutation::QueueControl{thread,id,op,text,expected}=>followups::control(&tx,&thread,id,op,&text,expected.as_deref())?,
         Mutation::CardTask(choice)=>card_task::prepare(&tx,choice)?,
+        Mutation::ResumeTask{bot,project,child,text,request}=>delegation::resume(&tx,&bot,&project,&child,&text,&request)?,
         Mutation::Delegate{from,project,text,request}=>delegation::create(&tx,&from,&project,&text,&request)?,
         Mutation::CancelAssignment{parent,request}=>delegation::cancel(&tx,&parent,&request)?,
         Mutation::SaveEntry{entry}=>journal::save(&tx,entry)?,
@@ -584,7 +715,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             changed(tx.execute("INSERT INTO permissions(thread,mode) VALUES(?,?) ON CONFLICT(thread) DO UPDATE SET mode=excluded.mode",params![id,mode]).map_err(error)?)?
         }
         Mutation::SaveMemory{id,space,category,text}=>{
-            let body=required(&text,8000)?;
+            let body=required(&text,12000)?;
             let saved:i64=match id {
                 Some(id)=>tx.query_row("UPDATE memories SET category=?,body=? WHERE id=? AND space=? RETURNING id",params![category,body,id,space],|r|r.get(0)).map_err(error)?,
                 None=>tx.query_row("INSERT INTO memories(space,category,body) SELECT id,?,? FROM spaces WHERE id=? AND kind='project' AND connected=1 RETURNING id",params![category,body,space],|r|r.get(0)).map_err(error)?,
@@ -630,7 +761,11 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                 if owner!=space {return Err("Submission belongs to another workspace.".into())}
                 id
             } else {
-                let id=new_thread(&tx,&space,&title)?;
+                let current = if space == "today" { active_today(&tx)? } else { None };
+                let id = match current {
+                    Some(id) => id,
+                    None => new_thread(&tx, &space, &title)?,
+                };
                 tx.execute("INSERT INTO renderer_submissions(request,thread) VALUES(?,?)",params![request,id]).map_err(error)?;
                 id
             };
@@ -660,6 +795,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                 .map_err(error)?,
         )?,
         Mutation::LocalExchange { id, text, answer } => {
+            crate::jobs::cancel_waits(&tx,&id)?;
             changed(tx.execute("INSERT INTO messages(thread,role,body) SELECT id,'user',? FROM threads WHERE id=? AND archived=0",params![required(&text,64000)?,id]).map_err(error)?)?;
             tx.execute(
                 "INSERT INTO messages(thread,role,body)VALUES(?,'assistant',?)",
@@ -740,6 +876,10 @@ fn saved_notes(db: &Connection, thread: &str) -> Result<String> {
 }
 pub const RESUME_PROMPT: &str = "앱이 다시 시작되면서 실행이 끊겼어요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 파일 상태를 확인해서 남은 일을 이어서 해 주세요.";
 const RESUME_NOTE: &str = "앱을 다시 켜서 하던 일을 이어서 진행해요.";
+const TASK_INTERRUPTED: &str =
+    "앱이 꺼져 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.";
+const WAIT_ENDED: &str =
+    "기다리던 중에 작업이 멈췄어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.";
 const RESUME_WINDOW: i64 = 30 * 60;
 const RESUME_LIMIT: usize = 8;
 static RESUMABLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -758,12 +898,91 @@ pub fn resume_failed(root: &Path, thread: &str, reason: &str) -> Result<()> {
         .map_err(error)?;
     Ok(())
 }
+pub(crate) fn running_root(db: &Connection, thread: &str) -> Result<Option<String>> {
+    if !table_exists(db, "restart_resume_links")? {
+        return Ok(None);
+    }
+    let request: Option<String> = db
+        .query_row(
+            "SELECT request FROM deliveries WHERE thread=? AND state='submitted' ORDER BY rowid DESC LIMIT 1",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    request
+        .map(|request| match fallback::root(db, thread, &request)? {
+            Some(root) => Ok(root),
+            None => decisions::root_request(db, thread, &request),
+        })
+        .transpose()
+}
+pub(crate) fn continue_root(
+    db: &Connection,
+    thread: &str,
+    followup: Option<i64>,
+    root: &str,
+) -> Result<()> {
+    if table_exists(db, "restart_resume_links")? {
+        db.execute(
+            "INSERT OR REPLACE INTO restart_resume_links(target,thread,root) SELECT request,?,? FROM followups WHERE id=?",
+            params![thread, root, followup],
+        )
+        .map_err(error)?;
+    }
+    Ok(())
+}
+pub(crate) fn close_parked(db: &Connection, thread: &str, root: &str) -> Result<()> {
+    if !table_exists(db, "restart_resume_links")? {
+        return Ok(());
+    }
+    crate::today::bots::autonomy::settle(db, root, "failed", false)?;
+    relay::report(db, thread, root, WAIT_ENDED, "failed")?;
+    delegation::report(db, thread, root, WAIT_ENDED, "failed")
+}
+fn restart_unstarted(db: &mut Connection, now: i64) -> Result<Vec<String>> {
+    let mut restarted = Vec::new();
+    for job in crate::jobs::left_queued(db)? {
+        if now - job.queued_at > RESUME_WINDOW {
+            continue;
+        }
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(error)?;
+        let mut kept = tx
+            .execute(
+                "UPDATE followups SET state='ready' WHERE thread=? AND request=? AND state='running'
+                 AND EXISTS(SELECT 1 FROM threads t WHERE t.id=followups.thread AND t.archived=0)",
+                params![job.thread, job.id],
+            )
+            .map_err(error)?;
+        if let (0, Some(text), Some(options)) = (kept, &job.text, &job.options) {
+            kept = tx
+                .execute(
+                    "INSERT INTO followups(thread,text,options,rank,request)
+                     SELECT t.id,?2,?3,coalesce((SELECT min(rank)-1 FROM followups WHERE thread=t.id),0),?4
+                     FROM threads t JOIN tasks k ON k.child=t.id
+                     WHERE t.id=?1 AND t.archived=0 AND k.request=?4 AND k.state='ready'",
+                    params![job.thread, text, options, job.id],
+                )
+                .map_err(error)?;
+        }
+        if kept > 0 {
+            crate::jobs::forget_queued(&tx, &job.id)?;
+            tx.commit().map_err(error)?;
+            restarted.push(job.thread);
+        }
+    }
+    crate::jobs::close_left_queued(db)?;
+    Ok(restarted)
+}
 pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
     if !root.join("workspace.sqlite3").is_file() {
         return Ok(vec![]);
     }
     let mut db = database(root)?;
     crate::jobs::close_left_running(&db)?;
+    let mut resumed = restart_unstarted(&mut db, chrono::Utc::now().timestamp())?;
     let reviews = table_exists(&db, "peer_reviews")?;
     let review = if reviews {
         "EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread=t.id)"
@@ -801,7 +1020,6 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         *eligible && now - seen <= RESUME_WINDOW && settings.is_some()
     });
     rows.sort_by_key(|row| std::cmp::Reverse(row.3));
-    let mut resumed = Vec::new();
     for (thread, request, _, _, settings) in rows.into_iter().take(RESUME_LIMIT) {
         let saved: Value =
             serde_json::from_str(settings.as_deref().unwrap_or("{}")).map_err(error)?;
@@ -849,6 +1067,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         tx.commit().map_err(error)?;
         resumed.push(thread);
     }
+    delegation::close_orphans(&mut db, TASK_INTERRUPTED)?;
     if let Ok(mut list) = RESUMABLE.lock() {
         list.extend(resumed.iter().cloned());
     }
@@ -915,15 +1134,15 @@ pub fn turn_with_options(
     let (cwd,memory):(Option<String>,String)=tx.query_row("SELECT s.path,s.memory FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.connected=1 AND t.archived=0",[&request.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?.ok_or("Conversation unavailable.")?;
     let cwd = crate::organizations::project_git::run_directory(&tx, &request.id, cwd)?;
     let project_memory = saved_notes(&tx, &request.id)?;
-    let sections: Vec<crate::workspace::bridge::Section> = vec![
-        ("bot_soul", crate::today::bots::prompt(&tx, &request.id)?),
+    let mut sections = crate::today::bots::sections(&tx, &request.id)?;
+    sections.extend([
         ("workspace_memory", memory),
         ("pinned_notes", project_memory),
         (
             "scripts",
             crate::workspace::tools::script_context(&tx, &request.id)?,
         ),
-    ];
+    ]);
     let memory = sections
         .iter()
         .map(|(_, text)| text.as_str())
@@ -960,19 +1179,26 @@ pub fn turn_with_options(
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .map_err(error)?;
+        let all = kind == "today" && org.is_empty();
+        sections.push(("scope", run_context::scope(&tx, &request.id, &org, all)?));
+        sections.push(("feedback", run_context::feedback(&tx, &request.id)?));
         Some(crate::workspace::bridge::Agent {
             message: text.to_owned(),
-            preface: BROWSER_HELP.to_owned(),
+            preface: run_context::preface(all),
             memory: sections,
             history: history.text.clone(),
-            permission,
+            permission: if crate::inbox::alerts::requires_confirmation(&tx, &request.id)? {
+                "ask".into()
+            } else {
+                permission
+            },
             org,
             bot: kind == "bot",
             allow: crate::today::bots::allowed_actions(&tx, &request.id)?,
             read_only: {
                 tx.execute_batch(super::review::SCHEMA).map_err(error)?;
                 tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=?1 AND ?2 LIKE request||'-%')",
+                    "SELECT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=?1 AND ?2 LIKE request||'-%') OR EXISTS(SELECT 1 FROM bot_design_reviews WHERE review=?1)",
                     params![request.id, request.request],
                     |r| r.get(0),
                 )
@@ -990,6 +1216,12 @@ pub fn turn_with_options(
         .as_object_mut()
         .ok_or("Invalid run options.")?
         .remove("attachments");
+    tx.execute(
+        "UPDATE followups SET options=?,state='ready' WHERE thread=? AND state='awaiting_start'
+        AND EXISTS(SELECT 1 FROM tasks WHERE request=? AND child=followups.thread)",
+        params![settings.to_string(), request.id, request.request],
+    )
+    .map_err(error)?;
     settings["request"] = json!(request.request);
     if options.custom_provider_id.is_some() {
         tx.execute("DELETE FROM thread_sessions WHERE thread=?", [&request.id])
@@ -1007,8 +1239,8 @@ pub fn turn_with_options(
         .map_err(error)?;
         sent = Some(tx.last_insert_rowid());
     }
-    if uuid::Uuid::parse_str(&request.request).is_ok() {
-        crate::today::proposals::note(&tx, tx.last_insert_rowid(), chrono::Utc::now().timestamp())?;
+    if let Some(id) = sent.filter(|_| uuid::Uuid::parse_str(&request.request).is_ok()) {
+        crate::today::proposals::note(&tx, id, chrono::Utc::now().timestamp())?;
     }
     tx.execute(
         "UPDATE threads SET draft='' WHERE id=?1 AND (draft=?2 OR draft=(
@@ -1018,6 +1250,17 @@ pub fn turn_with_options(
         params![request.id, request.text, request.request],
     )
     .map_err(error)?;
+    let design_parent: Option<String> = if options.tier.as_deref() == Some("design") {
+        tx.query_row(
+            "SELECT parent FROM tasks WHERE child=?",
+            [&request.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?
+    } else {
+        None
+    };
     link_attachments(&tx, &request.id, sent, &options.attachments, true)?;
     tx.commit().map_err(error)?;
     let result = run(RunContext { prompt, cwd, agent }).and_then(|s| {
@@ -1039,20 +1282,24 @@ pub fn turn_with_options(
         Ok(v) => ("assistant", v, "done"),
         Err(e) => ("error", e, "failed"),
     };
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(error)?;
-    let root = switched.unwrap_or(decisions::root_request(&tx, &request.id, &request.request)?);
-    let fallback = if options.custom_provider_id.is_none()
+    let root = switched.unwrap_or(decisions::root_request(db, &request.id, &request.request)?);
+    let prepared = if options.custom_provider_id.is_none()
         && result
             .as_ref()
             .err()
             .is_some_and(|message| message == crate::workspace::USAGE_LIMIT)
     {
-        fallback::plan(&tx, request, &root, options)?
+        Some(fallback::prepare(db, request, &root, options)?)
     } else {
         None
     };
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let fallback = prepared
+        .map(|plan| plan.record(&tx, request))
+        .transpose()?
+        .flatten();
     if let (Some(through), Ok(summary)) = (history.compact_through, &result) {
         history::save(&tx, &request.id, through, summary)?;
     }
@@ -1098,14 +1345,14 @@ pub fn turn_with_options(
     {
         crate::organizations::run_records::record(&tx, &request.id, &root, text, body)?;
     }
-    crate::today::bots::autonomy::settle(
-        &tx,
-        &root,
-        status,
-        pending.is_some() || fallback.is_some(),
-    )?;
-    if pending.is_none() && fallback.is_none() {
+    let parked = status == "done" && crate::jobs::parked(&tx, &request.id, &root)?;
+    let unfinished = pending.is_some() || fallback.is_some() || parked;
+    crate::today::bots::autonomy::settle(&tx, &root, status, unfinished)?;
+    if !unfinished {
         relay::report(&tx, &request.id, &root, body, status)?;
+        if let Some(parent) = design_parent.filter(|_| status == "done") {
+            tx.execute("INSERT INTO messages(thread,role,body) SELECT ?,'system','부모 대화가 보관되었거나 삭제되어 설계 검토를 건너뛰었어요.' WHERE NOT EXISTS(SELECT 1 FROM threads WHERE id=? AND archived=0)",params![request.id,parent]).map_err(error)?;
+        }
         delegation::report(&tx, &request.id, &root, body, status)?;
     }
     tx.commit().map_err(error)?;

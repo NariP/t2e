@@ -44,7 +44,7 @@ test("the packaged Mermaid engine renders a local flowchart, rejects invalid inp
   const fig = w.document.querySelector("#figure");
   assert.match(fig.textContent, /Queue/);
   assert.match(fig.textContent, /Done/);
-  assert.equal(fig.querySelector("script,foreignObject,a"), null);
+  assert.ok(!fig.querySelector("script,foreignObject,a"));
   const html = fig.innerHTML;
   send("broken diagram", null);
   await new Promise((ok) => setTimeout(ok, 25));

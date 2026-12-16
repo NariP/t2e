@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { cleanup, makeWorkspaceHost } from "../desktop/fixture-host.mjs";
 
-test("daily review reads actual saved requests, announces suggestions in briefing text and saves only the explicitly chosen card as a draft", async (t) => {
+test("daily review reads actual saved requests, announces suggestions in briefing text and opens only the explicitly chosen card as a filled routine", async (t) => {
   const host = await makeWorkspaceHost(t);
   const organization = "personal";
   const { id } = await host.invoke("workspace_mutate", {
@@ -70,10 +70,10 @@ test("daily review reads actual saved requests, announces suggestions in briefin
     runner: "codex",
   });
   assert.equal(saved.state, "saved");
-  assert.equal(
-    sql.prepare("SELECT count(*) n FROM saved_requests WHERE org='personal'").get().n,
-    1,
-  );
-  assert.equal((await today({ kind: "drafts" })).length, 1);
+  assert.equal(saved.kind, "routine");
+  assert.equal(saved.open, "routines");
+  assert.equal(saved.prompt, card.title);
+  assert.equal(sql.prepare("SELECT count(*) n FROM routines").get().n, 0);
+  assert.equal((await today({ kind: "drafts" })).length, 0);
   assert.equal(host.calls.filter((c) => c.command === "workspace_run").length, 6);
 });

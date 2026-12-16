@@ -17,7 +17,7 @@ pub(crate) struct Client {
     seq: u32,
 }
 
-fn ensure_program_path(cmd: &mut Command) {
+pub(crate) fn ensure_program_path(cmd: &mut Command) {
     let explicit = cmd.get_envs().find(|(key, _)| *key == "PATH");
     let base = match explicit {
         Some((_, value)) => value.map(ToOwned::to_owned),
@@ -82,6 +82,14 @@ pub(crate) fn status_text(
     timeout: Duration,
 ) -> Result<String, String> {
     subscription_only(cmd);
+    bounded_text(cmd, include_stderr, timeout)
+}
+
+pub(crate) fn bounded_text(
+    cmd: &mut Command,
+    include_stderr: bool,
+    timeout: Duration,
+) -> Result<String, String> {
     let err = |e: std::io::Error| e.to_string();
     let mut buf = tempfile::tempfile().map_err(err)?;
     let mut child = ChildGuard::new(

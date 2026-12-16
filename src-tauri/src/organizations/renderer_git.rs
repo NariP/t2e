@@ -92,7 +92,10 @@ fn comparison(
 const LIMIT: usize = 4 * 1024 * 1024;
 #[tauri::command(async)]
 pub fn project_diff(root: State<ProfileRoot>, project_id: String) -> Result<Value, String> {
-    let dir = project_folder(&root.0, &project_id)?;
+    diff_for(&root, &project_id)
+}
+pub(crate) fn diff_for(root: &ProfileRoot, project_id: &str) -> Result<Value, String> {
+    let dir = project_folder(&root.0, project_id)?;
     if !dir.is_dir() {
         return Err("프로젝트 폴더를 열 수 없어요.".into());
     }
@@ -118,8 +121,22 @@ pub fn code_view(
     what: String,
     input: Option<Value>,
 ) -> Result<Value, String> {
-    let dir = cwd(&root, session_id.as_deref(), project_id.as_deref())?;
-    let input = input.unwrap_or(Value::Null);
+    view_for(
+        &root,
+        session_id.as_deref(),
+        project_id.as_deref(),
+        &what,
+        &input.unwrap_or(Value::Null),
+    )
+}
+pub(crate) fn view_for(
+    root: &ProfileRoot,
+    session: Option<&str>,
+    project: Option<&str>,
+    what: &str,
+    input: &Value,
+) -> Result<Value, String> {
+    let dir = cwd(root, session, project)?;
     if what == "files" {
         return Ok(
             json!({"files":names(&command(&dir,&["ls-files","-z","--cached","--others","--exclude-standard","--","."],LIMIT)?)?}),
@@ -284,8 +301,8 @@ fn query_pr(
         return None;
     }
     let home = tempfile::tempdir().ok()?;
-    let output = Command::new(gh)
-        .env_clear()
+    let mut cmd = Command::new(gh);
+    cmd.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", home.path())
         .env("GH_CONFIG_DIR", home.path())
@@ -307,13 +324,8 @@ fn query_pr(
             "--json",
             "number,url,state,baseRefName,isDraft",
         ])
-        .current_dir(cwd)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_pr(&output.stdout)
+        .current_dir(cwd);
+    parse_pr(crate::git_pool::query(&mut cmd).ok()?.as_bytes())
 }
 
 fn lookup_pr_live(
@@ -436,14 +448,21 @@ pub fn session_git(
     ids: Vec<String>,
     pr: Option<bool>,
 ) -> Result<Value, String> {
+    session_git_for(&root, ids, pr)
+}
+pub(crate) fn session_git_for(
+    root: &ProfileRoot,
+    ids: Vec<String>,
+    pr: Option<bool>,
+) -> Result<Value, String> {
     if ids.len() > 12 {
         return Err("Choose at most 12 conversations.".into());
     }
     let want_pr = pr.unwrap_or(false);
     let mut rows = serde_json::Map::new();
     for id in ids {
-        let row = session_status_with(&root, &id, want_pr, |cwd, org, branch, source| {
-            lookup_pr_live(&root, cwd, org, branch, source)
+        let row = session_status_with(root, &id, want_pr, |cwd, org, branch, source| {
+            lookup_pr_live(root, cwd, org, branch, source)
         })
         .unwrap_or(Value::Null);
         rows.insert(id, row);

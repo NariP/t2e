@@ -96,6 +96,11 @@ export async function fullBackup(t, home) {
       },
     ],
     ["message", "s-home/0000000001", { id: "m2", role: "assistant", text: "Start with herbs" }],
+    [
+      "message",
+      "s-home/0000000002",
+      { id: "m3", role: "user", text: "Internal planning instruction", internal: true },
+    ],
   ])
     put.run(kind, id, JSON.stringify(body));
   db.close();

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { installFromFolder, pause, sampleAddon, ui, writePackage } from "./addon-helpers.mjs";
+import {
+  installDirect,
+  installFromFolder,
+  pause,
+  sampleAddon,
+  ui,
+  writePackage,
+} from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 
 const frameIn = (body) => body?.querySelector("iframe.addon-frame");
@@ -72,4 +79,41 @@ test("an add-on tab sits beside built-in tabs and stays visible while the user t
   h.byText('[role="tab"]', "Sample board", h.panel()).click();
   await view.find(() => frameIn(h.activeBody()), "add-on tab again");
   assert.equal(composer.value, "Draft while the board stays open");
+});
+
+test("a retired Mac controls installation survives restart without a dead panel", async (t) => {
+  const app = await openApp(t, { language: "ko" });
+  const old = {
+    manifest: {
+      schemaVersion: 1,
+      packageId: "65a68d91-4297-429a-b937-17eae5ab293f",
+      name: "Mac app controls",
+      version: "1.0.0",
+      kind: "addon",
+      panels: [{ id: "native-controls", title: "Mac app controls", entry: "panels/native.json" }],
+      headers: [],
+      scripts: [],
+    },
+    files: {
+      "panels/native.json": {
+        type: "list",
+        items: ["Inspect the selected Mac app and review a control before pressing it."],
+      },
+    },
+  };
+  await installDirect(app, old, "local:/synthetic/legacy");
+  const current = sampleAddon();
+  await installDirect(app, current);
+  const view = await app.restart();
+  const manager = await ui(view).openSettingsTab("애드온");
+  await view.find(() => manager.textContent.includes(current.manifest.name), "installed list");
+  assert.equal(manager.textContent.includes(old.manifest.name), false);
+  const items = await app.backend.invoke("artifact_library", {
+    request: { op: "list", context: null },
+  });
+  assert.ok(items.some((item) => item.bundle.manifest.packageId === old.manifest.packageId));
+  assert.equal(
+    app.backend.calls.some((call) => call.command === "native_control"),
+    false,
+  );
 });

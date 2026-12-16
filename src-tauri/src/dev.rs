@@ -68,11 +68,15 @@ pub fn bundle_identifier_from_plist(plist: &str) -> &'static str {
 }
 
 pub fn bundle_identifier() -> &'static str {
-    let plist_path = std::env::current_exe().ok().and_then(|exe| {
-        exe.parent()?
-            .parent()
-            .map(|contents| contents.join("Info.plist"))
-    });
+    std::env::current_exe()
+        .map(|exe| bundle_identifier_for(&exe))
+        .unwrap_or("app.t2e.desktop")
+}
+pub(crate) fn bundle_identifier_for(exe: &std::path::Path) -> &'static str {
+    let plist_path = exe
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|contents| contents.join("Info.plist"));
     let Some(path) = plist_path else {
         return "app.t2e.desktop";
     };

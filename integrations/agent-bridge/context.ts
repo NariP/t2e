@@ -34,7 +34,7 @@ export function contextPrompt(config: RunConfig): string {
   const prompt = config.prompt ?? '';
   if (prompt.trim().startsWith('/')) return prompt;
   const liveScope=config.context?.startsWith('T2E 개인 비서 · 전체 오늘') ?
-    '현재 티투이는 전체 오늘입니다. 과거 대화의 shared 전용 제한은 이전 설정입니다. 연결 여부와 권한은 현재 connectors 도구 결과로 확인하고, 요청한 대상에 input.org를 지정하세요.\n\n' : '';
+    '현재 티투이는 전체 오늘입니다. 연결 여부와 권한은 현재 connectors 도구 결과로 확인하고, 요청한 대상에 input.org를 지정하세요.\n\n' : '';
   const liveTools=config.appTools && !config.readOnly && isProvider(config.provider) && runners[config.provider].toolListFrozen && config.resume ? LEGACY_TOOL_NOTICE : '';
   return liveTools + liveScope + (config.conversationHistory ? config.conversationHistory + '\n\n' : '') + prompt + (config.contextUpdate ? CONTEXT_NOTICE + config.contextUpdate : '');
 }

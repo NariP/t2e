@@ -22,6 +22,7 @@ const bundle = build({
       import {createWorkspaceSync} from "./lib/workspace-sync";
       const client = createWorkspaceSync(readWorkspace);
       window.sync = () => client.read([]);
+      window.selected = () => client.read(["t"]);
       window.snapshot = workspaceSnapshot;
       const root = createRoot(document.getElementById("root"));
       function Summary() {
@@ -158,7 +159,123 @@ for (const method of ["sync", "snapshot"] as const) {
     const resolved = await read();
     assert.equal(resolved.approvals.length, 0);
     assert.equal(resolved.status, "running");
-    assert.equal(view.doc.querySelector(region), null);
+    assert.ok(!view.doc.querySelector(region));
     assert.equal(view.doc.querySelector("#summary")?.textContent, "진행 중 1");
   });
 }
+
+test("desktop applies partial lists without polling idle details or task relations", async (t) => {
+  const calls: string[] = [];
+  const thread = {
+    id: "t",
+    org: "personal",
+    spaceKind: "project",
+    projectId: "p",
+    botId: "b",
+    title: "Task",
+    detailKey: "1",
+    historyKey: 0,
+  };
+  const sibling = { ...thread, id: "u", botId: null, taskParent: "t", title: "Child" };
+  const responses = [
+    {
+      revision: "1",
+      rows: {
+        projects: [{ id: "p", org: "personal", name: "p" }],
+        sessions: [thread, sibling],
+        bots: [],
+      },
+    },
+    { revision: "1" },
+    {
+      revision: "2",
+      patch: true,
+      rows: { projects: [], sessions: [{ ...sibling, title: "Edited" }] },
+    },
+    {
+      revision: "3",
+      patch: true,
+      rows: { projects: [], sessions: [{ ...thread, detailKey: "2" }] },
+      order: { projects: ["p"], sessions: ["t"] },
+    },
+  ];
+  const view = mountDesktop((await bundle).outputFiles[0].text, {
+    async invoke(_command: string, args: { request: { kind: string }; known?: string }) {
+      calls.push(args.request.kind);
+      if (args.request.kind === "rendererIndex") {
+        assert.deepEqual(JSON.parse(args.known ?? "{}").details, ["t"]);
+        return responses.shift();
+      }
+      if (args.request.kind === "messageFeed")
+        return {
+          messages: [{ id: 1, role: "user", text: "original" }],
+          more: false,
+          cursor: { message: 1, edit: 0 },
+        };
+      return [];
+    },
+  });
+  const w = view.doc.defaultView;
+  t.after(() => {
+    w.unmount();
+    view.close();
+  });
+  await w.selected();
+  await w.selected();
+  const data: Workspace = await w.selected();
+  assert.equal(data.sessions[0]?.messages[0]?.text, "original");
+  assert.equal(data.sessions[1]?.title, "Edited");
+  assert.equal(data.sessions[1]?.botId, "b");
+  assert.equal(calls.filter((kind) => kind === "messageFeed").length, 1);
+  assert.equal(calls.includes("relations"), false);
+  assert.equal((await w.selected()).sessions.length, 1);
+  assert.equal(calls.filter((kind) => kind === "messageFeed").length, 2);
+});
+
+test("the workspace forwards the current run report to the conversation label", async (t) => {
+  const { sessionStatusLabel } = await import("../src/lib/session-status.ts");
+  let status = "completed";
+  const view = mountDesktop((await bundle).outputFiles[0].text, {
+    async invoke(_command: string, args: { request: { kind: string } }) {
+      if (args.request.kind === "relations") return [];
+      const outcome = {
+        source: "agent_report",
+        status,
+        evidence: ["verified"],
+        remaining: status === "completed" ? [] : ["open"],
+      };
+      return {
+        projects: [{ id: "project", name: "Project", org: "personal" }],
+        bots: [],
+        sessions: [
+          {
+            id: "chat",
+            org: "personal",
+            spaceKind: "project",
+            projectId: "project",
+            title: "Chat",
+            status: "completed",
+            runId: "current",
+            settingsHistory: [{ event: "task_outcome", runId: "current", outcome }],
+          },
+        ],
+      };
+    },
+  });
+  t.after(() => {
+    view.doc.defaultView.unmount();
+    view.close();
+  });
+  for (const [value, label] of Object.entries({
+    completed: "완료 보고",
+    incomplete: "미완료",
+    needs_input: "확인 필요",
+  })) {
+    status = value;
+    const data: Workspace = await view.doc.defaultView.snapshot();
+    const session = data.sessions[0];
+    assert.ok(session);
+    assert.equal(sessionStatusLabel(session), label);
+    assert.equal(sessionStatusLabel({ ...session, runId: "later" }), "응답 종료 · 완료 미확인");
+  }
+});

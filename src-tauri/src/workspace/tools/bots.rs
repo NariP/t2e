@@ -3,6 +3,21 @@ use crate::{organizations::project_git, workspace::model::delegation};
 use serde_json::{json, Value};
 pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
+    if scope.space == "today" && scope.org.is_empty() {
+        let mut stmt=ctx.db.prepare("SELECT s.id,s.name,s.org,json_extract(c.definition,'$.duty'),json_extract(c.definition,'$.projects') FROM spaces s LEFT JOIN bot_config c ON c.bot=s.id WHERE s.kind='bot' AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=s.id AND paused=1) ORDER BY s.name,s.id").map_err(error)?;
+        let mut rows = stmt.query([]).map_err(error)?;
+        let mut bots = Vec::new();
+        while let Some(row) = rows.next().map_err(error)? {
+            let id: String = row.get(0).map_err(error)?;
+            let org: String = row.get(2).map_err(error)?;
+            if hidden.contains(&id) || crate::today::dialogue::privacy(ctx.root, &org).is_err() {
+                continue;
+            }
+            let projects: Option<String> = row.get(4).map_err(error)?;
+            bots.push(json!({"id":id,"name":row.get::<_,String>(1).map_err(error)?,"org":org,"responsibility":row.get::<_,Option<String>>(3).map_err(error)?,"projectIds":serde_json::from_str::<Vec<String>>(projects.as_deref().unwrap_or("[]")).map_err(error)?}));
+        }
+        return Ok(json!({"bots":bots}));
+    }
     install_profiles(ctx.db)?;
     let tx = rusqlite::Transaction::new_unchecked(ctx.db, rusqlite::TransactionBehavior::Deferred)
         .map_err(error)?;
@@ -41,6 +56,22 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     let tier = args["tier"].as_str().unwrap_or("build");
     if !["design", "review", "build"].contains(&tier) {
         return Err("tier must be design, review or build.".into());
+    }
+    if let Some(session) = args.get("sessionId") {
+        let child = session.as_str().ok_or("Choose a task sessionId.")?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(ctx.db, rusqlite::TransactionBehavior::Immediate)
+                .map_err(error)?;
+        let (bot, _) = crate::today::bots::calls::this_bot(&tx, ctx.thread)?
+            .ok_or("Only the assigning bot can resume a task.")?;
+        let mut result = delegation::resume(&tx, &bot, project, child, prompt, request)?;
+        tx.commit().map_err(error)?;
+        if let Some(queue) = result["queue"].as_i64() {
+            let sent = crate::workspace::bridge::steer(ctx.root, ctx.db, child, queue)?;
+            (ctx.notify)(Effect::Drain(child));
+            result["delivery"] = json!(if sent { "steered" } else { "queued" });
+        }
+        return Ok(result);
     }
     let known: bool = ctx
         .db

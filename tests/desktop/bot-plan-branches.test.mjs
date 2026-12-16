@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { botApp, helpers, noErrors, screen, until } from "./bot-helpers.mjs";
@@ -35,7 +35,7 @@ test("the plan card shows the branch of each handed step as steps under the bran
   await s.say(box, "계획을 세워 줘");
   const plan = () => s.doc().querySelector('[aria-label="Site refresh 진척"]');
   await until(() => plan()?.textContent.includes("0/2 끝남"), "plan card");
-  assert.equal(plan().querySelector('[aria-label="브랜치 계단"]'), null);
+  assert.ok(!plan().querySelector('[aria-label="브랜치 계단"]'));
   const [saved] = (await h.ask({ kind: "bots" })).find((b) => b.id === bot).plans;
   const run = (requestId, prompt, stepId) => ({
     action: "bot_run",
@@ -54,28 +54,40 @@ test("the plan card shows the branch of each handed step as steps under the bran
   await s.say(box, "첫 단계를 맡겨 줘");
   await until(async () => (await tasks()).length === 1, "first step handed");
   await until(() => lines().length === 2, "branch of the first step");
-  assert.deepEqual(lines(), ["site-copy · main", "└ copy-pass · 변경 1"]);
+  const [first] = await tasks();
+  const firstBranch = `bot/${first.id.slice(0, 8)}`;
+  assert.deepEqual(lines(), ["site-copy · main", `└ ${firstBranch}`]);
+  const firstTree = (await app.backend.invoke("session_git", { ids: [first.id] }))[first.id];
+  assert.equal(firstTree.branch, firstBranch);
+  assert.ok(firstTree.worktree);
+  assert.equal(git(firstTree.worktree, "status", "--porcelain"), "");
+  await writeFile(join(firstTree.worktree, "copy.txt"), "isolated draft\n");
 
   await s.say(box, "둘째 단계를 맡겨 줘");
   await until(async () => (await tasks()).length === 2, "second step handed");
   const second = (await tasks()).find((x) => x.name === "Image pass work");
+  const where = (await app.backend.invoke("session_git", { ids: [second.id] }))[second.id];
+  assert.equal(where.branch, `bot/${second.id.slice(0, 8)}`);
+  assert.ok(where.worktree);
+  assert.notEqual(where.worktree, firstTree.worktree);
   const tree = await app.backend.invoke("project_git", {
     thread: second.id,
     action: "isolate",
     path: null,
   });
-  const where = (await app.backend.invoke("session_git", { ids: [second.id] }))[second.id];
-  assert.ok(tree);
-  assert.ok(where.worktree);
+  assert.deepEqual(tree, { active: true, path: where.worktree });
   git(where.worktree, "switch", "-qc", "image-pass");
   assert.deepEqual(noErrors(app), []);
   await app.restart();
   await s.openBot("Builder");
   await until(() => lines().length === 3, "both branches");
-  assert.deepEqual(lines(), ["site-copy · main", "└ copy-pass · 변경 1", "└ image-pass"]);
+  assert.deepEqual(lines(), ["site-copy · main", `└ ${firstBranch} · 변경 1`, "└ image-pass"]);
   const steps = [...plan().querySelectorAll(".plan-step")].map((el) => el.textContent);
-  assert.match(steps[0], /Copy pass.*copy-pass.*main/);
+  assert.match(steps[0], new RegExp(`Copy pass.*${firstBranch}.*main`));
   assert.match(steps[1], /Image pass.*image-pass.*main/);
+  assert.equal(git(path, "branch", "--show-current"), "copy-pass");
+  assert.equal(git(path, "status", "--porcelain"), "?? copy.txt");
+  assert.equal(await readFile(join(path, "copy.txt"), "utf8"), "draft\n");
   assert.deepEqual(
     noErrors(app).filter(([, message]) => message !== "Fixture host is closing"),
     [],

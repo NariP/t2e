@@ -1,150 +1,276 @@
 use super::*;
 use crate::routines::model::agent_settled;
+
+pub(super) fn parallel(
+    batch: Batch,
+    run: impl Fn(&Turn, Options) -> Result<()> + Sync,
+) -> Vec<Result<()>> {
+    std::thread::scope(|scope| {
+        let run = &run;
+        let workers: Vec<_> = batch
+            .into_iter()
+            .map(|(turn, opts)| scope.spawn(move || run(&turn, opts)))
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|_| Err("Flow worker interrupted.".into()))
+            })
+            .collect()
+    })
+}
+
+fn dependencies(f: &Flow, i: usize) -> Vec<usize> {
+    f.steps[i]
+        .dependencies
+        .clone()
+        .unwrap_or_else(|| i.checked_sub(1).into_iter().collect())
+}
+pub(super) fn ready(f: &Flow, i: usize) -> bool {
+    f.steps[i].state == "pending"
+        && dependencies(f, i)
+            .iter()
+            .all(|&j| j < i && f.steps[j].state == "done")
+}
+fn prompt(f: &Flow, i: usize) -> String {
+    let step = &f.steps[i];
+    let mut text = step.seed.title.clone();
+    if let Some(branch) = &step.seed.branch {
+        text.push_str(&format!("\nPlanned branch: {branch}"));
+    }
+    let mut pending = dependencies(f, i);
+    let mut prior = std::collections::BTreeSet::new();
+    while let Some(j) = pending.pop() {
+        if prior.insert(j) {
+            pending.extend(dependencies(f, j));
+        }
+    }
+    let mut budget = 16000;
+    for j in prior.into_iter().rev() {
+        let s = &f.steps[j];
+        if let Some(answer) = &s.answer {
+            text.push_str(&format!("\nUser decision: {answer}"));
+        }
+        if let Some(body) = &s.result {
+            let chunk: String = body.chars().take(budget).collect();
+            if !chunk.is_empty() {
+                text.push_str(&format!("\nPrior step result:\n{chunk}"));
+                budget -= chunk.chars().count();
+            }
+        }
+    }
+    text.chars().take(20000).collect()
+}
+
+fn start(db: &Connection, thread: &str, f: &Flow, i: usize) -> Result<Turn> {
+    let step = &f.steps[i];
+    let project = step.seed.project.as_deref().ok_or("Missing flow project")?;
+    scope(db, thread, project)?;
+    let paused:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=(SELECT space FROM threads WHERE id=?) AND paused=1)",[thread],|r|r.get(0)).map_err(err)?;
+    if paused {
+        return Err("Resume this bot before running the flow.".into());
+    }
+    let text = prompt(f, i);
+    let request = Uuid::new_v4().to_string();
+    let id = if let Some(child) = &step.child {
+        let changed=db.execute("UPDATE tasks SET request=?1,state='ready',finished=NULL WHERE child=?2 AND parent=?3 AND state IN ('failed','uncertain') AND EXISTS(SELECT 1 FROM threads WHERE id=?2 AND space=?4 AND archived=0)",params![request,child,thread,project]).map_err(err)?;
+        if changed != 1 {
+            return Err("Task cannot be retried.".into());
+        }
+        child.clone()
+    } else {
+        delegation::create(db, thread, project, &text, &request)?["id"]
+            .as_str()
+            .ok_or("Missing delegated conversation.")?
+            .to_owned()
+    };
+    db.execute(
+        "INSERT INTO bot_flow_jobs(request,flow) VALUES(?,?)",
+        params![request, f.id.to_string()],
+    )
+    .map_err(err)?;
+    Ok(Turn { id, request, text })
+}
+
+fn settle(db: &Connection, s: &mut Step) -> Result<()> {
+    let child = s.child.as_deref().ok_or("Missing flow child")?;
+    if !agent_settled(db, child)? {
+        return Ok(());
+    }
+    let state: String = db
+        .query_row("SELECT state FROM tasks WHERE child=?", [child], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    if matches!(state.as_str(), "done" | "archived") {
+        s.result=db.query_row("SELECT substr(body,1,2000) FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",[child],|r|r.get(0)).optional().map_err(err)?;
+        s.state = "done".into();
+        s.error = None;
+    } else if state == "failed" && s.attempts == 1 {
+        s.state = "pending".into();
+    } else {
+        db.execute("UPDATE tasks SET state='uncertain',finished=unixepoch() WHERE child=? AND state='ready'",[child]).map_err(err)?;
+        s.state = "failed".into();
+        s.error
+            .get_or_insert_with(|| "Inspect the interrupted task before choosing to retry.".into());
+    }
+    Ok(())
+}
+
+fn has_question(db: &Connection, id: Uuid) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_flow_jobs j JOIN tasks a ON a.request=j.request
+        JOIN thread_decisions q ON q.thread=a.child WHERE j.flow=? AND q.state='pending')",
+        [id.to_string()],
+        |r| r.get(0),
+    )
+    .map_err(err)
+}
+
+fn assigned(db: &Connection, thread: &str) -> Result<i64> {
+    db.query_row("SELECT count(*) FROM tasks a JOIN threads t ON t.id=a.parent WHERE t.space=(SELECT space FROM threads WHERE id=?) AND a.state='ready'",[thread],|r|r.get(0)).map_err(err)
+}
+
+pub(super) fn due(db: &Connection) -> Result<(bool, Vec<(String, Action)>)> {
+    let mut stmt=db.prepare("SELECT f.thread,f.body FROM bot_flows f
+        JOIN threads t ON t.id=f.thread JOIN spaces s ON s.id=t.space
+        LEFT JOIN bot_renderer_settings x ON x.bot=s.id
+        WHERE s.kind='bot' AND s.connected=1 AND t.archived=0 AND coalesce(x.paused,0)=0
+          AND (json_extract(f.body,'$.state')='running'
+            OR (json_extract(f.body,'$.state')='waiting'
+              AND EXISTS(SELECT 1 FROM json_each(f.body,'$.steps') WHERE json_extract(value,'$.state')='running')
+              AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs j JOIN tasks a ON a.request=j.request
+                JOIN thread_decisions q ON q.thread=a.child WHERE j.flow=f.id)))").map_err(err)?;
+    let mut actions = vec![];
+    let mut pending = false;
+    let mut rows = stmt.query([]).map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        pending = true;
+        let thread: String = row.get(0).map_err(err)?;
+        if !agent_settled(db, &thread)? {
+            continue;
+        }
+        let f: Flow = serde_json::from_str(&row.get::<_, String>(1).map_err(err)?).map_err(err)?;
+        let mut busy = false;
+        for s in f.steps.iter().filter(|s| s.state == "running") {
+            if let Some(child) = s.child.as_deref() {
+                busy |= !agent_settled(db, child)?;
+            }
+        }
+        if busy && !has_question(db, f.id)? {
+            continue;
+        }
+        if !f.steps.iter().any(|s| s.state == "running") && assigned(db, &thread)? >= 3 {
+            continue;
+        }
+        actions.push((
+            thread,
+            Action::Resume {
+                id: f.id,
+                rev: f.rev,
+            },
+        ));
+    }
+    Ok((pending, actions))
+}
+
 pub(super) fn advance(
     db: &mut Connection,
     thread: &str,
     id: Uuid,
-    run: &mut impl FnMut(&Turn, Options) -> Result<()>,
-) -> Result<()> {
+    run: &mut impl FnMut(Batch) -> Vec<Result<()>>,
+) -> Result<bool> {
     loop {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
         let mut f = load(&tx, thread, id)?;
         if f.state != "running" {
-            return Ok(());
+            return Ok(false);
         }
-        let Some(i) = idx(&f) else {
+        let parent_ready = agent_settled(&tx, thread)?;
+        if parent_ready {
+            for step in f.steps.iter_mut().filter(|s| s.state == "running") {
+                settle(&tx, step)?;
+            }
+        }
+        if f.steps.iter().all(|s| s.state == "done") {
             f.state = "done".into();
+            let report=format!("플로우 ‘{}’의 {}개 단계가 끝났어요. 각 단계 결과를 확인하고 완료 내용과 남은 확인 사항만 사용자에게 보고하세요. 새 작업을 시작하지 마세요.",f.draft.title,f.steps.len());
+            crate::workspace::model::followups::add(&tx, thread, &report, f.options.clone())?;
             save(&tx, &mut f)?;
             tx.commit().map_err(err)?;
-            return Ok(());
-        };
-        let step = &f.steps[i];
-        if step.state == "running" {
-            let child = step.child.as_deref().ok_or("Missing flow child")?;
-            let state: String = tx
-                .query_row("SELECT state FROM tasks WHERE child=?", [child], |r| {
-                    r.get(0)
-                })
-                .map_err(err)?;
-            if !agent_settled(&tx, child)? || !agent_settled(&tx, thread)? {
-                f.state = "waiting".into();
-                save(&tx, &mut f)?;
-                tx.commit().map_err(err)?;
-                return Ok(());
-            }
-            if state == "ready" {
-                tx.execute("UPDATE tasks SET state='uncertain',finished=unixepoch() WHERE child=? AND state='ready'",[child]).map_err(err)?;
-            }
-            f.steps[i].state = if matches!(state.as_str(), "done" | "archived") {
-                "done"
-            } else {
-                "failed"
-            }
-            .into();
-            if f.steps[i].state == "failed" {
-                f.state = "failed".into();
-                f.steps[i].error =
-                    Some("Inspect the interrupted task before choosing to retry.".into());
-            }
-            save(&tx, &mut f)?;
-            tx.commit().map_err(err)?;
-            continue;
+            return Ok(true);
         }
-        if matches!(step.seed.kind, Kind::Decision | Kind::User) {
-            f.state = "waiting".into();
-            save(&tx, &mut f)?;
-            tx.commit().map_err(err)?;
-            return Ok(());
-        }
-        let project = step.seed.project.as_deref().ok_or("Missing flow project")?;
-        let mut prompt = step.seed.title.clone();
-        if let Some(branch) = &step.seed.branch {
-            prompt.push_str(&format!("\nPlanned branch: {branch}"));
-        }
-        if i > 0 {
-            if let Some(previous) = f.steps[..i]
-                .iter()
-                .rev()
-                .filter_map(|s| s.child.as_ref())
-                .next()
+        let active = assigned(&tx, thread)?;
+        let mut batch = vec![];
+        let mut indices = vec![];
+        for i in 0..f.steps.len() {
+            if !parent_ready
+                || active + batch.len() as i64 >= 3
+                || f.steps.iter().any(|s| s.state == "failed")
             {
-                let output:Option<String>=tx.query_row("SELECT body FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",[previous],|r|r.get(0)).optional().map_err(err)?;
-                if let Some(body) = output {
-                    prompt.push_str("\nPrior step result:\n");
-                    prompt.extend(body.chars().take(8000));
-                }
+                break;
             }
-            for answer in f.steps[..i].iter().filter_map(|s| s.answer.as_ref()) {
-                prompt.push_str(&format!("\nUser decision: {answer}"));
+            if !ready(&f, i) || matches!(f.steps[i].seed.kind, Kind::Decision | Kind::User) {
+                continue;
+            }
+            let turn = match start(&tx, thread, &f, i) {
+                Ok(t) => t,
+                Err(e) => {
+                    f.steps[i].state = "failed".into();
+                    f.steps[i].error = Some(e);
+                    break;
+                }
+            };
+            let s = &mut f.steps[i];
+            s.child = Some(turn.id.clone());
+            s.state = "running".into();
+            s.error = None;
+            s.attempts += 1;
+            indices.push((i, turn.request.clone()));
+            batch.push((turn, f.options.clone()));
+        }
+        if batch.is_empty() {
+            if f.steps.iter().any(|s| s.state == "failed") {
+                f.state = "failed".into();
+            } else if has_question(&tx, id)?
+                || idx(&f)
+                    .is_some_and(|i| matches!(f.steps[i].seed.kind, Kind::Decision | Kind::User))
+            {
+                f.state = "waiting".into();
             }
         }
-        let request = Uuid::new_v4().to_string();
-        let child = scope(&tx, thread, project)
-            .and_then(|_| delegation::create(&tx, thread, project, &prompt, &request));
-        let child = match child {
-            Ok(row) => row["id"]
-                .as_str()
-                .ok_or("Missing delegated conversation.")?
-                .to_owned(),
-            Err(e) => {
-                f.state = "failed".into();
-                f.steps[i].state = "failed".into();
-                f.steps[i].error = Some(e);
-                save(&tx, &mut f)?;
-                tx.commit().map_err(err)?;
-                return Ok(());
-            }
-        };
-        tx.execute(
-            "INSERT INTO bot_flow_jobs(request,flow) VALUES(?,?)",
-            params![request, id.to_string()],
-        )
-        .map_err(err)?;
-        f.steps[i].child = Some(child.clone());
-        f.steps[i].state = "running".into();
         save(&tx, &mut f)?;
         tx.commit().map_err(err)?;
-        let turn = Turn {
-            id: child,
-            request: request.clone(),
-            text: prompt,
-        };
-        let result = run(&turn, f.options);
+        if batch.is_empty() {
+            return Ok(false);
+        }
+        let profile = db
+            .path()
+            .and_then(|s| Path::new(s).parent())
+            .ok_or("Missing flow profile")?;
+        for ((i, _), (_, opts)) in indices.iter().zip(batch.iter_mut()) {
+            let tier = match f.steps[*i].seed.kind {
+                Kind::Design => "design",
+                Kind::Review => "review",
+                _ => "build",
+            };
+            *opts = opts.flow_step(profile, tier);
+        }
+        let results = run(batch);
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
-        let mut f = load(&tx, thread, id)?;
-        if f.steps[i].state == "running" && f.steps[i].child.as_deref() == Some(&turn.id) {
-            match result {
-                Ok(()) => {
-                    f.steps[i].result=tx.query_row("SELECT substr(body,1,2000) FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",[&turn.id],|row|row.get(0)).optional().map_err(err)?;
-                    let state: String = tx
-                        .query_row("SELECT state FROM tasks WHERE request=?", [&request], |r| {
-                            r.get(0)
-                        })
-                        .map_err(err)?;
-                    if !agent_settled(&tx, &turn.id)? || !agent_settled(&tx, thread)? {
-                        f.state = "waiting".into();
-                    } else if matches!(state.as_str(), "done" | "archived") {
-                        f.steps[i].state = "done".into();
-                    } else {
-                        f.state = "failed".into();
-                        f.steps[i].state = "failed".into();
-                        f.steps[i].error =
-                            Some("The runner did not report a completed task.".into());
-                    }
-                }
-                Err(e) => {
-                    f.state = "failed".into();
-                    f.steps[i].state = "failed".into();
-                    f.steps[i].error = Some(e);
-                    tx.execute("UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=? AND state='ready'",[request]).map_err(err)?;
-                }
+        for ((i, request), result) in indices.into_iter().zip(results) {
+            if let Err(e) = result {
+                tx.execute("UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=? AND state='ready'",[request]).map_err(err)?;
+                f.steps[i].error = Some(e);
             }
-            save(&tx, &mut f)?;
         }
+        save(&tx, &mut f)?;
         tx.commit().map_err(err)?;
     }
 }
