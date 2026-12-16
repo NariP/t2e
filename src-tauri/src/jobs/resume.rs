@@ -13,7 +13,26 @@ pub(super) fn init(db: &Connection) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS wait_resumes(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,options TEXT NOT NULL,followup INTEGER UNIQUE,lease INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS wait_group_items(job TEXT NOT NULL REFERENCES run_jobs(id) ON DELETE CASCADE,idx INTEGER NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',outcome TEXT,PRIMARY KEY(job,idx));",
     )
-    .map_err(err)
+    .map_err(err)?;
+    if exists(db, "followups")? {
+        db.execute_batch(
+            "CREATE TRIGGER IF NOT EXISTS wait_resumes_clear_deleted_followup AFTER DELETE ON followups
+             BEGIN DELETE FROM wait_resumes WHERE followup=old.id; END;",
+        )
+        .map_err(err)?;
+    }
+    prune_completed(db)
+}
+fn prune_completed(db: &Connection) -> Result<()> {
+    if !exists(db, "wait_resumes")? || !exists(db, "followups")? {
+        return Ok(());
+    }
+    db.execute(
+        "DELETE FROM wait_resumes WHERE followup IS NOT NULL AND NOT EXISTS(SELECT 1 FROM followups f WHERE f.id=wait_resumes.followup)",
+        [],
+    )
+    .map_err(err)?;
+    Ok(())
 }
 pub(super) fn seed_group(
     db: &Connection,
@@ -63,6 +82,7 @@ pub(super) fn queue(db: &Connection, job: &str, thread: &str, summary: &str) -> 
             &text,
             serde_json::from_str(&options).map_err(err)?,
         )?;
+        prune_completed(db)?;
         db.execute(
             "UPDATE wait_resumes SET followup=? WHERE job=?",
             params![claim["id"].as_i64(), job],

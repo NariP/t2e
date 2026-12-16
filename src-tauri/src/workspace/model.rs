@@ -42,6 +42,18 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+const RESTART_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS restart_resumes(request TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS restart_resume_links(target TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);";
+
+fn table_exists(db: &Connection, table: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)",
+        [table],
+        |r| r.get(0),
+    )
+    .map_err(error)
+}
+
 pub fn database(root: &Path) -> Result<Connection> {
     std::fs::create_dir_all(root).map_err(error)?;
     let mut db = Connection::open(root.join("workspace.sqlite3")).map_err(error)?;
@@ -64,6 +76,7 @@ pub fn database(root: &Path) -> Result<Connection> {
     db.execute_batch(crate::external_logs::SCHEMA)
         .map_err(error)?;
     db.execute_batch(decisions::SCHEMA).map_err(error)?;
+    db.execute_batch(RESTART_SCHEMA).map_err(error)?;
     db.execute_batch(memory_tools::SCHEMA).map_err(error)?;
     db.execute_batch(fallback::SCHEMA).map_err(error)?;
     db.execute_batch(crate::flows::SCHEMA).map_err(error)?;
@@ -751,15 +764,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
     }
     let mut db = database(root)?;
     crate::jobs::close_left_running(&db)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS restart_resumes(request TEXT PRIMARY KEY)")
-        .map_err(error)?;
-    let reviews: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='peer_reviews')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
+    let reviews = table_exists(&db, "peer_reviews")?;
     let review = if reviews {
         "EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread=t.id)"
     } else {
@@ -814,6 +819,8 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
+        let prior_root = fallback::root(&tx, &thread, &request)?
+            .unwrap_or(decisions::root_request(&tx, &thread, &request)?);
         let queued = followups::add(&tx, &thread, RESUME_PROMPT, options)?;
         let next: String = tx
             .query_row(
@@ -822,6 +829,11 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
                 |r| r.get(0),
             )
             .map_err(error)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO restart_resume_links(target,thread,root) VALUES(?,?,?)",
+            params![next, thread, prior_root],
+        )
+        .map_err(error)?;
         for id in [&request, &next] {
             tx.execute(
                 "INSERT OR IGNORE INTO restart_resumes(request) VALUES(?)",

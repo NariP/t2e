@@ -34,6 +34,7 @@ const low: Risk={risk:'low',reason:''};
 const alwaysHigh: Record<string, [reason: string, destroy?: boolean]>={
  generate:['유료 생성이에요'],
  journal_delete:['기록을 지워요',true],
+ memory_delete:['기억을 지워요',true],
  script_save:['자동 실행 스크립트를 저장해요'],
  execution_policy:['실행 정책을 바꿔요',true],
 };
@@ -57,7 +58,7 @@ function appTool(action: string | undefined,input: ToolInput={},options: RiskOpt
  const op=opOf(input);
  if(['deployments','cloud_releases','cloud_builds','github_actions'].includes(action))
   return !op||readOps.has(op)?low:high('배포나 운영 환경을 바꿔요');
- if(['playwright_browser','browser_control','agent_browser','browser'].includes(action)){
+ if(['playwright_browser','browser_control','agent_browser','browser','chrome_profile'].includes(action)){
   if(op==='publish')return asks(browserHigh.publish,'publish');
   if(browserHigh[op])return high(browserHigh[op]);
   if(op==='execute'&&Array.isArray(input.steps)&&(input.steps as Array<ScriptStep | null>).some(s=>!!s&&['upload','evaluate'].includes(s.op ?? '')))return high('실행 단계에 파일 내보내기나 스크립트가 있어요');
@@ -65,7 +66,8 @@ function appTool(action: string | undefined,input: ToolInput={},options: RiskOpt
  }
  if(action==='settings'){
   if(typeof (input as {confirmToken?: unknown}).confirmToken==='string'&&(input as {confirmToken: string}).confirmToken.trim()!=='')return low;
-  const changes=Array.isArray(input)?input:Array.isArray((input as {changes?: unknown}).changes)?(input as {changes: unknown[]}).changes:[];
+  const changes=Array.isArray(input)?input:(input as {changes?: unknown}).changes;
+  if(!Array.isArray(changes))return low;
   if(changes.length===0)return low;
   const backendApproved=changes.some(item=>{
    const key=typeof (item as {key?: unknown}|null)?.key==='string'?(item as {key: string}).key.trim():'';
@@ -73,7 +75,10 @@ function appTool(action: string | undefined,input: ToolInput={},options: RiskOpt
   });
   return backendApproved?low:high('앱 설정을 바꿔요');
  }
- if(action==='google_calendar')return op==='delete'?high('일정을 지워요',true):['create','update'].includes(op)?high('일정을 바꿔요'):low;
+ if(action==='google_calendar'){
+  if(op==='delete')return high('일정을 지워요',true);
+  return ['create','update'].includes(op)?high('일정을 바꿔요'):low;
+ }
  if(action==='background_run'){
   const cmd=String(input.command??'');
   if(!cmd)return low;
