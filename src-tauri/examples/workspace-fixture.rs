@@ -907,9 +907,17 @@ fn main() -> Result<(), String> {
                 }
                 "google_import_client" => Ok(json!(true)),
                 "google_receipts" => Ok(json!([])),
-                "google_authorize" => Ok(
-                    json!({"id":uuid::Uuid::new_v4(),"organization":args["organization"],"label":args["label"],"connector":args["connector"],"service":if args["service"]=="gmail"{"google-gmail"}else{"google-calendar"}}),
-                ),
+                "google_authorize" => {
+                    let service = match args["service"].as_str() {
+                        Some("gmail" | "gmailEdit") => "google-gmail",
+                        Some("calendarRead" | "calendarEdit") => "google-calendar",
+                        _ => return Err("Invalid Google permission".into()),
+                    };
+                    Ok(json!({
+                        "id":uuid::Uuid::new_v4(),"organization":args["organization"],
+                        "label":args["label"],"connector":args["connector"],"service":service
+                    }))
+                }
                 "google_cancel" => Ok(Value::Null),
                 "telegram_account"=>telegram.handle(&root.0,args["organization"].as_str().ok_or("Missing org")?,serde_json::from_value(args["connector"].clone()).map_err(|e|e.to_string())?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|op,_,_|Ok(match op{
                   "begin"=>json!({"stage":"code","session":"native-only","phoneCodeHash":"fixture"}),

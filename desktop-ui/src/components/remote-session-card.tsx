@@ -5,8 +5,8 @@ import { signals } from "@/lib/signals";
 import { useVisibleInterval } from "@/lib/use-event";
 import { type Session, call, nativeWorkspace } from "@/lib/workspace";
 import { Smartphone, X } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
 import { useRef, useState } from "react";
+import { RemoteQrCode } from "./remote-qr-code";
 import { Button } from "./ui/button";
 import "./remote-session-card.css";
 
@@ -65,7 +65,7 @@ export function RemoteSessionCard({
             </Button>
             <details>
               <summary>QR 코드</summary>
-              <QRCodeSVG value={url} size={144} marginSize={4} title="이 대화를 여는 QR 코드" />
+              <RemoteQrCode value={url} size={144} title="이 대화를 여는 QR 코드" />
             </details>
           </div>
           <a href={url} target="_blank" rel="noreferrer">

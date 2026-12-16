@@ -55,6 +55,11 @@ test("first run offers no migration UI or commands and retains only user setting
   const guide = await view.find(() => view.doc.querySelector(".connection-guide"), "guide");
   await view.click("Codex");
   await view.click("한국어");
+  const stepTitle = () => guide.querySelector(".guide-step-title")?.textContent;
+  await view.find(() => stepTitle() === "크롬 연결 (선택)", "optional Chrome step");
+  assert.doesNotMatch(guide.textContent, /백업 가져오기|마지막 이관 결과/);
+  await view.click("건너뛰기");
+  await view.find(() => stepTitle() === "Git 프로필 (선택)", "optional Git step");
   await view.button("나중에 연결");
   assert.doesNotMatch(guide.textContent, /백업 가져오기|마지막 이관 결과/);
   assert.ok(!app.backend.calls.some(({ command }) => command.startsWith("migration_")));
