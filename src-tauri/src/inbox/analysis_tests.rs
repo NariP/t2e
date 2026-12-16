@@ -353,3 +353,226 @@ fn an_empty_light_cell_never_falls_back_to_the_cli_default() {
     analysis::process(&root, &mut db, 100, |_, _| panic!("missing light model")).unwrap();
     assert_eq!(notices(&mut db, "org")[0]["bucket"], "reply");
 }
+
+fn subscribe(db: &mut Connection, id: &str, mode: &str, revision: i64) {
+    crate::today::dispatch(db,"org",serde_json::from_value(json!({"kind":"bot","operation":{"kind":"rendererSettings","bot":"watcher","op":"save","revision":revision,"patch":{"responsibility":"Inbox triage","provider":"codex","autonomy":mode,"watch":{"sources":[id],"from":"other, Guest","subject":"","importantOnly":true}}}})).unwrap()).unwrap();
+}
+
+#[test]
+fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
+    let (dir, mut db) = profile();
+    let root = configured(&dir);
+    let id = source(&mut db, "org");
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('watcher','bot','Support','org'); INSERT INTO threads(id,space,title)VALUES('chat','watcher','Chat'); INSERT INTO messages(thread,role,body) VALUES('chat','assistant','Old private conversation');").unwrap();
+    subscribe(&mut db, &id, "auto", 0);
+    let data = json!({"messages":(0..100).map(|i|json!({"ts":format!("n{i}"),"user":"Guest","text":"금요일까지 확인 부탁드려요 DO_NOT_COPY"})).collect::<Vec<_>>()});
+    ingest(&mut db, "org", &id, &data).unwrap();
+    let (mut classification, mut proposals, mut lead, mut items) = (0, 0, 0, 0);
+    for now in [100, 200] {
+        analysis::process(&root, &mut db, now, |ctx, opts| {
+            if opts.tier.as_deref() != Some("light") || ctx.agent.is_some() {
+                lead += 1;
+                return Ok("unexpected".into());
+            }
+            let packet = answer(&ctx, &opts);
+            if packet["records"].is_array() {
+                classification += 1;
+                return Ok(reply(&packet));
+            }
+            let alerts = packet["alerts"].as_array().unwrap();
+            assert!((1..=3).contains(&alerts.len()));
+            assert!(ctx.prompt.contains("Inbox triage") && ctx.prompt.contains("요약"));
+            assert!(!ctx.prompt.contains("DO_NOT_COPY") && !ctx.prompt.contains("Old private"));
+            assert_eq!(packet["mode"], "auto");
+            items += alerts.len();
+            proposals += 1;
+            Ok("답장 초안 확인".into())
+        })
+        .unwrap();
+    }
+    println!("100 notices classification={classification} suggestions={proposals} lead={lead} items={items}");
+    assert_eq!((classification, proposals, lead, items), (17, 34, 0, 100));
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM inbox_handoffs WHERE bot='watcher' AND thread='chat'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        100
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM deliveries", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    db.execute_batch("INSERT OR REPLACE INTO permissions VALUES('chat','allow'); INSERT INTO bot_ask(bot,kind)VALUES('watcher','send');").unwrap();
+    assert!(!crate::today::bots::may_skip_ask(&db, "chat", "send").unwrap());
+    let roster = crate::today::bots::roster(&db).unwrap();
+    let watcher = roster
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "watcher")
+        .unwrap();
+    assert_eq!(watcher["watchSeen"].as_array().map(Vec::len), Some(100));
+    assert_eq!(watcher["watchAfter"][&id], 0);
+    let turn = crate::workspace::model::Turn {
+        id: "chat".into(),
+        request: "reply".into(),
+        text: "초안을 다듬어 줘".into(),
+    };
+    let opts =
+        serde_json::from_value(json!({"runner":"codex","model":"fake","tier":"lead"})).unwrap();
+    crate::workspace::model::turn_with_options(&mut db, &turn, &opts, |ctx| {
+        let agent = ctx.agent.unwrap();
+        lead += 1;
+        assert_eq!(agent.permission, "ask");
+        assert!(agent.allow.is_empty());
+        assert!(agent.history.contains("요약") && agent.history.contains("답장 초안 확인"));
+        Ok("done".into())
+    })
+    .unwrap();
+    assert_eq!(lead, 1);
+    assert!(!crate::today::bots::may_skip_ask(&db, "chat", "send").unwrap());
+    let resumed = crate::workspace::model::history::handoff(&db, "chat", "reply", true)
+        .unwrap()
+        .unwrap();
+    assert!(resumed.contains("요약") && resumed.contains("답장 초안 확인"));
+}
+
+#[test]
+fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
+    let (dir, mut db) = profile();
+    let root = configured(&dir);
+    let id = source(&mut db, "org");
+    let other = source(&mut db, "other");
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('watcher','bot','Support','org');",
+    )
+    .unwrap();
+    ingest(&mut db, "org", &id, &sample(1)).unwrap();
+    db.execute("INSERT INTO bot_renderer_settings(bot,meta) VALUES('watcher',?)",[json!({"watch":{"sources":[id,other],"from":"Guest","subject":"확인,Meeting","importantOnly":true}}).to_string()]).unwrap();
+    let old = tempdir().unwrap();
+    db.execute(
+        "VACUUM INTO ?",
+        [old.path().join("workspace.sqlite3").to_str().unwrap()],
+    )
+    .unwrap();
+    drop(db);
+    let mut db = crate::workspace::model::database(old.path()).unwrap();
+    let count = |db: &Connection, sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count(&db, "SELECT count(*) FROM inbox_watches"), 1);
+    assert_eq!(count(&db, "SELECT since FROM inbox_watches"), 1);
+    let payload = json!({"messages":[{"user":"Guest","text":"금요일까지 확인 부탁드려요","ts":"2"},{"user":"Guest","text":"Meeting","ts":"3"},{"user":"Wrong","text":"금요일까지 확인 부탁드려요","ts":"4"}]});
+    ingest(&mut db, "org", &id, &payload).unwrap();
+    db.execute_batch("UPDATE bot_renderer_settings SET paused=1")
+        .unwrap();
+    analysis::process(&root, &mut db, 100, |ctx, opts| {
+        Ok(reply(&answer(&ctx, &opts)))
+    })
+    .unwrap();
+    assert_eq!(count(&db, "SELECT count(*) FROM inbox_handoffs"), 0);
+    db.execute_batch("UPDATE bot_renderer_settings SET paused=0; UPDATE inbox_analysis SET result=json_set(result,'$.score',95) WHERE notice=3;").unwrap();
+    let mut calls = 0;
+    analysis::process(&root, &mut db, 101, |ctx, opts| {
+        let packet = answer(&ctx, &opts);
+        assert_eq!(packet["mode"], "suggest");
+        assert_eq!(packet["alerts"].as_array().unwrap().len(), 1);
+        calls += 1;
+        Ok("방향".into())
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    let n = count(&db, "SELECT notice FROM inbox_handoffs");
+    let prior = action(
+        &mut db,
+        json!({"kind":"handoff","organization":"org","bot":"watcher","notice":n,"language":"ko"}),
+    );
+    assert!(prior["thread"].is_string());
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM threads WHERE space='watcher'"),
+        1
+    );
+    subscribe(&mut db, &id, "quiet", 0);
+    ingest(
+        &mut db,
+        "org",
+        &id,
+        &json!({"messages":[{"user":"Guest","text":"금요일까지 확인 부탁드려요","ts":"5"}]}),
+    )
+    .unwrap();
+    analysis::process(&root, &mut db, 102, |ctx, opts| {
+        Ok(reply(&answer(&ctx, &opts)))
+    })
+    .unwrap();
+    assert_eq!(count(&db, "SELECT count(*) FROM inbox_handoffs"), 1);
+    assert_eq!(count(&db, "SELECT since FROM inbox_watches"), 1);
+    let hand = |db: &mut Connection, notice: i64| {
+        crate::today::dispatch(db,"org",serde_json::from_value(json!({"kind":"bot","operation":{"kind":"watchAlert","bot":"watcher","notice":notice}})).unwrap()).unwrap()
+    };
+    assert_eq!(hand(&mut db, n)["queued"], false);
+    let last = count(&db, "SELECT max(id) FROM notices");
+    assert_eq!(hand(&mut db, last)["queued"], true);
+    assert_eq!(hand(&mut db, last)["queued"], false);
+    assert_eq!(count(&db, "SELECT count(*) FROM followups"), 1);
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM threads WHERE space='watcher'"),
+        1
+    );
+}
+
+#[test]
+fn p71_rechecks_inflight_watch_and_does_not_reclassify_on_retry() {
+    let (dir, mut db) = profile();
+    let root = configured(&dir);
+    let id = source(&mut db, "org");
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('watcher','bot','Support','org')",
+    )
+    .unwrap();
+    subscribe(&mut db, &id, "suggest", 0);
+    ingest(
+        &mut db,
+        "org",
+        &id,
+        &json!({"messages":[{"user":"Guest","text":"금요일까지 확인 부탁드려요","ts":"1"}]}),
+    )
+    .unwrap();
+    let mut other = crate::workspace::model::database(dir.path()).unwrap();
+    let mut calls = 0;
+    analysis::process(&root, &mut db, 1, |ctx, opts| {
+        let packet = answer(&ctx, &opts);
+        if packet["records"].is_array() {
+            return Ok(reply(&packet));
+        }
+        calls += 1;
+        analysis::process(&root, &mut other, 2, |_, _| panic!("duplicate claim")).unwrap();
+        Err("temporarily unavailable".into())
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    analysis::process(&root, &mut db, 3, |_, _| panic!("before retry")).unwrap();
+    analysis::process(&root,&mut db,2000,|ctx,opts|{
+        let packet=answer(&ctx,&opts);
+        assert_eq!(packet["mode"],"suggest");
+        calls+=1;
+        crate::today::dispatch(&mut other,"org",serde_json::from_value(json!({"kind":"bot","operation":{"kind":"rendererSettings","bot":"watcher","op":"save","revision":1,"patch":{"watch":{"sources":[]}}}})).unwrap()).unwrap();
+        Ok("stale proposal".into())
+    }).unwrap();
+    assert_eq!(calls, 2);
+    for table in [
+        "inbox_watches",
+        "inbox_handoffs",
+        "inbox_watch_claims",
+        "messages",
+    ] {
+        assert_eq!(
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}

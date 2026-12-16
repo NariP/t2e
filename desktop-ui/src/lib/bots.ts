@@ -137,6 +137,7 @@ export type BotRow = {
   org?: string;
   watch?: BotWatch;
   watchSeen?: string[];
+  watchAfter?: Record<string, number>;
   watchSince?: string;
   order?: number;
   plans?: Plan[];
@@ -527,12 +528,15 @@ export function botAlerts<
     read: boolean;
     archived: boolean;
     important?: boolean;
+    service?: string;
+    reason?: string;
+    id?: string;
     timestamp?: string;
     context?: { sender: string };
   },
->(bot: Pick<BotRow, "watch" | "status"> & { watchSince?: string }, items: N[]): N[] {
+>(bot: Pick<BotRow, "watch" | "status" | "watchAfter" | "watchSince">, items: N[]): N[] {
   const w = bot.watch;
-  if (!w || !w.sources?.length || bot.status === "dismissed") return [];
+  if (!w || !w.sources?.length || bot.status === "dismissed" || bot.status === "paused") return [];
   const terms = (v?: string) =>
     (v || "")
       .split(",")
@@ -544,12 +548,19 @@ export function botAlerts<
   const hit = (text: string, list: string[]) =>
     !list.length || list.some((t) => text.toLowerCase().includes(t));
   const since = bot.watchSince ? Date.parse(bot.watchSince) : Number.NaN;
+  const important = (n: N) =>
+    n.service === "slack"
+      ? n.reason === "reply"
+      : n.important === true || ["service_impact", "recruiting"].includes(n.reason ?? "");
   return items.filter(
     (n) =>
       !n.read &&
       !n.archived &&
       src.has(n.sourceId) &&
-      (!w.importantOnly || n.important === true) &&
+      (!bot.watchAfter ||
+        Number(n.id) > (bot.watchAfter[n.sourceId] ?? Number.POSITIVE_INFINITY)) &&
+      n.reason !== "hide" &&
+      (!w.importantOnly || important(n)) &&
       (Number.isNaN(since) || !n.timestamp || Date.parse(n.timestamp) >= since) &&
       hit(n.context?.sender || "", from) &&
       hit(n.title, subject),

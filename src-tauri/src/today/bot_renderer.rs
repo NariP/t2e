@@ -91,6 +91,9 @@ pub(super) fn settings(
                         "ko",
                     )?;
                 }
+                if let Some(watch) = patch.get("watch") {
+                    crate::inbox::model::watches::sync(tx, org, bot, watch)?;
+                }
                 for key in ["avatar", "watch", "autonomy"] {
                     if let Some(v) = patch.get(key) {
                         meta[key] = v.clone();

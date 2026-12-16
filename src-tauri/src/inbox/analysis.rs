@@ -206,7 +206,13 @@ pub(super) fn process(
         }
         tx.commit().map_err(model::error)?;
     }
-    Ok(())
+    super::alerts::process(
+        root,
+        db,
+        now,
+        || selected.get_or_insert_with(|| options(root)).clone(),
+        run,
+    )
 }
 
 pub(super) fn drain(root: &ProfileRoot) {

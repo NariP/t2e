@@ -475,6 +475,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             id?: string;
             ids?: string[];
             gateId?: string;
+            notice?: number;
             approve?: boolean;
             org?: string;
             organization?: string;
@@ -535,6 +536,14 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         const bot = input.id;
         const organization = botOwner(bot);
         const operation = String(args.operation);
+        if (operation === "watchAlert") {
+          const result = await invoke<{ sessionId: string; queued: boolean }>("today_control", {
+            organization,
+            action: { kind: "bot", operation: { kind: "watchAlert", bot, notice: input.notice } },
+          });
+          if (result.queued) await invoke("workspace_drain", { id: result.sessionId });
+          return result;
+        }
         if (operation === "decideNext" && input.gateId && typeof input.approve === "boolean")
           return invoke("today_control", {
             organization,

@@ -87,7 +87,7 @@ fn bot(b: &Value, order: usize, sessions: &[Value], projects: &[Value]) -> Value
         "responsibility":d["duty"].as_str().unwrap_or(""),"reason":"","skills":rows(&d["skills"]),"revision":b["revision"].as_i64().unwrap_or_default(),
         "sessionIds":tasks,"chatSessionId":chats.first(),"chatHistory":chats,"taskInfo":info,
         "dailyReport":b["dailyReport"].as_object().map_or_else(||json!({"enabled":false,"time":"18:00"}),|v|json!(v)),
-        "autonomy":autonomy,"avatar":b["meta"]["avatar"],"watch":b["meta"]["watch"],
+        "autonomy":autonomy,"avatar":b["meta"]["avatar"],"watch":b["meta"]["watch"],"watchAfter":b["watchAfter"],"watchSeen":b["watchSeen"],
         "chain":0,"order":order,"plans":rows(&b["plans"])})
 }
 
@@ -227,7 +227,13 @@ impl Rpc<'_> {
             return Err("Outside device scope".into());
         }
         let mut response = json!({"projects":projects,"sessions":sessions,"bots":bots});
+        if self.shares_all()? {
+            response["suggestionKey"] = sync::suggestion_key(self.db)?;
+        }
         let (next, order) = sync::delta(&mut response, prior.as_deref(), &scope)?;
+        if let Some(fields) = response.as_object_mut() {
+            fields.remove("suggestionKey");
+        }
         response["epoch"] = json!(self.device.id);
         response["revision"] = json!(next.revision);
         response["reset"] = json!(prior.is_none());

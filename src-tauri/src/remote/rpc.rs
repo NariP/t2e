@@ -167,6 +167,7 @@ impl Rpc<'_> {
             | "cloud_release_list"
             | "cloud_build_list"
             | "cloud_build_regions" => self.deployment(cmd, args),
+            "bot_suggestions" => self.suggestions(args),
             "bot_control" => self.bot(args),
             "reply_snapshot" => {
                 let id = field(args, "sessionId")?;

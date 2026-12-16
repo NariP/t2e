@@ -75,6 +75,11 @@ pub(crate) fn fingerprint(value: &Value) -> u64 {
     u64::from_be_bytes(bytes[..8].try_into().unwrap()) >> 12
 }
 
+pub(crate) fn suggestion_key(db: &Connection) -> Result<Value> {
+    let ids:String=db.query_row("SELECT group_concat(id,',') FROM (SELECT id FROM bot_proposals WHERE state='pending' ORDER BY id)",[],|r|r.get::<_,Option<String>>(0)).map_err(error)?.unwrap_or_default();
+    Ok(json!(fingerprint(&Value::String(ids))))
+}
+
 type Marks = HashMap<String, u64>;
 
 #[derive(Default)]
@@ -134,7 +139,7 @@ pub(crate) fn delta(
         scope: scope.into(),
         revision,
         order: fingerprint(&order),
-        bots: fingerprint(&rows["bots"]),
+        bots: fingerprint(&json!([fingerprint(&rows["bots"]), rows["suggestionKey"]])),
         approvals: fingerprint(&rows["approvals"]),
         projects: marks(&rows["projects"]),
         sessions: marks(&rows["sessions"]),
@@ -178,6 +183,7 @@ pub(super) fn conditional(db: &Connection, mut rows: Value, known: Option<&str>)
         rows["sessions"].as_array_mut().ok_or("Missing sessions")?,
         &selected,
     )?;
+    rows["suggestionKey"] = suggestion_key(db)?;
     let prior = key.and_then(|rev| previous(rev, "desktop"));
     let (next, order) = delta(&mut rows, prior.as_deref(), "desktop")?;
     let mut response = json!({"revision":next.revision.to_string()});

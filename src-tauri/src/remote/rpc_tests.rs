@@ -1040,3 +1040,115 @@ async fn mobile_code_and_git_use_the_reviewed_project_session() {
     );
     rpc(&router, &writer, "git_op", args, 403).await;
 }
+
+#[tokio::test]
+async fn p71_mobile_suggestions_enforce_all_orgs_and_share_desktop_decisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::profile::ProfileRoot(dir.path().into());
+    let mut db = database(dir.path()).unwrap();
+    let a = uuid::Uuid::new_v4().to_string();
+    let b = uuid::Uuid::new_v4().to_string();
+    root.write("organizations",&json!({"organizations":[{"id":"personal","name":"Personal"},{"id":a,"name":"One"},{"id":b,"name":"Two"}]})).unwrap();
+    let mut pair = |orgs: &[String], write| {
+        let now = store::unix_now();
+        let (code, _) = store::issue_many(&mut db, orgs, write, now).unwrap();
+        store::pair(&mut db, &code, "phone", now).unwrap()
+    };
+    let orgs = ["personal".into(), a.clone(), b.clone()];
+    let full = pair(&orgs, true);
+    let reader = pair(&orgs, false);
+    let partial = pair(&orgs[..2], true);
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    for org in [&a, &b] {
+        db.execute(
+            "INSERT INTO bot_proposals(org,version,definition,state) VALUES(?,0,?,'pending')",
+            rusqlite::params![
+                org,
+                json!({"name":"Planner","duty":"Plan","skills":[],"projects":[],"runner":"codex"})
+                    .to_string()
+            ],
+        )
+        .unwrap();
+    }
+    let cmd = "bot_suggestions";
+    for op in ["list", "draft", "accept", "dismiss"] {
+        rpc(
+            &router,
+            &partial,
+            cmd,
+            json!({"operation":op,"id":"proposal-1"}),
+            403,
+        )
+        .await;
+    }
+    for op in ["accept", "dismiss"] {
+        rpc(
+            &router,
+            &reader,
+            cmd,
+            json!({"operation":op,"id":"proposal-1"}),
+            403,
+        )
+        .await;
+    }
+    let list = json!({"operation":"list"});
+    let rows = rpc(&router, &reader, cmd, list.clone(), 200).await;
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    let draft = rpc(
+        &router,
+        &reader,
+        cmd,
+        json!({"operation":"draft","id":rows[0]["id"]}),
+        200,
+    )
+    .await;
+    assert_eq!(draft["responsibility"], "Plan");
+    let act = json!({"operation":"accept","id":rows[0]["id"],"patch":{"name":"Editor","responsibility":"Edit docs"}});
+    let result = rpc(&router, &full, cmd, act.clone(), 200).await;
+    assert!(result["result"]["bot"]["id"].is_string());
+    rpc(&router, &full, cmd, act, 403).await;
+    let before = rpc(
+        &router,
+        &reader,
+        "workspace_sync",
+        json!({"request":{"details":{}}}),
+        200,
+    )
+    .await;
+    let before_desktop = crate::workspace::model::conditional_query(
+        &db,
+        crate::workspace::model::Query::RendererIndex,
+        true,
+        None,
+    )
+    .unwrap();
+    rpc(
+        &router,
+        &full,
+        cmd,
+        json!({"operation":"dismiss","id":rows[1]["id"]}),
+        200,
+    )
+    .await;
+    assert_eq!(rpc(&router, &reader, cmd, list, 200).await, json!([]));
+    let after=rpc(&router,&reader,"workspace_sync",json!({"request":{"epoch":before["epoch"],"since":before["revision"],"botsRevision":before["botsRevision"],"details":{}}}),200).await;
+    assert!(after["botsRevision"].is_number());
+    assert_ne!(before["botsRevision"], after["botsRevision"]);
+    let desktop = crate::workspace::model::conditional_query(
+        &db,
+        crate::workspace::model::Query::RendererIndex,
+        true,
+        before_desktop["revision"].as_str(),
+    )
+    .unwrap();
+    assert_ne!(desktop["revision"], before_desktop["revision"]);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM spaces WHERE name='Editor' AND kind='bot'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+}

@@ -325,17 +325,8 @@ export function BotSidePanel({
       async () => {
         const r = await call<{ sessionId: string }>("bot_control", {
           projectId: "",
-          operation: "chat",
-          input: { id: bot.id },
-        });
-        const sender = n.context?.sender ? `보낸 사람: ${n.context.sender}\n` : "";
-        const prompt = `[맡긴 알림] ${n.service} 새 알림이 왔어요. 내용을 확인하고 처리해 줘. 답장이나 외부로 보내는 건 초안만 만들고 나한테 확인받아.\n알림 ID: ${n.id}\n제목: ${n.title}\n${sender}링크: ${n.url}\n\n${n.body.slice(0, 4000)}`;
-        await call("submit_followup", {
-          sessionId: r.sessionId,
-          clientMessageId: crypto.randomUUID(),
-          prompt,
-          immediate: false,
-          attachments: [],
+          operation: "watchAlert",
+          input: { id: bot.id, notice: Number(n.id) },
         });
         recordHandoff(n.id, {
           botId: bot.id,
@@ -346,7 +337,7 @@ export function BotSidePanel({
         await refreshInbox();
       },
       (e) => {
-        setError(errorMessage(e, "봇 설정을 저장하지 못했어요."));
+        setError(errorMessage(e, "알림을 봇에게 맡기지 못했어요."));
       },
       () => {
         setBusy("");

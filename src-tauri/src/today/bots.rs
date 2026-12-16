@@ -15,10 +15,12 @@ mod memory;
 pub(crate) mod plans;
 #[path = "bot_renderer.rs"]
 pub(super) mod renderer;
+#[path = "bot_suggestions.rs"]
+mod suggestions;
 #[cfg(test)]
 #[path = "bot_tests.rs"]
 mod tests;
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS bot_config(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,definition TEXT,revision INTEGER NOT NULL DEFAULT 0,position INTEGER,motion INTEGER NOT NULL DEFAULT 1,autonomous INTEGER NOT NULL DEFAULT 0);CREATE TABLE IF NOT EXISTS bot_ask(bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,kind TEXT NOT NULL,PRIMARY KEY(bot,kind));CREATE TABLE IF NOT EXISTS bot_proposals(id INTEGER PRIMARY KEY,org TEXT NOT NULL,bot TEXT REFERENCES spaces(id),version INTEGER NOT NULL,definition TEXT NOT NULL,state TEXT NOT NULL);CREATE INDEX IF NOT EXISTS bot_proposals_org ON bot_proposals(org,state);CREATE TABLE IF NOT EXISTS bot_handoffs(request TEXT PRIMARY KEY,source TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,bot TEXT NOT NULL REFERENCES spaces(id),thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,prompt TEXT NOT NULL);";
+pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS bot_config(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,definition TEXT,revision INTEGER NOT NULL DEFAULT 0,position INTEGER,motion INTEGER NOT NULL DEFAULT 1,autonomous INTEGER NOT NULL DEFAULT 0);CREATE TABLE IF NOT EXISTS bot_ask(bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,kind TEXT NOT NULL,PRIMARY KEY(bot,kind));CREATE TABLE IF NOT EXISTS bot_proposals(id INTEGER PRIMARY KEY,org TEXT NOT NULL,bot TEXT REFERENCES spaces(id),version INTEGER NOT NULL,definition TEXT NOT NULL,state TEXT NOT NULL);CREATE INDEX IF NOT EXISTS bot_proposals_pending ON bot_proposals(id) WHERE state='pending';CREATE INDEX IF NOT EXISTS bot_proposals_org ON bot_proposals(org,state);CREATE TABLE IF NOT EXISTS bot_handoffs(request TEXT PRIMARY KEY,source TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,bot TEXT NOT NULL REFERENCES spaces(id),thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,prompt TEXT NOT NULL);";
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
@@ -31,6 +33,15 @@ pub struct Definition {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
+    WatchAlert {
+        bot: String,
+        notice: i64,
+    },
+    Suggestions {
+        operation: String,
+        id: Option<i64>,
+        patch: Option<suggestions::Patch>,
+    },
     DecideNext {
         bot: String,
         id: String,
@@ -287,6 +298,18 @@ fn roster_rows(db: &Connection, include_reply: bool) -> Result<Value> {
         Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"org":r.get::<_,String>(2)?,"memory":r.get::<_,String>(3)?,"motion":r.get::<_,bool>(4)?,"autonomous":r.get::<_,bool>(16)?,"definition":d,"revision":r.get::<_,i64>(11)?,"meta":serde_json::from_str::<Value>(&r.get::<_,String>(12)?).unwrap_or(Value::Null),"paused":r.get::<_,bool>(13)?,"dailyReport":r.get::<_,Option<String>>(14)?.and_then(|s|serde_json::from_str::<Value>(&s).ok()),"runner":d.and_then(|d|d.runner),"status":status,"line":line,"ask":serde_json::from_str::<Value>(&r.get::<_,String>(9)?).unwrap_or_else(|_|json!([])),"gated":r.get::<_,i64>(10)?,"plans":serde_json::from_str::<Value>(&r.get::<_,String>(15)?).unwrap_or_else(|_|json!([]))}))
     }).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     for row in &mut rows {
+        if row["meta"]["watch"].is_object() {
+            let raw: String = db
+                .query_row(
+                    "SELECT json_group_object(source,since) FROM inbox_watches WHERE bot=?",
+                    [row["id"].as_str().unwrap_or_default()],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            row["watchAfter"] = serde_json::from_str(&raw).map_err(err)?;
+            let seen:String=db.query_row("SELECT json_group_array(cast(notice AS TEXT)) FROM (SELECT notice FROM inbox_handoffs WHERE bot=? AND thread IS NOT NULL ORDER BY notice DESC LIMIT 100)",[row["id"].as_str().unwrap_or_default()],|r|r.get(0)).map_err(err)?;
+            row["watchSeen"] = serde_json::from_str(&seen).map_err(err)?;
+        }
         if row["gated"].as_i64().unwrap_or_default() > 0 {
             row["next"] = autonomy::gates(
                 db,
@@ -325,10 +348,17 @@ fn scoped_reorder(db: &Connection, org: &str, ids: &[String], hidden: &[String])
     }
     Ok(())
 }
+pub(super) fn reads_suggestions(action: &Action) -> bool {
+    matches!(action,Action::Suggestions{operation,..} if matches!(operation.as_str(),"list"|"draft"))
+}
+
 pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]) -> Result<Value> {
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(err)?;
+    let behavior = if reads_suggestions(&action) {
+        rusqlite::TransactionBehavior::Deferred
+    } else {
+        rusqlite::TransactionBehavior::Immediate
+    };
+    let tx = db.transaction_with_behavior(behavior).map_err(err)?;
     let check = |id: &str| -> Result<()> {
         if hidden.iter().any(|s| s == id) {
             return Err("Choose a visible bot.".into());
@@ -336,6 +366,15 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
         basic(&tx, org, id).map(|_| ())
     };
     let result = match action {
+        Action::WatchAlert { bot, notice } => {
+            check(&bot)?;
+            crate::inbox::alerts::manual(&tx, org, &bot, notice)?
+        }
+        Action::Suggestions {
+            operation,
+            id,
+            patch,
+        } => suggestions::handle(&tx, org, &operation, id, patch, hidden)?,
         Action::DecideNext { bot, id, approve } => {
             check(&bot)?;
             autonomy::approve(&tx, org, &bot, &id, approve)?;
@@ -353,11 +392,7 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
         }
         Action::OpenChat { bot } => {
             check(&bot)?;
-            let current:Option<String>=tx.query_row("SELECT id FROM threads WHERE space=? AND archived=0 ORDER BY rowid DESC LIMIT 1",[&bot],|r|r.get(0)).optional().map_err(err)?;
-            let session = match current {
-                Some(id) => id,
-                None => crate::workspace::model::new_thread(&tx, &bot, &basic(&tx, org, &bot)?.0)?,
-            };
+            let session = crate::inbox::alerts::chat(&tx, &bot)?;
             json!({"sessionId":session,"projectId":bot})
         }
         Action::CreationCard {
@@ -503,6 +538,9 @@ pub fn active_members(db: &Connection, org: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 pub fn allowed_actions(db: &Connection, thread: &str) -> Result<Vec<String>> {
+    if crate::inbox::alerts::requires_confirmation(db, thread)? {
+        return Ok(vec![]);
+    }
     let mut stmt = db
         .prepare("SELECT kind FROM bot_ask WHERE bot IN (SELECT t.space FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND s.kind='bot' UNION SELECT p.space FROM tasks k JOIN threads p ON p.id=k.parent JOIN spaces s ON s.id=p.space WHERE k.child=?1 AND s.kind='bot') ORDER BY kind")
         .map_err(err)?;
@@ -514,6 +552,9 @@ pub fn allowed_actions(db: &Connection, thread: &str) -> Result<Vec<String>> {
     Ok(kinds)
 }
 pub fn may_skip_ask(db: &Connection, thread: &str, category: &str) -> Result<bool> {
+    if crate::inbox::alerts::requires_confirmation(db, thread)? {
+        return Ok(false);
+    }
     db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN bot_ask b ON b.bot=t.space JOIN spaces s ON s.id=b.bot WHERE t.id=? AND s.kind='bot' AND b.kind=?)",params![thread,category],|r|r.get(0)).map_err(err)
 }
 #[cfg(test)]

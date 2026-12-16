@@ -37,6 +37,8 @@ type NativeBot = {
   definition?: { duty: string; skills: string[]; projects: string[] };
   revision?: number;
   paused?: boolean;
+  watchAfter?: Record<string, number>;
+  watchSeen?: string[];
   autonomous?: boolean;
   dailyReport?: BotRow["dailyReport"];
   meta?: Pick<BotRow, "autonomy" | "watch" | "avatar">;
@@ -54,6 +56,7 @@ type PendingDecision = DecisionRow & {
   options?: { operation?: unknown } | null;
 };
 type Index = {
+  suggestionKey?: number;
   projects: Project[];
   sessions: Thread[];
   bots: NativeBot[];
@@ -230,6 +233,8 @@ function bot(row: NativeBot, sessions: Session[], order: number, lineage?: Linea
     autonomy: row.meta?.autonomy ?? (row.autonomous ? "auto" : "suggest"),
     avatar: row.meta?.avatar,
     watch: row.meta?.watch,
+    watchAfter: row.watchAfter,
+    watchSeen: row.watchSeen,
     chain: 0,
     order,
     plans: row.plans ?? [],
@@ -453,7 +458,7 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
       next.orderKey = list.revision;
     }
     const mappedBots = bots.map((b, order) => bot(b, byBot.get(b.id) ?? [], order, lineage));
-    const botKey = JSON.stringify(mappedBots);
+    const botKey = JSON.stringify([list.rows.suggestionKey, mappedBots]);
     if (reset || lastBots !== botKey) {
       next.bots = mappedBots;
       next.botsRevision = revision + 1;
