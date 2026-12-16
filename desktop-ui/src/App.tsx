@@ -66,6 +66,7 @@ import {
   MoreHorizontal,
   Puzzle,
   Search,
+  Settings,
   Settings2,
   Smartphone,
   X,
@@ -539,7 +540,7 @@ export default function App() {
                   aria-label="빠르게 찾기"
                   onClick={() => setSearchOpen(true)}
                 >
-                  <Search size={15} />
+                  <SidebarIcon icon={Search} size={17} />
                   <span>빠르게 찾기</span>
                   <kbd>⌘ K</kbd>
                 </MenuButton>
@@ -588,7 +589,7 @@ export default function App() {
                   aria-label="브라우저"
                   onClick={() => openPanel("browser")}
                 >
-                  <Globe size={18} strokeWidth={1.7} />
+                  <SidebarIcon icon={Globe} />
                   <span>브라우저</span>
                 </MenuButton>
               </SidebarTooltip>
@@ -599,7 +600,7 @@ export default function App() {
                   aria-label="연결 및 설정"
                   onClick={() => navigate("connections")}
                 >
-                  <SidebarIcon icon={Settings2} active={page === "connections"} />
+                  <SidebarIcon icon={Settings} active={page === "connections"} />
                   <span>연결 및 설정</span>
                 </MenuButton>
               </SidebarTooltip>
@@ -708,7 +709,7 @@ export default function App() {
                       </DropdownMenuItem>
                     ))}
                   <DropdownMenuItem onSelect={() => navigate("connections")}>
-                    <Settings2 />
+                    <Settings />
                     <span>연결 및 설정</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => signals.openGuide.send()}>

@@ -103,7 +103,9 @@ test("the compact topbar fits 28px actions and reserves space for reopening the 
 test("the desktop rail and both panel modes start below the same 40px header", () => {
   assert.equal(style(`${overlay} .workbench .compact-shell .sidebar`, desktop).paddingTop, "40px");
   assert.equal(style(`${overlay} .compact-shell .sidebar-heading::before`, desktop).height, "40px");
-  assert.equal(style(`${overlay} ${topbar}`, desktop).paddingLeft, "36px");
+  const rail = Number.parseFloat(style(".compact-shell.icon-rail .sidebar", desktop).width);
+  const inset = Number.parseFloat(style(`${overlay} ${topbar}`, desktop).paddingLeft);
+  assert.equal(rail + inset, 88, "the date stays clear of the traffic lights");
   for (const selector of [
     panel,
     ".workbench.panel-expanded:has(.compact-shell) > .workbench-panel",
@@ -112,6 +114,26 @@ test("the desktop rail and both panel modes start below the same 40px header", (
     assert.equal(pane.marginTop, "40px");
     assert.equal(pane.height, "calc(100dvh - 44px)");
   }
+});
+
+test("the icon rail is 44px wide and everything in it fits", () => {
+  const rail = ".compact-shell.icon-rail";
+  assert.equal(style(`${rail} .sidebar`, desktop).width, "44px");
+  assert.equal(style(`${rail} .main-shell`, desktop).marginLeft, "44px");
+  assert.equal(
+    style(".workbench:has(.compact-shell)", desktop).getPropertyValue("--sidebar-size"),
+    "44px",
+  );
+  for (const selector of [`${rail} .nav-item`, `${rail} .search-trigger`, `${rail} .rail-bot`])
+    assert.equal(style(selector, desktop).width, "36px", selector);
+  const icons = readFileSync(
+    new URL("../src/components/sidebar-icon.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(icons, /size = 16/u);
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /<SidebarIcon icon=\{Search\} size=\{17\}/u);
+  assert.match(app, /<SidebarIcon icon=\{Globe\}/u);
 });
 
 test("narrow windows clear the traffic lights and use the remaining height for the panel", () => {
