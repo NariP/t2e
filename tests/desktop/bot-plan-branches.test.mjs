@@ -35,7 +35,7 @@ test("the plan card shows the branch of each handed step as steps under the bran
   await s.say(box, "계획을 세워 줘");
   const plan = () => s.doc().querySelector('[aria-label="Site refresh 진척"]');
   await until(() => plan()?.textContent.includes("0/2 끝남"), "plan card");
-  assert.equal(plan().querySelector('[aria-label="브랜치 계단"]'), null);
+  assert.ok(!plan().querySelector('[aria-label="브랜치 계단"]'));
   const [saved] = (await h.ask({ kind: "bots" })).find((b) => b.id === bot).plans;
   const run = (requestId, prompt, stepId) => ({
     action: "bot_run",

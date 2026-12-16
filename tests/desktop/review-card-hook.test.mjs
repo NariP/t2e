@@ -159,7 +159,7 @@ test("review card hook keeps a load failure apart from action failures and stops
   const v = view.doc.defaultView;
   v.addEventListener("error", (event) => errors.push(event.message));
   await view.click("Hide");
-  assert.equal(view.doc.querySelector('[aria-label="probe"]'), null);
+  assert.ok(!view.doc.querySelector('[aria-label="probe"]'));
   second.pending[0].ok({ state: "done", reads: 5 });
   await settle();
   assert.equal(v.afterDecideLive, false);

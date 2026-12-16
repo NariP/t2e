@@ -140,7 +140,7 @@ test("model settings keep model and effort controls separate from runner profile
   assert.ok(dialog.querySelector('[aria-label="모델 선택"]'));
   assert.ok(dialog.querySelector('[aria-label="에포트 선택"]'));
   assert.doesNotMatch(dialog.textContent, /프로필 추가 · 로그인 관리|고정 프로필 적용 중/);
-  assert.equal(dialog.querySelector(".composer-profile-section, .composer-profile-row"), null);
+  assert.ok(!dialog.querySelector(".composer-profile-section, .composer-profile-row"));
   assert.doesNotMatch(button.getAttribute("aria-label"), /프로필/);
 });
 
@@ -161,7 +161,7 @@ test("runner sections show connected avatars, account hints and login status and
   assert.equal(sections[2].querySelector('[data-slot="avatar-fallback"]').textContent, "GT");
   const [offline, work] = sections[1].querySelectorAll("button");
   assert.match(offline.textContent, /로그인 필요/);
-  assert.equal(offline.querySelector('[data-slot="avatar-badge"]'), null);
+  assert.ok(!offline.querySelector('[data-slot="avatar-badge"]'));
   assert.ok(work.querySelector(".agent-mark.codex"));
   assert.match(work.textContent, /업무.*work@example.test/);
   work.click();
@@ -228,7 +228,7 @@ test("empty and single-profile runners can be selected without changing the glob
   const first = await open();
   first.querySelector('section[aria-label="Codex"] button').click();
   await closed();
-  assert.equal(trigger().querySelector('[data-slot="avatar"]'), null);
+  assert.ok(!trigger().querySelector('[data-slot="avatar"]'));
   const second = await open();
   second.querySelector('section[aria-label="Gemini"] button').click();
   await closed();

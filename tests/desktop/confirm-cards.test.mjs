@@ -59,7 +59,7 @@ test("F01-09 session_manage archives and restores a project conversation only af
   assert.match(first.querySelector('[aria-label="대상"]').textContent, /Old brainstorm/);
   assert.equal(first.querySelector(".status-badge").textContent, "확인 대기");
   assert.equal(first.dataset.danger, undefined);
-  assert.equal(view.doc.querySelector(".approval-card"), null);
+  assert.ok(!view.doc.querySelector(".approval-card"));
 
   let active = await ask(app, { kind: "threads", space: project, search: "", archived: false });
   assert.ok(
@@ -73,8 +73,8 @@ test("F01-09 session_manage archives and restores a project conversation only af
   await until(() => first.textContent.includes("대화 1개를 보관했어요."), "archived confirmation");
   assert.equal(first.querySelector(".status-badge").textContent, "완료");
   assert.equal(calls(app, "ticket_commit").length, 1, "double-click commits once");
-  assert.equal(button(first, "보관"), undefined);
-  assert.equal(button(first, "취소"), undefined);
+  assert.ok(!button(first, "보관"));
+  assert.ok(!button(first, "취소"));
 
   active = await ask(app, { kind: "threads", space: project, search: "", archived: false });
   assert.ok(!active.some((row) => row.id === target.id), "target leaves active list");
@@ -92,7 +92,7 @@ test("F01-09 session_manage archives and restores a project conversation only af
     () => again.querySelector(".status-badge").textContent === "완료",
     "done after reopen",
   );
-  assert.equal(button(again, "보관"), undefined);
+  assert.ok(!button(again, "보관"));
   assert.equal(calls(app, "ticket_commit").length, 0, "reopening commits nothing");
 
   await reopened.ui.send("Old brainstorm 대화 복원해줘");
@@ -137,7 +137,7 @@ test("F01-09 cancelling a danger delete ticket keeps the archived conversation a
   button(first, "취소").click();
   await until(() => first.textContent.includes("취소했어요."), "cancelled output");
   assert.equal(first.querySelector(".status-badge").textContent, "취소됨");
-  assert.equal(button(first, "삭제"), undefined);
+  assert.ok(!button(first, "삭제"));
   assert.equal(calls(app, "ticket_cancel").length, 1);
   let archived = await ask(app, { kind: "threads", space: project, search: "", archived: true });
   assert.ok(
@@ -177,6 +177,8 @@ test("F01-09 expired, unconfirmed crash, changed target, unknown ticket and extr
   const { view, ui } = await openProject(app);
   await ui.openSession("Control thread");
 
+  ui.type(await ui.composer(), "이상한 티켓 보여줘");
+  await ui.button("이어서 실행");
   await ui.send("이상한 티켓 보여줘");
   await until(() => ui.text().includes('"extra":1'), "extra-field block stays plain code");
   assert.equal(cards(view).length, 0);
@@ -253,7 +255,7 @@ test("F01-09 expired, unconfirmed crash, changed target, unknown ticket and extr
     "expired badge",
   );
   assert.match(expiredCard.textContent, /확인 기한이 지났어요/);
-  assert.equal(button(expiredCard, "보관"), undefined);
+  assert.ok(!button(expiredCard, "보관"));
 
   const crashedCard = await card(reopened.view, 3);
   await until(
@@ -265,7 +267,7 @@ test("F01-09 expired, unconfirmed crash, changed target, unknown ticket and extr
     "crashed unconfirmed alert",
   );
   assert.match(crashedAlert.textContent, /확인되지 않은 실행/);
-  assert.equal(button(crashedCard, "보관"), undefined);
+  assert.ok(!button(crashedCard, "보관"));
 
   assert.deepEqual(
     problems(app).filter(([command]) => command !== "ticket_review" && command !== "ticket_commit"),
@@ -327,7 +329,7 @@ test("AC-48 artifact_share renders a t2e-confirm card, cancelling keeps scope un
   assert.match(targetText, /Company · marketing-app/);
   assert.equal(first.querySelector(".status-badge").textContent, "확인 대기");
   assert.equal(first.dataset.danger, undefined);
-  assert.equal(view.doc.querySelector(".approval-card"), null);
+  assert.ok(!view.doc.querySelector(".approval-card"));
 
   assert.deepEqual(await listIn({ organization: "company", project: marketing }), []);
   assert.deepEqual((await getOriginal()).grants, []);
@@ -335,7 +337,7 @@ test("AC-48 artifact_share renders a t2e-confirm card, cancelling keeps scope un
   button(first, "취소").click();
   await until(() => first.textContent.includes("취소했어요."), "share cancelled output");
   assert.equal(first.querySelector(".status-badge").textContent, "취소됨");
-  assert.equal(button(first, "공유"), undefined);
+  assert.ok(!button(first, "공유"));
   assert.equal(calls(app, "ticket_cancel").length, 1);
   assert.deepEqual(
     await listIn({ organization: "company", project: marketing }),
@@ -355,8 +357,8 @@ test("AC-48 artifact_share renders a t2e-confirm card, cancelling keeps scope un
   );
   assert.equal(second.querySelector(".status-badge").textContent, "완료");
   assert.equal(calls(app, "ticket_commit").length, 1, "double-click commits share once");
-  assert.equal(button(second, "공유"), undefined);
-  assert.equal(button(second, "취소"), undefined);
+  assert.ok(!button(second, "공유"));
+  assert.ok(!button(second, "취소"));
 
   const sharedRows = await listIn({ organization: "company", project: marketing });
   assert.equal(sharedRows.length, 1);

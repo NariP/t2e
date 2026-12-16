@@ -310,7 +310,7 @@ test("standalone and injected controls do not issue native requests", async (t) 
     onSelectGlobal: () => {},
   });
   await ui.render(ui.InterruptedWorkBanner, { thread: "t", items: [], onDismiss: () => {} });
-  assert.equal(win.document.querySelector(".is-interrupted"), null);
+  assert.ok(!win.document.querySelector(".is-interrupted"));
   assert.deepEqual(calls, []);
 });
 

@@ -264,7 +264,7 @@ test("popup saves a reviewable recipe and one redacted receipt after a deliberat
     doc.getElementById("error").textContent,
     /파일 1개.*https:\/\/site.example.test\/publish/,
   );
-  assert.equal(button("게시 내용 검토").nextElementSibling, button("선택한 파일 게시 확정"));
+  assert.ok(button("게시 내용 검토").nextElementSibling === button("선택한 파일 게시 확정"));
   await button("선택한 파일 게시 확정").onclick();
   await button("검토한 단계 저장").onclick();
   assert.equal(posts, 1);
@@ -289,6 +289,6 @@ test("popup saves a reviewable recipe and one redacted receipt after a deliberat
   assert.equal(doc.getElementById("error").textContent, "탭 검토 → 게시");
   state.token = "paired-b";
   await doc.getElementById("inspect").onclick();
-  assert.equal(button("저장한 절차 보기"), undefined);
+  assert.ok(!button("저장한 절차 보기"));
   win.close();
 });

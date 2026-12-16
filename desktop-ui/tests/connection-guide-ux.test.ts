@@ -119,7 +119,7 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
     assert.equal(stepper.querySelector(".guide-step-title").textContent, title);
     assert.equal(stepper.querySelector(".guide-step-desc").textContent, description);
     assert.equal(guide.textContent.split(description).length, 2);
-    assert.equal(guide.querySelector("ol.guide-steps, .guide-stepper-meta"), null);
+    assert.ok(!guide.querySelector("ol.guide-steps, .guide-stepper-meta"));
     assert.doesNotMatch(
       guide.textContent,
       /[1234] *\/ *4|단계 남음|steps? left|마지막 단계|Final step|백업 가져오기|마지막 이관 결과/,
@@ -199,7 +199,7 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
     ["done", "done", "done", "current"],
     ["Back", "Maybe later"],
   );
-  assert.equal(guide.querySelector('[data-slot="card"]'), null);
+  assert.ok(!guide.querySelector('[data-slot="card"]'));
   await view.click("Back");
   await view.click("Skip");
   await view.click("Maybe later");
@@ -221,7 +221,7 @@ test("single profile pills use the engine hint or label when profile lookup is u
     "AL",
   );
   assert.equal(pill.querySelector('[data-slot="avatar-badge"] .sr-only').textContent, "로그인됨");
-  assert.equal(codex.querySelector('[data-slot="badge"]'), null);
+  assert.ok(!codex.querySelector('[data-slot="badge"]'));
   assert.equal(codex.textContent.split("로그인됨").length, 2);
   const gemini = await view.button("Gemini (Antigravity)");
   assert.equal(gemini.querySelector(".guide-avatar-hint").textContent, "Studio");
@@ -304,10 +304,10 @@ test("closing with a subscription saves the detected language and keeps the guid
   });
   const reopened = await setup(t, view.state());
   await reopened.button("티투이 연결 가이드");
-  assert.equal(reopened.doc.querySelector(".connection-guide"), null);
+  assert.ok(!reopened.doc.querySelector(".connection-guide"));
   await reopened.click("티투이 연결 가이드");
   await reopened.button("English");
-  assert.equal(reopened.doc.querySelector(".guide-stepper"), null);
+  assert.ok(!reopened.doc.querySelector(".guide-stepper"));
   assert.doesNotMatch(
     reopened.doc.querySelector(".connection-guide").textContent,
     /백업 가져오기|마지막 이관 결과|Codex/,
@@ -376,7 +376,7 @@ test("a previously paired Chrome profile continues to Git without pairing again"
   await view.button("연결 해제");
   const row = view.doc.querySelector(".guide-body .guide-chrome-list .guide-chrome-row");
   assert.ok(row?.textContent.includes("Personal"));
-  assert.equal(view.doc.querySelector('.connection-guide [data-slot="card"]'), null);
+  assert.ok(!view.doc.querySelector('.connection-guide [data-slot="card"]'));
   const action = view.doc.querySelector(".guide-actions button:last-child");
   assert.equal(action.textContent, "계속하기");
   action.click();

@@ -112,7 +112,7 @@ test("API service usage card shows all visible organizations with badges, multi-
     "usage balances card",
   );
   await view.find(() => card.textContent.includes("API 서비스 사용량"), "card title");
-  assert.equal(view.doc.querySelector('[role="combobox"][aria-label="잔액을 확인할 조직"]'), null);
+  assert.ok(!view.doc.querySelector('[role="combobox"][aria-label="잔액을 확인할 조직"]'));
   await view.find(
     () => card.textContent.includes("OpenAI") && card.textContent.includes("Anthropic"),
     "all visible org balances loaded",
@@ -122,7 +122,7 @@ test("API service usage card shows all visible organizations with badges, multi-
   assert.ok(rows()[0].querySelector('[data-slot="badge"]')?.textContent.includes("Personal"));
   assert.ok(rows()[1].querySelector('[data-slot="badge"]')?.textContent.includes("Atelier"));
 
-  assert.equal(card.querySelector("form"), null);
+  assert.ok(!card.querySelector("form"));
   await view.click("직접 추가하기");
   await view.find(() => card.querySelector("form"), "manual form expanded");
   await choose(view, h, "조직", "Atelier");
@@ -142,7 +142,7 @@ test("API service usage card shows all visible organizations with badges, multi-
       rows().some((li) => li.textContent.includes("Runway") && li.textContent.includes("Atelier")),
     "saved balance for selected org",
   );
-  assert.equal(card.querySelector("form"), null, "form collapses after save");
+  assert.ok(!card.querySelector("form"), "form collapses after save");
 
   await view.click("조직 필터");
   const popover = await view.find(

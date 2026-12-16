@@ -216,7 +216,7 @@ test("F08-12 the Figma account page checks each runner's Figma MCP sign-in, sign
   const geminiRow = [...box.querySelectorAll(".figma-provider")].find((r) =>
     r.textContent.includes("Gemini"),
   );
-  assert.equal(geminiRow?.querySelector("button:not(:disabled)") ?? null, null);
+  assert.ok(!geminiRow?.querySelector("button:not(:disabled)"));
   await view.click("연결 상태 확인");
   const rows = () =>
     [...box.querySelectorAll(".figma-provider")].map((r) =>
@@ -282,7 +282,7 @@ test("F08-12 a Figma connection that Claude Code has registered but not signed i
   const geminiRow = [...box.querySelectorAll(".figma-provider")].find((r) =>
     r.textContent.includes("Gemini"),
   );
-  assert.equal(geminiRow?.querySelector("button:not(:disabled)") ?? null, null);
+  assert.ok(!geminiRow?.querySelector("button:not(:disabled)"));
   await view.click("연결 상태 확인");
   const row = (name) =>
     [...box.querySelectorAll(".figma-provider")].find((r) => r.textContent.includes(name));
@@ -311,7 +311,7 @@ test("F08-13 the MCP panel lists the runner's MCP servers with their checked sig
   assert.equal(row.querySelector("button").textContent, "로그인");
   const local = server("local");
   assert.ok(local.textContent.includes("상태 확인 필요"));
-  assert.equal(local.querySelector("button"), null);
+  assert.ok(!local.querySelector("button"));
   assert.ok(!panel.textContent.includes("fixture-credential"));
   const asked = calls(app, "mcp_connections").map((c) => c.args);
   assert.ok(asked.every((a) => a.runner === "claude"));
@@ -329,7 +329,7 @@ test("F08-13 the MCP panel lists the runner's MCP servers with their checked sig
     () => panel.querySelector(".mcp-auth h3")?.textContent === "notes 로그인",
     "sign-in window",
   );
-  assert.equal(server("notes"), undefined);
+  assert.ok(!server("notes"));
   await reopened.click("터미널 종료");
   await reopened.find(() => server("notes")?.textContent.includes("연결됨"), "connected");
   assert.ok(!server("notes").textContent.includes("도구"));
