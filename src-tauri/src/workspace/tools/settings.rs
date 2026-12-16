@@ -964,6 +964,22 @@ pub(super) fn call_with_remote(
     remote_status: impl Fn() -> bool,
     remote_set: impl FnMut(&std::path::Path, bool) -> Result<()>,
 ) -> Result<Value> {
+    let changes = requested(args);
+    if args["key"] == "chrome.links" || changes.iter().any(|(key, _)| key == "chrome.links") {
+        if !changes.is_empty() && ctx.read_only {
+            return Err("This conversation is read-only; it cannot change settings.".into());
+        }
+        let change = match changes.as_slice() {
+            [] => None,
+            [(key, value)] if key == "chrome.links" => Some(
+                serde_json::from_str(value)
+                    .map_err(|_| "Choose scope, org and profileId from chrome.links.")?,
+            ),
+            _ => return Err("Change chrome.links separately.".into()),
+        };
+        let scope = super::scope(ctx.db, ctx.thread)?;
+        return crate::chrome::links::settings(ctx.root, &scope.org, change);
+    }
     let installed = crate::desktop_pet::require(&ProfileRoot(ctx.root.to_path_buf())).is_ok();
     let mut store = Store::open(ctx, remote_status, remote_set)?;
     let hidden_orgs: BTreeSet<String> = if store.preferences["privacy"]["enabled"] == true {
@@ -999,7 +1015,6 @@ pub(super) fn call_with_remote(
             .map(|f| addon_choices(&f.kind, &f.choices, f.min, f.max))
             .unwrap_or_else(|| fallback.to_owned())
     };
-    let changes = requested(args);
     if changes.is_empty() {
         let only = args["key"].as_str().map(alias);
         let mut rows = vec![];
@@ -1012,6 +1027,10 @@ pub(super) fn call_with_remote(
             let choices = choices_for(&i.key, i.choices);
             show.push_str(&format!("\n- {} ({}): {}", i.label, i.key, value));
             rows.push(json!({"key":i.key,"label":i.label,"value":value,"choices":choices}));
+        }
+        if only.is_none() {
+            rows.push(json!({"key":"chrome.links","label":"Chrome 링크 기본 프로필","choices":"settings {key: chrome.links}"}));
+            show.push_str("\n- Chrome 링크 기본 프로필 (chrome.links)");
         }
         if rows.is_empty() {
             label(only.as_deref().unwrap_or(""))?;

@@ -272,6 +272,7 @@ dispatch! { ctx, scope, action, args;
     "session_inquiry" => inquiries::call(ctx, scope, args),
     "project_reconnect" => reconnect::call(ctx, scope, args),
     "browser" => browser::call(ctx, scope, args),
+    "open_links" => chrome::open_links(ctx,scope,args),
     "chrome_profile" => chrome::call(ctx, scope, args),
     "mobile" => mobile::call(ctx, scope, args),
     "preview_share" => previews::call(ctx, scope, args),

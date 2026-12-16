@@ -56,6 +56,34 @@ impl ChromeHost for LiveChrome {
     }
 }
 
+pub(super) fn open_links(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    use crate::chrome::links;
+    if ctx.read_only {
+        return Err("This conversation is read-only.".into());
+    }
+    let urls: Vec<String> =
+        serde_json::from_value(args["urls"].clone()).map_err(|_| "Provide 1 to 10 HTTP(S) URLs")?;
+    let org = if args.get("org").is_some() || !scope.org.is_empty() {
+        Some(super::organization(ctx.root, scope, args)?)
+    } else {
+        None
+    };
+    match links::open(ctx.root, org.as_deref(), None, &urls) {
+        Ok(result) => Ok(result),
+        Err(error) => {
+            let Some(reason) = links::guidance(&error) else {
+                return Err(error);
+            };
+            let mut data = links::settings(ctx.root, org.as_deref().unwrap_or_default(), None)?;
+            data["opened"] = json!(0);
+            data["ok"] = json!(false);
+            data["reason"] = json!(reason);
+            data["panelHint"] = json!("open_panel:{panel:\"chrome\"}");
+            Ok(data)
+        }
+    }
+}
+
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     call_with(ctx, scope, args, &LiveChrome)
 }

@@ -1,6 +1,4 @@
-use super::{
-    exchange, hash, now, random_string, read_frame, wire_error, with_state, write_frame, Result,
-};
+use super::{exchange, hash, now, random_string, read_frame, wire_error, write_frame, Result};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -134,17 +132,15 @@ pub fn valid_profile_directory(name: &str) -> bool {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn launch_profile_url(_: &str, _: &str) -> Result<()> {
+pub(super) fn launch_profile(_: &str, _: &[String]) -> Result<()> {
     Err(PROFILE_UNAVAILABLE.into())
 }
 
 #[cfg(target_os = "macos")]
-fn launch_profile_url(profile: &str, url: &str) -> Result<()> {
+pub(super) fn launch_profile(profile: &str, urls: &[String]) -> Result<()> {
     use std::{env, process::Command, thread};
 
-    if env::var_os("T2E_PROFILE_ROOT").is_some() || !valid_profile_directory(profile) {
-        return Err(PROFILE_UNAVAILABLE.into());
-    }
+    let args = launch_args(profile, urls, env::var_os("T2E_PROFILE_ROOT").is_some())?;
     let home = env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -156,9 +152,7 @@ fn launch_profile_url(profile: &str, url: &str) -> Result<()> {
         return Err(PROFILE_UNAVAILABLE.into());
     }
     let mut child = Command::new("/usr/bin/open")
-        .args(["-n", "-a", "/Applications/Google Chrome.app", "--args"])
-        .arg(format!("--profile-directory={profile}"))
-        .arg(url)
+        .args(args)
         .spawn()
         .map_err(super::message)?;
     for _ in 0..20 {
@@ -173,6 +167,25 @@ fn launch_profile_url(profile: &str, url: &str) -> Result<()> {
     }
     thread::spawn(move || child.wait());
     Ok(())
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn launch_args(profile: &str, urls: &[String], isolated: bool) -> Result<Vec<String>> {
+    if isolated || !valid_profile_directory(profile) {
+        return Err(PROFILE_UNAVAILABLE.into());
+    }
+    let mut args = vec!["-n".to_owned()];
+    if urls.is_empty() {
+        args.push("-g".into());
+    }
+    args.extend([
+        "-a".into(),
+        "/Applications/Google Chrome.app".into(),
+        "--args".into(),
+        format!("--profile-directory={profile}"),
+    ]);
+    args.extend_from_slice(urls);
+    Ok(args)
 }
 
 pub fn open_in_group(
@@ -191,7 +204,11 @@ pub fn open_in_group(
         group,
         timeout,
         |selected_profile, target_url| {
-            launch_profile_url(selected_profile, target_url).map_err(|_| PROFILE_UNAVAILABLE.into())
+            if target_url.is_empty() {
+                launch_profile(selected_profile, &[])
+            } else {
+                launch_profile(selected_profile, &[target_url.to_owned()])
+            }
         },
     )
 }
@@ -216,98 +233,73 @@ where
     }) {
         return Err("Invalid conversation group".into());
     }
-    if raw.len() > 8192 {
-        return Err("Web address exceeds limit".into());
-    }
-    let url = url::Url::parse(raw).map_err(|_| "Invalid web address")?;
-    if !matches!(url.scheme(), "https" | "http")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.host().is_none()
-    {
-        return Err("Choose an HTTP(S) URL without credentials".into());
-    }
-    let (digest, selected_profile) = with_state(root, |state| {
-        let mut matches = state
-            .profiles
-            .iter()
-            .filter(|p| p.organization == organization && profile.is_none_or(|id| p.profile == id));
-        let selected = matches
-            .next()
-            .ok_or("Pair a Chrome profile in this organization first")?;
-        if matches.next().is_some() {
-            return Err("Choose the Chrome profile to open this URL".into());
-        }
-        if selected.paused {
-            return Err("Selected Chrome profile is paused".into());
-        }
-        Ok(((selected.digest.clone(), selected.profile.clone()), false))
-    })?;
+    let url = super::links::web_url(raw)?;
+    let (digest, selected_profile) = super::links::destination(root, organization, profile)?;
+    let Some((group_key, title)) = group else {
+        return launch(&selected_profile, url.as_str());
+    };
     let key = (root.to_owned(), digest.clone());
     let id = random_string(16)?;
     let ref_id = (root.to_owned(), id.clone());
-    let (sender, receiver) = mpsc::sync_channel(1);
-    let channel = {
+    let event = json!({"type":"openUrl","request":id,"url":url.as_str(),"group":{"key":group_key,"title":title}});
+    let mut wake = Some(launch);
+    let deadline = std::time::Instant::now() + timeout.saturating_mul(5);
+    let receiver = loop {
         let mut registry = locked()?;
-        let Some(channel) = registry.profiles.get(&key).cloned() else {
-            drop(registry);
-            if group.is_none() {
-                return launch(&selected_profile, url.as_str());
+        if let Some(channel) = registry.profiles.get(&key).cloned() {
+            if registry.pending.len() >= 32 {
+                return Err("Too many pending tab requests".into());
             }
-            return Err(PROFILE_UNAVAILABLE.into());
-        };
-        if registry.pending.len() >= 32 {
-            return Err("Too many pending tab requests".into());
+            let (sender, receiver) = mpsc::sync_channel(1);
+            registry
+                .pending
+                .insert(ref_id.clone(), (digest.clone(), sender));
+            drop(registry);
+            let sent = channel
+                .lock()
+                .map_err(|_| "Browser channel unavailable")
+                .and_then(|mut stream| {
+                    write_frame(&mut *stream, &event).map_err(|_| "Browser connection closed")
+                });
+            if sent.is_ok() {
+                break receiver;
+            }
+            let mut registry = locked()?;
+            registry.pending.remove(&ref_id);
+            if registry
+                .profiles
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &channel))
+            {
+                registry.profiles.remove(&key);
+            }
+            continue;
         }
-        registry.pending.insert(ref_id.clone(), (digest, sender));
-        channel
-    };
-    let send = channel
-        .lock()
-        .map_err(|_| "Browser channel unavailable")
-        .and_then(|mut stream| {
-            write_frame(&mut *stream, &{
-                let mut event = json!({"type":"openUrl","request":id,"url":url.as_str()});
-                if let Some((key, title)) = group {
-                    event["group"] = json!({"key":key,"title":title});
-                }
-                event
-            })
-            .map_err(|_| "Browser connection closed")
-        });
-    if let Err(err) = send {
-        let mut registry = locked()?;
-        if registry
-            .profiles
-            .get(&key)
-            .is_some_and(|current| Arc::ptr_eq(current, &channel))
-        {
-            registry.profiles.remove(&key);
-        }
-        registry.pending.remove(&ref_id);
         drop(registry);
-        if group.is_none() {
-            return launch(&selected_profile, url.as_str());
+        if let Some(start) = wake.take() {
+            start(&selected_profile, "")?;
+        } else {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Err("Chrome 확장이 연결되지 않아 작업 탭을 열지 않았어요. 프로필과 확장 연결을 확인해 주세요.".into());
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(100)));
         }
-        return Err(err.into());
-    }
+        if super::links::destination(root, organization, Some(&selected_profile))?.0 != digest {
+            return Err("Chrome pairing changed. Choose the profile again.".into());
+        }
+    };
     let answer = receiver.recv_timeout(timeout);
     locked()?.pending.remove(&ref_id);
     match answer {
-        Ok((true, _)) => {
-            if let Some((group, _)) = group {
-                super::review::offer(
-                    root,
-                    &key.1,
-                    &id,
-                    group,
-                    &url.origin().ascii_serialization(),
-                    now(),
-                )
-            } else {
-                Ok(())
-            }
-        }
+        Ok((true, _)) => super::review::offer(
+            root,
+            &key.1,
+            &id,
+            group_key,
+            &url.origin().ascii_serialization(),
+            now(),
+        ),
         Ok((false, reason)) if reason.as_deref() == Some("tab_groups_permission_required") => Err(
             "Enable conversation tab groups in the T2E Chrome extension popup, then try again."
                 .into(),
@@ -347,4 +339,41 @@ pub fn forward_native(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn isolated_profile_blocks_both_foreground_and_background_launch_args() {
+        assert!(launch_args("Default", &[], true).is_err());
+        assert!(launch_args("Profile 2", &["https://example.invalid/".into()], true).is_err());
+        assert!(launch_args("../Default", &[], false).is_err());
+    }
+
+    #[test]
+    fn foreground_urls_and_background_wake_are_mutually_exclusive() {
+        assert_eq!(
+            launch_args("Profile 21", &["https://example.invalid/".into()], false).unwrap(),
+            [
+                "-n",
+                "-a",
+                "/Applications/Google Chrome.app",
+                "--args",
+                "--profile-directory=Profile 21",
+                "https://example.invalid/"
+            ]
+        );
+        assert_eq!(
+            launch_args("Default", &[], false).unwrap(),
+            [
+                "-n",
+                "-g",
+                "-a",
+                "/Applications/Google Chrome.app",
+                "--args",
+                "--profile-directory=Default"
+            ]
+        );
+    }
 }

@@ -1,4 +1,4 @@
-import { SHARED, isTag } from "./orgs.ts";
+import { ALL } from "./orgs.ts";
 export function chatWebUrl(href?: string): string | null {
   try {
     const url = new URL(href || "");
@@ -9,6 +9,12 @@ export function chatWebUrl(href?: string): string | null {
     return null;
   }
 }
+export function profilePrompt(error: unknown) {
+  if (!error || typeof error !== "object") return null;
+  const { code, message } = error as { code?: string; message?: string };
+  return code === "chrome_profile_required" && message ? message : null;
+}
+
 export function chatLinkTarget(metaKey: boolean, remote: boolean) {
   return metaKey && !remote ? "in-app" : "external";
 }
@@ -18,5 +24,8 @@ export function linkOrg(
   projectOrg: string | undefined,
   botOrgs: string[],
 ): string {
-  return [tag, projectOrg, ...botOrgs].find((o) => isTag(o)) || SHARED;
+  if (tag && tag !== ALL) return tag;
+  if (projectOrg && projectOrg !== ALL) return projectOrg;
+  const unique = [...new Set(botOrgs.filter((id) => id && id !== ALL))];
+  return unique.length === 1 ? (unique[0] ?? "") : "";
 }

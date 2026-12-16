@@ -657,6 +657,7 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::onboarding::onboarding_candidates,
             chrome_pair_start,
             t2e::chrome::chrome_pair_status,
+            t2e::chrome::links::chrome_link_settings,
             t2e::chrome::chrome_pair_revoke,
             migration_preview,
             t2e::migration::migration_apply,

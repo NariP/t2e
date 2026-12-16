@@ -89,6 +89,7 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
   ],
   save_app_data: [{ topic: "recordsChange", detail: (args) => args.key }],
   mutate_app_record: [{ topic: "recordsChange", detail: (args) => args.key }],
+  chrome_link_settings: [{ topic: "settingsChange", when: (args) => Boolean(args.change) }],
   desktop_pet_set: on("settingsChange"),
   artifact_library: [{ topic: "addonsChange", when: (args) => request(args).op === "install" }],
   runner_profile_create: on("runnerProfilesChange"),

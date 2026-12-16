@@ -1,4 +1,6 @@
 pub mod billing;
+mod links;
+pub use links::{link_settings, open_links, open_links_with, set_link_default};
 mod open;
 mod review;
 pub use open::{
@@ -33,6 +35,8 @@ pub fn identity() -> Identity {
 
 #[derive(Default, Deserialize, Serialize)]
 struct State {
+    #[serde(default)]
+    links: links::Preferences,
     pending: Vec<Pending>,
     profiles: Vec<Profile>,
 }
