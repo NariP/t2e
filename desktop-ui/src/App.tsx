@@ -536,7 +536,7 @@ export default function App() {
               ))}
               <SidebarTooltip label="빠르게 찾기">
                 <MenuButton
-                  className="search-trigger"
+                  className="nav-item"
                   aria-label="빠르게 찾기"
                   onClick={() => setSearchOpen(true)}
                 >
