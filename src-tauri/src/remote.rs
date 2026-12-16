@@ -52,10 +52,12 @@ impl Remote {
     }
 }
 pub type Resume = Arc<dyn Fn(String) + Send + Sync>;
+#[cfg(test)]
+type Answer = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 #[derive(Clone)]
 struct Host {
     #[cfg(test)]
-    answer: Option<Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>>,
+    answer: Option<Answer>,
     resume: Resume,
     app: Option<tauri::AppHandle>,
 }

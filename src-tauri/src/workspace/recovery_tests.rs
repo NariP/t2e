@@ -313,7 +313,10 @@ fn restarted_delegation_keeps_its_root_through_retry_and_reports_once() {
     .unwrap();
     db.execute("INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,'reading','',unixepoch())",params![child,task]).unwrap();
     drop(db);
-    assert_eq!(recover_after_restart(root.path()).unwrap(), [child.clone()]);
+    assert_eq!(
+        recover_after_restart(root.path()).unwrap(),
+        std::slice::from_ref(&child)
+    );
     let mut db = database(root.path()).unwrap();
     let resumed = followups::claim(&mut db, &child).unwrap().unwrap();
     assert_ne!(resumed.request, task);

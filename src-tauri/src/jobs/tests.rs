@@ -1198,7 +1198,7 @@ fn exercise_reused_followup(legacy: bool) {
         assert_eq!(followups::list(&db, &owner).unwrap()[0]["id"], 1);
         assert_eq!(
             resume::dispatchable(&mut db, time + 1).unwrap(),
-            [owner.clone()]
+            std::slice::from_ref(&owner)
         );
         assert!(resume::dispatchable(&mut db, time + 1).unwrap().is_empty());
         followups::drain(
