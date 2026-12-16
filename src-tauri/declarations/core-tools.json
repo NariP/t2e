@@ -377,7 +377,7 @@
   {
     "name": "skills",
     "batch": {"actions": ["list", "read"]},
-    "description": "skills:{action:list|read|create|save|enable|disable,runner?,scope?:project|global,folder?,content?,revision?} manages runner skills for this conversation's runner (or runner given). list shows global and project skills with their folder id; read returns a skill's content and revision. create (folder name and SKILL.md content), save (content with the revision you read), enable and disable change files the runner loads, so they ask the user for approval; a read-only conversation can only list and read. Use the folder id from list as folder.",
+    "description": "skills:{action:list|read|create|save|enable|disable,runner?,scope?:project|global,folder?,content?,revision?} manages runner skills for this conversation's runner (or runner given). list shows global and project skills with their folder id, plus otherRunners: skills installed only for another runner. When the user names a skill you do not have, look there, read it with that runner, scope and folder, then follow it using its path for bundled files. read returns a skill's content and revision. create (folder name and SKILL.md content), save (content with the revision you read), enable and disable change files the runner loads, so they ask the user for approval; a read-only conversation can only list and read. Use the folder id from list as folder.",
     "mutating": true,
     "readOnlyActions": [
       "list",

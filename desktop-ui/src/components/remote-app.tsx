@@ -104,7 +104,7 @@ export default function RemoteApp() {
   const theme = useRemoteTheme();
   const home = useHomeScreenInstall();
   const input = useRef<HTMLTextAreaElement>(null);
-  const [permission, setPermission] = useState<PermissionMode>("bypass");
+  const [permission, setPermission] = useState<PermissionMode>("guarded");
   const [outbox, setOutbox] = useState<Outgoing[]>([]);
   const sending = useRef(false);
   const attachment = useComposerAttachments(`remote:${projectId}:${sessionId}`);
@@ -131,7 +131,7 @@ export default function RemoteApp() {
     setMissingLink(false);
     setSessionId(s.id);
     setProvider(s.provider);
-    setPermission(s.permissionMode ?? "bypass");
+    setPermission(s.permissionMode ?? "guarded");
     setPrompt("");
     setSettings((old) => ({
       ...old,
@@ -143,7 +143,7 @@ export default function RemoteApp() {
     setProjectId(id);
     setSessionId("");
     setPrompt("");
-    setPermission("bypass");
+    setPermission("guarded");
     setTarget("");
     setHandoff("");
     setManage(false);

@@ -1,0 +1,72 @@
+use super::{super::project_git::tests::repository, *};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let mut all = vec![
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+    ];
+    all.extend(args);
+    line(dir, &all).unwrap()
+}
+fn push(home: &Path, remote: &Path) -> Result<bool> {
+    let cards = Cards::default();
+    let refuse = |_: RemoteTransfer| Err("unexpected".to_owned());
+    let ask = json!({"kind":"preview","operation":"push"});
+    let plan = cards.handle(home, "t", serde_json::from_value(ask).unwrap(), refuse)?;
+    let apply = json!({"kind":"apply","token":plan["token"]});
+    let mut forced = false;
+    cards.handle(home, "t", serde_json::from_value(apply).unwrap(), |sent| {
+        let mut args = vec!["push".to_owned()];
+        forced = sent.lease.is_some();
+        args.extend(sent.lease);
+        args.extend([remote.to_str().unwrap().to_owned(), sent.spec]);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        line(sent.stage, &args).map(|_| ())
+    })?;
+    Ok(forced)
+}
+
+#[test]
+fn a_rewritten_branch_is_pushed_with_a_lease_and_never_over_unseen_work() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    let (dir, remote) = (source.path(), remote.path());
+    repository(dir);
+    line(remote, &["init", "--bare", "-q"]).unwrap();
+    git(
+        dir,
+        &["remote", "add", "origin", "https://example.invalid/a/b.git"],
+    );
+    let db = model::database(home.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Project','one',?)",
+        [dir.to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO threads(id,space,title) VALUES('t','p','Work')",
+        [],
+    )
+    .unwrap();
+    let tip = || git(remote, &["rev-parse", "refs/heads/trunk"]);
+    assert!(!push(home.path(), remote).unwrap());
+    git(dir, &["commit", "--allow-empty", "-m", "Second"]);
+    assert!(!push(home.path(), remote).unwrap());
+    git(dir, &["commit", "--allow-empty", "--amend", "-m", "Better"]);
+    assert!(push(home.path(), remote).unwrap());
+    assert_eq!(tip(), git(dir, &["rev-parse", "HEAD"]));
+
+    let parent = tip();
+    let tree = git(remote, &["rev-parse", "refs/heads/trunk^{tree}"]);
+    let other = git(
+        remote,
+        &["commit-tree", &tree, "-p", &parent, "-m", "Someone else"],
+    );
+    git(remote, &["update-ref", "refs/heads/trunk", &other]);
+    git(dir, &["commit", "--allow-empty", "--amend", "-m", "Again"]);
+    assert!(push(home.path(), remote).is_err());
+    assert_eq!(tip(), other);
+}

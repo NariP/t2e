@@ -211,7 +211,12 @@ async function paired(t: TestContext, full: boolean, writable: boolean) {
     context: "",
   };
   const messages = [{ id: "1", role: "user", text: "From desktop", request: "previous" }];
-  const sent: { prompt: string; projectId: string; sessionId: string }[] = [];
+  const sent: {
+    prompt: string;
+    projectId: string;
+    sessionId: string;
+    permissionMode: string;
+  }[] = [];
   let name = "First Team";
   const frames: string[] = [];
   new w.MutationObserver(() => frames.push(view.doc.body.textContent)).observe(view.doc.body, {
@@ -400,10 +405,10 @@ test("phone sends consecutive messages to the same desktop Today using numeric m
     await view.find(() => view.doc.body.textContent.includes(prompt), "sent message");
   }
   assert.deepEqual(
-    view.sent.map((s) => [s.projectId, s.sessionId]),
+    view.sent.map((s) => [s.projectId, s.sessionId, s.permissionMode]),
     [
-      ["today", "desktop"],
-      ["today", "desktop"],
+      ["today", "desktop", "guarded"],
+      ["today", "desktop", "guarded"],
     ],
   );
   checkPhoneCommands(view.calls);
