@@ -1,6 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage } from "@/lib/error-text";
+import { OrganizationName } from "@/lib/orgs";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { useNow } from "@/lib/use-now";
 import { call } from "@/lib/workspace";
@@ -21,7 +22,6 @@ import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
 import "./cloud-releases.css";
 import { withKeys } from "@/lib/keys";
-
 type Row = {
   id: string;
   name: string;
@@ -91,7 +91,6 @@ const releaseStates: Record<string, { label: string; tone: StatusTone }> = {
   FAILED: { label: "실패", tone: "error" },
   ACCEPTED: { label: "접수됨", tone: "info" },
 };
-
 const confirmationLabels: Record<string, string> = {
   "운영 반영 승인": "확인하고 적용",
   "배포 승인": "확인하고 승인",
@@ -291,7 +290,8 @@ export function CloudReleases({
             배포 실행·승인
           </h3>
           <p>
-            {queue?.account.label || (service === "oci" ? "Oracle DevOps" : "Vercel")} · {org}
+            {queue?.account.label || (service === "oci" ? "Oracle DevOps" : "Vercel")} ·{" "}
+            <OrganizationName id={org} />
           </p>
         </div>
         <Button

@@ -267,6 +267,7 @@ impl Rpc<'_> {
         }
     }
     fn council(&mut self, args: &Value) -> Result<Value> {
+        self.space("today")?;
         let org = field(args, "org")?;
         if org != "all" {
             self.org(org)?;
@@ -288,12 +289,12 @@ impl Rpc<'_> {
         let Some(organization) = matched else {
             return Ok(json!({"council":false}));
         };
-        let target = format!("today:{organization}");
+        let target = "today";
         let request = field(args, "clientMessageId")?;
         let thread = match existing {
-            Some(id) if space.as_deref() == Some(&target) => id.to_owned(),
+            Some(id) if space.as_deref() == Some(target) => id.to_owned(),
             Some(_) => return Err("Wrong organization".into()),
-            None => self.submission(&target, request, text)?,
+            None => self.submission(target, request, text)?,
         };
         let app = self.host.app.as_ref().ok_or("Desktop unavailable")?;
         let input = today::dialogue::Request {

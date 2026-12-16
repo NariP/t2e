@@ -128,11 +128,12 @@ fn record_message(
     thread: &str,
     role: &str,
     body: &str,
+    request: Option<&str>,
 ) -> Result<()> {
     let id: i64 = tx
         .query_row(
-            "INSERT INTO messages(thread,role,body) VALUES(?,?,?) RETURNING id",
-            params![thread, role, body],
+            "INSERT INTO messages(thread,role,body,request) VALUES(?,?,?,?) RETURNING id",
+            params![thread, role, body, request],
             |r| r.get(0),
         )
         .map_err(err)?;
@@ -148,7 +149,7 @@ fn begin(db: &mut Connection, input: &Request) -> Result<Option<Guard>> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let found:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='today' AND s.org=? AND t.archived=0)",params![input.thread,input.organization],|r|r.get(0)).map_err(err)?;
+    let found:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='today' AND (s.org=? OR (? AND s.id='today' AND s.org='')) AND t.archived=0)",params![input.thread,input.organization,input.kind == Kind::Meeting],|r|r.get(0)).map_err(err)?;
     if !found {
         return Err(
             "Open Today in this organization before starting a meeting or briefing.".into(),
@@ -177,7 +178,13 @@ fn begin(db: &mut Connection, input: &Request) -> Result<Option<Guard>> {
         }
         return Err("This request already has a recorded or interrupted attempt.".into());
     }
-    record_message(&tx, &input.thread, "user", input.text.trim())?;
+    record_message(
+        &tx,
+        &input.thread,
+        "user",
+        input.text.trim(),
+        Some(&input.request),
+    )?;
     tx.execute("UPDATE threads SET draft='' WHERE id=?", [&input.thread])
         .map_err(err)?;
     tx.commit().map_err(err)?;
@@ -278,7 +285,13 @@ pub fn respond(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
     for (name, reply) in outputs {
-        record_message(&tx, &input.thread, "assistant", &format!("{name}\n{reply}"))?;
+        record_message(
+            &tx,
+            &input.thread,
+            "assistant",
+            &format!("{name}\n{reply}"),
+            None,
+        )?;
     }
     if let Err(e) = &result {
         tx.execute(

@@ -607,6 +607,17 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
         }
     }
 }
+pub(crate) fn active_today(db: &Connection) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT t.id FROM threads t LEFT JOIN thread_activity a ON a.thread=t.id
+         WHERE t.space='today' AND t.archived=0 ORDER BY a.updated DESC,t.rowid DESC LIMIT 1",
+        [],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(error)
+}
+
 pub(crate) fn new_thread(tx: &Connection, space: &str, title: &str) -> Result<String> {
     if let Some(org) = space.strip_prefix("today:") {
         tx.execute(
@@ -701,7 +712,11 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                 if owner!=space {return Err("Submission belongs to another workspace.".into())}
                 id
             } else {
-                let id=new_thread(&tx,&space,&title)?;
+                let current = if space == "today" { active_today(&tx)? } else { None };
+                let id = match current {
+                    Some(id) => id,
+                    None => new_thread(&tx, &space, &title)?,
+                };
                 tx.execute("INSERT INTO renderer_submissions(request,thread) VALUES(?,?)",params![request,id]).map_err(error)?;
                 id
             };

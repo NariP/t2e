@@ -131,6 +131,13 @@ impl Rpc<'_> {
             .filter(|p| allowed(p))
             .cloned()
             .collect();
+        let today = if self.space("today").is_ok() {
+            projects
+                .push(json!({"id":"today","name":"오늘","org":"all","path":"","assistant":true}));
+            model::active_today(self.db)?
+        } else {
+            None
+        };
         let mut approvals_by_thread: HashMap<&str, Vec<Value>> = HashMap::new();
         for decision in rows(&index["approvals"]) {
             approvals_by_thread
@@ -140,14 +147,16 @@ impl Rpc<'_> {
         }
         let mut sessions = Vec::new();
         for t in rows(&index["sessions"]) {
-            if !allowed(t)
+            let in_scope = if t["spaceKind"] == "today" {
+                t["projectId"] == "today" && today.as_deref() == Some(field(t, "id")?)
+            } else {
+                allowed(t)
+            };
+            if !in_scope
                 || !self.visible(field(t, "projectId")?)
                 || !self.visible(t["botId"].as_str().unwrap_or_default())
             {
                 continue;
-            }
-            if t["spaceKind"] == "today" && !projects.iter().any(|p| p["id"] == t["projectId"]) {
-                projects.push(json!({"id":t["projectId"],"name":"오늘","org":t["org"],"path":"","assistant":true}));
             }
             let approvals = approvals_by_thread
                 .remove(field(t, "id")?)

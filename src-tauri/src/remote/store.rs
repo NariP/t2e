@@ -293,7 +293,7 @@ pub(super) fn require_thread(db: &Connection, orgs: &[String], id: &str) -> Resu
 fn threads(db: &Connection, orgs: &[String]) -> Result<Vec<Value>> {
     let sql = format!(
         "SELECT t.id,t.title,s.kind,s.name,s.org FROM threads t JOIN spaces s ON s.id=t.space
-        WHERE s.org IN ({}) AND s.connected=1 AND t.archived=0 ORDER BY t.rowid DESC LIMIT 250",
+        WHERE s.org IN ({}) AND s.kind!='today' AND s.connected=1 AND t.archived=0 ORDER BY t.rowid DESC LIMIT 250",
         placeholders(orgs, 1)
     );
     let mut stmt = db.prepare(&sql).map_err(err)?;

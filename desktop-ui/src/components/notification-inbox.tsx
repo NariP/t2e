@@ -1,6 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, useInbox } from "@/lib/inbox-store";
+import { OrganizationName } from "@/lib/orgs";
 import { useState } from "react";
 import { Collector } from "../features/inbox/Collector";
 import { Sources } from "../features/inbox/InboxPanel";
@@ -210,7 +211,10 @@ export function NotificationInbox({
               <strong>
                 {s.label} · {names[s.service]}
               </strong>
-              <span> · {s.org}</span>
+              <span>
+                {" "}
+                · <OrganizationName id={s.org} />
+              </span>
               <p>
                 {s.lastChecked
                   ? `마지막 확인 ${new Date(s.lastChecked).toLocaleString("ko-KR")}`

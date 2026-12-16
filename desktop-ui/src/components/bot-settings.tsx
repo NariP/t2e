@@ -10,6 +10,7 @@ import {
 } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
+import { OrganizationName } from "@/lib/orgs";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { type Project, call } from "@/lib/workspace";
 import { Pause, Play, Shuffle } from "lucide-react";
@@ -588,7 +589,7 @@ export function BotSettings({
                   >
                     <span>{x.label || x.accountId}</span>
                     <small>
-                      {x.service} · {x.org}
+                      {x.service} · <OrganizationName id={x.org} />
                     </small>
                   </Checkbox>
                 ))}

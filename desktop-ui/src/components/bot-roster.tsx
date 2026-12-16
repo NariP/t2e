@@ -16,6 +16,7 @@ import {
   useSyncedProjects,
 } from "@/lib/bots";
 import { useInbox } from "@/lib/inbox-store";
+import { useOrganizations } from "@/lib/orgs";
 import { useDragReorder } from "@/lib/use-drag-reorder";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { Plus, Settings2 } from "lucide-react";
@@ -124,7 +125,6 @@ function getRosterLine(
   const shouldShowSuggestion = waiting && !state.waiting && suggestions;
   return shouldShowSuggestion ? `제안 ${suggestions}개가 있어요` : state.line;
 }
-
 function getRailLabel({ bot, state }: Row, alerts: number) {
   if (alerts) return `${bot.name} · 새 알림 ${alerts}`;
   const mood = bot.status === "paused" ? "일시정지" : moodText[state.mood];
@@ -190,7 +190,7 @@ export function BotRoster({
     setLocal(null);
   }
   const reorderable = !!nativeWorkspace && rows.length > 1;
-  const groups = groupByOrg(rows, (r) => r.org);
+  const groups = groupByOrg(rows, (r) => r.org, useOrganizations());
   const commit = (org: string, next: string[]) => {
     const all = groups.flatMap((g) => (g.id === org ? next : g.rows.map((r) => r.bot.id)));
     setLocal(all);
