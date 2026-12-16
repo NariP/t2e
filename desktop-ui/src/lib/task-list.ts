@@ -92,6 +92,14 @@ const HEAD =
 const LEAD =
   /^(사용자\s*(지시|제보|요구|지적|요청|말|승인)|요청|지시|할 일)\s*(\([^)]*\))?\s*[:：]\s*/;
 const BARE = /^(사용자\s*(지시|제보|요구|지적|요청|말|승인)|요청|지시)\s*(\([^)]*\))?$/;
+
+function isProhibitionClause(line: string): boolean {
+  const isShortLimit =
+    line.length <= 14 && /(만|만 한다|만 해( 줘)?|금지|하지 마|않는다|말 것|말고)\.?$/.test(line);
+  const isExplicitProhibition = /(금지|하지 마|않는다|말 것)\.?$/.test(line);
+  return isShortLimit || isExplicitProhibition;
+}
+
 export function promptTitle(text: string): string {
   for (const raw of text.split(/\n+|(?<=[.!?。])\s+/)) {
     let line = raw.trim();
@@ -116,12 +124,8 @@ export function promptTitle(text: string): string {
       .replace(/\s*(묻지 말고|끝까지|코드 수정 금지|읽기 전용)\s*/g, " ")
       .replace(/^[\s,.:·\-—]+|[\s,.:·\-—]+$/g, "")
       .replace(/\s+/g, " ");
-    if (
-      line.length <= 14 &&
-      /(만|만 한다|만 해( 줘)?|금지|하지 마|않는다|말 것|말고)\.?$/.test(line)
-    )
-      continue;
-    if (line.length >= 4) return line.length > 36 ? `${line.slice(0, 36)}…` : line;
+    if (isProhibitionClause(line)) continue;
+    if (line.length >= 4) return line;
   }
   return "";
 }
@@ -129,14 +133,20 @@ const firstPrompt = (s: Session, prompt?: string) =>
   prompt || s.messages?.find((m) => m.role === "user" && !m.internal)?.text || "";
 export function rowTitle(s: Session, prompt?: string): string {
   const fromTitle = taskTitle(s.title);
-  const cut =
+  const fromTitleClean = promptTitle(fromTitle);
+  const shouldReadPrompt =
     /…$/.test(s.title) ||
     BARE.test(fromTitle) ||
     HEAD.test(fromTitle) ||
     LEAD.test(fromTitle) ||
     /~\//.test(fromTitle) ||
-    fromTitle.length < 4;
-  return (cut && promptTitle(firstPrompt(s, prompt))) || promptTitle(fromTitle) || fromTitle;
+    fromTitle.length < 4 ||
+    !fromTitleClean;
+  if (shouldReadPrompt) {
+    const fromPrompt = promptTitle(firstPrompt(s, prompt));
+    if (fromPrompt) return fromPrompt;
+  }
+  return fromTitleClean || fromTitle;
 }
 
 export function taskRows(bot: BotLike, sessions: Session[]): { open: TaskRow[]; done: TaskRow[] } {
