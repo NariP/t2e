@@ -110,7 +110,9 @@ pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
             "gmail" => {
                 e.sender = string(raw, "from");
                 e.title = string(raw, "subject");
-                e.body = string(raw, "snippet");
+                if e.body.trim().is_empty() {
+                    e.body = string(raw, "snippet");
+                }
                 let can_build_link = e.url.is_none()
                     && !e.id.is_empty()
                     && e.id

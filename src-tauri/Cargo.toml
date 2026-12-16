@@ -25,6 +25,7 @@ getrandom = "0.2"
 zeroize = "1"
 t2e-chrome-host = { path = "../integrations/chrome-host" }
 csv = "1.4"
+dom_query = "0.28"
 chrono = { version = "0.4", features = ["serde"] }
 plist = "1"
 rfd = { version = "0.16", default-features = false }

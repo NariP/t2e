@@ -173,7 +173,6 @@ enum Effort {
     Ultra,
 }
 impl Options {
-    #[cfg(test)]
     pub(crate) fn model(&self) -> &str {
         &self.model
     }

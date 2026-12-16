@@ -12,6 +12,7 @@ import { rendererSettings, rendererTiers } from "./host-settings";
 import { skillCommand } from "./host-skills";
 import { connectorResources, engineCapabilities, sessionServers } from "./host-tools";
 import { botOwner, readWorkspace, visibleOrganizations, workspaceSnapshot } from "./host-workspace";
+import { noticeLink } from "./inbox-notice-map";
 import { ORGS } from "./orgs";
 import type { Memory } from "./workspace";
 import type { SyncRequest } from "./workspace-sync";
@@ -311,19 +312,12 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     case "preview_remove":
       return invoke("remote_control", { action: { kind: "revokePreview", id: args.id } });
     case "inbox_open": {
-      const service = await invoke<string>("inbox_action", {
-        request: { kind: "service", organization: args.org, id: Number(args.id) },
+      const original = await invoke<{ service: string; url: string | null }>("inbox_action", {
+        request: { kind: "original", organization: args.org, id: Number(args.id) },
       });
-      const urls: Record<string, string> = {
-        slack: "https://app.slack.com/",
-        gmail: "https://mail.google.com/",
-        notion: "https://www.notion.so/",
-        figma: "https://www.figma.com/files/",
-        telegram: "https://web.telegram.org/",
-        calendar: "https://calendar.google.com/",
-      };
-      if (!urls[service]) throw Error("이 수집 소스에는 등록된 서비스 주소가 없어요.");
-      return invoke("chrome_open_url", { organizationId: args.org, url: urls[service] });
+      const url = noticeLink(original.service, original.url);
+      if (!url) throw Error("이 알림의 원문 주소를 확인할 수 없어요.");
+      return invoke("chrome_open_url", { organizationId: args.org, url });
     }
     case "inbox_save": {
       const src = args.source as { org: string; id: string; enabled: boolean };

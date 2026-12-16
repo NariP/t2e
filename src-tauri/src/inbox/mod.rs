@@ -1,3 +1,4 @@
+mod analysis;
 pub mod automation;
 mod calendar;
 pub mod collector;
@@ -97,6 +98,17 @@ pub fn act(root: &ProfileRoot, request: Action) -> Result<Value> {
     model::dispatch(&mut database(&root.0)?, request)
 }
 pub fn sync_with(
+    root: &ProfileRoot,
+    org: &str,
+    id: &str,
+    send: impl FnMut(Value) -> Result<Value>,
+) -> Result<usize> {
+    let count = collect_source(root, org, id, send)?;
+    analysis::schedule(root);
+    Ok(count)
+}
+
+fn collect_source(
     root: &ProfileRoot,
     org: &str,
     id: &str,
