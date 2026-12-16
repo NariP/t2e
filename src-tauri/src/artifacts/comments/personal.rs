@@ -282,20 +282,26 @@ pub(super) fn collect(
     };
     let seed = HashMap::from([(user.to_owned(), self_name)]);
     let week = (now - Duration::days(7)).format("%Y-%m-%d");
+    let mut replies = Vec::new();
     match slack_search(plan, &format!("from:me after:{week}"), send) {
         Ok(posts) => {
             let mut channels = Vec::new();
             let mut mine = BTreeSet::new();
             for row in &posts {
                 let id = channel(row);
-                if field(row, "user") != user
-                    || !valid_id(id)
-                    || id.starts_with('D')
-                    || row["channel"]["is_im"] == true
-                {
+                let ts = field(row, "ts");
+                if field(row, "user") != user || !valid_id(id) || seconds(ts).is_none() {
                     continue;
                 }
-                mine.insert((id.to_owned(), parent(row)));
+                let root = parent(row);
+                let dm = id.starts_with('D') || row["channel"]["is_im"] == true;
+                if dm || root != ts {
+                    replies.push(json!({"channel":id,"root":root,"ts":ts}));
+                }
+                if dm {
+                    continue;
+                }
+                mine.insert((id.to_owned(), root));
                 if channels.len() < 6 && !channels.contains(&id) {
                     channels.push(id);
                 }
@@ -320,5 +326,5 @@ pub(super) fn collect(
             send(request)
         });
     }
-    Ok(json!({"messages":result.rows,"partialSearch":partial}))
+    Ok(json!({"messages":result.rows,"partialSearch":partial,"ownReplies":replies}))
 }

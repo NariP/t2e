@@ -206,7 +206,7 @@ pub fn collect_once(
     mut send: impl FnMut(&ProfileRoot, Value) -> Result<Value>,
 ) -> Result<Value> {
     tick(root, now, |profile, org, id| {
-        super::sync_with(profile, org, id, |call| send(profile, call))
+        super::collect_source(profile, org, id, |call| send(profile, call))
     })
 }
 pub fn headless_requested() -> Option<Result<()>> {
@@ -234,6 +234,7 @@ pub fn headless_requested() -> Option<Result<()>> {
             chrono::Utc::now().timestamp(),
             crate::artifacts::run_local_action,
         )?;
+        super::analysis::drain(&root);
         Ok(())
     })())
 }

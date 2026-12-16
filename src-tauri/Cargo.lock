@@ -4105,6 +4105,7 @@ dependencies = [
  "cbc",
  "chrono",
  "csv",
+ "dom_query 0.28.0",
  "getrandom 0.2.17",
  "objc2",
  "objc2-foundation",

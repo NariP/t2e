@@ -720,7 +720,7 @@ test("Gmail notice cards show distinct relation labels for important and normal 
   );
 });
 
-test("inbox notices display timestamp and original link when present, omit link without valid URL, and record manual sync check time", async (t) => {
+test("inbox notices display timestamp and original link when present, open saved URLs before service defaults, and record manual sync check time", async (t) => {
   const { data } = slackSearch();
   const { app, view, h, installed } = await servicesApp(t, ["slack", "googleGmail"]);
   await writeFile(join(app.root, "slack-search.json"), JSON.stringify(data));
@@ -806,7 +806,7 @@ test("inbox notices display timestamp and original link when present, omit link 
   }
   assert.ok(openedUrlCall, "inbox_open triggers chrome_open_url");
   assert.equal(openedUrlCall.args.organizationId, org);
-  assert.equal(openedUrlCall.args.url, "https://app.slack.com/");
+  assert.equal(openedUrlCall.args.url, data["<@U1>"][0].permalink);
   assert.deepEqual(
     app.errors.filter(([cmd]) => cmd.startsWith("inbox_") || cmd === "chrome_open_url"),
     [],
@@ -818,8 +818,11 @@ test("inbox notices display timestamp and original link when present, omit link 
   assert.equal(gmailTime.textContent.trim(), "시간 확인 안 됨");
   assert.equal(gmailTime.getAttribute("datetime"), null);
   assert.equal(gmailTime.getAttribute("title"), null);
-  assert.equal(gmailCard.querySelector('a[aria-label="원문 보기"]'), null);
-  assert.ok(!gmailCard.textContent.includes("원문 보기"));
+  assert.equal(
+    gmailCard.querySelector('a[aria-label="원문 보기"]')?.getAttribute("href"),
+    "https://mail.google.com/mail/u/0/#inbox/m1",
+  );
+  assert.ok(gmailCard.textContent.includes("원문 보기"));
   const reopened = await app.restart();
   await openSettings(reopened);
   await reopened.find(

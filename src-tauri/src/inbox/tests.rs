@@ -1051,3 +1051,6 @@ fn slack_resync_refreshes_the_original_sender_title_and_body_in_place() {
     assert_eq!(rows[0]["title"], "Hello @Robin");
     assert_eq!(rows[0]["body"], "Hello @Robin");
 }
+
+#[path = "analysis_tests.rs"]
+mod analysis_tests;
