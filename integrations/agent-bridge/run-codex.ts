@@ -314,5 +314,5 @@ export async function runCodex(host: RunHost) {
     sandboxPolicy: permissions.sandboxPolicy,
   });
   turnId = turn.turn.id;
-  if(config.conversationHistory && !prompt.trim().startsWith('/')) emit({type:"context_received"});
+  if((config.conversationHistory || config.contextUpdate) && !prompt.trim().startsWith('/')) emit({type:"context_received"});
 }

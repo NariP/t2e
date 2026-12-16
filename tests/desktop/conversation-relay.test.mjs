@@ -150,6 +150,15 @@ test("asked in chat, the agent uses session_inquiry to ask another conversation 
     [["ask", "done"]],
   );
 
+  await app.backend.invoke("workspace_drain", { id: source });
+  await until(
+    () => pane("Asking topic").querySelectorAll('article[aria-label$="답변"]').length === 4,
+    "the asking conversation continues with the reply",
+  );
+  const continued = (await runs(app)).filter((row) => row.thread === source);
+  assert.equal(continued.length, 2);
+  assert.match(continued[1].text, /Which palette did we pick/u);
+  assert.match(continued[1].text, /Local runner response/u);
   ui.type(
     pane("Asking topic").querySelector('textarea[aria-label="프로젝트 작업 요청"]'),
     "Tell Design topic about Friday",

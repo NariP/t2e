@@ -231,3 +231,51 @@ test("desktop applies partial lists without polling idle details or task relatio
   assert.equal((await w.selected()).sessions.length, 1);
   assert.equal(calls.filter((kind) => kind === "messageFeed").length, 2);
 });
+
+test("the workspace forwards the current run report to the conversation label", async (t) => {
+  const { sessionStatusLabel } = await import("../src/lib/session-status.ts");
+  let status = "completed";
+  const view = mountDesktop((await bundle).outputFiles[0].text, {
+    async invoke(_command: string, args: { request: { kind: string } }) {
+      if (args.request.kind === "relations") return [];
+      const outcome = {
+        source: "agent_report",
+        status,
+        evidence: ["verified"],
+        remaining: status === "completed" ? [] : ["open"],
+      };
+      return {
+        projects: [{ id: "project", name: "Project", org: "personal" }],
+        bots: [],
+        sessions: [
+          {
+            id: "chat",
+            org: "personal",
+            spaceKind: "project",
+            projectId: "project",
+            title: "Chat",
+            status: "completed",
+            runId: "current",
+            settingsHistory: [{ event: "task_outcome", runId: "current", outcome }],
+          },
+        ],
+      };
+    },
+  });
+  t.after(() => {
+    view.doc.defaultView.unmount();
+    view.close();
+  });
+  for (const [value, label] of Object.entries({
+    completed: "완료 보고",
+    incomplete: "미완료",
+    needs_input: "확인 필요",
+  })) {
+    status = value;
+    const data: Workspace = await view.doc.defaultView.snapshot();
+    const session = data.sessions[0];
+    assert.ok(session);
+    assert.equal(sessionStatusLabel(session), label);
+    assert.equal(sessionStatusLabel({ ...session, runId: "later" }), "응답 종료 · 완료 미확인");
+  }
+});

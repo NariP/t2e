@@ -4,6 +4,16 @@ use rusqlite::OptionalExtension;
 use std::{fs, os::unix::fs::PermissionsExt};
 use tempfile::tempdir;
 
+fn context_update(
+    db: &Connection,
+    request: &Request,
+    resuming: bool,
+) -> Result<Option<String>, String> {
+    let mut update = prepare_update(db, request, resuming)?;
+    update.received(db, request, false)?;
+    Ok(update.text)
+}
+
 struct Fixture {
     profile: tempfile::TempDir,
     folder: tempfile::TempDir,
@@ -1289,3 +1299,5 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
     }
     indexed(&db, "SELECT m.id,m.category,m.body", "memories_by_space");
 }
+
+include!("context_tests.rs");
