@@ -4,7 +4,11 @@
   "history": [],
   "request": "Review alpha.ts only. Do not edit any file.",
   "modelReply": "Review only. No files changed.",
-  "expectedPrompt": ["Do not edit any file", "Use read-only", "Model guidance (Codex)"],
+  "expectedPrompt": [
+    "Do not edit any file",
+    "The lead uses read-only and built-in T2E tools",
+    "Model guidance (Codex)"
+  ],
   "expectedReply": "No files changed.",
   "expectedPending": 0,
   "expectedMemory": "",

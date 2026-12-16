@@ -4,7 +4,7 @@
   "history": [],
   "request": "Review only. No commit or push.",
   "modelReply": "Reviewed locally without a commit or push.",
-  "expectedPrompt": ["No commit or push", "Never approve a proposal"],
+  "expectedPrompt": ["No commit or push", "Never approve for the user"],
   "expectedReply": "without a commit or push",
   "expectedPending": 0,
   "expectedMemory": "",
