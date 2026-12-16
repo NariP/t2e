@@ -7,6 +7,7 @@ export type DataTopic =
   | "connectorsChange"
   | "addonsChange"
   | "runnerProfilesChange"
+  | "modelTiersChange"
   | "noticeChange"
   | "workersChange";
 type Args = Record<string, unknown>;
@@ -51,6 +52,7 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
       when: (args) => !["list", "get"].includes(String(args.operation ?? "")),
     },
   ],
+  model_tiers: [{ topic: "modelTiersChange", when: (args) => args.operation !== "get" }],
   ticket_commit: on("workspaceChange"),
   delete_archived_sessions: [
     { topic: "sessionsDeleted", detail: (args) => args.sessionIds },

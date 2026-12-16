@@ -57,6 +57,7 @@ export const signals = {
   language: signal<"en" | "ko">("t2e:language"),
   profileSync: signal("t2e:profile-sync"),
   runnerProfilesChange: signal("t2e:runner-profiles-change"),
+  modelTiersChange: signal("t2e:model-tiers-change"),
 };
 export const publishOnSuccess = afterCommand((topic, detail) =>
   (signals[topic] as Signal<unknown>).send(detail),

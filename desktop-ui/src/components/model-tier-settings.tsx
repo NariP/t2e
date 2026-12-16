@@ -100,8 +100,8 @@ export function ModelTierSettings() {
       ? options
       : [...options, { value, label: modelLabel(value) }];
   return (
-    <section className="settings-section model-tier-settings" aria-label="봇 일 등급">
-      <h3>봇 일 등급</h3>
+    <section className="settings-section model-tier-settings" aria-label="모델 등급표">
+      <h3>모델 등급표</h3>
       <p className="settings-hint">
         등급별 우선 AI를 고르면 역할마다 다른 AI를 섞어 쓸 수 있고, 한도에 걸리면 같은 등급 행의
         다른 연결된 AI로 자동 전환돼요. 변경 사항은 새로 맡기는 일부터 적용돼요(봇 대화는 다음

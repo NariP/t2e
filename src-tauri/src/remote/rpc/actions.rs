@@ -140,14 +140,14 @@ impl Rpc<'_> {
                 id: id.clone(),
                 mode: mode.into(),
             })?;
-            self.run(
-                Turn {
-                    id: id.clone(),
-                    request: request.into(),
-                    text: text.into(),
-                },
-                options,
-            )?;
+            let turn = Turn {
+                id: id.clone(),
+                request: request.into(),
+                text: text.into(),
+            };
+            let manual = args["manualRunner"] == true;
+            let options = model::fallback::next_options(self.db, &turn, options, manual)?;
+            self.run(turn, options)?;
         }
         Ok(json!(id))
     }
