@@ -124,7 +124,7 @@ test("the icon rail is 44px wide and everything in it fits", () => {
     style(".workbench:has(.compact-shell)", desktop).getPropertyValue("--sidebar-size"),
     "44px",
   );
-  for (const selector of [`${rail} .nav-item`, `${rail} .search-trigger`, `${rail} .rail-bot`])
+  for (const selector of [`${rail} .nav-item`, `${rail} .rail-bot`])
     assert.equal(style(selector, desktop).width, "36px", selector);
   const icons = readFileSync(
     new URL("../src/components/sidebar-icon.tsx", import.meta.url),
@@ -134,6 +134,15 @@ test("the icon rail is 44px wide and everything in it fits", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /<SidebarIcon icon=\{Search\} size=\{17\}/u);
   assert.match(app, /<SidebarIcon icon=\{Globe\}/u);
+  assert.match(app, /className="nav-item"\s+aria-label="빠르게 찾기"/u);
+});
+
+test("menu items outside a group keep the same gap at every window width", () => {
+  for (const selector of [
+    ".compact-shell .sidebar-navigation > .nav-item",
+    ".compact-shell .sidebar-bottom > .nav-item + .nav-item",
+  ])
+    assert.equal(style(selector).marginTop, "4px", selector);
 });
 
 test("narrow windows clear the traffic lights and use the remaining height for the panel", () => {

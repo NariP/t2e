@@ -148,6 +148,10 @@
 .compact-shell .sidebar-bottom .nav-item {
   margin: 0;
 }
+.compact-shell .sidebar-navigation > .nav-item,
+.compact-shell .sidebar-bottom > .nav-item + .nav-item {
+  margin-top: 4px;
+}
 .compact-shell .header-overflow-trigger[data-state="open"],
 .compact-shell .nav-item[data-state="open"] {
   background: var(--secondary);
@@ -212,18 +216,12 @@
   .compact-shell.icon-rail .main-shell {
     margin-left: 44px;
   }
-  .compact-shell.icon-rail .nav-item,
-  .compact-shell.icon-rail .search-trigger {
+  .compact-shell.icon-rail .nav-item {
     width: 36px;
     min-height: 40px;
     padding: 10px;
     justify-content: center;
     gap: 0;
-  }
-  .compact-shell.icon-rail .sidebar-navigation > .search-trigger,
-  .compact-shell.icon-rail .sidebar-navigation > .nav-item,
-  .compact-shell.icon-rail .sidebar-bottom > .nav-item + .nav-item {
-    margin-top: 4px;
   }
   .compact-shell.icon-rail .nav-item > .important-notice-badge,
   .compact-shell.icon-rail .rail-bot-count {
