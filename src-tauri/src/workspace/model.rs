@@ -418,6 +418,13 @@ pub enum Mutation {
         expected: Option<String>,
         text: String,
     },
+    ResumeTask {
+        bot: String,
+        project: String,
+        child: String,
+        text: String,
+        request: String,
+    },
     Delegate {
         from: String,
         project: String,
@@ -663,6 +670,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         },
         Mutation::QueueControl{thread,id,op,text,expected}=>followups::control(&tx,&thread,id,op,&text,expected.as_deref())?,
         Mutation::CardTask(choice)=>card_task::prepare(&tx,choice)?,
+        Mutation::ResumeTask{bot,project,child,text,request}=>delegation::resume(&tx,&bot,&project,&child,&text,&request)?,
         Mutation::Delegate{from,project,text,request}=>delegation::create(&tx,&from,&project,&text,&request)?,
         Mutation::CancelAssignment{parent,request}=>delegation::cancel(&tx,&parent,&request)?,
         Mutation::SaveEntry{entry}=>journal::save(&tx,entry)?,
@@ -1008,15 +1016,15 @@ pub fn turn_with_options(
     let (cwd,memory):(Option<String>,String)=tx.query_row("SELECT s.path,s.memory FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.connected=1 AND t.archived=0",[&request.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?.ok_or("Conversation unavailable.")?;
     let cwd = crate::organizations::project_git::run_directory(&tx, &request.id, cwd)?;
     let project_memory = saved_notes(&tx, &request.id)?;
-    let mut sections: Vec<crate::workspace::bridge::Section> = vec![
-        ("bot_soul", crate::today::bots::prompt(&tx, &request.id)?),
+    let mut sections = crate::today::bots::sections(&tx, &request.id)?;
+    sections.extend([
         ("workspace_memory", memory),
         ("pinned_notes", project_memory),
         (
             "scripts",
             crate::workspace::tools::script_context(&tx, &request.id)?,
         ),
-    ];
+    ]);
     let memory = sections
         .iter()
         .map(|(_, text)| text.as_str())
@@ -1086,6 +1094,12 @@ pub fn turn_with_options(
         .as_object_mut()
         .ok_or("Invalid run options.")?
         .remove("attachments");
+    tx.execute(
+        "UPDATE followups SET options=?,state='ready' WHERE thread=? AND state='awaiting_start'
+        AND EXISTS(SELECT 1 FROM tasks WHERE request=? AND child=followups.thread)",
+        params![settings.to_string(), request.id, request.request],
+    )
+    .map_err(error)?;
     settings["request"] = json!(request.request);
     if options.custom_provider_id.is_some() {
         tx.execute("DELETE FROM thread_sessions WHERE thread=?", [&request.id])

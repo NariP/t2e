@@ -81,6 +81,7 @@ pub fn control(
                     |r| r.get(0),
                 )
                 .map_err(error)?;
+            super::delegation::retry_revision(db, thread, &original, &new)?;
             db.execute(
                 "UPDATE conversation_mail SET queue_request=?,state='queued' WHERE queue_request=?",
                 params![new, original],
@@ -105,6 +106,7 @@ pub fn control(
             .map_err(error)?;
         }
         Control::Delete => {
+            super::delegation::close_revision(db, &original, "cancelled")?;
             db.execute(
                 "UPDATE conversation_mail SET state='cancelled' WHERE queue_request=?",
                 [original],
@@ -149,6 +151,9 @@ pub fn finish(db: &Connection, item: &Claim, result: std::result::Result<(), &st
         Ok(())=>db.execute("DELETE FROM followups WHERE id=? AND request=? AND state='running'",params![item.id,item.request]),
         Err(reason)=>db.execute("UPDATE followups SET state='failed',error=? WHERE id=? AND request=? AND state='running'",params![reason,item.id,item.request])
     }.map_err(error)?;
+    if result.is_err() {
+        super::delegation::close_revision(db, &item.request, "failed")?;
+    }
     Ok(())
 }
 pub fn recover(db: &Connection, thread: &str) -> Result<()> {

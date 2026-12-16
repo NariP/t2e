@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 pub mod addon_drafts;
 mod background;
 mod bot_calls;
+mod bot_handoff;
 mod bots;
 mod briefing;
 mod browser;
@@ -237,6 +238,7 @@ dispatch! { ctx, scope, action, args;
     "background_run" => background::run(ctx, args),
     "background_stop" => background::stop(ctx, args),
     "bots" => bots::list(ctx, scope),
+    "bot_handoff" => bot_handoff::handoff(ctx, scope, args),
     "bot_run" => bot_calls::run_step(ctx, args),
     "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan" | "bot_next" => bot_calls::call(ctx, action, args),
     "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),

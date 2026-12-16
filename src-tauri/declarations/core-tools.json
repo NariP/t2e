@@ -94,10 +94,16 @@
     "botChat": true
   },
   {
+    "name": "bot_handoff",
+    "batch": {"safety": "write"},
+    "mutating": false,
+    "description": "bot_handoff:{id:string} (Today only) sends the current user request verbatim to one active bot. Find it with bots, ask if ambiguous, then include the returned show block and end your turn."
+  },
+  {
     "name": "bot_run",
     "batch": {"safety": "write"},
     "mutating": false,
-    "description": "bot_run:{requestId:UUID,projectId:string,prompt:string,tier?:\"design\"|\"review\"|\"build\",planId?:string,stepId?:string} hands one task to a new task conversation in projectId and starts it with the model tier chosen (default build). Sending the same requestId again returns the same task without starting it twice. planId and stepId (bot conversation only, always together) link the task to a step of a bot plan. Returns sessionId; to continue when it finishes, call wait_for with kind session and that sessionId, then end your turn.",
+    "description": "bot_run:{requestId:UUID,projectId:string,prompt:string,sessionId?:string,tier?:\"design\"|\"review\"|\"build\",planId?:string,stepId?:string} continues the same deliverable with sessionId in this bot's project task conversation, preserving its settings. Omit sessionId for a different deliverable. This hands one task to a new task conversation in projectId and starts it with the model tier chosen (default build). Sending the same requestId again returns the same task without starting it twice. planId and stepId (bot conversation only, always together) link the task to a step of a bot plan. Returns sessionId; to continue when it finishes, call wait_for with kind session and that sessionId, then end your turn.",
     "botChat": true
   },
   {

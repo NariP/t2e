@@ -125,7 +125,14 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         } => Some((thread.clone(), None)),
         _ => None,
     };
+    let resumed = match &request {
+        Mutation::ResumeTask { child, .. } => Some(child.clone()),
+        _ => None,
+    };
     let value = processes.mutate(&mut db, request)?;
+    if let (Some(child), Some(queue)) = (resumed, value["queue"].as_i64()) {
+        bridge::steer(&profile.0, &db, &child, queue)?;
+    }
     if let Some((thread, id)) = first {
         if let Some(id) = id.or_else(|| value["id"].as_i64()) {
             bridge::steer(&profile.0, &db, &thread, id)?;
@@ -696,6 +703,9 @@ fn run_locked(
             execute(root, ctx, options, app, request)
         })
     });
+    if delegated && db.query_row("SELECT EXISTS(SELECT 1 FROM followups f JOIN task_continuations k ON k.delivery=f.request WHERE f.thread=? AND f.state='ready')",[&request.id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?{
+        schedule_drain(app,request.id.clone());
+    }
     if result.is_ok() {
         if let Some(source) = model::relay::answered_source(&db, &request.id, &request.request)? {
             schedule_drain(app, source);

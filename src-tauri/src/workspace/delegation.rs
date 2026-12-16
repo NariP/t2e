@@ -2,6 +2,8 @@ use super::{changed, error, required, rows, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS tasks(request TEXT PRIMARY KEY,parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,child TEXT UNIQUE NOT NULL REFERENCES threads(id) ON DELETE CASCADE,prompt TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'ready',finished INTEGER);
+CREATE TABLE IF NOT EXISTS task_continuations(request TEXT PRIMARY KEY,child TEXT NOT NULL REFERENCES tasks(child) ON DELETE CASCADE,prompt TEXT NOT NULL,delivery TEXT UNIQUE NOT NULL);
+CREATE INDEX IF NOT EXISTS task_continuations_child ON task_continuations(child);
 CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent);CREATE INDEX IF NOT EXISTS tasks_finished ON tasks(state,finished);";
 pub fn create(
     db: &Connection,
@@ -12,6 +14,16 @@ pub fn create(
 ) -> Result<Value> {
     let text = required(text, 20000)?;
     required(key, 128)?;
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_continuations WHERE request=?)",
+            [key],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(error)?
+    {
+        return Err("Task identifier was already used.".into());
+    }
     let existing:Option<(String,String,String,String)>=db.query_row("SELECT child,parent,space,prompt FROM tasks JOIN threads ON threads.id=tasks.child WHERE request=?",[key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?;
     if let Some((id, from, target, prompt)) = existing {
         if from != parent || target != project || prompt != text {
@@ -25,23 +37,7 @@ pub fn create(
         return Err("Choose a project in the active scope.".into());
     }
     if kind == "bot" {
-        let paused: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT bot FROM bot_renderer_settings WHERE paused=1 AND bot=?)",
-                [&space],
-                |r| r.get(0),
-            )
-            .map_err(error)?;
-        if paused {
-            return Err("This bot is paused. Resume it before handing off work.".into());
-        }
-        if !crate::today::bots::covers(db, &space, &org, project)? {
-            return Err("This project is outside the bot’s approved scope.".into());
-        }
-        let count:i64=db.query_row("SELECT count(*) FROM tasks JOIN threads ON tasks.parent=threads.id WHERE threads.space=? AND state='ready'",[space],|r|r.get(0)).map_err(error)?;
-        if count >= 3 {
-            return Err("This bot already has three active assignments.".into());
-        }
+        check_bot(db, &space, &org, project, "")?;
     }
     let title: String = text
         .lines()
@@ -64,6 +60,125 @@ pub fn create(
     .map_err(error)?;
     Ok(json!({"id":id}))
 }
+fn check_bot(db: &Connection, space: &str, org: &str, project: &str, except: &str) -> Result<()> {
+    let paused: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT bot FROM bot_renderer_settings WHERE paused=1 AND bot=?)",
+            [space],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if paused {
+        return Err("This bot is paused. Resume it before handing off work.".into());
+    }
+    if !crate::today::bots::covers(db, space, org, project)? {
+        return Err("This project is outside the bot’s approved scope.".into());
+    }
+    let count:i64=db.query_row("SELECT count(*) FROM tasks JOIN threads ON tasks.parent=threads.id WHERE threads.space=? AND state='ready' AND child<>?",params![space,except],|r|r.get(0)).map_err(error)?;
+    if count >= 3 {
+        return Err("This bot already has three active assignments.".into());
+    }
+    Ok(())
+}
+pub(super) fn retry_revision(db: &Connection, child: &str, old: &str, new: &str) -> Result<()> {
+    let target: Option<(String, String, String)> = db
+        .query_row(
+            "SELECT b.id,b.org,s.id FROM task_continuations k JOIN tasks a ON a.child=k.child
+        JOIN threads p ON p.id=a.parent JOIN spaces b ON b.id=p.space
+        JOIN threads c ON c.id=k.child JOIN spaces s ON s.id=c.space
+        WHERE k.delivery=? AND k.child=? AND b.connected=1 AND s.connected=1 AND b.org=s.org",
+            params![old, child],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(error)?;
+    if let Some((bot, org, project)) = target {
+        check_bot(db, &bot, &org, &project, child)?;
+        db.execute(
+            "UPDATE task_continuations SET delivery=? WHERE delivery=?",
+            params![new, old],
+        )
+        .map_err(error)?;
+        db.execute(
+            "UPDATE tasks SET state='ready',finished=NULL WHERE child=?",
+            [child],
+        )
+        .map_err(error)?;
+    }
+    Ok(())
+}
+pub(super) fn close_revision(db: &Connection, key: &str, state: &str) -> Result<()> {
+    db.execute("UPDATE tasks SET state=?2,finished=unixepoch() WHERE state='ready'
+        AND child=(SELECT child FROM task_continuations WHERE delivery=?1)
+        AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=tasks.child AND d.state='submitted')
+        AND NOT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
+            WHERE k.child=tasks.child AND f.state IN ('ready','sending','held','running'))",params![key,state]).map_err(error)?;
+    Ok(())
+}
+pub(crate) fn resume(
+    db: &Connection,
+    bot: &str,
+    project: &str,
+    child: &str,
+    text: &str,
+    key: &str,
+) -> Result<Value> {
+    let text = required(text, 20000)?;
+    required(key, 128)?;
+    let org:String=db.query_row("SELECT b.org FROM tasks k JOIN threads p ON p.id=k.parent
+        JOIN spaces b ON b.id=p.space JOIN threads c ON c.id=k.child JOIN spaces s ON s.id=c.space
+        WHERE b.kind='bot' AND b.id=? AND b.connected=1 AND s.id=? AND s.kind='project'
+        AND s.connected=1 AND s.org=b.org AND k.child=? AND NOT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=c.id)",
+        params![bot,project,child],|r|r.get(0)).optional().map_err(error)?.ok_or("Choose a task belonging to this bot and project.")?;
+    let root = std::path::Path::new(db.path().unwrap_or_default())
+        .parent()
+        .ok_or("Missing local profile.")?;
+    if crate::today::dialogue::privacy(root, &org)?
+        .iter()
+        .any(|id| id == bot)
+    {
+        return Err("Choose a visible bot.".into());
+    }
+    check_bot(db, bot, &org, project, child)?;
+    let prior: Option<bool> = db
+        .query_row(
+            "SELECT child=?2 AND prompt=?3 FROM task_continuations WHERE request=?1
+        UNION ALL SELECT child=?2 AND prompt=?3 FROM tasks WHERE request=?1",
+            params![key, child, text],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    if let Some(same) = prior {
+        if !same {
+            return Err("Task identifier was already used.".into());
+        }
+        return Ok(json!({"sessionId":child,"started":false}));
+    }
+    let settings:Option<String>=db.query_row("SELECT json_remove(settings,'$.request','$.attachments') FROM thread_run_settings WHERE thread=?",[child],|r|r.get(0)).optional().map_err(error)?;
+    db.execute("UPDATE threads SET archived=0 WHERE id=?", [child])
+        .map_err(error)?;
+    db.execute(
+        "UPDATE tasks SET state='ready',finished=NULL WHERE child=?",
+        [child],
+    )
+    .map_err(error)?;
+    let queue = if let Some(settings) = settings {
+        let row = super::followups::add(
+            db,
+            child,
+            text,
+            serde_json::from_str(&settings).map_err(error)?,
+        )?;
+        row["id"].as_i64().ok_or("Missing queued revision.")?
+    } else {
+        db.query_row("INSERT INTO followups(thread,text,options,rank,state)
+            VALUES(?1,?2,'{}',coalesce((SELECT max(rank)+1 FROM followups WHERE thread=?1),0),'awaiting_start') RETURNING id",
+            params![child,text],|r|r.get(0)).map_err(error)?
+    };
+    db.execute("INSERT INTO task_continuations(request,child,prompt,delivery) SELECT ?,thread,?,request FROM followups WHERE id=?",params![key,text,queue]).map_err(error)?;
+    Ok(json!({"sessionId":child,"started":true,"queue":queue}))
+}
 pub fn relations(db: &Connection, id: &str) -> Result<Value> {
     rows(db,"SELECT json_object('request',a.request,'parent',a.parent,'child',a.child,'parentSpace',p.space,'childSpace',c.space,'parentTitle',p.title,'childTitle',c.title,'state',a.state) FROM tasks a JOIN threads p ON p.id=a.parent JOIN threads c ON c.id=a.child WHERE a.parent=?1 OR a.child=?1 ORDER BY a.rowid",[id])
 }
@@ -81,7 +196,7 @@ pub fn bot_tasks(db: &Connection, id: &str, org: &str, project: Option<&str>) ->
 }
 pub fn is_task(db: &Connection, child: &str, key: &str) -> Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE child=? AND request=?)",
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE child=?1 AND request=?2 UNION ALL SELECT 1 FROM task_continuations WHERE child=?1 AND delivery=?2)",
         params![child, key],
         |r| r.get(0),
     )
@@ -95,6 +210,11 @@ pub fn abandon(db: &Connection, child: &str, key: &str, reason: &str) -> Result<
         )
         .map_err(error)?;
     if closed > 0 {
+        db.execute(
+            "DELETE FROM followups WHERE thread=? AND state='awaiting_start'",
+            [child],
+        )
+        .map_err(error)?;
         db.execute(
             "INSERT INTO messages(thread,role,body) VALUES(?,'error',?)",
             params![child, reason],
@@ -113,7 +233,7 @@ pub fn stop(db: &Connection, parent: &str, child: &str) -> Result<i64> {
         .map_err(|_| "No running task of this conversation has that sessionId.".to_owned())?;
     let dropped = db
         .execute(
-            "DELETE FROM followups WHERE thread=? AND state='ready'",
+            "DELETE FROM followups WHERE thread=? AND state IN ('ready','awaiting_start')",
             [child],
         )
         .map_err(error)?;
@@ -128,8 +248,12 @@ pub fn cancel(db: &Connection, parent: &str, key: &str) -> Result<Value> {
     changed(db.execute("UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE parent=? AND request=? AND state='ready' AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)",params![parent,key]).map_err(error)?)
 }
 pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str) -> Result<()> {
-    let target:Option<(String,String)>=db.query_row("UPDATE tasks SET state=?,finished=unixepoch() WHERE request=? AND child=? AND state='ready' RETURNING parent,prompt",params![status,key,child],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
+    let target:Option<(String,String)>=db.query_row("UPDATE tasks SET state=?1,finished=unixepoch()
+        WHERE child=?3 AND state='ready' AND (request=?2 OR EXISTS(SELECT 1 FROM task_continuations WHERE child=?3 AND delivery=?2))
+        RETURNING parent,coalesce((SELECT prompt FROM task_continuations WHERE child=?3 AND delivery=?2),prompt)",params![status,key,child],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
     if let Some((parent, prompt)) = target {
+        db.execute("UPDATE tasks SET state='ready',finished=NULL WHERE child=?1 AND EXISTS(
+            SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery WHERE k.child=?1 AND f.state IN ('ready','sending','held'))",[child]).map_err(error)?;
         let managed: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=?)",
