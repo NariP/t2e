@@ -284,8 +284,8 @@ fn query_pr(
         return None;
     }
     let home = tempfile::tempdir().ok()?;
-    let output = Command::new(gh)
-        .env_clear()
+    let mut cmd = Command::new(gh);
+    cmd.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", home.path())
         .env("GH_CONFIG_DIR", home.path())
@@ -307,13 +307,8 @@ fn query_pr(
             "--json",
             "number,url,state,baseRefName,isDraft",
         ])
-        .current_dir(cwd)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_pr(&output.stdout)
+        .current_dir(cwd);
+    parse_pr(crate::git_pool::query(&mut cmd).ok()?.as_bytes())
 }
 
 fn lookup_pr_live(

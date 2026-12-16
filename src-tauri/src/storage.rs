@@ -260,16 +260,16 @@ pub fn clean_reviewed(root: &std::path::Path, ticket: &str) -> Result<()> {
     }
     disk::clean(root, &plan)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn storage_report(root: State<ProfileRoot>, state: State<Maintenance>) -> Result<Report> {
     let _guard = lock(&state.disk)?;
     report(&root.0)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn storage_review(root: State<ProfileRoot>, ticket: String) -> Result<serde_json::Value> {
     review_items(&root.0, &ticket)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn storage_clean_reviewed(
     root: State<ProfileRoot>,
     state: State<Maintenance>,
@@ -283,7 +283,7 @@ pub struct Review {
     ticket: u64,
     items: Vec<disk::Item>,
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn storage_preview(
     root: State<ProfileRoot>,
     state: State<Maintenance>,
@@ -300,7 +300,7 @@ pub fn storage_preview(
     disk.plan = Some((ticket, plan));
     Ok(Review { ticket, items })
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn storage_clean(
     root: State<ProfileRoot>,
     state: State<Maintenance>,
@@ -313,7 +313,7 @@ pub fn storage_clean(
     let (_, plan) = disk.plan.take().ok_or("Missing selection")?;
     disk::clean(&root.0, &plan)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn storage_notice(root: State<ProfileRoot>, state: State<Maintenance>) -> Result<Option<u64>> {
     let _guard = lock(&state.disk)?;
     disk::notice(&root.0)
@@ -336,7 +336,7 @@ fn view(state: &PowerState) -> PowerView {
         error: state.error.clone(),
     }
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sleep_settings(root: State<ProfileRoot>, state: State<Maintenance>) -> Result<PowerView> {
     let mut power = lock(&state.power)?;
     power.settings = disk::load_or_default(&root.0, "sleep-settings.json")?;
@@ -362,7 +362,7 @@ pub(crate) fn sleep_preference(
         settings.window.map(|w| (w.start, w.end)),
     ))
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sleep_save(
     root: State<ProfileRoot>,
     state: State<Maintenance>,
@@ -378,7 +378,7 @@ pub fn sleep_save(
     power.error = None;
     Ok(view(&power))
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sleep_manual(state: State<Maintenance>, mode: Mode, hour: bool) -> Result<PowerView> {
     let mut power = lock(&state.power)?;
     power.manual = (mode != Mode::Off).then_some((

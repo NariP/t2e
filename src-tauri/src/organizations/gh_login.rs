@@ -136,7 +136,7 @@ pub async fn gh_login_open(root: tauri::State<'_, ProfileRoot>, id: String) -> R
     .map_err(|_| FAILED)?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn gh_login_cancel(id: String) -> Result<(), String> {
     if let Some(session) = sessions().lock().map_err(|_| FAILED)?.get(&id) {
         let mut phase = session.phase.lock().map_err(|_| FAILED)?;
@@ -163,7 +163,7 @@ pub fn shutdown() {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn gh_login_start(
     window: tauri::WebviewWindow,
     root: tauri::State<'_, ProfileRoot>,
@@ -307,6 +307,13 @@ impl Cli<'_> {
             .stdout(Stdio::piped())
             .stderr(if login { Stdio::piped() } else { Stdio::null() })
             .args(args);
+        let deadline = if login {
+            self.deadline
+        } else {
+            self.deadline
+                .min(Instant::now() + crate::git_pool::QUERY_LIMIT)
+        };
+        let _slot = crate::git_pool::acquire_until(deadline)?;
         let mut child = ChildGuard::new(cmd.spawn().map_err(|_| FAILED)?);
         let (tx, rx) = mpsc::sync_channel(16);
         let pipe = |mut reader: Box<dyn Read + Send>, index: usize| {
@@ -334,7 +341,7 @@ impl Cli<'_> {
         let mut output = [Zeroizing::new(Vec::new()), Zeroizing::new(Vec::new())];
         loop {
             self.session.check()?;
-            if Instant::now() > self.deadline {
+            if Instant::now() > deadline {
                 return Err("GitHub 로그인 시간이 만료됐어요.".into());
             }
             match rx.recv_timeout(Duration::from_millis(40)) {

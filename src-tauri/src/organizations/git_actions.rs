@@ -315,6 +315,7 @@ fn send(root: &ProfileRoot, r: RemoteTransfer) -> Result<()> {
     } else {
         cmd.args(["fetch", "--no-tags"]);
     }
+    let _slot = crate::git_pool::acquire();
     let done = cmd
         .arg("--")
         .arg(r.url.as_str())

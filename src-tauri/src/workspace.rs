@@ -22,7 +22,7 @@ mod tiers;
 pub mod tools;
 use model::{database, Mutation, Query, RunContext, Turn};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workspace_query(
     profile: State<'_, ProfileRoot>,
     request: Query,
@@ -44,7 +44,7 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
         root: std::path::PathBuf,
         db: rusqlite::Connection,
         version: i64,
-        revision: String,
+        revision: Value,
     }
     static INDEX: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
     let mut guard = INDEX.lock().map_err(|_| "Could not read the workspace.")?;
@@ -53,7 +53,7 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
             root: root.into(),
             db: database(root)?,
             version: -1,
-            revision: String::new(),
+            revision: Value::Null,
         });
     }
     let cached = guard.as_mut().ok_or("Workspace unavailable.")?;
@@ -61,18 +61,29 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
         .db
         .query_row("PRAGMA data_version", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
-    if known == Some(&cached.revision) && version == cached.version {
-        return Ok(serde_json::json!({"revision": cached.revision}));
+    let mut state = known
+        .map(|key| {
+            serde_json::from_str::<Value>(key)
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| Value::String(key.into()))
+        })
+        .unwrap_or_default();
+    if state == cached.revision && version == cached.version && !state.is_null() {
+        let revision = state["revision"].as_str().or(known);
+        return Ok(serde_json::json!({"revision":revision}));
     }
     let response = model::conditional_query(&cached.db, Query::RendererIndex, true, known)?;
     cached.version = version;
-    cached.revision = response["revision"]
-        .as_str()
-        .ok_or("Missing workspace revision.")?
-        .to_owned();
+    cached.revision = if state.is_object() {
+        state["revision"] = response["revision"].clone();
+        state
+    } else {
+        response["revision"].clone()
+    };
     Ok(response)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workspace_mutate<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     processes: State<'_, crate::organizations::process::Processes>,

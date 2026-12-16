@@ -70,7 +70,6 @@ pub(crate) fn attachment(
     image_only: bool,
 ) -> Result<String> {
     let db = database(&root.0)?;
-    media::setup(&db)?;
     let (thread,name,size):(String,String,i64)=db.query_row("SELECT l.thread,l.name,o.size FROM media_links l JOIN media_objects o ON o.digest=l.digest JOIN threads t ON t.id=l.thread WHERE t.space=? AND l.digest=? ORDER BY l.rowid LIMIT 1",params![project_id,digest],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"프로젝트에서 첨부 파일을 찾을 수 없어요.")?;
     let mime = media::mime(&name).ok_or("지원하지 않는 미디어 형식입니다.")?;
     if !(0..=64 * 1024 * 1024).contains(&size) || image_only && !mime.starts_with("image/") {

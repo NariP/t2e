@@ -43,13 +43,10 @@ fn builtins() -> Vec<Connector> {
     ))
     .expect("bundled connector definitions")
 }
+pub(crate) const SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS renderer_connectors(id TEXT PRIMARY KEY,body TEXT NOT NULL)";
 fn db(root: &ProfileRoot) -> Result<rusqlite::Connection, String> {
-    let db = crate::workspace::model::database(&root.0)?;
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS renderer_connectors(id TEXT PRIMARY KEY,body TEXT NOT NULL)",
-    )
-    .map_err(err)?;
-    Ok(db)
+    crate::workspace::model::database(&root.0)
 }
 #[tauri::command(async)]
 pub fn connector_catalog(root: State<ProfileRoot>) -> Result<Vec<Connector>, String> {

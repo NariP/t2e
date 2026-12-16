@@ -186,6 +186,9 @@ fn invoke(program: &str, args: &[&str], gh_token: Option<&str>) -> Result<String
     if let Some(value) = gh_token {
         cmd.env("GH_TOKEN", value).env("GH_PROMPT_DISABLED", "1");
     }
+    if program == "gh" {
+        return crate::git_pool::query(&mut cmd);
+    }
     let mut child = cmd
         .spawn()
         .map_err(|_| "Cannot start the installed service CLI.")?;

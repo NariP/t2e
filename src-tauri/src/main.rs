@@ -6,7 +6,20 @@ use t2e::{
 };
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+fn raise_file_limit() {
+    use rustix::process::{getrlimit, setrlimit, Resource};
+    let mut limit = getrlimit(Resource::Nofile);
+    let target = limit.maximum.unwrap_or(u64::MAX).min(10240);
+    if limit.current.is_some_and(|value| value < target) {
+        limit.current = Some(target);
+        if let Err(reason) = setrlimit(Resource::Nofile, limit) {
+            eprintln!("Could not raise the file descriptor limit: {reason}");
+        }
+    }
+}
+
 fn main() {
+    raise_file_limit();
     if let Some(result) = organizations::background::headless() {
         if let Err(e) = result {
             eprintln!("{e}");

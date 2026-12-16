@@ -61,7 +61,7 @@ pub fn output_reveal(root: State<ProfileRoot>, project: String, item: Output) ->
     }
     Ok(())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn output_review(
     root: State<ProfileRoot>,
     state: State<Maintenance>,

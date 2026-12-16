@@ -5,6 +5,7 @@ pub mod changes;
 pub mod chrome;
 pub mod dev;
 pub mod flows;
+mod git_pool;
 pub mod jobs;
 pub mod migration;
 pub mod native_controls;

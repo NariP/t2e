@@ -22,6 +22,8 @@ mod memory_tools;
 pub mod relay;
 #[path = "reminders.rs"]
 pub mod reminders;
+#[path = "sync.rs"]
+pub(crate) mod sync;
 use rusqlite::{params, Connection, OptionalExtension, Params};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -54,11 +56,57 @@ fn table_exists(db: &Connection, table: &str) -> Result<bool> {
     .map_err(error)
 }
 
+pub(crate) fn configure_connection(db: &Connection) -> Result<()> {
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )
+    .map_err(error)?;
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=16777216;")
+        .map_err(error)
+}
+
 pub fn database(root: &Path) -> Result<Connection> {
     std::fs::create_dir_all(root).map_err(error)?;
-    let mut db = Connection::open(root.join("workspace.sqlite3")).map_err(error)?;
+    use std::{
+        collections::HashMap,
+        os::unix::fs::MetadataExt,
+        path::PathBuf,
+        sync::{Arc, LazyLock, Mutex},
+    };
+    type Init = Arc<Mutex<Option<(u64, u64)>>>;
+    static PROFILES: LazyLock<Mutex<HashMap<PathBuf, Init>>> = LazyLock::new(Default::default);
+    let path = root
+        .canonicalize()
+        .map_err(error)?
+        .join("workspace.sqlite3");
+    let init = PROFILES
+        .lock()
+        .map_err(error)?
+        .entry(path.clone())
+        .or_default()
+        .clone();
+    let mut ready = init.lock().map_err(error)?;
+    let mut db = Connection::open(&path).map_err(error)?;
     db.busy_timeout(Duration::from_secs(4)).map_err(error)?;
-    db.execute_batch("PRAGMA foreign_keys=ON;
+    configure_connection(&db)?;
+    let file = path.metadata().map_err(error)?;
+    let identity = (file.dev(), file.ino());
+    if *ready != Some(identity) || !table_exists(&db, "threads")? {
+        let mode: String = db
+            .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
+            .map_err(error)?;
+        if mode != "wal" {
+            return Err("Workspace requires WAL support.".into());
+        }
+        initialize(&mut db, root)?;
+        *ready = Some(identity);
+    }
+    Ok(db)
+}
+
+fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
+    db.execute_batch("
         CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS threads_by_space ON threads(space,archived);
@@ -72,7 +120,7 @@ pub fn database(root: &Path) -> Result<Connection> {
         CREATE INDEX IF NOT EXISTS deliveries_by_thread ON deliveries(thread,state);
         INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
         CREATE TABLE IF NOT EXISTS message_attachments(message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(message,digest,name));").map_err(error)?;
-    crate::storage::media::setup(&db)?;
+    crate::storage::media::setup(db)?;
     db.execute_batch(crate::external_logs::SCHEMA)
         .map_err(error)?;
     db.execute_batch(decisions::SCHEMA).map_err(error)?;
@@ -84,17 +132,17 @@ pub fn database(root: &Path) -> Result<Connection> {
     db.execute_batch(history::SCHEMA).map_err(error)?;
     db.execute_batch(crate::workspace::bridge::SCHEMA)
         .map_err(error)?;
-    add_thread_session_profile(&db)?;
-    crate::onboarding::profiles::ensure_schema(&db)?;
-    feed::migrate(&db)?;
-    add_message_request(&db)?;
-    migrate_memories(&db)?;
+    add_thread_session_profile(db)?;
+    crate::onboarding::profiles::ensure_schema(db)?;
+    feed::migrate(db)?;
+    add_message_request(db)?;
+    migrate_memories(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL,row_id INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS thread_activity(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,updated TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS renderer_thread_created AFTER INSERT ON threads BEGIN
         INSERT INTO thread_activity VALUES(new.id,strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;
         DROP TRIGGER IF EXISTS renderer_message_added;").map_err(error)?;
-    crate::today::install(&db)?;
+    crate::today::install(db)?;
     db.execute_batch(crate::usage::context::SCHEMA)
         .map_err(error)?;
     db.execute_batch(relay::SCHEMA).map_err(error)?;
@@ -107,9 +155,25 @@ pub fn database(root: &Path) -> Result<Connection> {
         .map_err(error)?;
     db.execute_batch(crate::organizations::run_records::SCHEMA)
         .map_err(error)?;
-    crate::organizations::run_records::prune_due(&db, root)?;
-    imported_folders::setup(&mut db)?;
-    Ok(db)
+    crate::organizations::run_records::prune_due(db, root)?;
+    imported_folders::setup(db)?;
+    sync::install(db)?;
+    crate::usage::setup(db)?;
+    crate::tickets::setup(db)?;
+    crate::inbox::model::setup(db)?;
+    db.execute_batch(crate::inbox::automation::SCHEMA)
+        .map_err(error)?;
+    crate::runners::custom::ensure_schema(db)?;
+    crate::jobs::swarm_board::ensure_schema(db)?;
+    crate::jobs::prepare_overview(db)?;
+    crate::routines::model::install(db)?;
+    db.execute_batch(crate::skill_delivery::SCHEMA)
+        .map_err(error)?;
+    db.execute_batch(crate::organizations::background::SCHEMA)
+        .map_err(error)?;
+    db.execute_batch(crate::renderer::catalog::SCHEMA)
+        .map_err(error)?;
+    Ok(())
 }
 fn add_message_request(db: &Connection) -> Result<()> {
     let sql = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='request')";
@@ -481,6 +545,9 @@ pub fn conditional_query(
         return Err("Conditional reads apply to workspace lists".into());
     }
     use sha2::{Digest, Sha256};
+    if matches!(request, Query::RendererIndex) {
+        return sync::conditional(db, query(db, request)?, known);
+    }
     let rows = query(db, request)?;
     let mut hash = Sha256::new();
     serde_json::to_writer(&mut hash, &rows).map_err(error)?;
@@ -491,7 +558,7 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
-pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent,'taskRequest',a.request,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
               FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
               LEFT JOIN thread_run_settings r ON r.thread=t.id
               LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent

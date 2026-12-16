@@ -53,7 +53,7 @@ pub struct PairCode {
     expires_in_seconds: u32,
     package_path: PathBuf,
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chrome_pair_start(
     app: AppHandle,
     root: State<'_, ProfileRoot>,
@@ -101,7 +101,7 @@ pub fn pair_start(
         package_path,
     })
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chrome_pair_status(
     root: State<'_, ProfileRoot>,
     organization_id: String,
@@ -109,7 +109,7 @@ pub fn chrome_pair_status(
 ) -> Result<String, String> {
     host::status(&root.0, &organization_id, &profile_id, host::now())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn chrome_pair_revoke(
     root: State<'_, ProfileRoot>,
     organization_id: String,

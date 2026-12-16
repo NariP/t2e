@@ -8,7 +8,6 @@ fn err(e: impl ToString) -> String {
 }
 pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
     let mut db = database(&root.0)?;
-    crate::jobs::prepare_overview(&db)?;
     let prefs = root
         .read("preferences")
         .map_err(err)?

@@ -286,6 +286,7 @@ pub async fn clone_git_repository(
     tauri::async_runtime::spawn_blocking(move||{
         let settings=crate::profile::ProfileRoot(root.clone()).read("organizations").map_err(|e|e.to_string())?.ok_or("No Git profiles.")?;
         clone_with(parent.path(),&settings,&organization,&profile,&url,|id|super::vault::read_secret(&root,&super::vault::Keychain,id),|cmd,_|{
+            let _slot = crate::git_pool::acquire();
             if cmd.status().map_err(|_|"Could not start Git.")?.success(){Ok(())}else{Err("Clone failed. Check the repository address and the selected account’s access.".into())}
         }).map(Some)
     }).await.map_err(|e|e.to_string())?

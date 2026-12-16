@@ -352,8 +352,7 @@ fn background_wait_observes_the_independent_project_worker_and_rejects_another_o
     let thread = make(&mut db, "own");
     let other = make(&mut db, "other");
     let external = uuid::Uuid::new_v4().to_string();
-    db.execute_batch("CREATE TABLE IF NOT EXISTS background_commands(id TEXT PRIMARY KEY,thread TEXT NOT NULL,recipe TEXT,code INTEGER,output TEXT,state TEXT)").unwrap();
-    db.execute("INSERT INTO background_commands(id,thread,recipe,code,output,state)VALUES(?,?,'build',0,'','running')",rusqlite::params![external,thread]).unwrap();
+    db.execute("INSERT INTO background_commands(id,thread,recipe,code,output,state,script,cwd)VALUES(?,?,'build',0,'','running','build','.')",rusqlite::params![external,thread]).unwrap();
     init(&db).unwrap();
     let wait = WaitFor::Background {
         id: external.clone(),

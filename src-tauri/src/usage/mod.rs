@@ -20,7 +20,9 @@ fn err(e: impl ToString) -> String {
     e.to_string()
 }
 fn open(root: &Path) -> Result<Connection> {
-    let mut connection = crate::workspace::model::database(root)?;
+    crate::workspace::model::database(root)
+}
+pub(crate) fn setup(connection: &mut Connection) -> Result<()> {
     let db = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -42,8 +44,14 @@ fn open(root: &Path) -> Result<Connection> {
         .map_err(err)?;
     }
     db.execute_batch(insights::SCHEMA).map_err(err)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_log_meta(
+        provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,
+        profile TEXT NOT NULL,hour INTEGER NOT NULL,long_context INTEGER NOT NULL,
+        PRIMARY KEY(provider,source,event),
+        FOREIGN KEY(provider,source,event) REFERENCES usage_events(provider,source,event) ON DELETE CASCADE
+    );").map_err(err)?;
     db.commit().map_err(err)?;
-    Ok(connection)
+    Ok(())
 }
 #[derive(Default, Clone, Copy)]
 struct Tokens {
@@ -61,18 +69,17 @@ impl Tokens {
     fn total(self) -> u64 {
         self.input + self.cached + self.write + self.write_long + self.output
     }
+    fn breakdown(self) -> pricing::TokenBreakdown {
+        pricing::TokenBreakdown {
+            input: self.input,
+            output: self.output,
+            cache_read: self.cached,
+            cache_write: self.write,
+            cache_write_hour: self.write_long,
+        }
+    }
     fn price(self, model: &str) -> Option<f64> {
-        pricing::calculate(
-            model,
-            &pricing::TokenBreakdown {
-                input: self.input,
-                output: self.output,
-                cache_read: self.cached,
-                cache_write: self.write,
-                cache_write_hour: self.write_long,
-            },
-            self.long_context,
-        )
+        pricing::calculate(model, &self.breakdown(), self.long_context)
     }
     fn claude(v: &Value) -> Self {
         let hour = n(&v["cache_creation"], "ephemeral_1h_input_tokens");
@@ -99,7 +106,7 @@ impl Tokens {
         }
     }
 }
-pub(super) fn backfill_null_usd(db: &Connection) -> Result<()> {
+pub(super) fn backfill_null_usd(db: &mut Connection) -> Result<()> {
     let mut query = db
         .prepare(
             "SELECT e.provider, e.source, e.event, e.model, d.input_tokens, d.output_tokens,
@@ -129,7 +136,15 @@ pub(super) fn backfill_null_usd(db: &Connection) -> Result<()> {
             ));
         }
     }
-    let mut update = db.prepare(
+    drop(rows);
+    drop(query);
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let mut update = tx.prepare(
         "UPDATE usage_events SET usd=? WHERE provider=? AND source=? AND event=? AND usd IS NULL"
     ).map_err(err)?;
     for (cost, provider, source, event) in updates {
@@ -137,7 +152,8 @@ pub(super) fn backfill_null_usd(db: &Connection) -> Result<()> {
             .execute(params![cost, provider, source, event])
             .map_err(err)?;
     }
-    Ok(())
+    drop(update);
+    tx.commit().map_err(err)
 }
 
 struct Entry<'a> {

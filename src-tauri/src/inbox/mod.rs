@@ -13,11 +13,7 @@ use tauri::State;
 use uuid::Uuid;
 
 pub(crate) fn database(root: &Path) -> Result<rusqlite::Connection> {
-    let db = workspace::model::database(root)?;
-    model::setup(&db)?;
-    db.execute_batch(automation::SCHEMA)
-        .map_err(|e| e.to_string())?;
-    Ok(db)
+    workspace::model::database(root)
 }
 pub(crate) fn provider_service(provider: &str) -> Option<&str> {
     match provider {

@@ -17,9 +17,7 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 fn providers(root: &ProfileRoot) -> Result<Connection> {
-    let db = database(&root.0)?;
-    custom::ensure_schema(&db)?;
-    Ok(db)
+    database(&root.0)
 }
 
 #[derive(Deserialize)]
@@ -138,7 +136,6 @@ pub fn custom_provider_profile_switch(
     let mut db = providers(&root)?;
     let profile =
         custom::resolve_profile_for_run(&db, &provider_id, Some(&profile_id), org_id.as_deref())?;
-    jobs::prepare_overview(&db)?;
     let running: i64 = db.query_row(
         "SELECT count(DISTINCT thread) FROM run_jobs
          WHERE json_extract(record,'$.state')='running' AND json_extract(record,'$.payload.providerId')=?
@@ -374,7 +371,6 @@ fn board_context(root: &ProfileRoot, thread: &str) -> Result<(Connection, swarm:
         .into_os_string()
         .into_string()
         .map_err(|_| "Invalid project path.")?;
-    swarm::ensure_schema(&db)?;
     Ok((
         db,
         swarm::ActorContext {
