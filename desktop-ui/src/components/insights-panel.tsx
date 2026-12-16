@@ -2,7 +2,12 @@ import { useBots } from "@/lib/bots";
 import { cacheRate, contextUsage } from "@/lib/context-usage";
 import { visibleIn } from "@/lib/orgs";
 import { providerName } from "@/lib/providers";
-import { type UsageReport, dollars, shortNumber, summary as summarizeUsage } from "@/lib/usage";
+import {
+  type UsageReport,
+  estimateLabel,
+  shortNumber,
+  summary as summarizeUsage,
+} from "@/lib/usage";
 import { useOrgSessions, useWorkspaceProjects } from "@/lib/use-workspace";
 import type { Session } from "@/lib/workspace";
 import { useMemo } from "react";
@@ -20,7 +25,7 @@ export type InsightHotspot = {
   botName?: string;
   tokens: number;
   cacheHitRate: number | null;
-  corrections: number;
+  pendingFollowUps: number;
   status: string;
 };
 
@@ -28,7 +33,7 @@ export type LocalInsightsSummary = {
   totalSessions: number;
   totalTokens: number;
   avgCacheHitRate: number | null;
-  totalCorrections: number;
+  totalPendingFollowUps: number;
   hotspots: InsightHotspot[];
   byProject: { projectId: string; name: string; tokens: number; sessions: number }[];
   byBot: { botId: string; name: string; tokens: number; sessions: number }[];
@@ -52,26 +57,6 @@ type InsightProjectInput = {
   org: string;
   path?: string;
 };
-
-function readRawTokenCount(usage: unknown): number {
-  const ctxUsed = contextUsage(usage).used;
-  if (ctxUsed !== null) return ctxUsed;
-  if (!usage || typeof usage !== "object") return 0;
-  const record = usage as Record<string, unknown>;
-  const fields = [
-    record.input_tokens,
-    record.output_tokens,
-    record.cache_read_input_tokens,
-    record.cache_creation_input_tokens,
-  ];
-  let sum = 0;
-  for (const field of fields) {
-    if (typeof field === "number" && Number.isFinite(field) && field > 0) {
-      sum += field;
-    }
-  }
-  return sum;
-}
 
 export function buildLocalInsights(input: {
   org: string;
@@ -102,7 +87,7 @@ export function buildLocalInsights(input: {
   >();
   const hotspots: InsightHotspot[] = [];
   let totalTokens = 0;
-  let totalCorrections = 0;
+  let totalPendingFollowUps = 0;
   let cacheRateSum = 0;
   let cacheRateCount = 0;
   let totalSessions = 0;
@@ -115,12 +100,12 @@ export function buildLocalInsights(input: {
 
     totalSessions += 1;
     const sessionId = session.id ?? `session-${totalSessions}`;
-    const tokens = readRawTokenCount(session.usage);
+    const tokens = contextUsage(session.usage).used ?? 0;
     const cacheHitRate = cacheRate(session.usage);
-    const corrections = session.followUps?.length ?? 0;
+    const pendingFollowUps = session.followUps?.length ?? 0;
 
     totalTokens += tokens;
-    totalCorrections += corrections;
+    totalPendingFollowUps += pendingFollowUps;
     if (cacheHitRate !== null) {
       cacheRateSum += cacheHitRate;
       cacheRateCount += 1;
@@ -139,7 +124,7 @@ export function buildLocalInsights(input: {
       botName: bot?.name,
       tokens,
       cacheHitRate,
-      corrections,
+      pendingFollowUps,
       status: session.status ?? "idle",
     });
 
@@ -168,7 +153,7 @@ export function buildLocalInsights(input: {
     }
   }
 
-  hotspots.sort((a, b) => b.tokens - a.tokens || b.corrections - a.corrections);
+  hotspots.sort((a, b) => b.tokens - a.tokens || b.pendingFollowUps - a.pendingFollowUps);
   const byProject = [...projectAgg.values()].sort((a, b) => b.tokens - a.tokens);
   const byBot = [...botAgg.values()].sort((a, b) => b.tokens - a.tokens);
   const avgCacheHitRate = cacheRateCount > 0 ? Math.round(cacheRateSum / cacheRateCount) : null;
@@ -177,7 +162,7 @@ export function buildLocalInsights(input: {
     totalSessions,
     totalTokens,
     avgCacheHitRate,
-    totalCorrections,
+    totalPendingFollowUps,
     hotspots,
     byProject,
     byBot,
@@ -235,7 +220,8 @@ export function InsightsPanel({
         <div>
           <h2>로컬 인사이트</h2>
           <p className="insights-subtitle">
-            외부 전송 없이 기기 내 세션·토큰·캐시 히트율·반복 수정 지표를 집계합니다.
+            외부 전송 없이 이 기기에서 세션별 현재 컨텍스트, 캐시 히트율, 대기 중인 후속 요청을
+            집계합니다.
           </p>
         </div>
         <StatusBadge tone="info">로컬 전용 집계</StatusBadge>
@@ -247,7 +233,7 @@ export function InsightsPanel({
           <strong>{computed.totalSessions}개</strong>
         </div>
         <div className="insights-kpi">
-          <span>누적 컨텍스트 토큰</span>
+          <span>현재 컨텍스트 합계</span>
           <strong>{shortNumber(computed.totalTokens)}</strong>
           <small>{computed.totalTokens.toLocaleString("en-US")} tok</small>
         </div>
@@ -256,8 +242,8 @@ export function InsightsPanel({
           <strong>{cacheLabel}</strong>
         </div>
         <div className="insights-kpi">
-          <span>후속 수정·재시도</span>
-          <strong>{computed.totalCorrections}회</strong>
+          <span>대기 중인 후속 요청</span>
+          <strong>{computed.totalPendingFollowUps}건</strong>
         </div>
       </div>
 
@@ -268,7 +254,13 @@ export function InsightsPanel({
             <span>총 토큰 {shortNumber(reportTotals.total)}</span>
             <span>캐시 읽기 {shortNumber(reportTotals.cached)}</span>
             <span>요청 {reportTotals.requests.toLocaleString("en-US")}회</span>
-            <span>추정 비용 {dollars(reportTotals.cost)}</span>
+            <span>
+              추정 비용{" "}
+              {estimateLabel(
+                reportTotals.priced ? reportTotals.cost : null,
+                reportTotals.unpriced > 0,
+              )}
+            </span>
           </div>
         </section>
       )}
@@ -278,7 +270,7 @@ export function InsightsPanel({
           <h3>토큰 핫스팟</h3>
           <StatusBadge tone="neutral">{computed.hotspots.length}건</StatusBadge>
         </div>
-        {computed.hotspots.length ? (
+        {computed.hotspots.length > 0 && (
           <ul className="insights-hotspot-list">
             {computed.hotspots.slice(0, 10).map((item) => (
               <li key={item.sessionId} className="insights-hotspot-item">
@@ -293,7 +285,7 @@ export function InsightsPanel({
                 <div className="insights-hotspot-stats">
                   <span>{shortNumber(item.tokens)} tok</span>
                   <span>캐시 {item.cacheHitRate === null ? "—" : `${item.cacheHitRate}%`}</span>
-                  <span>수정 {item.corrections}회</span>
+                  <span>대기 {item.pendingFollowUps}건</span>
                   {onOpenSession && item.projectId && (
                     <Button
                       type="button"
@@ -319,7 +311,8 @@ export function InsightsPanel({
               </li>
             ))}
           </ul>
-        ) : (
+        )}
+        {computed.hotspots.length === 0 && (
           <p className="insights-empty">아직 집계할 활성 세션 데이터가 없어요.</p>
         )}
       </section>

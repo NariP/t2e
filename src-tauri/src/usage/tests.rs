@@ -695,3 +695,109 @@ fn insights_keep_failures_without_tokens_out_of_cache_and_app_metrics() {
     let app_only = read(root.path(), None, now.timestamp()).unwrap();
     assert_eq!(app_only["insights"]["recommendations"], json!([]));
 }
+
+#[test]
+fn seven_day_report_backfills_only_unpriced_events_with_known_details() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let db = open(root.path()).unwrap();
+    for (event, model, usd) in [
+        ("fill", "claude-fable-5-2", None),
+        ("keep", "claude-fable-5-2", Some(0.777)),
+        ("unknown", "unknown", None),
+        ("missing", "claude-fable-5-2", None),
+    ] {
+        db.execute(
+            "INSERT INTO usage_events VALUES('claude','app',?,'s',?,unixepoch(),1000,?)",
+            params![event, model, usd],
+        )
+        .unwrap();
+        if event != "missing" {
+            db.execute("INSERT INTO usage_details(provider,source,event,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens) VALUES('claude','app',?,1,0,1000,0,0,0)",[event]).unwrap();
+        }
+    }
+    let cost = |key| {
+        db.query_row("SELECT usd FROM usage_events WHERE event=?", [key], |r| {
+            r.get::<_, Option<f64>>(0)
+        })
+        .unwrap()
+    };
+    for _ in 0..2 {
+        let report = renderer_report::report(root.path(), home.path()).unwrap();
+        assert_eq!(cost("fill"), Some(0.008));
+        assert_eq!(cost("keep"), Some(0.777));
+        assert_eq!(cost("unknown"), None);
+        assert_eq!(cost("missing"), None);
+        let prices: Value = serde_json::from_str(include_str!("pricing.json")).unwrap();
+        assert_eq!(report.pricing_date, prices["checkedDate"]);
+    }
+}
+
+#[test]
+fn profile_cost_keeps_known_amounts_regardless_of_model_order() {
+    let known = "claude-sonnet-4-6";
+    for (models, amount, partial) in [
+        ([known, "unknown"], Some(0.003), true),
+        (["unknown", known], Some(0.003), true),
+        (["unknown", "unknown"], None, true),
+        ([known, known], Some(0.006), false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let profile = crate::onboarding::profiles::create_profile(
+            root.path(),
+            RunnerId::Claude,
+            "Fixture",
+            None,
+            true,
+        )
+        .unwrap();
+        let dir = profile.dir.join("projects/sample");
+        fs::create_dir_all(&dir).unwrap();
+        let lines = models.iter().enumerate().map(|(i,model)|json!({
+            "type":"assistant","timestamp":chrono::Utc::now().to_rfc3339(),"sessionId":"test",
+            "requestId":format!("r{i}"),"message":{"id":format!("m{i}"),"model":model,"usage":{"input_tokens":1000}}
+        }).to_string()).collect::<Vec<_>>().join("\n");
+        fs::write(dir.join("usage.jsonl"), format!("{lines}\n")).unwrap();
+        let report = renderer_report::report(root.path(), home.path()).unwrap();
+        let entry = report
+            .profiles
+            .iter()
+            .find(|p| p.profile_id.as_ref() == Some(&profile.id))
+            .unwrap();
+        assert_eq!(entry.estimated_usd, amount);
+        assert_eq!(json!(entry)["hasUnpriced"], partial);
+    }
+}
+
+#[test]
+fn codex_long_prompt_is_charged_even_if_the_recorded_delta_is_small() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".codex/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let lines = [
+        json!({"type":"session_meta","payload":{"id":"long"}}),
+        json!({"type":"turn_context","payload":{"model":"gpt-6-astra"}}),
+        json!({"type":"event_msg","timestamp":chrono::Utc::now().to_rfc3339(),"payload":{
+            "type":"token_count","info":{
+                "total_token_usage":{"input_tokens":1000},
+                "last_token_usage":{"input_tokens":272001}
+            }
+        }}),
+    ]
+    .map(|v| v.to_string())
+    .join("\n");
+    fs::write(dir.join("session.jsonl"), format!("{lines}\n")).unwrap();
+    let report = renderer_report::report(root.path(), home.path()).unwrap();
+    assert_eq!(report.rows[0].estimated_usd, Some(0.02));
+    let db = open(root.path()).unwrap();
+    let usd: Option<f64> = db
+        .query_row(
+            "SELECT usd FROM usage_events WHERE session='long'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(usd, report.rows[0].estimated_usd);
+}
