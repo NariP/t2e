@@ -1129,6 +1129,7 @@ pub(crate) fn run_with_tool(
             }
             "approval" => {
                 ask(&db, request, &event)?;
+                (request.notify)(super::tools::Effect::Routines);
                 crate::jobs::awaiting_user(request.request, true);
             }
             "resolved" => {

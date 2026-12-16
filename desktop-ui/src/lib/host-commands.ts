@@ -474,6 +474,8 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         | {
             id?: string;
             ids?: string[];
+            gateId?: string;
+            approve?: boolean;
             org?: string;
             organization?: string;
             revision?: number;
@@ -533,6 +535,14 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         const bot = input.id;
         const organization = botOwner(bot);
         const operation = String(args.operation);
+        if (operation === "decideNext" && input.gateId && typeof input.approve === "boolean")
+          return invoke("today_control", {
+            organization,
+            action: {
+              kind: "bot",
+              operation: { kind: "decideNext", bot, id: input.gateId, approve: input.approve },
+            },
+          });
         if (["save", "pause", "activate", "get"].includes(operation))
           return invoke("today_control", {
             organization,

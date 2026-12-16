@@ -210,6 +210,14 @@ pub fn abandon(db: &Connection, child: &str, key: &str, reason: &str) -> Result<
         )
         .map_err(error)?;
     if closed > 0 {
+        let (parent, prompt): (String, String) = db
+            .query_row(
+                "SELECT parent,prompt FROM tasks WHERE request=?",
+                [key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(error)?;
+        crate::today::bots::autonomy::finished(db, &parent, child, key, &prompt, reason, "failed")?;
         db.execute(
             "DELETE FROM followups WHERE thread=? AND state='awaiting_start'",
             [child],
@@ -249,7 +257,10 @@ pub fn cancel(db: &Connection, parent: &str, key: &str) -> Result<Value> {
 }
 pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str) -> Result<()> {
     let target:Option<(String,String)>=db.query_row("UPDATE tasks SET state=?1,finished=unixepoch()
-        WHERE child=?3 AND state='ready' AND (request=?2 OR EXISTS(SELECT 1 FROM task_continuations WHERE child=?3 AND delivery=?2))
+        WHERE child=?3 AND state='ready' AND NOT EXISTS(
+            SELECT 1 FROM bot_design_reviews WHERE (design=?3 OR review=?3)
+            AND state IN ('checking','fixing') AND active<>?2)
+        AND (request=?2 OR EXISTS(SELECT 1 FROM task_continuations WHERE child=?3 AND delivery=?2))
         RETURNING parent,coalesce((SELECT prompt FROM task_continuations WHERE child=?3 AND delivery=?2),prompt)",params![status,key,child],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
     if let Some((parent, prompt)) = target {
         db.execute("UPDATE tasks SET state='ready',finished=NULL WHERE child=?1 AND EXISTS(
@@ -261,8 +272,12 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
                 |r| r.get(0),
             )
             .map_err(error)?;
-        if !managed {
-            crate::today::bots::autonomy::finished(db, &parent, child, key, &prompt, status)?;
+        if !managed
+            && crate::today::bots::autonomy::finished(
+                db, &parent, child, key, &prompt, body, status,
+            )?
+        {
+            return Ok(());
         }
         let mut text = format!("{status}\n{prompt}\n{body}");
         if status == "done" {

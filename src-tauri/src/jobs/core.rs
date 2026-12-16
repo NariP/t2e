@@ -419,7 +419,9 @@ fn settle_watchers(
             )?;
         }
     }
-    if !crate::routines::model::agent_settled(db, thread)? {
+    if super::resume::review_pending(db, thread)?
+        || !crate::routines::model::agent_settled(db, thread)?
+    {
         return Ok(());
     }
     let status = if state == State::Succeeded {
@@ -892,6 +894,20 @@ fn validate_single_wait(
         WaitFor::Group { .. } => return Err("Nested wait groups are not allowed.".into()),
         _ => return Err("Wait target is outside this conversation's scope".into()),
     };
+    if completed.is_some() && super::resume::exists(tx, "bot_receipts")? {
+        let (child, request) = match target {
+            WaitFor::Conversation { id } => (Some(id), None),
+            WaitFor::Background { id } => (None, Some(id)),
+            _ => (None, None),
+        };
+        tx.execute(
+            "DELETE FROM bot_receipts WHERE parent IN
+            (SELECT id FROM threads WHERE space=(SELECT space FROM threads WHERE id=?1))
+            AND (child=?2 OR request=?3)",
+            params![job.scope, child, request],
+        )
+        .map_err(err)?;
+    }
     Ok((due, completed))
 }
 fn set_wait(

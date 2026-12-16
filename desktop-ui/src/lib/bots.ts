@@ -120,6 +120,15 @@ export type FlowTemplate = {
   decisions: number;
 };
 export type BotRow = {
+  next?: {
+    id: string;
+    phase: string;
+    text: string;
+    recommendation: string;
+    risk: string;
+    design: boolean;
+    project: string;
+  }[];
   id: string;
   flows?: FlowRow[];
   flowTemplates?: FlowTemplate[];
