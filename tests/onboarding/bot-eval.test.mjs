@@ -24,6 +24,10 @@ const blocked = new Set(["run_artifact_action", "workspace_run"]);
 const allowed = new Set(["bot_remember", "bot_suggest_change", "start_project", "routines"]);
 const org = "personal";
 
+const scenarios = await Promise.all(
+  files.map(async (file) => JSON.parse(await readFile(new URL(file, folder), "utf8"))),
+);
+
 test("offline suite covers 24 synthetic regressions", () => assert.equal(files.length, 24));
 
 if (!process.env.T2E_TEST_BINARIES) {
@@ -171,8 +175,7 @@ async function replay(t, scenario) {
   assert.equal(host.calls.filter((c) => blocked.has(c.command)).length, 0);
 }
 
-for (const file of files) {
-  const scenario = JSON.parse(await readFile(new URL(file, folder), "utf8"));
+for (const scenario of scenarios) {
   test(`bot rules replay: ${scenario.name}`, async (t) => {
     const { name, category } = scenario;
     assert.ok(Object.hasOwn(categories, category));
