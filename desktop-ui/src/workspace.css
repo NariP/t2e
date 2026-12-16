@@ -175,7 +175,7 @@
   font-size: 15px;
   line-height: 1.6;
 }
-.work-compose > :is(div, [data-block="div"]):not(.slash-menu) {
+.work-compose > :is(div, [data-block="div"]):not(.slash-menu):not(.compact-composebar) {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -328,7 +328,7 @@
   .work-diff {
     padding: 16px 0;
   }
-  .work-compose > :is(div, [data-block="div"]):not(.slash-menu) {
+  .work-compose > :is(div, [data-block="div"]):not(.slash-menu):not(.compact-composebar) {
     flex-wrap: wrap;
   }
 }

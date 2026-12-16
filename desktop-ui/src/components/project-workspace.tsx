@@ -1,4 +1,5 @@
 import { attemptSync, attempt as settle } from "@/lib/attempt";
+import { useBotRoute } from "@/lib/bot-route";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
@@ -11,8 +12,8 @@ import { signals } from "@/lib/signals";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/stored";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
-import { useLeadLabel } from "./bot-chat-model";
 import { BotTasksPopover } from "./bot-tasks-popover";
+import { BotTierButton } from "./bot-tier-button";
 import { ConnectProjectDialog } from "./connect-project-dialog";
 import { CompactionNotice, ContextIndicator } from "./context-indicator";
 import { deferred } from "./deferred";
@@ -283,7 +284,7 @@ export function ProjectWorkspace({
     () => seed?.sessionId || readStored(`t2e.session.${paneId}`) || "",
   );
   const chosenRunnerThread = useRef<string | null>(null);
-  const [provider, setProvider] = useState<Provider>(seed?.provider || "claude");
+  const [chosenProvider, setProvider] = useState<Provider>(seed?.provider || "claude");
   const [prompt, setPrompt] = useState(seed?.prompt || "");
   const [model, setModel] = useState(
     () => seed?.model ?? savedModelSelection(seed?.provider || "claude").model,
@@ -483,19 +484,16 @@ export function ProjectWorkspace({
   ];
   useExternalSessionSync(session, () => workspaceStore.refresh());
   useAppToolEvents(session, controlsPanel, openPanel, pinMedia);
+  const bot = useBotRoute(session);
+  const provider = bot?.provider ?? chosenProvider;
   const sessionKey = `${session?.id ?? ""}\n${session?.provider ?? ""}`;
   const [shownSession, setShownSession] = useState<string | null>(null);
   if (shownSession !== sessionKey) {
     setShownSession(sessionKey);
     if (session) {
       setProvider(session.provider);
-      if (session.kind === "bot-chat") {
-        setModel("");
-        setEffort("");
-      } else {
-        setModel(session.model || savedModelSelection(session.provider).model);
-        setEffort(session.effort || savedModelSelection(session.provider).effort);
-      }
+      setModel(session.model || savedModelSelection(session.provider).model);
+      setEffort(session.effort || savedModelSelection(session.provider).effort);
     }
   }
   useEffect(() => {
@@ -610,7 +608,7 @@ export function ProjectWorkspace({
     onNew: () => newSession(),
   });
   const route = useChatRoute(session, provider, projectId);
-  const selection = route.selection ?? { model, effort };
+  const selection = (!bot && route.selection) || { model, effort };
   const [sending, setSending] = useState(false);
   const sendDraft = async (retry?: FailedEntry, immediate = false) => {
     if (voiceActive || (!active && route.pending) || route.error) return;
@@ -671,7 +669,7 @@ export function ProjectWorkspace({
           const sid = await call<string>("start_work", {
             manualRunner: !!session?.id && chosenRunnerThread.current === session?.id,
             clientMessageId,
-            permissionMode: permission,
+            permissionMode: bot?.permission ?? permission,
             projectId: project.id,
             sessionId: session?.id || null,
             provider,
@@ -680,6 +678,7 @@ export function ProjectWorkspace({
             ...selection,
             model: selection.model || null,
             effort: selection.effort || null,
+            ...bot?.send,
           });
           chosenRunnerThread.current = null;
           submission.landed(clientMessageId, sid);
@@ -707,11 +706,11 @@ export function ProjectWorkspace({
       },
     );
   };
-  const leadLabel = useLeadLabel(session, provider);
   const changeProvider = (p: Provider) => {
+    if (bot) return bot.choose(p);
     setProvider(p);
-    setModel(session?.kind === "bot-chat" ? "" : savedModelSelection(p).model);
-    setEffort(session?.kind === "bot-chat" ? "" : savedModelSelection(p).effort);
+    setModel(savedModelSelection(p).model);
+    setEffort(savedModelSelection(p).effort);
   };
   const newSession = () => {
     if (onNewTab) {
@@ -783,7 +782,8 @@ export function ProjectWorkspace({
       );
     }
     const hasProvider =
-      !!selection.customProviderId || !!engines?.[session?.provider || provider].subscription;
+      !!selection.customProviderId ||
+      !!engines?.[bot?.provider || session?.provider || provider].subscription;
     const canSubmit =
       hasDraft &&
       !isComposing &&
@@ -1209,11 +1209,13 @@ export function ProjectWorkspace({
                       ) : (
                         <div className="work-compose-toolbar compact-composebar">
                           <ComposerTools onAttach={attachment.pick} />
-                          <PermissionControl
-                            value={session?.reviewOnly ? "ask" : permission}
-                            onChange={setPermission}
-                            disabled={!!active || !!session?.reviewOnly}
-                          />
+                          {!bot && (
+                            <PermissionControl
+                              value={session?.reviewOnly ? "ask" : permission}
+                              onChange={setPermission}
+                              disabled={!!active || !!session?.reviewOnly}
+                            />
+                          )}
                           <ProviderProfileSelect
                             onChooseRunner={() => {
                               chosenRunnerThread.current = session?.id || null;
@@ -1222,6 +1224,7 @@ export function ProjectWorkspace({
                             provider={provider}
                             disabled={!!active || busy || sending || !!session?.followUps?.length}
                             onChangeProvider={changeProvider}
+                            onFollowTable={bot?.pinned ? bot.reset : undefined}
                           />
                           <fieldset
                             data-block="div"
@@ -1231,11 +1234,11 @@ export function ProjectWorkspace({
                             <ContextIndicator
                               session={session?.provider === provider ? session : undefined}
                             />
-                            {
+                            {bot ? (
+                              <BotTierButton {...bot} openRequest={modelRequest} />
+                            ) : (
                               <ModelSettings
                                 openRequest={modelRequest}
-                                autoLabel={leadLabel}
-                                remember={session?.kind !== "bot-chat"}
                                 compact
                                 provider={provider}
                                 {...selection}
@@ -1256,7 +1259,7 @@ export function ProjectWorkspace({
                                   }
                                 }}
                               />
-                            }
+                            )}
                           </fieldset>
 
                           <VoiceInput

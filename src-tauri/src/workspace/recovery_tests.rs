@@ -548,3 +548,53 @@ fn reselecting_the_automatic_runner_clears_return_even_after_quota_refresh() {
         0
     );
 }
+
+#[test]
+fn bot_composer_preview_matches_the_next_run_without_changing_saved_returns() {
+    let home = tempdir().unwrap();
+    let db = database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('lead-bot','bot','Lead','org');INSERT INTO threads(id,space,title) VALUES('lead-chat','lead-bot','Chat'),('plain','today','Plain');").unwrap();
+    crate::profile::ProfileRoot(home.path().to_owned())
+        .write(
+            "preferences",
+            &serde_json::json!({"tierRunners":{"lead":"gemini"},"tiers":{"lead":{
+                "gemini":{"model":"gemini-lead","effort":"medium"},
+                "codex":{"model":"codex-lead","effort":"high"}}}}),
+        )
+        .unwrap();
+    let ask = |thread: &str, runner: &str, manual: bool| {
+        crate::workspace::model::query(
+            &db,
+            serde_json::from_value(
+                serde_json::json!({"kind":"leadRoute","id":thread,"runner":runner,"manual":manual}),
+            )
+            .unwrap(),
+        )
+    };
+    assert_eq!(
+        ask("lead-chat", "claude", false).unwrap(),
+        serde_json::json!({"runner":"gemini","model":"gemini-lead","effort":"medium","source":"tier"})
+    );
+    assert_eq!(
+        ask("lead-chat", "codex", true).unwrap(),
+        serde_json::json!({"runner":"codex","model":"codex-lead","effort":"high","source":"manual"})
+    );
+    let saved = serde_json::to_string(&Options::builtin(Gemini)).unwrap();
+    db.execute(
+        "INSERT INTO runner_returns(thread,origin,profile,settings,target,reset,since) VALUES('lead-chat','old',?,?,'codex',?,0)",
+        rusqlite::params![profiles::default_id(Gemini), saved, chrono::Utc::now().timestamp() + 600],
+    )
+    .unwrap();
+    let before = db.total_changes();
+    assert_eq!(
+        ask("lead-chat", "codex", false).unwrap(),
+        serde_json::json!({"runner":"codex","model":"codex-lead","effort":"high","source":"limit"})
+    );
+    db.execute("UPDATE runner_returns SET reset=1", []).unwrap();
+    assert_eq!(
+        ask("lead-chat", "codex", false).unwrap()["runner"],
+        "gemini"
+    );
+    assert_eq!(db.total_changes(), before + 1);
+    assert!(ask("plain", "claude", false).is_err());
+}

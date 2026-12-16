@@ -12,6 +12,7 @@ export type Outgoing = {
   projectId: string;
   sessionId: string;
   acceptedId?: string;
+  manualRunner?: boolean;
   provider: Provider;
   permissionMode: PermissionMode;
   model: string;

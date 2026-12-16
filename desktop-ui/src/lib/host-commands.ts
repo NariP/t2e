@@ -365,6 +365,15 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       );
       return Object.fromEntries(results);
     }
+    case "bot_route":
+      return invoke("workspace_query", {
+        request: {
+          kind: "leadRoute",
+          id: args.sessionId,
+          runner: args.provider,
+          manual: args.manual === true,
+        },
+      });
     case "model_tiers":
       return rendererTiers(args.operation, args.input);
     case "update_preferences":
