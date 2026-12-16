@@ -137,6 +137,17 @@ export default function RemoteApp() {
       [s.provider]: { model: s.model ?? "", effort: s.effort ?? "" },
     }));
   }
+  function changeProject(id: string) {
+    setMissingLink(false);
+    setProjectId(id);
+    setSessionId("");
+    setPrompt("");
+    setPermission("bypass");
+    setTarget("");
+    setHandoff("");
+    setManage(false);
+    updateLocation(id);
+  }
   const syncFailures = useRef(0);
   const [syncNotice, setSyncNotice] = useState("");
   const reconnecting = "Mac에 다시 연결하는 중이에요.";
@@ -315,17 +326,6 @@ export default function RemoteApp() {
   );
   const skillMatches = filterEngineCommands(prompt, skillCatalog.commands);
   const skillInvocation = resolveEngineCommand(prompt, skillCatalog.commands);
-  function changeProject(id: string) {
-    setMissingLink(false);
-    setProjectId(id);
-    setSessionId("");
-    setPrompt("");
-    setPermission("bypass");
-    setTarget("");
-    setHandoff("");
-    setManage(false);
-    updateLocation(id);
-  }
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
     setError("");
