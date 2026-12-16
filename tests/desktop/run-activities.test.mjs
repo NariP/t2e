@@ -31,7 +31,7 @@ async function adapter(backend) {
   return context.adapter;
 }
 
-test("an opened conversation shows the tool activity its runs reported, oldest first, and updates when a new one arrives", async (t) => {
+test("only the latest request is shown and repeated commands stay distinct", async (t) => {
   const backend = await makeWorkspaceHost(t);
   const act = (request) => backend.invoke("workspace_mutate", { request });
   const { id: project } = await act({
@@ -60,10 +60,18 @@ test("an opened conversation shows the tool activity its runs reported, oldest f
   );
   const unchanged = await readWorkspace({ epoch: first.epoch, details: { [thread]: 1 } });
   assert.equal(unchanged.details.length, 0);
+  for (const detail of ["first", "second"]) {
+    add.run(thread, "r2", "check", "실행 중");
+    add.run(thread, "r2", "check", detail);
+  }
   add.run(thread, "r2", "Opened a pull request", "#12");
   const next = await readWorkspace({ epoch: first.epoch, details: { [thread]: 1 } });
   assert.deepEqual(
-    next.details[0].metadata.activities.map((a) => a.text),
-    ["Read package.json", "Ran tests", "Opened a pull request"],
+    next.details[0].metadata.activities.map((a) => a.detail),
+    ["first", "second", "#12"],
+  );
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM run_activities WHERE request='r1'").get().n,
+    2,
   );
 });

@@ -361,7 +361,7 @@ fn background_wait_observes_the_independent_project_worker_and_rejects_another_o
     register_watch(&mut db, thread.clone(), &wait, None, now()).unwrap();
     assert!(next_due(root.path()).unwrap().unwrap() <= now() + 3);
     db.execute(
-        "UPDATE background_commands SET state='complete',code=0 WHERE id=?",
+        "UPDATE background_commands SET state='complete',code=0,output='last log' WHERE id=?",
         [&external],
     )
     .unwrap();
@@ -374,7 +374,7 @@ fn background_wait_observes_the_independent_project_worker_and_rejects_another_o
             |r| r.get(0),
         )
         .unwrap();
-    assert!(content.contains("complete") && content.contains('0'));
+    assert!(content.contains("last log") && content.contains("complete") && content.contains('0'));
     assert!(next_due(root.path()).unwrap().is_none());
 }
 
@@ -481,6 +481,8 @@ fn pending_approval_frees_the_runner_and_only_its_final_answer_wakes_the_watcher
         })
     })
     .unwrap();
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+    model::followups::finish(&db, &job, Ok(())).unwrap();
     assert_eq!(wake(&mut db, now()).unwrap(), 1);
     assert_eq!(wake(&mut db, now()).unwrap(), 0);
 }
@@ -1084,7 +1086,7 @@ fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
         },
         None,
         Some(three_days_later),
-        &options,
+        (&options, ""),
         start,
     )
     .unwrap();
@@ -1098,7 +1100,7 @@ fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
         &WaitFor::Timer { at: too_far },
         None,
         Some(too_far),
-        &options,
+        (&options, ""),
         start,
     )
     .is_err());
@@ -1230,4 +1232,256 @@ fn consecutive_conversation_wakes_can_reuse_a_drained_followup_id() {
 #[test]
 fn initializing_a_legacy_queue_prunes_stale_links_and_preserves_parked_waits() {
     exercise_reused_followup(true);
+}
+
+#[test]
+fn conversation_wakes_immediately_with_reason_only_after_pending_input_drains() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
+    INSERT INTO threads(id,space,title) VALUES('a','s','A'),('b','s','B');
+    INSERT INTO messages(thread,role,body) VALUES('b','assistant','Reviewed')",
+    )
+    .unwrap();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    for pending in [true, false] {
+        if pending {
+            crate::workspace::model::followups::add(&db, "b", "More", options.clone()).unwrap();
+        }
+        let receipt = crate::workspace::tools::call(
+            &crate::workspace::tools::Context {
+                db: &db,
+                root: root.path(),
+                thread: "a",
+                options: &options,
+                notify: &|_| {},
+                read_only: false,
+            },
+            "wait_for",
+            &json!({"kind":"session","target":"b","reason":"Check status"}),
+        );
+        assert_eq!(receipt["waiting"], true, "{receipt}");
+        if pending {
+            assert_eq!(wake(&mut db, now()).unwrap(), 0);
+            db.execute("DELETE FROM followups WHERE thread='b'", [])
+                .unwrap();
+        }
+        assert_eq!(wake(&mut db, now()).unwrap(), 1);
+        assert_eq!(wake(&mut db, now()).unwrap(), 0);
+        let text: String = db
+            .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(
+            text.contains("Check status")
+                && text.contains("Reviewed")
+                && text.contains("completed"),
+            "{text}"
+        );
+        db.execute("DELETE FROM followups", []).unwrap();
+    }
+}
+
+#[test]
+fn idle_background_deadline_is_scheduled_and_result_is_delivered_once_after_reopen() {
+    let root = tempdir().unwrap();
+    let db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
+    INSERT INTO threads(id,space,title) VALUES('a','s','A');
+    INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
+    INSERT INTO background_commands(id,thread,recipe,script,cwd,state,started) VALUES('build','a','build','build','.','running',unixepoch()-7201)").unwrap();
+    drop(db);
+    assert!(next_due(root.path()).unwrap().is_some_and(|at| at <= now()));
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    wake(&mut db, now()).unwrap();
+    assert_eq!(
+        db.query_row("SELECT state FROM background_commands", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "failed"
+    );
+    wake(&mut db, now()).unwrap();
+    let receipt:String=db.query_row("SELECT text FROM followups WHERE thread='a' AND json_extract(options,'$.model')='selected'",[],|r|r.get(0)).unwrap();
+    assert!(
+        receipt.contains("two hours") && receipt.contains("failed"),
+        "{receipt}"
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM followups", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn generation_terminal_transitions_return_each_result_to_its_origin_once() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    crate::storage::creative::prepare(&db).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
+    INSERT INTO threads(id,space,title) VALUES('a','s','A');
+    INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
+    INSERT INTO creative_jobs(id,thread,org,input,state,due,created) VALUES('one','a','org','{}','polling',1,1),('two','a','org','{}','polling',1,1);
+    UPDATE creative_jobs SET state='done',outputs='[\"result.wav\"]' WHERE id='one';
+    UPDATE creative_jobs SET state='failed',error='provider error' WHERE id='two'").unwrap();
+    for _ in 0..2 {
+        wake(&mut db, now()).unwrap();
+    }
+    let (n, text): (i64, String) = db
+        .query_row(
+            "SELECT count(*),coalesce(group_concat(text),'') FROM followups WHERE thread='a'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(n, 2);
+    assert!(
+        text.contains("result.wav") && text.contains("provider error"),
+        "{text}"
+    );
+    assert_eq!(resume::dispatchable(&mut db, now()).unwrap(), ["a"]);
+    assert!(resume::dispatchable(&mut db, now()).unwrap().is_empty());
+}
+
+#[test]
+fn stop_clears_both_parked_and_ready_wakes_without_dropping_unrelated_input() {
+    use crate::workspace::{
+        cancel,
+        model::{database, followups},
+    };
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('watcher','today','Watch')")
+        .unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    for ready in [false, true] {
+        park(
+            &mut db,
+            "watcher",
+            &WaitFor::Timer { at: 15 },
+            None,
+            &opts,
+            1,
+        )
+        .unwrap();
+        if ready {
+            assert_eq!(wake(&mut db, 15).unwrap(), 1);
+        }
+        followups::add(&db, "watcher", "Unrelated", opts.clone()).unwrap();
+        cancel::stop_in(root.path(), "watcher".into()).unwrap();
+        assert_eq!(wake(&mut db, 100).unwrap(), 0);
+        assert!(resume::dispatchable(&mut db, 100).unwrap().is_empty());
+        assert_eq!(
+            followups::list(&db, "watcher").unwrap()[0]["text"],
+            "Unrelated"
+        );
+        db.execute("DELETE FROM followups", []).unwrap();
+    }
+}
+
+#[test]
+fn existing_profile_preserves_records_and_avoids_duplicate_group_result_on_upgrade() {
+    use crate::workspace::model::{database, followups};
+    let old = tempdir().unwrap();
+    let mut db = database(old.path()).unwrap();
+    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a','today','Original');
+    INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo','personal','2030-01-01','','Original','');
+    INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('check','a','check','check','.','running')").unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    let group = WaitFor::Group {
+        policy: WaitPolicy::AllSettled,
+        targets: vec![WaitFor::Background { id: "check".into() }],
+    };
+    park_until(
+        &mut db,
+        "a",
+        &group,
+        None,
+        None,
+        (&opts, "Review result"),
+        now(),
+    )
+    .unwrap();
+    db.execute_batch("DROP TRIGGER background_receipt; DROP TABLE async_results; DROP TABLE journal_record_keys; PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    drop(db);
+    let new = tempdir().unwrap();
+    std::fs::copy(
+        old.path().join("workspace.sqlite3"),
+        new.path().join("workspace.sqlite3"),
+    )
+    .unwrap();
+    let mut db = database(new.path()).unwrap();
+    db.execute_batch(
+        "UPDATE background_commands SET state='failed',code=7,output='log tail' WHERE id='check'",
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, now()).unwrap(), 1);
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+    let rows = followups::list(&db, "a").unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    let content = rows[0]["text"].as_str().unwrap();
+    for expected in ["Review result", "failed", "exit 7", "log tail"] {
+        assert!(content.contains(expected), "{content}");
+    }
+    assert_eq!(
+        db.query_row("SELECT title FROM journal", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "Original"
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM journal_record_keys", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn one_automatic_success_is_not_replayed_after_the_receipt_is_drained() {
+    use crate::workspace::model::{database, followups};
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a','today','Command');
+        INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
+        INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('test','a','test','test','.','running');
+        UPDATE background_commands SET state='complete',code=0,output='passed'").unwrap();
+    assert_eq!(wake(&mut db, now()).unwrap(), 1);
+    let claim = followups::claim(&mut db, "a").unwrap().unwrap();
+    assert!(claim.text.contains("passed"));
+    followups::finish(&db, &claim, Ok(())).unwrap();
+    assert_eq!(wake(&mut db, now()).unwrap(), 0);
+    assert!(followups::claim(&mut db, "a").unwrap().is_none());
+}
+
+#[test]
+fn an_early_timer_does_not_end_a_group_with_a_held_instruction() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO threads(id,space,title) VALUES('a','today','A'),('b','today','B');
+    INSERT INTO messages(thread,role,body) VALUES('b','assistant','Earlier');
+    INSERT INTO followups(thread,text,options,rank,state) VALUES('b','Editing','{}',1,'held')",
+    )
+    .unwrap();
+    let options = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    let group = WaitFor::Group {
+        policy: WaitPolicy::AllSettled,
+        targets: vec![
+            WaitFor::Timer { at: 10 },
+            WaitFor::Conversation { id: "b".into() },
+        ],
+    };
+    park(&mut db, "a", &group, None, &options, 1).unwrap();
+    assert_eq!(wake(&mut db, 10).unwrap(), 0);
+    db.execute_batch("DELETE FROM followups WHERE thread='b'; INSERT INTO messages(thread,role,body) VALUES('b','assistant','Later')").unwrap();
+    assert_eq!(wake(&mut db, 12).unwrap(), 1);
+    let text: String = db
+        .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(text.contains("Later") && !text.contains("Earlier"));
 }

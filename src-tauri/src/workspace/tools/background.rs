@@ -47,7 +47,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     .map_err(|_| "requestId must be a UUID.".to_owned())?;
     state(ctx, action)?;
     Ok(json!({
-        "instruction":"To continue when it finishes, call wait_for with kind background and this jobId, then end your turn.",
+        "instruction":"End this turn. The result automatically resumes this conversation. Use wait_for only to specify a reason, group or deadline.",
         "jobId":id,
         "queued":true,
     }))

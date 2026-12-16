@@ -765,14 +765,46 @@ fn note_fields(
     .map_err(|e| e.to_string())?;
     Ok(())
 }
-fn note(db: &Connection, request: &Request, event: &Value) -> Result<(), String> {
+fn note(
+    db: &Connection,
+    request: &Request,
+    event: &Value,
+    commands: &mut std::collections::HashMap<String, i64>,
+) -> Result<(), String> {
+    let command = event["commandId"].as_str().filter(|id| !id.is_empty());
+    if let Some(id) = command.and_then(|id| commands.remove(id)) {
+        let detail = event["detail"]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(2000)
+            .collect::<String>();
+        let updated = db
+            .execute(
+                "UPDATE run_activities SET detail=? WHERE id=? AND thread=? AND request=?",
+                params![detail, id, request.thread, request.request],
+            )
+            .map_err(|e| e.to_string())?;
+        if updated == 1 {
+            return Ok(());
+        }
+    }
     note_fields(
         db,
         request.thread,
         request.request,
         event["text"].as_str().unwrap_or(""),
         event["detail"].as_str().unwrap_or(""),
-    )
+    )?;
+    if let Some(id) = command.filter(|_| {
+        event["detail"] == "실행 중"
+            && event["text"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+    }) {
+        commands.insert(id.to_owned(), db.last_insert_rowid());
+    }
+    Ok(())
 }
 const UNCONFIRMED: &str = "실행기의 수신 확인을 받지 못했어요.";
 fn steer_id(request: &str) -> Option<String> {
@@ -1047,6 +1079,7 @@ pub(crate) fn run_with_tool(
             }
         }
     });
+    let mut commands = std::collections::HashMap::new();
     let mut transcript = Transcript::default();
     let mut usage = Meter::default();
     let mut stopping: Option<Instant> = None;
@@ -1129,7 +1162,7 @@ pub(crate) fn run_with_tool(
                 )
                 .map_err(|e| e.to_string())?;
             }
-            "activity" => note(&db, request, &event)?,
+            "activity" => note(&db, request, &event, &mut commands)?,
             "app_tool" => {
                 let tool_root = request.root.to_path_buf();
                 let tool_thread = request.thread.to_owned();

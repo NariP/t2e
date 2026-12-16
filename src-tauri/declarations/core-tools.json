@@ -42,7 +42,7 @@
     "name": "wait_for",
     "batch": {"safety": "wait"},
     "mutating": false,
-    "description": "wait_for:{kind:\"session\"|\"background\"|\"generation\"|\"time\",target?:string,reason:string(1-200),timeoutMinutes?:1..720} parks this conversation until something finishes; after it returns, END your turn. The run ends (no run seat, no tokens while waiting) and T2E starts this conversation again with an internal [깨움] message that carries the result. session: target = another conversation's id (from sessions, bot_run or send_session); woken when it stops running, with its status and the start of its last reply. background: target = jobId from background_run; woken with exit code and log tail. generation: target = jobId from generate; woken with the job result. time: no target, timeoutMinutes is the delay, for things T2E cannot observe (a deploy, a server that must stay up, an external page). timeoutMinutes otherwise caps the wait (default 60): you are woken anyway with \"시간이 다 됐어요\". One registration per conversation (a new one replaces it); it survives an app restart; a user message or Stop cancels it. Do not report the task completed before the wake, and do not poll with wait meanwhile.",
+    "description": "wait_for:{kind:\"session\"|\"background\"|\"generation\"|\"time\",target?:string,reason:string(1-200),timeoutMinutes?:1..720} parks this conversation until something finishes; after it returns, END your turn. The run ends (no run seat, no tokens while waiting) and T2E starts this conversation again with an internal message with your reason and the result. session: target = another conversation's id (from sessions, bot_run or send_session); woken immediately if already finished, otherwise after outstanding instructions drain, with status and the start of its last reply. background: target = jobId from background_run; woken with exit code and log tail. generation: target = jobId from generate; woken with the job result. time: no target, timeoutMinutes is the delay, for things T2E cannot observe (a deploy, a server that must stay up, an external page). timeoutMinutes otherwise caps the wait (default 60): you are woken anyway with a timeout status. Instead of one kind and target, pass targets (1-16 items) and policy allSettled, any or failFast. An absolute until (RFC3339 or Unix seconds, up to 90 days) replaces timeoutMinutes. One registration per conversation (a new one replaces it); it survives an app restart; a user message or Stop cancels it. Do not report the task completed before the wake, and do not poll with wait meanwhile.",
     "botChat": true
   },
   {
@@ -61,7 +61,7 @@
   {
     "name": "routine_save",
     "mutating": true,
-    "description": "routine_save:{purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,recordKey?:stableItemKey}. Returns the saved record including its actual id. Use the same id/recordKey when retrying. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, preserving its current engine/model/permissions and full context. If busy, the instruction is durably queued, not injected into the current turn. Omit/null for a new conversation. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
+    "description": "routine_save:{purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
   },
   {
     "name": "journal_list",
@@ -73,12 +73,12 @@
   {
     "name": "journal_save",
     "mutating": true,
-    "description": "journal_save: {id?:UUID,org?:tag,kind:todo|journal|memo,date:YYYY-MM-DD,title,content,done:boolean,topic?:string,tentative?:boolean,hasDate?:boolean,checklist?:[{text,done}],reminderId?:actualRoutineId,recordKey?:stableItemKey}"
+    "description": "journal_save: {id?:number,org?:tag,kind:todo|journal|memo,date:YYYY-MM-DD,title,content,done?:boolean,evidence?:string,topic?:string,recordKey?:stableItemKey}. Reuse a stable recordKey on retries of the same request to update the same record. Without it the title is the key. A completed todo requires verification evidence."
   },
   {
     "name": "todo_update",
     "mutating": true,
-    "description": "todo_update:{id,date?:YYYY-MM-DD,title?:string,content?:string,org?:tag,status?:todo|in-progress|waiting|done,done?:boolean,evidence?:string,projectId?:string}. Older resumed Codex sessions can call journal_save with these same fields and no kind. Today and projects share the same item ID: do not copy a todo. A project may claim an unassigned todo of the selected tag or update its own linked todo; Today may move dates, reassign or clear projects, change tags and update any existing todo. Change only requested fields; preserve all other fields and the original source link. done:true or status:done requires actual verification evidence, not merely an intention or another worker claim. Reopen with done:false if incomplete. journal_list reads current shared state; fetch before updating.",
+    "description": "todo_update:{id,date?:YYYY-MM-DD,title?:string,content?:string,org?:tag,status?:todo|in-progress|waiting|done,done?:boolean,evidence?:string,topic?:string}. Older resumed Codex sessions can call journal_save with these same fields and no kind. Today and projects share the same item ID: do not copy a todo. A project can update unassigned todos or its own linked todos. Today can update todos in the selected organization. Change only requested fields; preserve all other fields and the original source link. done:true or status:done requires actual verification evidence, not merely an intention or another worker claim. Reopen with done:false if incomplete. journal_list reads current shared state; fetch before updating.",
     "botChat": true
   },
   {
@@ -116,7 +116,7 @@
   {
     "name": "background_run",
     "mutating": true,
-    "description": "background_run:{command:string,requestId:UUID} runs one of this project's package.json scripts, named in command (for example \"render\" or \"test\"), outside this conversation as a detached process that survives an app restart. Only package.json scripts run; background_tasks lists their names. Use it for work expected to take more than about two minutes: rendering, model inference, large exports, long builds or test suites. It returns at once with jobId; call wait_for with kind background and that jobId, then end your turn. The exit code and the end of the log are delivered to this SAME conversation when it finishes. A script still running after two hours is stopped and ends as timed out. Do not run such scripts with the shell tool, do not poll, and do not start the same script twice. At most two run at a time; the rest wait in line. Not for dev servers (use dev_servers) or quick commands."
+    "description": "background_run:{command:string,requestId:UUID} runs one of this project's package.json scripts, named in command (for example \"render\" or \"test\"), outside this conversation as a detached process that survives an app restart. Only package.json scripts run; background_tasks lists their names. Use it for work expected to take more than about two minutes: rendering, model inference, large exports, long builds or test suites. It returns at once with jobId; end your turn. T2E automatically resumes this conversation once on success or failure. Use wait_for to specify a reason, group or deadline. The exit code and the end of the log are delivered to this SAME conversation when it finishes. A script still running after two hours is stopped and ends as timed out. Do not run such scripts with the shell tool, do not poll, and do not start the same script twice. At most two run at a time; the rest wait in line. Not for dev servers (use dev_servers) or quick commands."
   },
   {
     "name": "background_stop",
@@ -200,7 +200,7 @@
   {
     "name": "script_run",
     "mutating": true,
-    "description": "script_run:{name:string,inputs:object} runs a saved script: T2E executes its tool steps directly without model turns. On failure it stops at the failed step and returns completed steps; do not repeat completed writes, continue from the failed step manually."
+    "description": "script_run:{name:string,inputs:object} runs a saved script: T2E executes its tool steps directly without model turns. On approvalRequired it stops before the write. Present the approval request and wait for user confirmation. On failure it stops at the failed step and returns completed steps; do not repeat completed writes, continue from the failed step manually."
   },
   {
     "name": "storage",
@@ -359,7 +359,7 @@
   },
   {
     "name": "generate",
-    "description": "generate:{connector,account,kind:image|video|audio,model,prompt,ratio,duration,resolution,references?:[{digest,name}],schedule?,revision?,org?} prepares an image, video or music generation through a saved generation connector of this conversation's organization (in Today pass org). Generation may be paid, so it always returns a confirmation card show block: put it in your reply exactly. Nothing is queued or sent to the provider until the user confirms on that card; then it runs from the generation queue and this conversation is told when it finishes. Read the card outcome with ticket:{ticket}; never claim a generation started or succeeded before that.",
+    "description": "generate:{connector,account,kind:image|video|audio,model,prompt,ratio,duration,resolution,references?:[{digest,name}],schedule?,revision?,org?} prepares an image, video or music generation through a saved generation connector of this conversation's organization (in Today pass org). Generation may be paid, so it always returns a confirmation card show block: put it in your reply exactly. Nothing is queued or sent to the provider until the user confirms on that card; then it runs from the generation queue and this conversation resumes once with success or failure details. Read the card outcome with ticket:{ticket}; never claim a generation started or succeeded before that.",
     "mutating": false
   },
   {
@@ -417,7 +417,7 @@
   {
     "name": "routine_manage",
     "mutating": true,
-    "description": "routine_manage:{id,action:pause|resume|delete,org?} pauses, resumes, or deletes an existing routine in this project or organization; in Today pass org."
+    "description": "routine_manage:{id,action:pause|resume|delete,org?} pauses, resumes, or deletes an existing routine in this project or organization. In Today pass org. Resume skips missed occurrences. Reschedule an expired one-time routine with a future nextRun before enabling it."
   },
   {
     "name": "browser",

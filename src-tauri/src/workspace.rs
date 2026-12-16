@@ -103,7 +103,14 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         &request,
         Mutation::SaveEntry { .. } | Mutation::DeleteEntry { .. }
     );
-    let decision = matches!(&request, Mutation::AnswerDecision { .. });
+    let wake_changed = matches!(
+        &request,
+        Mutation::AnswerDecision { .. }
+            | Mutation::QueueControl { .. }
+            | Mutation::QueueSubmission { .. }
+            | Mutation::QueueMessage { .. }
+            | Mutation::LocalExchange { .. }
+    );
     let first = match &request {
         Mutation::QueueControl {
             thread,
@@ -124,7 +131,7 @@ pub fn workspace_mutate<R: tauri::Runtime>(
             bridge::steer(&profile.0, &db, &thread, id)?;
         }
     }
-    if decision {
+    if wake_changed {
         crate::jobs::notify_wakes(&profile.0);
     }
     if journal {
@@ -583,6 +590,10 @@ fn execute_stream(
     Ok(answer.trim().to_owned())
 }
 
+#[tauri::command(async)]
+pub fn stop_work(profile: State<'_, ProfileRoot>, session_id: String) -> Result<(), String> {
+    cancel::stop_in(&profile.0, session_id)
+}
 #[tauri::command]
 pub async fn workspace_run(
     app: tauri::AppHandle,
@@ -594,6 +605,14 @@ pub async fn workspace_run(
     tauri::async_runtime::spawn_blocking(move || {
         let db = database(&root)?;
         let delegated = model::delegation::is_task(&db, &request.id, &request.request)?;
+        if !delegated {
+            let tx =
+                rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|e| e.to_string())?;
+            let replay=tx.query_row("SELECT EXISTS(SELECT 1 FROM run_jobs WHERE id=?1 UNION ALL SELECT 1 FROM deliveries WHERE request=?1)",[&request.request],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?;
+            if !replay {crate::jobs::cancel_waits(&tx, &request.id)?;}
+            tx.commit().map_err(|e| e.to_string())?;
+        }
         run_locally(&app, &root, &request, options, delegated)
     })
     .await
@@ -738,6 +757,7 @@ pub async fn workspace_drain(
                         let _ = app.emit("t2e:jobs", ());
                     },
                 )?;
+                crate::jobs::notify_wakes(&root);
                 let mut workers = ACTIVE.lock().map_err(|e| e.to_string())?;
                 if workers.get(&key) == Some(&true) {
                     workers.insert(key.clone(), false);

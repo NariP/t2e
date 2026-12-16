@@ -163,6 +163,9 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
         [],
     )
     .unwrap();
+    db.execute_batch("INSERT INTO run_activities(thread,request,text,detail,at) VALUES
+        ('shared','old','previous','old',1),('shared','new','check','실행 중',2),
+        ('shared','new','check','first',3),('shared','new','check','실행 중',4),('shared','new','check','second',5)").unwrap();
     let router = http::router(dir.path().into(), ORIGIN.into());
     let data = rpc(
         &router,
@@ -173,6 +176,10 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     )
     .await;
     assert_eq!(data["order"]["sessions"], json!(["shared"]));
+    assert_eq!(
+        data["details"][0]["metadata"]["activities"],
+        json!([{"text":"check","detail":"first"},{"text":"check","detail":"second"}])
+    );
     assert_eq!(
         data["details"][0]["messages"][0]["message"]["text"],
         "shared"

@@ -243,6 +243,12 @@ fn busy_rejection_is_terminal_and_does_not_starve_an_idle_target() {
     .unwrap();
     let mut idle = spec("Idle", clock(11));
     idle.thread = None;
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('idle','project','Idle','org')",
+        [],
+    )
+    .unwrap();
+    idle.project = "idle".into();
     let id = save(&mut db, "org", None, idle, true).unwrap();
     assert_eq!(claim(&mut db, 11).unwrap().unwrap().routine, id);
     let last = list(&db, "org").unwrap()[0]["last"].clone();
@@ -384,4 +390,54 @@ fn skipped_and_rejected_occurrences_report_their_final_outcome() {
     assert_eq!(changes[1].status, "rejected");
     assert_eq!(changes[1].reason, "target_busy");
     assert!(claim_due(&mut db, 3).unwrap().1.is_empty());
+}
+
+#[test]
+fn resuming_missed_clocks_skips_backlog_and_requires_a_new_once_time() {
+    let (_root, mut db) = setup();
+    let now = Local::now().timestamp();
+    let daily = spec(
+        "Recurring",
+        json!({"kind":"clock","at":now-200000,"repeat":"daily"}),
+    );
+    let id = save(&mut db, "org", None, daily, false).unwrap();
+    toggle(&mut db, "org", &id, true).unwrap();
+    let at: i64 = db
+        .query_row("SELECT next_at FROM routines WHERE id=?", [&id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(at > now && at <= now + 90000);
+    assert!(claim(&mut db, now).unwrap().is_none());
+    let once = save(&mut db, "org", None, spec("Once", clock(now - 100)), false).unwrap();
+    assert!(toggle(&mut db, "org", &once, true).is_err());
+    assert!(save(
+        &mut db,
+        "org",
+        Some(&once),
+        spec("Once", clock(now - 1)),
+        true
+    )
+    .is_err());
+    save(
+        &mut db,
+        "org",
+        Some(&once),
+        spec("Once", clock(now + 10)),
+        true,
+    )
+    .unwrap();
+    assert_eq!(claim(&mut db, now + 10).unwrap().unwrap().routine, once);
+}
+
+#[test]
+fn new_conversation_waits_for_the_other_run_in_its_folder() {
+    let (_root, mut db) = setup();
+    let mut new = spec("Fresh", clock(100));
+    new.thread = None;
+    save(&mut db, "org", None, new, true).unwrap();
+    db.execute_batch("INSERT INTO run_jobs(id,thread,record) VALUES('live','thread',json_object('state','running','nextAt',0))").unwrap();
+    assert!(claim(&mut db, 100).unwrap().is_none());
+    db.execute_batch("DELETE FROM run_jobs").unwrap();
+    assert_ne!(claim(&mut db, 101).unwrap().unwrap().turn.id, "thread");
 }

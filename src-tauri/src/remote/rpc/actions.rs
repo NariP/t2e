@@ -215,7 +215,7 @@ impl Rpc<'_> {
         match cmd {
             "sync_external_session" => crate::external_logs::sync_one(&self.root.0, id),
             "stop_work" => {
-                workspace::cancel::stop_work(id.into())?;
+                workspace::cancel::stop_in(&self.root.0, id.into())?;
                 Ok(Value::Null)
             }
             "manage_session" => {
