@@ -66,7 +66,7 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
     assert!(claim(&mut db).unwrap().is_none());
     db.execute("UPDATE bot_config SET autonomous=0 WHERE bot='b'", [])
         .unwrap();
-    finished(&db, "parent", &first, "another", "Review", "done").unwrap();
+    finished(&db, "parent", &first, "another", "Review", "Result", "done").unwrap();
     assert!(claim(&mut db).unwrap().is_none());
 }
 #[test]
@@ -317,3 +317,6 @@ fn bot_autonomy_isolates_build_work_but_not_design_or_reviews() {
         }
     }
 }
+
+#[path = "bot_review_tests.rs"]
+mod review_cases;

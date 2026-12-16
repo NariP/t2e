@@ -277,7 +277,7 @@ fn roster_rows(db: &Connection, include_reply: bool) -> Result<Value> {
     };
     let sql=format!("SELECT s.id,s.name,s.org,s.memory,coalesce(c.motion,1),c.definition,coalesce({job},CASE WHEN EXISTS(SELECT 1 FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id AND a.state='ready') THEN json_object('state','assigned') ELSE json_object('state','idle') END),{last_reply},(SELECT substr(a.prompt,1,160) FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id ORDER BY a.rowid DESC LIMIT 1)  ,(SELECT json_group_array(k.kind) FROM bot_ask k WHERE k.bot=s.id),(SELECT count(*) FROM bot_auto a WHERE a.bot=s.id AND a.state='gated'),coalesce(c.revision,0),coalesce(x.meta,'{{}}'),coalesce(x.paused,0),(SELECT json_object('enabled',json(iif(r.enabled,'true','false')),'time',r.hm) FROM bot_report r WHERE r.bot=s.id),(SELECT json_group_array(json(p.body)) FROM bot_plans p WHERE p.bot=s.id),coalesce(c.autonomous,0) FROM spaces s LEFT JOIN bot_renderer_settings x ON x.bot=s.id LEFT JOIN bot_config c ON c.bot=s.id WHERE s.kind='bot' AND s.connected=1 ORDER BY s.org,coalesce(c.position,2147483647),s.rowid");
     let mut q = db.prepare(&sql).map_err(err)?;
-    let rows=q.query_map([],|r|{
+    let mut rows=q.query_map([],|r|{
         let d:Option<Definition>=r.get::<_,Option<String>>(5)?.and_then(|s|serde_json::from_str(&s).ok());
         let activity:Value=serde_json::from_str(&r.get::<_,String>(6)?).unwrap_or(Value::Null);
         let status=activity["state"].as_str().unwrap_or("idle");
@@ -286,6 +286,16 @@ fn roster_rows(db: &Connection, include_reply: bool) -> Result<Value> {
         let line=if status=="idle"{last.lines().next().unwrap_or_default()}else{activity["title"].as_str().unwrap_or(&task).lines().next().unwrap_or_default()};
         Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"org":r.get::<_,String>(2)?,"memory":r.get::<_,String>(3)?,"motion":r.get::<_,bool>(4)?,"autonomous":r.get::<_,bool>(16)?,"definition":d,"revision":r.get::<_,i64>(11)?,"meta":serde_json::from_str::<Value>(&r.get::<_,String>(12)?).unwrap_or(Value::Null),"paused":r.get::<_,bool>(13)?,"dailyReport":r.get::<_,Option<String>>(14)?.and_then(|s|serde_json::from_str::<Value>(&s).ok()),"runner":d.and_then(|d|d.runner),"status":status,"line":line,"ask":serde_json::from_str::<Value>(&r.get::<_,String>(9)?).unwrap_or_else(|_|json!([])),"gated":r.get::<_,i64>(10)?,"plans":serde_json::from_str::<Value>(&r.get::<_,String>(15)?).unwrap_or_else(|_|json!([]))}))
     }).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    for row in &mut rows {
+        if row["gated"].as_i64().unwrap_or_default() > 0 {
+            row["next"] = autonomy::gates(
+                db,
+                row["org"].as_str().unwrap_or_default(),
+                row["id"].as_str().unwrap_or_default(),
+            )?;
+            row["gated"] = json!(row["next"].as_array().map_or(0, Vec::len));
+        }
+    }
     Ok(json!(rows))
 }
 fn scoped_reorder(db: &Connection, org: &str, ids: &[String], hidden: &[String]) -> Result<()> {

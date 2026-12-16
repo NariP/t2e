@@ -1416,6 +1416,12 @@
   line-height: 18px;
   white-space: nowrap;
 }
+.bot-next-approval {
+  flex: 0 1 auto;
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .review-card header {
   display: flex;
   align-items: center;

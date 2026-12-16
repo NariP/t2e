@@ -176,12 +176,12 @@ pub(crate) fn summary(db: &Connection, org: &str, bot: &str) -> Result<Value> {
 pub(crate) fn next(db: &Connection, thread: &str, request: &str, choice: &Value) -> Result<Value> {
     let message = autonomy::provide(db, thread, request, choice)?
         .ok_or("bot_next is only for a bot that is choosing its next task on its own.")?;
-    let state: String = db
+    let (id, state): (String, String) = db
         .query_row(
-            "SELECT state FROM bot_auto WHERE origin=?",
+            "SELECT id,state FROM bot_auto WHERE origin=?",
             [format!("review:{request}")],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(err)?;
-    Ok(json!({"state":state,"message":message}))
+    Ok(json!({"id":id,"state":state,"message":message}))
 }

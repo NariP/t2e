@@ -447,6 +447,7 @@ fn execute_agent(
                                     &turn.request,
                                     &reason,
                                 );
+                                crate::routines::start(&app, &root);
                             }
                         }
                     });
