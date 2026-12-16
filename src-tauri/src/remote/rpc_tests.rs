@@ -454,6 +454,16 @@ async fn rpc_artifacts_and_previews_are_bound_to_project_and_device_scope() {
     assert_eq!(files[0]["name"], "report.txt");
     rpc(&router, &reader, "preview_create", args.clone(), 403).await;
     rpc(&router, &outsider, "project_artifacts", args.clone(), 403).await;
+    std::fs::write(folder.join("card.png"), "card").unwrap();
+    let mine = crate::workspace::model::new_thread(&db, "p", "mine").unwrap();
+    for session in [json!(null), json!(mine)] {
+        let args = json!({"projectId":"p","sessionId":session,"path":"card.png"});
+        assert_eq!(
+            rpc(&router, &reader, "artifact_preview", args.clone(), 200).await,
+            "data:image/png;base64,Y2FyZA=="
+        );
+        rpc(&router, &outsider, "artifact_preview", args, 403).await;
+    }
     let link = rpc(&router, &writer, "preview_create", args, 200).await;
     let args = json!({"id":link["id"],"projectId":"p"});
     rpc(&router, &outsider, "preview_remove", args.clone(), 403).await;

@@ -1,0 +1,102 @@
+.markdown .media-gallery {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  margin: 12px 0 0;
+  padding: 0 0 6px;
+  overflow-x: auto;
+  list-style: none;
+}
+.markdown .media-gallery > li {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  margin: 0;
+}
+.media-gallery .media-thumb-missing > span {
+  display: none;
+}
+.media-gallery > li > span:last-child {
+  display: block;
+  width: 0;
+  min-width: 100%;
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-thumb {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+  color: var(--foreground);
+  cursor: pointer;
+}
+.media-thumb:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.media-thumb-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 96px;
+  height: 180px;
+}
+.media-thumb-frame > img,
+.media-thumb-frame > video {
+  display: block;
+  width: auto;
+  max-width: 280px;
+  height: 100%;
+  margin: 0;
+  border-radius: 0;
+  object-fit: contain;
+}
+.media-thumb-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--foreground);
+  color: var(--background);
+  opacity: 0.8;
+}
+.media-thumb-missing {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 160px;
+  height: 180px;
+  padding: 12px;
+  color: var(--muted-foreground);
+  cursor: default;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+@media (max-width: 640px) {
+  .media-thumb-frame,
+  .media-thumb-missing {
+    height: 140px;
+  }
+  .media-thumb-frame > img,
+  .media-thumb-frame > video {
+    max-width: 200px;
+  }
+}

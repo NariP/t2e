@@ -4,7 +4,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::{DateTime, Local, NaiveDate};
 use rusqlite::params;
 use serde_json::{json, Value};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+};
 use tauri::State;
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
@@ -38,30 +41,77 @@ pub(crate) fn artifacts(root: &Path, project_id: &str, date: &str) -> Result<Vec
     }
     Ok(rows)
 }
-#[tauri::command(async)]
-pub fn artifact_preview(
-    root: State<ProfileRoot>,
-    project_id: String,
-    path: String,
-) -> Result<tauri::ipc::Response> {
-    let folder = project_folder(&root.0, &project_id)?;
-    let requested = Path::new(&path);
-    let rel = if requested.is_absolute() {
-        requested
-            .strip_prefix(&folder)
-            .map_err(|_| "프로젝트 밖의 파일입니다.")?
-    } else {
-        requested
+fn conversation_folders(root: &Path, space: &str, thread: &str) -> Result<Vec<PathBuf>> {
+    let db = database(root)?;
+    let source: Option<String> = db
+        .query_row(
+            "SELECT s.path FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.space=? AND s.connected=1",
+            params![thread, space],
+            |r| r.get(0),
+        )
+        .map_err(|_| "대화를 찾을 수 없어요.")?;
+    let running = crate::organizations::project_git::run_directory(&db, thread, source.clone())
+        .ok()
+        .flatten();
+    Ok(running
+        .into_iter()
+        .chain(source)
+        .map(PathBuf::from)
+        .chain([root.join("agent-home").join(thread)])
+        .collect())
+}
+pub(crate) fn conversation_media(
+    root: &Path,
+    space: &str,
+    thread: Option<&str>,
+    path: &str,
+) -> Result<(Vec<u8>, &'static str)> {
+    let folders = match thread {
+        Some(thread) => conversation_folders(root, space, thread)?,
+        None => vec![project_folder(root, space)?],
     };
-    let item = outputs::describe(&folder, rel)?;
-    if item.bytes > 64 * 1024 * 1024 || item.kind == "document" {
-        return Err("이 파일은 Finder에서 열어 주세요.".into());
+    let requested = Path::new(path);
+    let (folder, relative) = folders
+        .iter()
+        .find_map(|folder| {
+            let real = folder.canonicalize().ok()?;
+            let relative = if requested.is_absolute() {
+                requested
+                    .strip_prefix(folder)
+                    .or_else(|_| requested.strip_prefix(&real))
+                    .ok()?
+            } else {
+                requested
+            };
+            Some((real, relative))
+        })
+        .ok_or("이 대화의 폴더 밖에 있는 파일입니다.")?;
+    let inside = relative
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)));
+    if inside && !folder.join(relative).exists() {
+        return Err("파일이 지워졌어요.".into());
     }
+    let item = outputs::describe(&folder, relative)?;
+    let mime = media::mime(&item.name).filter(|_| item.kind != "document");
+    let Some(mime) = mime.filter(|_| item.bytes <= 64 * 1024 * 1024) else {
+        return Err("이 파일은 Finder에서 열어 주세요.".into());
+    };
     let mut bytes = Vec::with_capacity(item.bytes as usize);
     for i in 0..item.bytes.div_ceil(media::CHUNK as u64) {
         bytes.extend(outputs::read_chunk(&folder, &item, i)?);
     }
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok((bytes, mime))
+}
+#[tauri::command(async)]
+pub fn artifact_preview(
+    root: State<ProfileRoot>,
+    project_id: String,
+    session_id: Option<String>,
+    path: String,
+) -> Result<tauri::ipc::Response> {
+    conversation_media(&root.0, &project_id, session_id.as_deref(), &path)
+        .map(|(bytes, _)| tauri::ipc::Response::new(bytes))
 }
 pub(crate) fn attachment(
     root: &ProfileRoot,
