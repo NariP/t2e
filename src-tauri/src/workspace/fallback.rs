@@ -7,6 +7,7 @@ use crate::{
     workspace::Options,
 };
 use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
 use std::path::Path;
 
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS runner_switches(source TEXT PRIMARY KEY,target TEXT NOT NULL UNIQUE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);
@@ -373,10 +374,55 @@ pub(crate) fn for_turn(
     if root(db, &turn.id, &turn.request)?.is_some() {
         return Ok((options, true));
     }
+    let clear = || {
+        db.execute("DELETE FROM runner_returns WHERE thread=?", [&turn.id])
+            .map_err(error)
+    };
+    match saved_return(db, path, &turn.id, &options, now, readiness)? {
+        SavedReturn::Missing => Ok((options, false)),
+        SavedReturn::Stale => {
+            clear()?;
+            Ok((options, true))
+        }
+        SavedReturn::Waiting(next) => {
+            if let Some(next) = next {
+                db.execute(
+                    "UPDATE runner_returns SET reset=? WHERE thread=?",
+                    params![next, turn.id],
+                )
+                .map_err(error)?;
+            }
+            Ok((options, true))
+        }
+        SavedReturn::Due(original) => {
+            let mut original = *original;
+            original.attachments = std::mem::take(&mut options.attachments);
+            original.enable_code_mode = options.enable_code_mode;
+            clear()?;
+            Ok((original, true))
+        }
+    }
+}
+
+enum SavedReturn {
+    Missing,
+    Stale,
+    Waiting(Option<i64>),
+    Due(Box<Options>),
+}
+
+fn saved_return(
+    db: &Connection,
+    path: &Path,
+    thread: &str,
+    options: &Options,
+    now: i64,
+    readiness: &dyn RunnerReadiness,
+) -> Result<SavedReturn> {
     let pending = db
         .query_row(
             "SELECT profile,settings,target,reset,since FROM runner_returns WHERE thread=?",
-            [&turn.id],
+            [thread],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -390,41 +436,70 @@ pub(crate) fn for_turn(
         .optional()
         .map_err(error)?;
     let Some((active, settings, target, until, since)) = pending else {
-        return Ok((options, false));
+        return Ok(SavedReturn::Missing);
     };
-    let mut original: Options = serde_json::from_str(&settings).map_err(error)?;
-    let clear = || {
-        db.execute("DELETE FROM runner_returns WHERE thread=?", [&turn.id])
-            .map_err(error)
-    };
+    let original: Options = serde_json::from_str(&settings).map_err(error)?;
     if options.runner.name() != target
         || options.custom_provider_id.is_some()
         || profile(db, original.runner)? != active
     {
-        clear()?;
-        return Ok((options, true));
+        return Ok(SavedReturn::Stale);
     }
     if let Some(next) = reset(db, original.runner, &active, now)? {
-        db.execute(
-            "UPDATE runner_returns SET reset=? WHERE thread=?",
-            params![next, turn.id],
-        )
-        .map_err(error)?;
-        return Ok((options, true));
+        return Ok(SavedReturn::Waiting(Some(next)));
     }
     let refreshed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM usage_limits WHERE provider=? AND profile_id=? AND used<99 AND seen>?)",params![original.runner.name(),active,since],|r|r.get(0)).map_err(error)?;
     if (until.is_some_and(|t| t <= now) || refreshed)
         && readiness.is_ready(Some(path), original.runner)
     {
-        original.attachments = std::mem::take(&mut options.attachments);
-        original.enable_code_mode = options.enable_code_mode;
-        clear()?;
-        return Ok((original, true));
+        return Ok(SavedReturn::Due(Box::new(original)));
     }
-    Ok((options, true))
+    Ok(SavedReturn::Waiting(None))
 }
 
-pub(super) fn next_options(
+pub(super) fn lead_route(
+    db: &Connection,
+    thread: &str,
+    runner: RunnerId,
+    manual: bool,
+) -> Result<Value> {
+    let root = db
+        .path()
+        .and_then(|s| Path::new(s).parent())
+        .ok_or("Missing profile")?;
+    if crate::today::bots::calls::this_bot(db, thread)?.is_none() {
+        return Err("Choose a bot conversation.".into());
+    }
+    #[cfg(test)]
+    let readiness = TestDefaultReadiness;
+    #[cfg(not(test))]
+    let readiness = LocalRunnerReadiness;
+    let options = Options::builtin(runner);
+    let (options, source) = if manual {
+        (
+            options.apply_tier_for_current_runner(root, "lead"),
+            "manual",
+        )
+    } else {
+        let now = chrono::Utc::now().timestamp();
+        match saved_return(db, root, thread, &options, now, &readiness)? {
+            SavedReturn::Missing => (options.with_tier(root, "lead"), "tier"),
+            SavedReturn::Waiting(_) => {
+                (options.apply_tier_for_current_runner(root, "lead"), "limit")
+            }
+            SavedReturn::Stale => (options.apply_tier_for_current_runner(root, "lead"), "tier"),
+            SavedReturn::Due(original) if original.model.is_empty() => {
+                (original.apply_tier_for_current_runner(root, "lead"), "tier")
+            }
+            SavedReturn::Due(original) => (*original, "tier"),
+        }
+    };
+    Ok(
+        json!({"runner":options.runner.name(),"model":options.model,"effort":options.effort,"source":source}),
+    )
+}
+
+pub(crate) fn next_options(
     db: &Connection,
     turn: &Turn,
     options: Options,

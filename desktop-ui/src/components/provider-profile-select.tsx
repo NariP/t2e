@@ -26,6 +26,7 @@ type Props = {
   onChooseRunner?: () => void;
   onChangeProvider: (provider: Provider) => void;
   onSelectPinnedProfile?: (profileId: string | null) => void;
+  onFollowTable?: () => void;
 };
 
 function ProfileAvatar({
@@ -66,6 +67,7 @@ export function ProviderProfileSelect({
   onChooseRunner,
   onChangeProvider,
   onSelectPinnedProfile,
+  onFollowTable,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -176,6 +178,20 @@ export function ProviderProfileSelect({
             })}
           </section>
         ))}
+        {onFollowTable && (
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            disabled={blocked}
+            onClick={() => {
+              onFollowTable();
+              setOpen(false);
+            }}
+          >
+            등급표대로 되돌리기
+          </Button>
+        )}
         <Button
           type="button"
           variant="link"

@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { useBotRoute } from "@/lib/bot-route";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { showInCodeView } from "@/lib/code-view";
@@ -27,7 +28,7 @@ import { type SyncResponse, createWorkspaceSync } from "@/lib/workspace-sync";
 import { ArrowUp, Plus, Square } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
-import { useLeadLabel } from "./bot-chat-model";
+import { BotTierButton } from "./bot-tier-button";
 import { BotsPanel } from "./bots-panel";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
 import { CompactionNotice, ContextIndicator } from "./context-indicator";
@@ -100,7 +101,6 @@ export default function RemoteApp() {
     {},
   );
   const [resumeOpen, setResumeOpen] = useState(false);
-  const [botPick, setBotPick] = useState({ model: "", effort: "" });
   const theme = useRemoteTheme();
   const home = useHomeScreenInstall();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -316,14 +316,8 @@ export default function RemoteApp() {
     setEngineFor(sessionEngine);
     if (session) setProvider(session.provider);
   }
-  const currentProvider = provider;
-  const leadLabel = useLeadLabel(session, currentProvider);
-  const pickScope = `${sessionId}\n${currentProvider}`;
-  const [pickFor, setPickFor] = useState(pickScope);
-  if (pickFor !== pickScope) {
-    setPickFor(pickScope);
-    setBotPick({ model: "", effort: "" });
-  }
+  const bot = useBotRoute(session);
+  const currentProvider = bot?.provider ?? provider;
   const skillCatalog = useEngineCommands(
     currentProvider,
     projectId,
@@ -473,6 +467,7 @@ export default function RemoteApp() {
           provider,
           permissionMode,
           prompt,
+          manualRunner: item.manualRunner,
           model: model || null,
           effort: effort || null,
           attachments: files.map(({ name, dataUrl }) => ({ name, dataUrl })),
@@ -515,10 +510,10 @@ export default function RemoteApp() {
       projectId,
       sessionId,
       provider: currentProvider,
-      permissionMode: permission,
+      permissionMode: bot?.permission ?? permission,
       prompt: skillInvocation?.text ?? prompt,
       files: attachment.files,
-      ...(botChat ? botPick : settings[currentProvider]),
+      ...(bot?.send ?? settings[currentProvider]),
       phase: "sending",
     };
     setOutbox((items) => [...items.filter((x) => !settled(x)), item]);
@@ -885,22 +880,31 @@ export default function RemoteApp() {
               >
                 <Plus size={18} />
               </Button>
-              <PermissionControl
-                value={permission}
-                onChange={setPermission}
-                disabled={!canChangeSettings}
-              />
+              {!bot && (
+                <PermissionControl
+                  value={permission}
+                  onChange={setPermission}
+                  disabled={!canChangeSettings}
+                />
+              )}
               <Select
                 label="실행기"
                 iconOnly
                 disabled={!canChangeProvider}
                 value={currentProvider}
-                onValueChange={(v) => setProvider(v as typeof provider)}
-                options={PROVIDERS.map((v) => ({
-                  value: v,
-                  label: providerName(v, true),
-                  icon: <AgentMark provider={v} />,
-                }))}
+                onValueChange={(v) => {
+                  if (!v) bot?.reset();
+                  else if (bot) bot.choose(v as typeof provider);
+                  else setProvider(v as typeof provider);
+                }}
+                options={[
+                  ...(bot?.pinned ? [{ value: "", label: "등급표대로 되돌리기" }] : []),
+                  ...PROVIDERS.map((v) => ({
+                    value: v as string,
+                    label: providerName(v, true),
+                    icon: <AgentMark provider={v} />,
+                  })),
+                ]}
               />
               <fieldset
                 data-block="div"
@@ -910,15 +914,8 @@ export default function RemoteApp() {
                 <ContextIndicator
                   session={session?.provider === currentProvider ? session : undefined}
                 />
-                {botChat ? (
-                  <ModelSettings
-                    compact
-                    provider={currentProvider}
-                    {...botPick}
-                    autoLabel={leadLabel}
-                    remember={false}
-                    onChange={setBotPick}
-                  />
+                {bot ? (
+                  <BotTierButton {...bot} />
                 ) : (
                   <ModelSettings
                     compact
