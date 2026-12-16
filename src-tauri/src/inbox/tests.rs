@@ -933,3 +933,45 @@ fn shared_marks_leave_unrelated_events_and_unbound_accounts_alone() {
         .iter()
         .all(|n| n["unread"] == true && n["archived"] == false));
 }
+
+#[test]
+fn slack_notices_prefer_resolved_then_message_then_bot_names_before_ids() {
+    let (_dir, mut db) = profile();
+    let id = source(&mut db, "work");
+    let data = json!({"messages":[
+        {"ts":"1.1","user":"U00000001","senderName":"Resolved","username":"Alias","bot_profile":{"name":"Bot"},"text":"first"},
+        {"ts":"1.2","user":"U00000002","senderName":"  ","username":"Alias","bot_profile":{"name":"Bot"},"text":"second"},
+        {"ts":"1.3","user":"U00000003","username":"","bot_profile":{"name":"Bot"},"text":"third"},
+        {"ts":"1.4","user":"U00000004","text":"fourth"}
+    ]});
+    ingest(&mut db, "work", &id, &data).unwrap();
+    let mut stmt = db
+        .prepare("SELECT sender FROM notices WHERE source=? ORDER BY external")
+        .unwrap();
+    let senders = stmt
+        .query_map([id], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(senders, ["Resolved", "Alias", "Bot", "U00000004"]);
+}
+
+#[test]
+fn slack_resync_refreshes_the_original_sender_title_and_body_in_place() {
+    let (_dir, mut db) = profile();
+    let id = source(&mut db, "work");
+    let mut data =
+        json!({"messages":[{"ts":"123.45","user":"U00000001","text":"Hello <@W00000002>"}]});
+    ingest(&mut db, "work", &id, &data).unwrap();
+    let original = notices(&mut db, "work").remove(0);
+    assert_eq!(original["sender"], "U00000001");
+    data["messages"][0]["senderName"] = json!("Lee");
+    data["messages"][0]["text"] = json!("Hello @Robin");
+    ingest(&mut db, "work", &id, &data).unwrap();
+    let rows = notices(&mut db, "work");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], original["id"]);
+    assert_eq!(rows[0]["sender"], "Lee");
+    assert_eq!(rows[0]["title"], "Hello @Robin");
+    assert_eq!(rows[0]["body"], "Hello @Robin");
+}
