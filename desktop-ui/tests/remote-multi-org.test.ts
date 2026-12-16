@@ -690,6 +690,16 @@ test("the phone deployment menu offers cloud releases without a previous chat an
   checkPhoneCommands(view.calls);
 });
 
+test("the phone opens a project's code from Today, which has no folder of its own", async (t) => {
+  const view = await paired(t, true, true);
+  await view.click("메뉴 열기");
+  await view.click("코드 보기");
+  await view.find(() => view.doc.querySelector('[aria-label="코드를 볼 곳"]'), "place picker");
+  await view.click("notes.txt");
+  await view.find(() => view.doc.body.textContent.includes("Phone example"), "file text");
+  checkPhoneCommands(view.calls);
+});
+
 test("read-only phone opens changes, a file and the project diff without writing", async (t) => {
   const view = await paired(t, false, false);
   await view.click("메뉴 열기");

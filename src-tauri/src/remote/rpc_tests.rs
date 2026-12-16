@@ -237,14 +237,9 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
         for value in [&data, &mem, &inbox] {
             assert!(!value.to_string().contains(org));
         }
-        rpc(
-            &router,
-            &token,
-            "workspace_sync",
-            json!({"request":{"details":{(org):null}}}),
-            403,
-        )
-        .await;
+        let args = json!({"request":{"details":{(org):null}}});
+        let outside = rpc(&router, &token, "workspace_sync", args, 200).await;
+        assert_eq!(outside["details"], json!([]));
         for cmd in [
             "project_artifacts",
             "project_memories",
@@ -641,19 +636,18 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
             "Shared conversation"
         );
         assert_eq!(data["sessions"][0]["approvals"][0]["id"], "ask");
-        rpc(
-            &router,
-            token,
-            "workspace_sync",
-            json!({"request":{"details":{"today:personal":null}}}),
-            403,
-        )
-        .await;
+        let other = json!({"request":{"details":{"today:personal":null}}});
+        let other = rpc(&router, token, "workspace_sync", other, 200).await;
+        assert_eq!(other["details"], json!([]));
     }
     let scoped = rpc(&router, &partial, "workspace_state", json!({}), 200).await;
     assert_eq!(scoped["projects"], json!([]));
     assert_eq!(scoped["sessions"], json!([]));
-    rpc(&router, &partial, "workspace_sync", details.clone(), 403).await;
+    let denied = rpc(&router, &partial, "workspace_sync", details.clone(), 200).await;
+    assert_eq!(
+        (&denied["sessions"], &denied["details"]),
+        (&json!([]), &json!([]))
+    );
     let names = rpc(&router, &partial, "organizations", json!({}), 200).await;
     assert_eq!(
         names,
@@ -711,7 +705,11 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         &json!({"privacy":{"enabled":true,"organizations":[b]}}),
     )
     .unwrap();
-    rpc(&router, &full, "workspace_sync", details, 403).await;
+    let hidden = rpc(&router, &full, "workspace_sync", details, 200).await;
+    assert_eq!(
+        (&hidden["sessions"], &hidden["details"]),
+        (&json!([]), &json!([]))
+    );
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM threads WHERE space LIKE 'today:%' AND title='Legacy'",

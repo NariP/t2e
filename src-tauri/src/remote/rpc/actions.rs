@@ -338,12 +338,9 @@ impl Rpc<'_> {
     fn dialogue(&self, input: today::dialogue::Request, options: Options) -> Result<()> {
         let path = self.root.0.clone();
         let host = self.host.clone();
-        let background = input.kind == today::dialogue::Kind::Meeting;
-        let run = move |started: Option<std::sync::mpsc::Sender<Result<()>>>| {
+        let run = move |started: std::sync::mpsc::Sender<Result<()>>| {
             let notify = move || {
-                if let Some(tx) = started {
-                    let _ = tx.send(Ok(()));
-                }
+                let _ = started.send(Ok(()));
             };
             if let Some(app) = host.app {
                 return today::dialogue::run_dialogue(path, app, input, options, notify);
@@ -361,12 +358,9 @@ impl Rpc<'_> {
             }
             Err("Desktop unavailable".into())
         };
-        if !background {
-            return run(None);
-        }
         let (tx, rx) = std::sync::mpsc::channel();
         tauri::async_runtime::spawn_blocking(move || {
-            let outcome = run(Some(tx.clone()));
+            let outcome = run(tx.clone());
             let _ = tx.send(outcome);
         });
         rx.recv().map_err(|_| "Desktop unavailable")?

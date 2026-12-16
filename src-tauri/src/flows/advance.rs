@@ -129,6 +129,10 @@ fn has_question(db: &Connection, id: Uuid) -> Result<bool> {
     .map_err(err)
 }
 
+fn assigned(db: &Connection, thread: &str) -> Result<i64> {
+    db.query_row("SELECT count(*) FROM tasks a JOIN threads t ON t.id=a.parent WHERE t.space=(SELECT space FROM threads WHERE id=?) AND a.state='ready'",[thread],|r|r.get(0)).map_err(err)
+}
+
 pub(super) fn due(db: &Connection) -> Result<(bool, Vec<(String, Action)>)> {
     let mut stmt=db.prepare("SELECT f.thread,f.body FROM bot_flows f
         JOIN threads t ON t.id=f.thread JOIN spaces s ON s.id=t.space
@@ -156,6 +160,9 @@ pub(super) fn due(db: &Connection) -> Result<(bool, Vec<(String, Action)>)> {
             }
         }
         if busy && !has_question(db, f.id)? {
+            continue;
+        }
+        if !f.steps.iter().any(|s| s.state == "running") && assigned(db, &thread)? >= 3 {
             continue;
         }
         actions.push((
@@ -197,7 +204,7 @@ pub(super) fn advance(
             tx.commit().map_err(err)?;
             return Ok(true);
         }
-        let active:i64=tx.query_row("SELECT count(*) FROM tasks a JOIN threads t ON t.id=a.parent WHERE t.space=(SELECT space FROM threads WHERE id=?) AND a.state='ready'",[thread],|r|r.get(0)).map_err(err)?;
+        let active = assigned(&tx, thread)?;
         let mut batch = vec![];
         let mut indices = vec![];
         for i in 0..f.steps.len() {

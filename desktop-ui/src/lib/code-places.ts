@@ -52,3 +52,6 @@ export function codePlaces(
     ],
   };
 }
+
+type Places = ReturnType<typeof codePlaces>;
+export const samePlaces = (a: Places, b: Places) => JSON.stringify(a) === JSON.stringify(b);

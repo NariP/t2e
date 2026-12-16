@@ -44,6 +44,27 @@ fn already_connected_project_is_reused_only_in_its_organization() {
     assert!(apply(&staged, &mut db, &orgs()).unwrap().is_empty());
 }
 
+#[test]
+fn a_folder_disconnected_in_the_app_does_not_stop_the_import() {
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    drop(backup(source.path()));
+    let staged = prepare(source.path()).unwrap();
+    let mut db = database(target.path()).unwrap();
+    project(&db, "personal");
+    db.execute("UPDATE spaces SET connected=0 WHERE id='live'", [])
+        .unwrap();
+    let added = apply(&staged, &mut db, &orgs()).unwrap();
+    assert!(!added.contains_key("project"));
+    let moved: i64 = db
+        .query_row("SELECT count(*) FROM threads WHERE space='live'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(moved > 0);
+    assert!(apply(&staged, &mut db, &orgs()).unwrap().is_empty());
+}
+
 fn routine(path: &Path, id: &str) {
     fs::write(path.join("routines.json"),json!([{"id":"r1","projectId":"p1","name":"Report","provider":"codex","prompt":"Draft","nextRun":"2026-12-09T12:00:00Z","repeat":"daily","enabled":true,"targetSessionId":id}]).to_string()).unwrap();
 }

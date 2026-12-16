@@ -245,6 +245,14 @@ async fn logout(State(c): State<Context>, headers: HeaderMap) -> Response {
         _ => deny(StatusCode::INTERNAL_SERVER_ERROR, "Logout failed"),
     }
 }
+pub(super) fn phone_reason(error: &str) -> Option<&str> {
+    let korean = error.chars().any(|c| ('가'..='힣').contains(&c));
+    let private = error.contains(['/', '\\', '~', '@', '='])
+        || error
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+            .any(|word| word.len() >= 16);
+    (korean && !private && error.chars().count() <= 200).then_some(error)
+}
 fn rpc_failure(error: &str) -> Response {
     match error {
         "Read-only device"
@@ -298,7 +306,10 @@ fn rpc_failure(error: &str) -> Response {
         | "Preview limit reached. Revoke an active link or wait for expiry"
         | "Desktop unavailable"
         | "Enter between 1 and 256 characters." => deny(StatusCode::BAD_REQUEST, error),
-        _ => deny(StatusCode::BAD_REQUEST, "요청을 처리하지 못했어요."),
+        _ => deny(
+            StatusCode::BAD_REQUEST,
+            phone_reason(error).unwrap_or("요청을 처리하지 못했어요."),
+        ),
     }
 }
 async fn rpc(

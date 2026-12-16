@@ -1183,7 +1183,7 @@ export default function RemoteApp() {
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <main ref={viewportRef} className="remote-app" data-page={page}>
-        {project && !project.assistant && <RemoteCode key={projectId} projectId={projectId} />}
+        {projectId && <RemoteCode key={projectId} projectId={projectId} />}
         <RemoteNavigation
           theme={theme}
           data={data}

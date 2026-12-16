@@ -241,13 +241,11 @@ impl Rpc<'_> {
             .filter(|_| request["epoch"] == self.device.id)
             .and_then(|rev| sync::previous(rev, &scope));
         let mut details = Vec::new();
-
         for session in &sessions {
             let id = field(session, "id")?;
             if !selected.remove(id) {
                 continue;
             }
-
             let previous = prior
                 .as_ref()
                 .filter(|index| request["details"][id].as_u64() == Some(index.revision))
@@ -273,19 +271,6 @@ impl Rpc<'_> {
             cache.retain(|(k, _)| *k != current);
             cache.push_front((current, feed));
             cache.truncate(32);
-        }
-        for id in selected {
-            if self
-                .db
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM threads WHERE id=?)",
-                    [id],
-                    |r| r.get::<_, bool>(0),
-                )
-                .map_err(|e| e.to_string())?
-            {
-                return Err("Outside device scope".into());
-            }
         }
         let mut response = json!({"projects":projects,"sessions":sessions,"bots":bots});
         if self.shares_all()? {

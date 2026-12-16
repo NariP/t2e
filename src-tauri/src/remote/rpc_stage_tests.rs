@@ -52,6 +52,24 @@ impl Phone {
             router,
         }
     }
+    fn status(&self, request: &str) -> String {
+        self.db
+            .query_row(
+                "SELECT status FROM today_dialogues WHERE request=?",
+                [request],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+    async fn finished(&self, request: &str) {
+        for _ in 0..500 {
+            if self.status(request) == "done" {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("{request} did not finish");
+    }
     async fn send(&self, cmd: &str, args: Value) -> Value {
         rpc(&self.router, &self.writer, cmd, args, 200).await
     }
@@ -68,14 +86,31 @@ async fn c1_stale_detail_is_dropped_without_losing_the_rest() {
         .await;
     assert_eq!(snapshot["details"].as_array().unwrap().len(), 1);
     assert_eq!(snapshot["details"][0]["id"], "work");
-    rpc(
-        &f.router,
-        &f.other,
-        "workspace_sync",
-        json!({"request":{"details":{"work":null}}}),
-        403,
+    let args = json!({"request":{"details":{"work":null}}});
+    let other = rpc(&f.router, &f.other, "workspace_sync", args, 200).await;
+    assert_eq!(other["details"], json!([]));
+    f.db.execute_batch(
+        "UPDATE threads SET archived=1 WHERE id='home';
+        INSERT INTO threads(id,space,title) VALUES('next','today','Next');",
     )
-    .await;
+    .unwrap();
+    let args = json!({"request":{"details":{"home":null,"work":null}}});
+    let after = f.send("workspace_sync", args).await;
+    assert_eq!(after["details"].as_array().unwrap().len(), 1);
+}
+#[test]
+fn c11_plain_korean_reasons_reach_the_phone_but_paths_do_not() {
+    let text = |error: &str| http::phone_reason(error).map(str::to_owned);
+    let reason = "커밋 안 한 변경이 있어서 되돌리지 않았어요.";
+    assert_eq!(text(reason), Some(reason.into()));
+    for hidden in [
+        "파일을 열지 못했어요: /Users/example/a.txt",
+        "private /tmp/example token-123",
+        "키 sk-abcdef1234567890을 확인해 주세요.",
+        "열지 못했어요: ~/secret",
+    ] {
+        assert_eq!(text(hidden), None, "{hidden}");
+    }
 }
 #[tokio::test]
 async fn c11_safe_validation_reaches_phone_and_internal_errors_are_masked() {
@@ -201,15 +236,7 @@ async fn c8_briefing_uses_dialogue() {
     let f = Phone::new();
     let args = json!({"projectId":"today","sessionId":"home","prompt":"오늘 브리핑","clientMessageId":"brief","provider":"codex"});
     assert_eq!(f.send("start_work", args).await, "home");
-    assert_eq!(
-        f.db.query_row(
-            "SELECT status FROM today_dialogues WHERE request='brief'",
-            [],
-            |r| r.get::<_, String>(0)
-        )
-        .unwrap(),
-        "done"
-    );
+    f.finished("brief").await;
 }
 #[tokio::test]
 async fn c16_council_acknowledges_before_reply() {
@@ -225,23 +252,9 @@ async fn c16_council_acknowledges_before_reply() {
     let args = json!({"org":"all","sessionId":"home","prompt":"@Helper 회의","clientMessageId":"meeting","provider":"codex"});
     let receipt = f.send("today_council", args).await;
     assert_eq!(receipt["sessionId"], "home");
-    let status = || {
-        f.db.query_row(
-            "SELECT status FROM today_dialogues WHERE request='meeting'",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap()
-    };
-    assert_eq!(status(), "started");
+    assert_eq!(f.status("meeting"), "started");
     release.send(()).unwrap();
-    for _ in 0..200 {
-        if status() == "done" {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    panic!("meeting did not finish");
+    f.finished("meeting").await;
 }
 #[tokio::test]
 async fn c14_git_read_is_scoped_and_available_without_write() {

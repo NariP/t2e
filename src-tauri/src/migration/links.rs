@@ -34,7 +34,7 @@ impl Project {
 pub(super) fn projects(source: &Connection, db: &Connection) -> Result<Vec<Project>> {
     let mut projects=source.prepare("SELECT id,json_extract(body,'$.name'),json_extract(body,'$.org'),json_extract(body,'$.path') FROM workspace_entities WHERE kind='project' AND NOT coalesce(json_extract(body,'$.assistant'),0)").map_err(|e|e.to_string())?;
     let mut lookup = db
-        .prepare("SELECT path,id,org FROM spaces WHERE kind='project' AND connected=1 AND path IS NOT NULL")
+        .prepare("SELECT path,id,org FROM spaces WHERE kind='project' AND path IS NOT NULL")
         .map_err(|e| e.to_string())?;
     let rows = lookup
         .query_map([], |row| {

@@ -1,5 +1,5 @@
 import { useWorkspaceSelect } from "@/lib/bots";
-import { type CodePlace, type CodeScope, codePlaces } from "@/lib/code-places";
+import { type CodePlace, type CodeScope, codePlaces, samePlaces } from "@/lib/code-places";
 import {
   type ChangedFile,
   type DiffMode,
@@ -78,8 +78,6 @@ function ChangeList({
     </ul>
   );
 }
-type Places = ReturnType<typeof codePlaces>;
-const samePlaces = (a: Places, b: Places) => JSON.stringify(a) === JSON.stringify(b);
 export function CodeViewPanel({ projectId }: { projectId: string }) {
   const { sessionId } = useCodeTarget();
   const { direct, places } = useWorkspaceSelect(
