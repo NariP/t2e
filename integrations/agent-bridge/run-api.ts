@@ -254,6 +254,6 @@ export async function runApi(host: RunHost): Promise<void> {
     signal: runAbort.signal,
     emit,
   });
-  if (config.conversationHistory) emit({type: 'context_received'});
+  if ((config.conversationHistory || config.contextUpdate) && result.status === 'completed' && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
   finish(result.status, result.error);
 }

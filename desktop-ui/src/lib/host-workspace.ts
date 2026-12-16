@@ -27,6 +27,7 @@ type Thread = {
   botId: string | null;
   status: string | null;
   runId?: string;
+  settingsHistory?: Session["settingsHistory"];
   updatedAt: string | null;
   permission: "allow" | "ask" | "risky";
 };
@@ -169,7 +170,7 @@ function session(
     updatedAt: row.updatedAt ?? "",
     permissionMode: permissionMode(row.permission),
     summaryOnly: true,
-    settingsHistory: [],
+    settingsHistory: row.settingsHistory ?? [],
     messages: [],
     activities: [],
     approvals: approvalsByThread?.get(row.id) ?? [],

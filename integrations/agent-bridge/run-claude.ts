@@ -244,7 +244,7 @@ export async function runClaude(host: RunHost) {
     const echoes=[...(message.user_message_uuids||[message.user_message_uuid])];
     for(const uuid of echoes){
       const received=awaiting.delete(uuid);
-      if(received && uuid===initialInputId && config.conversationHistory && !prompt.trim().startsWith('/')) emit({type:"context_received"});
+      if(received && uuid===initialInputId && (config.conversationHistory || config.contextUpdate) && !prompt.trim().startsWith('/')) emit({type:"context_received"});
       if(received&&!internalInputs.has(uuid))steerAck("remote-"+uuid,"received");
     }
     const foreignTurn=echoes.some(Boolean)&&!echoes.some(id=>submitted.has(id));

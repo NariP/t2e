@@ -410,44 +410,33 @@ fn execute_agent(
             agent,
             attachments,
             options,
-            notify: &|effect| {
-                use tauri::Manager;
-                match effect {
-                    tools::Effect::Drain(thread) => {
-                        let app = app.clone();
-                        let thread = thread.to_owned();
-                        tauri::async_runtime::spawn(async move {
-                            let _ =
-                                workspace_drain(app.clone(), app.state::<ProfileRoot>(), thread)
-                                    .await;
-                        });
-                    }
-                    tools::Effect::Routines => crate::routines::start(app, root),
-                    tools::Effect::Start {
-                        thread,
-                        request,
-                        text,
-                        options: task,
-                    } => {
-                        let turn = Turn {
-                            id: thread.to_owned(),
-                            request: request.to_owned(),
-                            text: text.to_owned(),
-                        };
-                        let (app, root, options) = (app.clone(), root.to_owned(), task);
-                        std::thread::spawn(move || {
-                            if let Err(reason) = run_locally(&app, &root, &turn, options, true) {
-                                if let Ok(db) = database(&root) {
-                                    let _ = model::delegation::abandon(
-                                        &db,
-                                        &turn.id,
-                                        &turn.request,
-                                        &reason,
-                                    );
-                                }
+            notify: &|effect| match effect {
+                tools::Effect::Drain(thread) => schedule_drain(app, thread.to_owned()),
+                tools::Effect::Routines => crate::routines::start(app, root),
+                tools::Effect::Start {
+                    thread,
+                    request,
+                    text,
+                    options: task,
+                } => {
+                    let turn = Turn {
+                        id: thread.to_owned(),
+                        request: request.to_owned(),
+                        text: text.to_owned(),
+                    };
+                    let (app, root, options) = (app.clone(), root.to_owned(), task);
+                    std::thread::spawn(move || {
+                        if let Err(reason) = run_locally(&app, &root, &turn, options, true) {
+                            if let Ok(db) = database(&root) {
+                                let _ = model::delegation::abandon(
+                                    &db,
+                                    &turn.id,
+                                    &turn.request,
+                                    &reason,
+                                );
                             }
-                        });
-                    }
+                        }
+                    });
                 }
             },
         },
@@ -653,6 +642,13 @@ pub(crate) fn thread_lock(root: &Path, id: &str) -> Result<std::fs::File, String
         .map_err(|e| e.to_string())?;
     Ok(lock)
 }
+fn schedule_drain(app: &tauri::AppHandle, thread: String) {
+    use tauri::Manager;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = workspace_drain(app.clone(), app.state::<ProfileRoot>(), thread).await;
+    });
+}
 fn run_locked(
     app: &tauri::AppHandle,
     root: &Path,
@@ -682,6 +678,11 @@ fn run_locked(
             execute(root, ctx, options, app, request)
         })
     });
+    if result.is_ok() {
+        if let Some(source) = model::relay::answered_source(&db, &request.id, &request.request)? {
+            schedule_drain(app, source);
+        }
+    }
     crate::jobs::start_wakes(app, root);
     crate::routines::start(app, root);
     result

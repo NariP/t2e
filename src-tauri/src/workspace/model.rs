@@ -11,7 +11,7 @@ pub mod feed;
 #[path = "followups.rs"]
 pub mod followups;
 #[path = "history.rs"]
-mod history;
+pub(super) mod history;
 #[path = "imported_folders.rs"]
 pub(crate) mod imported_folders;
 #[path = "journal.rs"]
@@ -22,6 +22,8 @@ mod memory_tools;
 pub mod relay;
 #[path = "reminders.rs"]
 pub mod reminders;
+#[path = "run_context.rs"]
+mod run_context;
 #[path = "sync.rs"]
 pub(crate) mod sync;
 use rusqlite::{params, Connection, OptionalExtension, Params};
@@ -145,6 +147,7 @@ fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
     crate::today::install(db)?;
     db.execute_batch(crate::usage::context::SCHEMA)
         .map_err(error)?;
+    db.execute_batch(run_context::SCHEMA).map_err(error)?;
     db.execute_batch(relay::SCHEMA).map_err(error)?;
     db.execute_batch(followups::SCHEMA).map_err(error)?;
     db.execute_batch(followups::LINKS).map_err(error)?;
@@ -558,9 +561,10 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
-pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent,'taskRequest',a.request,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent,'taskRequest',a.request,'runId',r.request,'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(activity.updated,''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
               FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
               LEFT JOIN thread_run_settings r ON r.thread=t.id
+              LEFT JOIN run_outcomes o ON o.thread=t.id AND o.request=r.request
               LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
               LEFT JOIN spaces b ON b.id=parent.space AND b.kind='bot' AND b.org=s.org
               ORDER BY t.rowid DESC";
@@ -651,7 +655,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             changed(tx.execute("INSERT INTO permissions(thread,mode) VALUES(?,?) ON CONFLICT(thread) DO UPDATE SET mode=excluded.mode",params![id,mode]).map_err(error)?)?
         }
         Mutation::SaveMemory{id,space,category,text}=>{
-            let body=required(&text,8000)?;
+            let body=required(&text,12000)?;
             let saved:i64=match id {
                 Some(id)=>tx.query_row("UPDATE memories SET category=?,body=? WHERE id=? AND space=? RETURNING id",params![category,body,id,space],|r|r.get(0)).map_err(error)?,
                 None=>tx.query_row("INSERT INTO memories(space,category,body) SELECT id,?,? FROM spaces WHERE id=? AND kind='project' AND connected=1 RETURNING id",params![category,body,space],|r|r.get(0)).map_err(error)?,
@@ -982,7 +986,7 @@ pub fn turn_with_options(
     let (cwd,memory):(Option<String>,String)=tx.query_row("SELECT s.path,s.memory FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.connected=1 AND t.archived=0",[&request.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?.ok_or("Conversation unavailable.")?;
     let cwd = crate::organizations::project_git::run_directory(&tx, &request.id, cwd)?;
     let project_memory = saved_notes(&tx, &request.id)?;
-    let sections: Vec<crate::workspace::bridge::Section> = vec![
+    let mut sections: Vec<crate::workspace::bridge::Section> = vec![
         ("bot_soul", crate::today::bots::prompt(&tx, &request.id)?),
         ("workspace_memory", memory),
         ("pinned_notes", project_memory),
@@ -1027,9 +1031,12 @@ pub fn turn_with_options(
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .map_err(error)?;
+        let all = kind == "today" && org.is_empty();
+        sections.push(("scope", run_context::scope(&tx, &request.id, &org, all)?));
+        sections.push(("feedback", run_context::feedback(&tx, &request.id)?));
         Some(crate::workspace::bridge::Agent {
             message: text.to_owned(),
-            preface: BROWSER_HELP.to_owned(),
+            preface: run_context::preface(all),
             memory: sections,
             history: history.text.clone(),
             permission,
