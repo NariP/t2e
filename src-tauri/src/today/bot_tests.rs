@@ -433,3 +433,77 @@ fn conversation_creation_uses_the_original_scope_and_waits_for_card_approval() {
     foreign["key"] = json!("foreign");
     assert!(tool(root.path(), "w", "bot_propose", foreign)["error"].is_string());
 }
+
+#[test]
+fn renderer_settings_replace_only_explicit_approval_categories() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('c','bot','Other','two');
+        INSERT INTO threads(id,space,title) VALUES ('chat','b','Plan'),('other','c','Other');
+        INSERT INTO bot_ask(bot,kind) VALUES ('b','merge'),('c','delete-outside');").unwrap();
+    let save = |revision: i64, patch: Value| json!({"kind":"rendererSettings","bot":"b","op":"save","revision":revision,"patch":patch});
+    let change = save(0, json!({"ask":["publish","send","publish"]}));
+    assert!(act(&mut db, "two", change.clone()).is_err());
+    act(&mut db, "one", change).unwrap();
+    assert_eq!(allowed_actions(&db, "chat").unwrap(), ["publish", "send"]);
+    let roster = roster(&db).unwrap();
+    let row = roster
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == "b")
+        .unwrap();
+    assert_eq!(row["ask"], json!(["publish", "send"]));
+    act(&mut db, "one", save(1, json!({"autonomy":"quiet"}))).unwrap();
+    assert_eq!(allowed_actions(&db, "chat").unwrap(), ["publish", "send"]);
+    act(
+        &mut db,
+        "one",
+        save(2, json!({"ask":["merge","delete-outside"]})),
+    )
+    .unwrap();
+    assert_eq!(
+        allowed_actions(&db, "chat").unwrap(),
+        ["delete-outside", "merge"]
+    );
+    act(&mut db, "one", save(3, json!({"ask":[]}))).unwrap();
+    assert!(allowed_actions(&db, "chat").unwrap().is_empty());
+    assert_eq!(allowed_actions(&db, "other").unwrap(), ["delete-outside"]);
+}
+
+#[test]
+fn renderer_settings_reject_invalid_approval_categories_atomically() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one');
+        INSERT INTO threads(id,space,title) VALUES ('chat','b','Plan');
+        INSERT INTO bot_ask(bot,kind) VALUES ('b','merge');",
+    )
+    .unwrap();
+    for ask in [
+        json!(["send", "unknown"]),
+        json!([true]),
+        json!("send"),
+        Value::Null,
+    ] {
+        let result = act(
+            &mut db,
+            "one",
+            json!({"kind":"rendererSettings","bot":"b","op":"save",
+            "revision":0,"patch":{"name":"Changed","ask":ask}}),
+        );
+        assert_eq!(result.unwrap_err(), "Unknown approval category.");
+        assert_eq!(allowed_actions(&db, "chat").unwrap(), ["merge"]);
+        assert_eq!(version(&db, "b").unwrap(), 0);
+        assert_eq!(basic(&db, "one", "b").unwrap().0, "Planner");
+    }
+    let invalid_report = json!({"kind":"rendererSettings","bot":"b","op":"save",
+        "revision":0,"patch":{"ask":["send"],"dailyReport":{"enabled":"invalid"}}});
+    assert_eq!(
+        act(&mut db, "one", invalid_report).unwrap_err(),
+        "Invalid report setting"
+    );
+    assert_eq!(allowed_actions(&db, "chat").unwrap(), ["merge"]);
+    assert_eq!(version(&db, "b").unwrap(), 0);
+}

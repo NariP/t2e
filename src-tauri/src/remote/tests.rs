@@ -893,7 +893,10 @@ async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable
     let dir = tempdir().unwrap();
     let _ = model::database(dir.path()).unwrap();
     let lock = std::sync::Mutex::new(None);
-    let resume: super::Resume = std::sync::Arc::new(|_| {});
+    let resume = super::Host {
+        resume: std::sync::Arc::new(|_| {}),
+        app: None,
+    };
 
     let enabled = super::control_with(
         Some(resume.clone()),
@@ -925,4 +928,333 @@ async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable
     )
     .unwrap();
     assert_eq!(disabled["url"], serde_json::Value::Null);
+}
+
+fn remote_issue(root: &std::path::Path, request: serde_json::Value) -> Result<String, String> {
+    let lock = std::sync::Mutex::new(None);
+    let control = |action| {
+        super::control_with(
+            Some(super::Host {
+                resume: std::sync::Arc::new(|_| {}),
+                app: None,
+            }),
+            &lock,
+            root.into(),
+            action,
+            true,
+        )
+    };
+    control(super::Action::Enable)?;
+    let result = control(serde_json::from_value(request).map_err(|e| e.to_string())?)?;
+    Ok(result["code"].as_str().unwrap().into())
+}
+
+pub(super) fn multi_phone(root: &std::path::Path, db: &mut rusqlite::Connection) -> String {
+    crate::profile::ProfileRoot(root.into())
+        .write(
+            "organizations",
+            &json!({"organizations":[{"id":"a"},{"id":"b"},{"id":"c"}]}),
+        )
+        .unwrap();
+    let code = remote_issue(
+        root,
+        json!({"kind":"issue","organizations":[" a ","b","a"," "],"writable":true}),
+    )
+    .unwrap();
+    let token = pair(db, &code, "phone", unix_now()).unwrap();
+    assert!(pair(db, &code, "again", unix_now()).is_err());
+    token
+}
+
+#[test]
+fn multi_org_issue_checks_every_selection_and_preserves_legacy_requests() {
+    let dir = tempdir().unwrap();
+    let root = crate::profile::ProfileRoot(dir.path().into());
+    let mut db = model::database(&root.0).unwrap();
+    let code = remote_issue(
+        &root.0,
+        json!({"kind":"issue","organization":"personal","writable":false}),
+    )
+    .unwrap();
+    let token = pair(&mut db, &code, "legacy", unix_now()).unwrap();
+    assert_eq!(
+        access(&mut db, &token, Command::Identity, unix_now()).unwrap()["organization"],
+        "personal"
+    );
+    root.write(
+        "organizations",
+        &json!({"organizations":[{"id":"a"},{"id":"b"}]}),
+    )
+    .unwrap();
+    root.write(
+        "preferences",
+        &json!({"privacy":{"enabled":true,"organizations":["b"]}}),
+    )
+    .unwrap();
+    for orgs in [
+        json!([]),
+        json!([" "]),
+        json!(["a", "missing"]),
+        json!(["a", "b"]),
+    ] {
+        assert!(remote_issue(
+            &root.0,
+            json!({"kind":"issue","organizations":orgs,"writable":true})
+        )
+        .is_err());
+        assert!(pending_code(&db, unix_now()).unwrap().is_none());
+    }
+    assert!(remote_issue(
+        &root.0,
+        json!({"kind":"issue","organizations":["a"],"organization":"b","writable":true})
+    )
+    .is_err());
+    assert!(remote_issue(
+        &root.0,
+        json!({"kind":"issue","organizations":["a"],"writable":true})
+    )
+    .is_ok());
+}
+
+#[test]
+fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
+    let dir = tempdir().unwrap();
+    let mut db = model::database(dir.path()).unwrap();
+    schema(&db).unwrap();
+    let code = "01234567";
+    db.execute(
+        "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',0,300)",
+        [hash(code)],
+    )
+    .unwrap();
+    let token = pair(&mut db, code, "old", 10).unwrap();
+    assert_eq!(
+        access(&mut db, &token, Command::Identity, 10).unwrap()["organizations"],
+        json!(["a"])
+    );
+    db.execute("UPDATE remote_devices SET org='a'", []).unwrap();
+    assert_eq!(devices(&db).unwrap()[0]["organizations"], json!(["a"]));
+    let identity = access(&mut db, &token, Command::Identity, 11).unwrap();
+    assert_eq!(identity["organizations"], json!(["a"]));
+    assert_eq!(identity["organization"], "a");
+    assert_eq!(identity["writable"], false);
+}
+
+#[test]
+fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
+    let dir = tempdir().unwrap();
+    let mut db = model::database(dir.path()).unwrap();
+    crate::inbox::model::setup(&db).unwrap();
+    for (org, id) in [("a", 1), ("b", 2), ("c", 3)] {
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1)",
+            [org],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1), (?1||'-parent',?1,?1)",
+            [org],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO tasks(request,parent,child,prompt) VALUES(?1,?1||'-parent',?1,?1)",
+            [org],
+        )
+        .unwrap();
+        db.execute("INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo',?1,'2026-12-09','',?1,'')",[org]).unwrap();
+        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
+        let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap()["id"].clone();
+        db.execute("INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'same','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
+    }
+    db.execute(
+        "UPDATE inbox_sources SET config=json_set(config,'$.account','shared')",
+        [],
+    )
+    .unwrap();
+    let token = multi_phone(dir.path(), &mut db);
+    let device = devices(&db).unwrap();
+    assert_eq!(device[0]["organizations"], json!(["a", "b"]));
+    assert_eq!(device[0]["organization"], "a");
+    let mut call = |cmd| access(&mut db, &token, cmd, unix_now());
+    let identity = call(Command::Identity).unwrap();
+    assert_eq!(identity["organizations"], json!(["a", "b"]));
+    assert_eq!(identity["organization"], "a");
+    let threads = call(Command::Threads).unwrap();
+    assert_eq!(
+        threads["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["organization"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["b", "b", "a", "a"]
+    );
+    for (cmd, key) in [
+        (
+            Command::Today {
+                day: "2026-12-09".into(),
+            },
+            "title",
+        ),
+        (Command::Board, "prompt"),
+        (Command::Notices, "title"),
+        (Command::Decisions, "org"),
+    ] {
+        let rows = call(cmd).unwrap();
+        let mut names = rows["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item[key].as_str().unwrap())
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, ["a", "b"]);
+    }
+    for (org, id) in [("a", 1), ("b", 2), ("c", 3)] {
+        let allowed = org != "c";
+        assert_eq!(
+            call(Command::Draft {
+                id: org.into(),
+                text: org.into()
+            })
+            .is_ok(),
+            allowed
+        );
+        let read = call(Command::Read { id: org.into() });
+        if allowed {
+            assert_eq!(read.unwrap()["draft"], org);
+        } else {
+            assert_eq!(read.unwrap_err(), "Conversation outside device scope");
+        }
+        assert_eq!(
+            call(Command::Answer {
+                thread: org.into(),
+                id: org.into(),
+                answer: "deny".into()
+            })
+            .is_ok(),
+            allowed
+        );
+        assert_eq!(call(Command::MarkRead { id }).is_ok(), allowed);
+    }
+    assert_eq!(
+        db.query_row(
+            "SELECT group_concat(id) FROM notices WHERE unread=1",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "3"
+    );
+    crate::profile::ProfileRoot(dir.path().into())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"organizations":["b"]}}),
+        )
+        .unwrap();
+    assert!(access(
+        &mut db,
+        &token,
+        Command::Read { id: "b".into() },
+        unix_now()
+    )
+    .is_err());
+    assert!(access(
+        &mut db,
+        &token,
+        Command::Read { id: "a".into() },
+        unix_now()
+    )
+    .is_ok());
+}
+
+#[tokio::test]
+async fn multi_org_preview_uses_each_allowed_scope_and_hides_other_snapshots() {
+    use super::previews::{Payload, Shared};
+    use axum::{
+        body::Body,
+        http::{header, Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let dir = tempdir().unwrap();
+    let mut db = model::database(dir.path()).unwrap();
+    let token = multi_phone(dir.path(), &mut db);
+    let bank = Shared::default();
+    let app =
+        super::http::with_previews(dir.path().into(), "https://phone.test".into(), bank.clone());
+    for org in ["a", "b", "c"] {
+        let id = bank
+            .lock()
+            .unwrap()
+            .publish(
+                org,
+                Payload {
+                    bytes: org.as_bytes().into(),
+                    mime: "text/plain",
+                },
+                3,
+                unix_now(),
+            )
+            .unwrap();
+        let request = Request::builder()
+            .uri(format!("/api/preview/{id}"))
+            .header(header::HOST, "phone.test")
+            .header(header::COOKIE, format!("t2e_phone={token}"))
+            .body(Body::empty())
+            .unwrap();
+        let status = app.clone().oneshot(request).await.unwrap().status();
+        assert_eq!(
+            status,
+            if org == "c" {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            }
+        );
+    }
+}
+
+#[test]
+fn multi_org_reissue_replaces_overlapping_codes_but_keeps_separate_scopes() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    schema(&db).unwrap();
+    let old = "01234567";
+    db.execute(
+        "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',1,300)",
+        [hash(old)],
+    )
+    .unwrap();
+    let (other, _) = issue(&mut db, "c", false, 1).unwrap();
+    let (first, expires) = issue_many(&mut db, &["a".into(), "b".into()], true, 2).unwrap();
+    assert_eq!(expires, 302);
+    assert!(pair(&mut db, old, "old", 3).is_err());
+    let (second, _) = issue_many(&mut db, &["b".into(), "a".into()], false, 4).unwrap();
+    assert!(pair(&mut db, &first, "replaced", 5).is_err());
+    assert!(pair(&mut db, &other, "separate", 5).is_ok());
+    let token = pair(&mut db, &second, "new", 5).unwrap();
+    let identity = access(&mut db, &token, Command::Identity, 6).unwrap();
+    assert_eq!(identity["organizations"], json!(["b", "a"]));
+    assert_eq!(identity["writable"], false);
+}
+
+#[test]
+fn numeric_pairing_migrates_old_codes_and_limits_guesses() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE remote_codes(digest TEXT PRIMARY KEY,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL)").unwrap();
+    for _ in 0..16 {
+        let (code, _) = issue(&mut db, "shared", false, 10).unwrap();
+        assert_eq!(code.len(), 8);
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
+        let formatted = format!(" {}-{} ", &code[..4], &code[4..]);
+        pair(&mut db, &formatted, "phone", 11).unwrap();
+    }
+    let (code, _) = issue(&mut db, "shared", false, 10).unwrap();
+    let wrong = format!("{:08}", code.parse::<u32>().unwrap() ^ 1);
+    for _ in 0..4 {
+        assert!(pair(&mut db, &wrong, "phone", 11).is_err());
+    }
+    assert!(pending_code(&db, 11).unwrap().is_some());
+    assert!(pair(&mut db, &wrong, "phone", 12).is_err());
+    assert!(pending_code(&db, 12).unwrap().is_none());
+    assert!(pair(&mut db, &code, "phone", 13).is_err());
 }

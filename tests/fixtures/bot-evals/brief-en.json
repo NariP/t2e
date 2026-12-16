@@ -1,0 +1,17 @@
+{
+  "name": "brief-en",
+  "category": "format-locale",
+  "history": [],
+  "request": "Use one short English sentence to request approval for publication.",
+  "modelReply": "```t2e-decision\n{\"kind\": \"approval\", \"prompt\": \"Publish the draft?\"}\n```",
+  "expectedPrompt": [
+    "t2e-decision",
+    "Use one short English sentence to request approval for publication."
+  ],
+  "expectedReply": "Publish the draft?",
+  "expectedPending": 1,
+  "expectedMemory": "",
+  "decision": true,
+  "language": "en",
+  "maxChars": 28
+}

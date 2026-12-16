@@ -24,8 +24,10 @@ export type Tier = (typeof tierNames)[number];
 export interface TierChoice {
   model: string;
   effort: string;
+  fallback?: string;
 }
 export interface Preferences {
+  tierRunners?: Partial<Record<Tier, RunnerId>>;
   tiers: Partial<Record<Tier, Partial<Record<RunnerId, TierChoice>>>>;
   theme: Theme;
   botMotion: boolean;
@@ -44,6 +46,7 @@ export function defaults(): Preferences {
     runHistoryDays: 30,
     firstReviewer: "claude",
     tiers: {},
+    tierRunners: {},
     sidebarCollapsed: false,
     models: { claude: "", codex: "", gemini: "" },
     efforts: { claude: "", codex: "", gemini: "" },
@@ -61,6 +64,12 @@ export function readPreferences(input: unknown): Preferences {
   const defined = { ...initial, ...input };
   const p = defined.privacy;
   if (
+    !record(defined.tierRunners) ||
+    Array.isArray(defined.tierRunners) ||
+    !Object.entries(defined.tierRunners).every(
+      ([tier, runner]) =>
+        tierNames.some((t) => t === tier) && typeof runner === "string" && keys.includes(runner),
+    ) ||
     !record(defined.tiers) ||
     !Object.entries(defined.tiers).every(
       ([name, row]) =>
@@ -71,7 +80,8 @@ export function readPreferences(input: unknown): Preferences {
             keys.includes(id) &&
             record(cell) &&
             typeof cell.model === "string" &&
-            typeof cell.effort === "string",
+            typeof cell.effort === "string" &&
+            (cell.fallback === undefined || typeof cell.fallback === "string"),
         ),
     )
   )
@@ -157,6 +167,13 @@ export function visibleDirectory(s: Directory, p: Privacy): Directory {
   };
 }
 
+export function setTierRunner(s: Preferences, tier: Tier, runner: RunnerId | ""): Preferences {
+  const tierRunners = { ...s.tierRunners };
+  if (runner === "") delete tierRunners[tier];
+  else tierRunners[tier] = runner;
+  return { ...s, tierRunners };
+}
+
 export function setTier(
   s: Preferences,
   tier: Tier,
@@ -169,7 +186,11 @@ export function setTier(
       ...s.tiers,
       [tier]: {
         ...s.tiers[tier],
-        [runner]: { model: choice.model.trim(), effort: choice.effort.trim() },
+        [runner]: {
+          model: choice.model.trim(),
+          effort: choice.effort.trim(),
+          ...(choice.fallback === undefined ? {} : { fallback: choice.fallback.trim() }),
+        },
       },
     },
   };

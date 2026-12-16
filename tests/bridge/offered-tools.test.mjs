@@ -3,9 +3,11 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   botChatActions,
+  browserEnvironmentError,
   claudeToolNames,
   description,
   dynamicTool,
+  fixedRules,
   isAction,
   needsAppToolApproval,
   offer,
@@ -212,7 +214,10 @@ test("notification tools come from the app: reads run directly, rule and source 
   }
   for (const action of ["add", "remove"])
     assert.equal(needsAppToolApproval("notice_rules", { action }), true, action);
-  for (const action of ["pause", "resume"])
+  assert.equal(needsAppToolApproval("notification_sources", { action: "candidates" }), false);
+  const sourceTool = declared.find((tool) => tool.name === "notification_sources");
+  assert.deepEqual(sourceTool.batch.actions, ["", "list", "candidates"]);
+  for (const action of ["register", "remove", "pause", "resume", "sync", "collector"])
     assert.equal(needsAppToolApproval("notification_sources", { action }), true, action);
   assert.equal(needsAppToolApproval("inbox_reply", { noticeId: 1, text: "hi" }), false);
   assert.equal(needsAppToolApproval("telegram_read", {}), false);
@@ -326,4 +331,41 @@ test("tool approval readOnlyActions, botChat membership, and profile settings fl
     needsAppToolApproval("settings", { changes: [{ key: "profile.claude", value: "work" }] }),
     false,
   );
+});
+
+test("bot chats can inspect both browsers and still need approval for writes", () => {
+  offer(["browser", "chrome_profile", "terminal"], declared, true);
+  for (const [name, read] of [
+    ["browser", "snapshot"],
+    ["chrome_profile", "status"],
+  ]) {
+    assert.equal(botChatActions.has(name), true, name);
+    assert.ok(isAction(name), name);
+    assert.equal(toolHelp(name).guide, "web");
+    assert.equal(needsAppToolApproval(name, { action: read }), false);
+    assert.equal(needsAppToolApproval(name, { action: "open" }), true);
+  }
+  assert.equal(isAction("terminal"), false);
+  assert.match(fixedRules({ botChat: true }), /never with shell open/i);
+});
+
+test("web guidance names the isolated browser and paired Chrome tools only", () => {
+  offerAsApp(["browser", "chrome_profile", "desktop", "open_links"]);
+  const web = toolHelp("web").instructions;
+  for (const text of [
+    web,
+    description(),
+    toolHelp("computer").instructions,
+    browserEnvironmentError("chrome"),
+  ]) {
+    assert.match(text, /\bbrowser\b/u);
+    assert.match(text, /\bchrome_profile\b/u);
+    assert.doesNotMatch(text, /playwright_browser|agent_browser/u);
+  }
+  assert.match(web, /WebView/u);
+  assert.match(web, /receipts/u);
+  assert.match(web, /grouped/u);
+  assert.doesNotMatch(toolHelp("open_links").instructions, /playwright_browser|agent_browser/u);
+  offer(undefined, declared);
+  assert.ok(!isAction("playwright_browser") && !isAction("agent_browser"));
 });

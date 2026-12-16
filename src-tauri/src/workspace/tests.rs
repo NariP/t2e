@@ -778,7 +778,7 @@ fn retry_and_cancel_update_the_sender_delivery_receipt() {
 }
 
 #[test]
-fn only_a_confirmed_subscription_limit_switches_to_the_other_runner_once() {
+fn only_a_confirmed_subscription_limit_triggers_fallback_to_each_remaining_runner_once() {
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
     let id = action(
@@ -801,20 +801,19 @@ fn only_a_confirmed_subscription_limit_switches_to_the_other_runner_once() {
         Err(crate::workspace::USAGE_LIMIT.into())
     });
     assert!(failure.is_err());
-    let mut tries = 0;
+    let mut tries = Vec::new();
     followups::drain(
         &mut db,
         &id,
         |db, r, next| {
-            tries += 1;
-            assert_eq!(next.runner, crate::onboarding::RunnerId::Codex);
+            tries.push(next.runner.name());
             assert_eq!(next.model, "");
             super::turn_with_options(db, r, &next, |_| Err(crate::workspace::USAGE_LIMIT.into()))
         },
         || {},
     )
     .unwrap();
-    assert_eq!(tries, 1);
+    assert_eq!(tries, ["codex", "gemini"]);
     let rows = lookup(&db, json!({"kind":"messages","id":id}));
     assert_eq!(
         rows.as_array()
@@ -1634,3 +1633,50 @@ fn p0_foundation_migrates_memories_fts5_context_sections_and_open_threads() {
     let items = crate::today::open_threads::list(&db, "personal", &[]).unwrap();
     assert!(items.is_empty());
 }
+
+#[test]
+fn renderer_index_prioritizes_pending_task_decisions_until_resolved() {
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('builder','bot','Builder','shared'),('project','project','Project','shared');
+         INSERT INTO threads(id,space,title) VALUES('parent','builder','Chat'),('child','project','Task');
+         INSERT INTO tasks(request,parent,child,prompt) VALUES('job','parent','child','Task');
+         INSERT INTO deliveries(request,thread,text,state) VALUES('job','child','Task','submitted');
+         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         VALUES('ask','child','job','job','approval','Check changes','[]','{}');",
+    ).unwrap();
+    let pending = conditional_query(&db, Query::RendererIndex, true, None).unwrap();
+    fn task(index: &Value) -> &Value {
+        index["rows"]["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "child")
+            .unwrap()
+    }
+    assert_eq!(task(&pending)["botId"], "builder");
+    assert_eq!(task(&pending)["status"], "waiting");
+    let approvals = pending["rows"]["approvals"].as_array().unwrap();
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0]["id"], "ask");
+    assert_eq!(approvals[0]["thread"], "child");
+    assert_eq!(approvals[0]["prompt"], "Check changes");
+    db.execute(
+        "UPDATE thread_decisions SET state='approved' WHERE id='ask'",
+        [],
+    )
+    .unwrap();
+    let resolved = conditional_query(
+        &db,
+        Query::RendererIndex,
+        true,
+        pending["revision"].as_str(),
+    )
+    .unwrap();
+    assert_eq!(task(&resolved)["status"], "running");
+    assert_eq!(resolved["rows"]["approvals"], json!([]));
+}
+
+#[path = "recovery_tests.rs"]
+mod recovery_tests;

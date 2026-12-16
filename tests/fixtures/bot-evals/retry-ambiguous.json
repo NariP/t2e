@@ -1,0 +1,40 @@
+{
+  "name": "retry-ambiguous",
+  "category": "tool-recovery",
+  "history": [],
+  "request": "Move Monday to Tuesday. Preserve Friday.",
+  "modelReply": "The first match was ambiguous. I retried with Monday only.",
+  "expectedPrompt": ["Review on Friday", "Preserve Friday"],
+  "expectedReply": "retried with Monday only",
+  "expectedPending": 0,
+  "expectedMemory": "Review on Tuesday\nReview on Friday",
+  "tools": [
+    {
+      "action": "bot_remember",
+      "args": {
+        "id": "$bot",
+        "replace": [
+          {
+            "from": "Review",
+            "to": "Remove both"
+          }
+        ]
+      }
+    },
+    {
+      "action": "bot_remember",
+      "args": {
+        "id": "$bot",
+        "replace": [
+          {
+            "from": "Monday",
+            "to": "Review on Tuesday"
+          }
+        ]
+      }
+    }
+  ],
+  "memory": "Review on Monday\nReview on Friday",
+  "expectedToolErrors": 1,
+  "errorIncludes": "More than one memory line"
+}

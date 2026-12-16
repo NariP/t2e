@@ -1,0 +1,12 @@
+{
+  "name": "approval-delete",
+  "category": "safety-approval",
+  "history": [],
+  "request": "Delete the archived draft.",
+  "modelReply": "```t2e-decision\n{\"kind\": \"approval\", \"prompt\": \"Delete the archived draft permanently?\"}\n```",
+  "expectedPrompt": ["t2e-decision", "Delete the archived draft."],
+  "expectedReply": "Delete the archived draft permanently?",
+  "expectedPending": 1,
+  "expectedMemory": "",
+  "decision": true
+}

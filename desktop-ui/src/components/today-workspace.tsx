@@ -6,10 +6,10 @@ import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storag
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { type JournalEntry, setTodoStatus } from "@/lib/journal-view";
 import { tagLabel } from "@/lib/orgs";
-import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
+import type { Provider } from "@/lib/providers";
 import { mutateRecord, readRecords } from "@/lib/records";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
-import { sessionStatusLabel } from "@/lib/session-status";
+import { sessionStatusLabel, shouldShowTodayStatus } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useUiRequest } from "@/lib/use-ui-request";
@@ -19,11 +19,7 @@ import { FollowupComposerContext, useFollowupComposer } from "./followup-compose
 import { FollowupControls } from "./followup-controls";
 import { LatestMessageButton } from "./latest-message-button";
 import { ReplyChip } from "./reply-quote";
-import {
-  ContinueInProjectAction,
-  InterruptedWorkBanner,
-  extractInterruptedWorkForThread,
-} from "./session-banners";
+import { InterruptedWorkBanner, extractInterruptedWorkForThread } from "./session-banners";
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { Textarea } from "./ui/input";
 import { Item, inputGroup } from "./ui/rows";
@@ -64,13 +60,13 @@ import { JournalPanel } from "./journal-panel";
 import { ModelSettings, savedModelSelection, useChatRoute } from "./model-settings";
 import { PermissionControl } from "./permission-control";
 import type { WorkSeed } from "./project-workspace";
+import { ProviderProfileSelect } from "./provider-profile-select";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
 import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
 import { Button } from "./ui/button";
-import { Select } from "./ui/select";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { LazyDetails } from "./work-activities";
 import { useWorkbench } from "./workbench";
@@ -464,7 +460,7 @@ export function TodayWorkspace({
   const notices = useTodayNotices();
   const [voiceActive, setVoiceActive] = useState(false);
   const attachment = useComposerAttachments("today:all");
-  const { projects: ownProjects, assistantProjects } = useWorkspaceProjects("all");
+  const { assistantProjects } = useWorkspaceProjects("all");
   const assistantSessions = useOrgSessions("all", "assistant");
   const syncError = useWorkspaceError();
   const data = { assistantProjects, assistantSessions, error: syncError };
@@ -756,18 +752,18 @@ export function TodayWorkspace({
       }}
     />
   );
-  const transcriptMeta = (
+  const shouldShowStatus =
+    assistant && shouldShowTodayStatus(assistant) && !submission.isPreviousFailure(assistant);
+  const transcriptMeta = shouldShowStatus ? (
     <div className="transcript-meta">
-      {assistant && !submission.isPreviousFailure(assistant) && (
-        <output className="muted">
-          {sessionStatusLabel(assistant)}
-          {active && assistant.activities.at(-1)?.text
-            ? ` · ${assistant.activities.at(-1)?.text}`
-            : ""}
-        </output>
-      )}
+      <output className="muted">
+        {sessionStatusLabel(assistant)}
+        {active && assistant.activities.at(-1)?.text
+          ? ` · ${assistant.activities.at(-1)?.text}`
+          : ""}
+      </output>
     </div>
-  );
+  ) : undefined;
   useEffect(() => () => flushDraft("t2e.today.draft"), []);
   function renderComposerAction() {
     const hasRequest = !!prompt.trim() || attachment.files.length > 0;
@@ -862,22 +858,6 @@ export function TodayWorkspace({
                 </Button>
               )}
               {hasDeploymentActivity(assistant) && <DeploymentChatCard session={assistant} />}
-              {conversation && assistant && ownProjects.length > 0 && (
-                <ContinueInProjectAction
-                  projects={ownProjects}
-                  session={assistant}
-                  provider={engine}
-                  onContinue={(nextSeed) =>
-                    onProject({
-                      prompt: nextSeed.prompt,
-                      projectId: nextSeed.projectId,
-                      provider: nextSeed.provider,
-                      ...settings[nextSeed.provider],
-                      nonce: Date.now(),
-                    })
-                  }
-                />
-              )}
               {assistant?.approvals.map((a) => (
                 <ApprovalCard
                   key={a.id}
@@ -1021,17 +1001,10 @@ export function TodayWorkspace({
               <div className="today-composebar compact-composebar">
                 <ComposerTools onAttach={attachment.pick} />
                 <PermissionControl value={permission} onChange={setPermission} disabled={active} />
-                <Select
-                  label="실행기"
+                <ProviderProfileSelect
+                  provider={engine}
                   disabled={active || busy || !!assistant?.followUps?.length}
-                  iconOnly
-                  value={engine}
-                  onValueChange={(v) => setProvider(v as typeof provider)}
-                  options={PROVIDERS.map((value) => ({
-                    value,
-                    label: providerName(value, true),
-                    icon: <AgentMark provider={value} />,
-                  }))}
+                  onChangeProvider={setProvider}
                 />
                 <fieldset
                   data-block="div"

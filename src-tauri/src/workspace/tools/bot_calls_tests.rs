@@ -631,3 +631,118 @@ fn a_layer_edit_preserves_legacy_sections_and_cannot_smuggle_a_soul_heading() {
     assert!(row["memory"].as_str().unwrap().contains("Review"));
     assert!(row["soul_change_notice"].is_null());
 }
+
+#[test]
+fn bot_run_isolates_only_build_and_reuses_the_original_delegation() {
+    let mut f = fixture();
+    crate::organizations::project_git::tests::repository(f._folders[0].path());
+    let starts = std::cell::RefCell::new(Vec::new());
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &f.db,
+        root: f._profile.path(),
+        thread: "chat",
+        options: &options,
+        read_only: false,
+        notify: &|effect| {
+            if let super::super::Effect::Start { thread, text, .. } = effect {
+                starts
+                    .borrow_mut()
+                    .push((thread.to_owned(), text.to_owned()));
+            }
+        },
+    };
+    let run = |tier: &str| {
+        tool(
+            &ctx,
+            "bot_run",
+            &json!({"requestId":tier,"projectId":f.project,"prompt":"Change code","tier":tier}),
+        )
+    };
+    for tier in ["design", "review"] {
+        let result = run(tier);
+        assert_eq!(result["started"], true, "{result}");
+        assert!(result.get("worktree").is_none());
+        assert_eq!(starts.borrow().last().unwrap().1, "Change code");
+        assert_eq!(count(&f.db, "SELECT count(*) FROM project_worktrees"), 0);
+    }
+    let result = run("build");
+    assert_eq!(result["started"], true, "{result}");
+    let child = result["sessionId"].as_str().unwrap();
+    let branch = format!("bot/{}", &child[..8]);
+    let tree = f
+        ._profile
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("worktrees")
+        .join(child);
+    assert_eq!(
+        result["worktree"],
+        json!({"active":true,"branch":branch,"path":tree})
+    );
+    assert!(tree.join("example").is_file());
+    let again = run("build");
+    assert_eq!(again["started"], false, "{again}");
+    assert_eq!(again["sessionId"], child);
+    assert_eq!(again["worktree"], result["worktree"]);
+    let starts = starts.borrow();
+    assert_eq!(starts.len(), 3);
+    assert_eq!(starts[2].0, child);
+    let text = &starts[2].1;
+    assert!(text.starts_with("Change code\n\n"));
+    assert!(text.contains(tree.to_str().unwrap()));
+    assert!(text.contains(&format!("Commit verified changes to {branch}")));
+    assert!(text.contains("Do not merge directly into main or the base branch"));
+    assert!(text.contains("user approval"));
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM tasks WHERE request='build' AND prompt='Change code'"
+        ),
+        1
+    );
+    let turn = model::Turn {
+        id: child.to_owned(),
+        request: "build".into(),
+        text: text.clone(),
+    };
+    model::turn(&mut f.db, &turn, |ctx| {
+        assert_eq!(ctx.cwd.as_deref(), tree.to_str());
+        Ok("Verified".into())
+    })
+    .unwrap();
+    let draft: String =
+        f.db.query_row("SELECT draft FROM threads WHERE id=?", [child], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(draft, "");
+    let report: String =
+        f.db.query_row(
+            "SELECT body FROM messages WHERE thread='chat' ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(report.contains(&format!("Worktree branch: {branch}")));
+}
+
+#[test]
+fn bot_run_isolates_or_releases_the_slot_without_starting_in_the_source() {
+    let f = fixture();
+    crate::organizations::project_git::tests::repository(f._folders[0].path());
+    std::fs::write(f._profile.path().join("worktrees"), "unavailable").unwrap();
+    let result = call(
+        &f.db,
+        "chat",
+        "bot_run",
+        json!({"requestId":"blocked","projectId":f.project,"prompt":"Change code","tier":"build"}),
+    );
+    assert!(result["error"].is_string(), "{result}");
+    assert_eq!(
+        count(&f.db, "SELECT count(*) FROM tasks WHERE state='ready'"),
+        0
+    );
+}

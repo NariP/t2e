@@ -1,0 +1,182 @@
+import { Button } from "@/components/ui/button";
+import { attempt } from "@/lib/attempt";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
+import { signals } from "@/lib/signals";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useRef, useState } from "react";
+import { type GitHubIdentity, connectGitHub } from "./git-policy";
+import { updateDirectory } from "./store";
+
+type Progress = { id: string } & (
+  | { state: "starting" | "cancelled" }
+  | { state: "waiting_browser"; code: string; url: string }
+  | { state: "open_failed" }
+  | { state: "failed"; message: string }
+  | ({ state: "succeeded" } & GitHubIdentity)
+);
+
+const cancel = (id: string) => invoke<void>("gh_login_cancel", { id });
+
+export function GitHubLogin({
+  org,
+  ko,
+  busy,
+  onBusy,
+}: { org: string; ko: boolean; busy: boolean; onBusy: (busy: boolean) => void }) {
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const session = useRef<{ id?: string; stop?: () => void } | null>(null);
+  useEffect(
+    () => () => {
+      const login = session.current;
+      session.current = null;
+      login?.stop?.();
+      if (login?.id) ignoreOptional(cancel(login.id));
+    },
+    [],
+  );
+  const fail = (cause: unknown) => {
+    const fallback = ko ? "GitHub에 연결하지 못했어요." : "Could not connect to GitHub.";
+    if (typeof cause === "string" && cause.includes("brew install gh")) {
+      setError(
+        ko ? cause : "Install GitHub CLI with brew install gh or add a PAT in Accounts & Vault.",
+      );
+    } else setError(errorMessage(cause, fallback, ko ? "ko" : "en"));
+  };
+  async function start() {
+    if (session.current) return;
+    const login: { id?: string; stop?: () => void } = {};
+    session.current = login;
+    setError("");
+    setCopied(false);
+    onBusy(true);
+    const buffered: Progress[] = [];
+    function finish() {
+      login.stop?.();
+      if (session.current !== login) return;
+      session.current = null;
+      setProgress(null);
+      onBusy(false);
+    }
+    function receive(event: Progress) {
+      if (session.current !== login) return;
+      if (!login.id) {
+        buffered.push(event);
+        return;
+      }
+      if (event.id !== login.id) return;
+      if (event.state === "open_failed") {
+        setError(
+          ko
+            ? "인증 페이지를 열 수 없어요. 브라우저를 확인한 뒤 다시 열어 주세요."
+            : "Check your browser and reopen the verification page.",
+        );
+        return;
+      }
+      if (event.state === "succeeded") {
+        setError("");
+        login.stop?.();
+        login.stop = undefined;
+        session.current = null;
+        setProgress(null);
+        void attempt(
+          async () => {
+            await updateDirectory((s) => connectGitHub(s, org, event));
+            signals.vaultChange.send();
+          },
+          fail,
+          () => onBusy(false),
+        );
+      } else if (event.state === "failed" || event.state === "cancelled") {
+        if (event.state === "failed") fail(event.message);
+        finish();
+      } else setProgress(event);
+    }
+    await attempt(
+      async () => {
+        login.stop = await listen<Progress>("t2e:gh-login", ({ payload }) => receive(payload));
+        if (session.current !== login) {
+          login.stop();
+          return;
+        }
+        const started = await invoke<{ id: string }>("gh_login_start", {
+          organizationId: org,
+          host: "github.com",
+        });
+        login.id = started.id;
+        if (session.current !== login) {
+          await cancel(started.id);
+          return;
+        }
+        setProgress({ id: started.id, state: "starting" });
+        for (const event of buffered) receive(event);
+      },
+      (cause) => {
+        fail(cause);
+        finish();
+      },
+    );
+  }
+  const copyLabel = ko ? "코드 복사" : "Copy code";
+  const copiedLabel = ko ? "복사됨" : "Copied";
+  const waiting = progress?.state === "waiting_browser" ? progress : null;
+  return (
+    <div className="flex flex-col items-start gap-2">
+      {!progress && (
+        <Button variant="outline" disabled={busy} onClick={() => void start()}>
+          {ko ? "GitHub로 로그인 (gh)" : "Sign in with GitHub (gh)"}
+        </Button>
+      )}
+      {progress?.state === "starting" && (
+        <output>{ko ? "GitHub 로그인을 준비하고 있어요…" : "Starting GitHub sign-in…"}</output>
+      )}
+      {waiting && (
+        <>
+          <p>
+            {ko ? "GitHub에서 이 일회용 코드를 입력하세요." : "Enter this one-time code on GitHub."}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="font-mono text-base tracking-wide">{waiting.code}</code>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                void attempt(async () => {
+                  await navigator.clipboard.writeText(waiting.code);
+                  setCopied(true);
+                }, fail)
+              }
+            >
+              {copied ? copiedLabel : copyLabel}
+            </Button>
+            <Button
+              title={waiting.url}
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                void attempt(async () => {
+                  await invoke("gh_login_open", { id: waiting.id });
+                  setError("");
+                }, fail)
+              }
+            >
+              {ko ? "인증 페이지 열기" : "Open verification page"}
+            </Button>
+          </div>
+        </>
+      )}
+      {progress && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => void attempt(() => cancel(progress.id), fail)}
+        >
+          {ko ? "로그인 취소" : "Cancel sign-in"}
+        </Button>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}

@@ -365,6 +365,7 @@
 }
 .model-tier-table {
   display: flex;
+  overflow-x: auto;
   flex-direction: column;
   width: 100%;
   white-space: normal;
@@ -382,7 +383,7 @@
 .model-tier-head,
 .model-tier-row {
   display: grid;
-  grid-template-columns: minmax(140px, 1.1fr) 1fr 1fr 1fr;
+  grid-template-columns: minmax(120px, 1.1fr) minmax(120px, 1fr) repeat(3, minmax(96px, 1fr));
   gap: 12px;
   align-items: start;
 }
@@ -424,6 +425,7 @@
 }
 .model-tier-cell .select-trigger {
   width: auto;
+  max-width: 100%;
   min-width: 96px;
   min-height: 32px;
   padding: 4px 8px;
@@ -434,6 +436,7 @@
 }
 .model-tier-fallback {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   flex-basis: 100%;

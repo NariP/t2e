@@ -1,15 +1,39 @@
 <!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>T2E Browser</title>
-<link rel="stylesheet" href="popup.css">
-<main>
-  <h1>T2E Browser</h1>
-  <p role="status" id="status"></p>
-  <form id="pair"><label>Code from T2E <input name="code" autocomplete="off" required maxlength="32"></label><button>Pair profile</button></form>
-  <div id="controls" hidden><button id="allowGroups">Allow conversation tab groups</button><button id="inspect">Review this tab</button><div id="page-actions"></div><button id="shareTab">Share current site with T2E</button><button id="pause">Pause</button><button id="resume">Resume</button><button id="revoke">Disconnect</button></div>
-  <p role="alert" id="error"></p>
-</main>
-<script type="module" src="popup.mjs"></script>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>T2E 연결</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header>
+      <img src="icon.png" alt="T2E" width="28" height="28">
+      <h1>T2E Browser</h1>
+      <p role="status" id="status">확인 중…</p>
+    </header>
+    <form id="pair">
+      <label>
+        T2E 연결 코드
+        <input name="code" autocomplete="off" required maxlength="32" spellcheck="false" autocapitalize="none">
+      </label>
+      <button class="primary" type="submit">티투이에 연결</button>
+      <p>연결한 Chrome 프로필에서 요청한 웹 작업을 수행해요. 다른 앱이나 활성 탭을 앞으로 가져오지 않아요.</p>
+    </form>
+    <div id="controls" hidden>
+      <button id="inspect" class="primary">이 탭 검토</button>
+      <div id="page-actions"></div>
+      <button id="shareTab">현재 사이트 공유</button>
+      <button id="allowGroups">대화 탭 그룹 허용</button>
+      <div class="actions">
+        <button id="pause">일시정지</button>
+        <button id="resume">다시 연결</button>
+        <button id="revoke">연결 해제</button>
+      </div>
+    </div>
+    <p role="alert" id="error"></p>
+  </main>
+  <script type="module" src="popup.mjs"></script>
+</body>
 </html>

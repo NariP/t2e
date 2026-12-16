@@ -1,0 +1,14 @@
+{
+  "name": "brief-ko",
+  "category": "format-locale",
+  "history": [],
+  "request": "한국어로 한 줄만. 초안을 전송할까요?",
+  "modelReply": "```t2e-decision\n{\"kind\": \"approval\", \"prompt\": \"초안을 전송할까요?\"}\n```",
+  "expectedPrompt": ["t2e-decision", "한국어로 한 줄만. 초안을 전송할까요?"],
+  "expectedReply": "초안을 전송할까요?",
+  "expectedPending": 1,
+  "expectedMemory": "",
+  "decision": true,
+  "language": "ko",
+  "maxChars": 24
+}

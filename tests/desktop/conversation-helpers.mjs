@@ -96,6 +96,22 @@ export function dom(view) {
         ),
       prefix,
     );
+  async function chooseRunner(name) {
+    const trigger = await buttonStarting("실행기 선택");
+    trigger.click();
+    const item = await until(
+      () =>
+        view.doc.querySelector(
+          `[aria-label="실행기 및 프로필"] section[aria-label="${name}"] button:enabled`,
+        ),
+      `${name} profile`,
+    );
+    item.click();
+    await until(
+      () => trigger.getAttribute("aria-label") === `실행기 선택: ${name}`,
+      `${name} chosen`,
+    );
+  }
   async function choose(prefix, option) {
     const trigger = await until(
       () =>
@@ -186,6 +202,7 @@ export function dom(view) {
     click,
     buttonStarting,
     choose,
+    chooseRunner,
     permission,
     composer,
     send,

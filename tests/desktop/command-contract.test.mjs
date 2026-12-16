@@ -23,6 +23,9 @@ test("the audit includes direct, polled, conditional and forwarded commands", as
     ["read_app_data", "lib/records.ts"],
     ["submit_followup", "components/remote-app.tsx"],
     ["prioritize_followup", "components/followup-controls.tsx"],
+    ["gh_login_start", "features/organizations/GitHubLogin.tsx"],
+    ["gh_login_cancel", "features/organizations/GitHubLogin.tsx"],
+    ["gh_login_open", "features/organizations/GitHubLogin.tsx"],
     ["chrome_pair_start", "features/onboarding/bridge.ts"],
   ])
     assert.ok(

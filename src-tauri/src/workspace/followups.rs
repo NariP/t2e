@@ -91,6 +91,13 @@ pub fn control(
                 params![new, original],
             )
             .map_err(error)?;
+            if super::table_exists(db, "restart_resume_links")? {
+                db.execute(
+                    "UPDATE restart_resume_links SET target=? WHERE target=? AND thread=?",
+                    params![new, original, thread],
+                )
+                .map_err(error)?;
+            }
             db.execute(
                 "UPDATE thread_decisions SET resume=? WHERE resume=?",
                 params![new, original],

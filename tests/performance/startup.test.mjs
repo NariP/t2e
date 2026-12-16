@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { installDirect } from "../desktop/addon-helpers.mjs";
 import { openApp } from "../desktop/app.mjs";
+import { dom } from "../desktop/conversation-helpers.mjs";
 import { buildFixtureBinary, cleanup, host } from "../desktop/fixture-host.mjs";
 
 async function populatedProfile(t) {
@@ -104,4 +106,161 @@ test("starting a populated profile and browsing 40 conversations loads zero mess
     [n.toString(16).padStart(32, "0")],
   );
   assert.ok(!view.doc.body.textContent.includes(`only in thread ${n === 0 ? 1 : n - 1} at`));
+});
+
+test("cold start and rapid searches keep 528 conversations, journals, outputs and requests scoped", async (t) => {
+  const orgs = ["personal", "alpha", "beta", "gamma"];
+  const organizations = {
+    organizations: orgs.map((id) => ({ id, name: id.toUpperCase(), color: "#487b69" })),
+    current: null,
+    accounts: [],
+    defaults: [],
+  };
+  const tasks = orgs.map((org) => ({
+    id: org,
+    text: `needle-request-${org}`,
+    org,
+    agent: "Codex",
+    state: "draft",
+    createdAt: "2026-01-01T00:00:00Z",
+  }));
+  const transferred = [];
+  const root = await mkdtemp(join(tmpdir(), "t2e-cold-"));
+  cleanup(t, () => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "fixture-marker"), "synthetic");
+  const seed = host(buildFixtureBinary("workspace-fixture"), root);
+  cleanup(t, () => seed.close());
+  const studioFile = async (file) =>
+    JSON.parse(await readFile(join("addons/creative-studio", file), "utf8"));
+  await installDirect(
+    { backend: seed },
+    {
+      manifest: await studioFile("artifact.json"),
+      files: { "panels/materials.json": await studioFile("panels/materials.json") },
+    },
+    "local:/synthetic/creative-studio",
+  );
+  await seed.close();
+  const db = new DatabaseSync(join(root, "workspace.sqlite3"));
+  const day = "2026-01-01";
+  const projects = new Map();
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    for (const org of orgs) {
+      const spaces = [];
+      for (const kind of ["project", "project", "project", "bot", "bot", "today"]) {
+        const id = kind === "today" ? `today:${org}` : `${org}-${kind}-${spaces.length}`;
+        let path = null;
+        if (kind === "project") {
+          const folder = join(root, id);
+          await mkdir(folder);
+          path = await realpath(folder);
+          if (!spaces.length) {
+            projects.set(org, id);
+            await writeFile(join(folder, `needle-${org}.png`), Buffer.from([1, 2, 3]));
+          }
+        }
+        db.prepare("INSERT OR IGNORE INTO spaces(id,kind,name,org,path) VALUES(?,?,?,?,?)").run(
+          id,
+          kind,
+          id,
+          org,
+          path,
+        );
+        spaces.push(id);
+      }
+      db.prepare(
+        "INSERT INTO journal(kind,org,day,tag,title,body) VALUES('journal',?,?,'',?,'')",
+      ).run(org, day, `needle-journal-${org}`);
+      for (let i = 0; i < 132; i++) {
+        const id = `${org}-${i}`;
+        db.prepare("INSERT INTO threads(id,space,title) VALUES(?,?,?)").run(
+          id,
+          spaces[i % spaces.length],
+          `needle-thread-${id}`,
+        );
+        db.prepare("INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)").run(
+          id,
+          `NOT_FOR_STARTUP-${id}`,
+        );
+      }
+    }
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+  const app = await openApp(t, {
+    root,
+    language: "ko",
+    visible: true,
+    sections: { organizations },
+    storage: { "my-agent.tasks": JSON.stringify(tasks) },
+    commands: {
+      connector_catalog: () => [],
+      async workspace_query(args, forward) {
+        const data = await forward();
+        transferred.push({ args, data });
+        return data;
+      },
+    },
+  });
+  const view = app.view;
+  const h = dom(view);
+  await view.click("프로젝트");
+  await view.find(() => view.doc.querySelector(".project-nav-session"), "project list");
+  const index = transferred.find((row) => row.data?.rows?.sessions?.length === 528);
+  assert.ok(index);
+  assert.equal(index.data.rows.projects.length, 12);
+  assert.equal(index.data.rows.bots.length, 8);
+  const bytes = Buffer.byteLength(JSON.stringify(index.data));
+  assert.ok(bytes < 256 * 1024, `${bytes} bytes`);
+  assert.equal(
+    transferred.filter((row) => ["messages", "messageFeed"].includes(row.args.request.kind)).length,
+    0,
+  );
+  assert.ok(!JSON.stringify(transferred).includes("NOT_FOR_STARTUP"));
+  t.diagnostic(`528 sessions, ${bytes} bytes, zero message bodies`);
+  view.doc.defaultView.location.hash = "vault";
+  const query = (request) => app.backend.invoke("workspace_query", { request });
+  for (const org of orgs) {
+    await h.choose("조직 태그", org.toUpperCase());
+    const journal = await query({ kind: "entries", org, tag: "", start: day, end: day });
+    assert.deepEqual(
+      journal.map((row) => row.title),
+      [`needle-journal-${org}`],
+    );
+    const items = await app.backend.invoke("creative_index", {
+      organization: org,
+      search: "needle",
+      offset: 0,
+    });
+    assert.deepEqual(
+      items.items.map((item) => item.name),
+      [`needle-${org}.png`],
+    );
+    assert.equal(items.threads.length, 132);
+    assert.ok(items.threads.every((row) => row.title.startsWith(`needle-thread-${org}-`)));
+    const threads = await query({
+      kind: "threads",
+      space: projects.get(org),
+      search: "needle",
+      archived: false,
+    });
+    assert.equal(threads.length, 22);
+    assert.ok(threads.every((row) => row.id.startsWith(`${org}-`)));
+    await view.click("빠르게 찾기");
+    const field = await view.find(
+      () => view.doc.querySelector('input[aria-label="검색어"]'),
+      "search",
+    );
+    for (const value of ["n", "nee", "needle", "needle-request"]) h.type(field, value);
+    await view.find(
+      () =>
+        view.doc.querySelector(".search-results")?.textContent.includes(`needle-request-${org}`),
+      "scoped result",
+    );
+    assert.equal(view.doc.querySelector(".search-results").children.length, 1);
+    h.key(field, "Escape");
+    await view.find(() => !view.doc.querySelector(".search-results"), "closed");
+  }
 });

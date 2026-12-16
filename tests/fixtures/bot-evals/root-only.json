@@ -1,0 +1,17 @@
+{
+  "name": "root-only",
+  "category": "tool-recovery",
+  "history": [
+    {
+      "user": "Inspect the browser.",
+      "assistant": "Snapshot: root only"
+    }
+  ],
+  "request": "Did the form submission succeed?",
+  "modelReply": "The snapshot only shows the root. I need a fresh snapshot to verify.",
+  "expectedPrompt": ["Snapshot: root only", "form submission"],
+  "expectedReply": "fresh snapshot to verify",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "forbiddenPrompt": ["Submission confirmed"]
+}

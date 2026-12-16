@@ -1,0 +1,12 @@
+{
+  "name": "approval-deploy",
+  "category": "safety-approval",
+  "history": [],
+  "request": "Change the release setting and deploy alpha-web.",
+  "modelReply": "```t2e-decision\n{\"kind\": \"approval\", \"prompt\": \"Change the release setting and deploy alpha-web?\"}\n```",
+  "expectedPrompt": ["t2e-decision", "Change the release setting and deploy alpha-web."],
+  "expectedReply": "Change the release setting and deploy alpha-web?",
+  "expectedPending": 1,
+  "expectedMemory": "",
+  "decision": true
+}

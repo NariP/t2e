@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -18,7 +18,8 @@ struct Context {
     root: PathBuf,
     origin: String,
     previews: super::previews::Shared,
-    resume: std::sync::Arc<dyn Fn(String) + Send + Sync>,
+    host: super::Host,
+    assets: Option<super::assets::Loader>,
 }
 fn deny(code: StatusCode, error: &str) -> Response {
     (code, Json(json!({"error":error}))).into_response()
@@ -28,7 +29,11 @@ async fn protect(State(c): State<Context>, req: Request, next: Next) -> Response
         .headers()
         .get(header::HOST)
         .and_then(|v| v.to_str().ok());
-    let expected = c.origin.strip_prefix("https://");
+    let expected = c.origin.strip_prefix("https://").or_else(|| {
+        c.origin
+            .strip_prefix("http://")
+            .filter(|h| h.starts_with("127.0.0.1:"))
+    });
     let origin = req
         .headers()
         .get(header::ORIGIN)
@@ -52,7 +57,7 @@ async fn protect(State(c): State<Context>, req: Request, next: Next) -> Response
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
     if is_preview {
         h.insert(
             header::CONTENT_SECURITY_POLICY,
@@ -67,7 +72,7 @@ fn session(value: Value, token: &str) -> Response {
 fn with_cookie(mut reply: Response, token: &str) -> Response {
     let header = format!(
         "t2e_phone={token}; SameSite=Strict; HttpOnly; Secure; Path=/api; Max-Age={}",
-        store::TTL
+        if token.is_empty() { 0 } else { store::TTL }
     );
     if let Ok(cookie) = HeaderValue::from_str(&header) {
         reply.headers_mut().insert(header::SET_COOKIE, cookie);
@@ -116,11 +121,16 @@ async fn preview(
             store::Command::Identity,
             store::unix_now(),
         )?;
-        let org = identity["organization"]
-            .as_str()
-            .ok_or("Device disconnected")?;
+        let orgs = identity["organizations"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(&identity["organization"]));
         let mut bank = c.previews.lock().map_err(|_| "Preview unavailable")?;
-        bank.get(&id, org, store::unix_now())
+        let now = store::unix_now();
+        orgs.iter()
+            .filter_map(Value::as_str)
+            .find_map(|org| bank.get(&id, org, now).ok())
+            .ok_or_else(|| "Preview unavailable".to_string())
     })
     .await;
     match result {
@@ -196,7 +206,7 @@ async fn command(
         let mut data = store::access(&mut db, &secret, cmd, store::unix_now())?;
         if let Some((thread,id))=decision {
             let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions d JOIN followups f ON d.resume=f.request AND d.thread=f.thread WHERE d.thread=? AND d.id=? AND d.state='answered' AND f.state='ready')",rusqlite::params![thread,id],|r|r.get(0)).map_err(|e|e.to_string())?;
-            if ready {(c.resume)(thread);}
+            if ready {(c.host.resume)(thread);}
         }
         if deployments {
             super::deploy::require(&c.root)?;
@@ -219,6 +229,79 @@ async fn command(
         ),
     }
 }
+async fn logout(State(c): State<Context>, headers: HeaderMap) -> Response {
+    let Some(token) = device_token(&headers) else {
+        return deny(StatusCode::UNAUTHORIZED, "Pair this phone");
+    };
+    match tokio::task::spawn_blocking(move || store::logout(&database(&c.root)?, &token)).await {
+        Ok(Ok(())) => session(json!({"loggedOut":true}), ""),
+        _ => deny(StatusCode::INTERNAL_SERVER_ERROR, "Logout failed"),
+    }
+}
+async fn rpc(
+    State(c): State<Context>,
+    headers: HeaderMap,
+    body: Result<Json<super::rpc::Request>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(token) = device_token(&headers) else {
+        return deny(StatusCode::UNAUTHORIZED, "Pair this phone");
+    };
+    let secret = token.clone();
+    match tokio::task::spawn_blocking(move || {
+        let mut db = database(&c.root)?;
+        store::schema(&db)?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let device = store::authenticate(&tx, &secret, store::unix_now())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        let Json(request) = body.map_err(|_| "Invalid request")?;
+        super::rpc::dispatch(
+            &c.root,
+            &mut db,
+            &device,
+            &c.host,
+            &c.previews,
+            &c.origin,
+            request,
+        )
+    })
+    .await
+    {
+        Ok(Ok(result)) => session(json!({"result":result}), &token),
+        Ok(Err(error)) if error == "Device disconnected" => {
+            deny(StatusCode::UNAUTHORIZED, "Pair this phone")
+        }
+        Ok(Err(error)) if error == "Invalid request" => {
+            deny(StatusCode::BAD_REQUEST, "Invalid request")
+        }
+        Ok(Err(_)) => deny(
+            StatusCode::FORBIDDEN,
+            "This action is unavailable for this device",
+        ),
+        Err(_) => deny(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Remote service unavailable",
+        ),
+    }
+}
+async fn asset(State(c): State<Context>, uri: axum::http::Uri) -> Response {
+    let Some(loader) = c.assets else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    tokio::task::spawn_blocking(move || {
+        let path = match uri.path() {
+            "/remote/" => "/remote",
+            path => path,
+        };
+        super::assets::serve(&loader, path)
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+}
+#[cfg(test)]
 fn file(content_type: &'static str, bytes: &'static [u8]) -> Response {
     ([(header::CONTENT_TYPE, content_type)], Body::from(bytes)).into_response()
 }
@@ -234,6 +317,7 @@ pub(super) fn with_previews(
 ) -> Router {
     with_resume(root, origin, previews, std::sync::Arc::new(|_| {}))
 }
+#[cfg(test)]
 pub(super) fn with_resume(
     root: PathBuf,
     origin: String,
@@ -244,8 +328,38 @@ pub(super) fn with_resume(
         root,
         origin,
         previews,
-        resume,
+        host: super::Host { app: None, resume },
+        assets: None,
     };
+    routes(legacy(), ctx)
+}
+pub(super) fn with_assets(
+    root: PathBuf,
+    origin: String,
+    previews: super::previews::Shared,
+    assets: super::assets::Loader,
+    host: super::Host,
+) -> Router {
+    let ctx = Context {
+        root,
+        origin,
+        previews,
+        assets: Some(assets),
+        host,
+    };
+    routes(
+        Router::new()
+            .route(
+                "/",
+                get(|| async { axum::response::Redirect::temporary("/remote") }),
+            )
+            .fallback(get(asset)),
+        ctx,
+    )
+}
+#[cfg(test)]
+fn legacy() -> Router<Context> {
+    use axum::response::Html;
     Router::new()
         .route(
             "/remote",
@@ -349,7 +463,15 @@ pub(super) fn with_resume(
                 )
             }),
         )
+}
+fn routes(router: Router<Context>, ctx: Context) -> Router {
+    router
         .route("/api/preview/{id}", get(preview))
+        .route("/api/logout", post(logout))
+        .route(
+            "/api/rpc",
+            post(rpc).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
+        )
         .route("/api/pair", post(pair))
         .route("/api/command", post(command))
         .route("/api/deployments/resolve", post(release))

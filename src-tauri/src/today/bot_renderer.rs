@@ -60,6 +60,19 @@ pub(super) fn settings(
                     };
                 }
                 validate(tx, org, &d)?;
+                if let Some(ask) = patch.get("ask") {
+                    let kinds: Vec<String> = serde_json::from_value(ask.clone())
+                        .map_err(|_| "Unknown approval category.")?;
+                    if kinds.iter().any(|kind| {
+                        !matches!(
+                            kind.as_str(),
+                            "publish" | "merge" | "send" | "delete-outside"
+                        )
+                    }) {
+                        return Err("Unknown approval category.".into());
+                    }
+                    calls::allow(tx, org, bot, &kinds)?;
+                }
                 if let Some(text) = patch["memory"].as_str() {
                     if text.chars().count() > 8000 {
                         return Err("Bot memory is too long.".into());

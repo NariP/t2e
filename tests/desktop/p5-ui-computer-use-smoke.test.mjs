@@ -166,12 +166,12 @@ async function checkPanel(page, name, heading) {
   return panel;
 }
 
-test("slash commands open the swarm board and local insights in switchable workbench tabs", async (t) => {
+test("slash commands open the collaboration board and local insights in switchable workbench tabs", async (t) => {
   const page = await openHome(t);
   const input = composer(page);
   const menu = page.getByRole("listbox", { name: "명령어 선택" });
-  await typeText(input, "/swarm");
-  await menu.getByRole("option").filter({ hasText: "/swarm" }).waitFor();
+  await typeText(input, "/board");
+  await menu.getByRole("option").filter({ hasText: "/board" }).waitFor();
   await input.press("Enter");
   const board = await checkPanel(page, "협업 보드", "협업 보드");
   await board.getByText("활성 프로젝트 대화에서 협업 보드를 열어 주세요.").waitFor();

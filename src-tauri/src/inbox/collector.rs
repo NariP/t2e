@@ -69,13 +69,13 @@ pub fn set_enabled(
     if enabled {
         let exists = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM inbox_sources WHERE org=?)",
+                "SELECT EXISTS(SELECT 1 FROM inbox_sources WHERE org=? AND id NOT IN (SELECT source FROM inbox_paused))",
                 [org],
                 |r| r.get::<_, bool>(0),
             )
             .map_err(error)?;
         if !exists {
-            return Err("Register a source in this organization first".into());
+            return Err("Register or resume a source in this organization first".into());
         }
         configure(true)?;
         db.execute(
@@ -178,13 +178,22 @@ pub fn collector_set(
     organization: String,
     enabled: bool,
 ) -> Result<Value> {
+    ensure_scheduling()?;
+    set_enabled(&root, &organization, enabled, configure)
+}
+
+pub(crate) fn ensure_scheduling() -> Result<()> {
     if !cfg!(target_os = "macos") || isolated() {
         return Err("System scheduling is unavailable in this environment".into());
     }
-    set_enabled(&root, &organization, enabled, |on| {
-        agent::configure(on, &home()?, &std::env::current_exe().map_err(error)?)
-    })
+    Ok(())
 }
+
+pub(crate) fn configure(on: bool) -> Result<()> {
+    ensure_scheduling()?;
+    agent::configure(on, &home()?, &std::env::current_exe().map_err(error)?)
+}
+
 fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)

@@ -1,3 +1,4 @@
+mod assets;
 #[cfg(test)]
 mod client_tests;
 mod clients;
@@ -9,6 +10,7 @@ mod http;
 mod phone_journey;
 mod preference;
 pub mod previews;
+mod rpc;
 mod serve;
 mod store;
 #[cfg(test)]
@@ -24,15 +26,18 @@ use std::{
 use tauri::{Manager, State};
 
 #[derive(Clone, Default)]
-pub struct Remote(Arc<Mutex<Option<Active>>>, Arc<Mutex<Option<Resume>>>);
+pub struct Remote(Arc<Mutex<Option<Active>>>, Arc<Mutex<Option<Host>>>);
 impl Remote {
     pub fn shared() -> &'static Self {
         static SHARED: OnceLock<Remote> = OnceLock::new();
         SHARED.get_or_init(Remote::default)
     }
     pub fn set_resume(&self, resume: Resume) {
+        self.set_host(Host { resume, app: None });
+    }
+    fn set_host(&self, host: Host) {
         if let Ok(mut saved) = self.1.lock() {
-            *saved = Some(resume);
+            *saved = Some(host);
         }
     }
     pub fn shutdown(&self) {
@@ -42,6 +47,11 @@ impl Remote {
     }
 }
 pub type Resume = Arc<dyn Fn(String) + Send + Sync>;
+#[derive(Clone)]
+struct Host {
+    resume: Resume,
+    app: Option<tauri::AppHandle>,
+}
 struct Active {
     previews: previews::Shared,
     proxy: serve::Proxy,
@@ -74,7 +84,8 @@ pub enum Action {
     Enable,
     Disable,
     Issue {
-        organization: String,
+        organizations: Option<Vec<String>>,
+        organization: Option<String>,
         writable: bool,
     },
     RevokePreview {
@@ -85,13 +96,35 @@ pub enum Action {
     },
 }
 
+fn normalize_issue_orgs(
+    organizations: Option<Vec<String>>,
+    organization: Option<String>,
+) -> Result<Vec<String>, String> {
+    let values = match (organizations, organization) {
+        (Some(values), None) => values,
+        (None, Some(value)) => vec![value],
+        _ => return Err("Select one or more organizations".into()),
+    };
+    let mut orgs = Vec::new();
+    for value in values {
+        let id = value.trim();
+        if !id.is_empty() && !orgs.iter().any(|org| org == id) {
+            orgs.push(id.to_owned());
+        }
+    }
+    if orgs.is_empty() {
+        return Err("Select one or more organizations".into());
+    }
+    Ok(orgs)
+}
+
 fn isolated_profile() -> bool {
     crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some()
 }
-fn connect(resume: Resume, root: &Path) -> Result<Active, String> {
-    connect_with(resume, root, isolated_profile())
+fn connect(host: Host, root: &Path) -> Result<Active, String> {
+    connect_with(host, root, isolated_profile())
 }
-fn connect_with(resume: Resume, root: &Path, isolated: bool) -> Result<Active, String> {
+fn connect_with(host: Host, root: &Path, isolated: bool) -> Result<Active, String> {
     let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .map_err(|e| format!("Could not open loopback listener: {e}"))?;
     socket.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -102,11 +135,12 @@ fn connect_with(resume: Resume, root: &Path, isolated: bool) -> Result<Active, S
         serve::Proxy::open(port)?
     };
     let previews = previews::Shared::default();
-    let router = http::with_resume(
+    let router = http::with_assets(
         root.to_owned(),
         proxy.origin.clone(),
         previews.clone(),
-        resume,
+        assets::loader(host.app.clone()),
+        host,
     );
     let tauri::async_runtime::JoinHandle::Tokio(task) = tauri::async_runtime::spawn(async move {
         if let Ok(listener) = tokio::net::TcpListener::from_std(socket) {
@@ -120,15 +154,15 @@ fn connect_with(resume: Resume, root: &Path, isolated: bool) -> Result<Active, S
     })
 }
 fn control(
-    resume: Option<Resume>,
+    host: Option<Host>,
     lock: &Mutex<Option<Active>>,
     root: PathBuf,
     action: Action,
 ) -> Result<Value, String> {
-    control_with(resume, lock, root, action, isolated_profile())
+    control_with(host, lock, root, action, isolated_profile())
 }
 fn control_with(
-    resume: Option<Resume>,
+    host: Option<Host>,
     lock: &Mutex<Option<Active>>,
     root: PathBuf,
     action: Action,
@@ -161,7 +195,7 @@ fn control_with(
             if session.is_none() {
                 store::invalidate_codes(&db)?;
                 *session = Some(connect_with(
-                    resume.ok_or("Remote service is unavailable in an isolated host")?,
+                    host.ok_or("Remote service is unavailable in an isolated host")?,
                     &root,
                     isolated,
                 )?);
@@ -173,26 +207,30 @@ fn control_with(
             store::invalidate_codes(&db)?;
         }
         Action::Issue {
+            organizations,
             organization,
             writable,
         } => {
             if session.is_none() {
                 return Err("Enable a private Tailscale connection first".into());
             }
-            crate::today::dialogue::privacy(&root, &organization)?;
-            let directory = ProfileRoot(root)
+            let orgs = normalize_issue_orgs(organizations, organization)?;
+            let directory = ProfileRoot(root.clone())
                 .read("organizations")
                 .map_err(|e| e.to_string())?;
-            let valid = directory
+            let entries = directory
                 .as_ref()
-                .and_then(|d| d["organizations"].as_array())
-                .map(|items| items.iter().any(|o| o["id"] == organization))
-                .unwrap_or(organization == "personal");
-            if !valid {
-                return Err("Select an existing organization".into());
+                .and_then(|d| d["organizations"].as_array());
+            for org in &orgs {
+                crate::today::dialogue::privacy(&root, org)?;
+                let valid = entries
+                    .map(|items| items.iter().any(|o| o["id"] == org.as_str()))
+                    .unwrap_or(org == "personal");
+                if !valid {
+                    return Err("Select an existing organization".into());
+                }
             }
-            let (code, expires) =
-                store::issue(&mut db, &organization, writable, store::unix_now())?;
+            let (code, expires) = store::issue_many(&mut db, &orgs, writable, store::unix_now())?;
             return Ok(json!({"id":store::hash(&code),"code":code,"expires":expires}));
         }
         Action::RevokePreview { id } => {
@@ -225,7 +263,7 @@ pub(crate) fn is_enabled() -> bool {
 }
 pub(crate) fn set_enabled(root: &Path, enabled: bool) -> Result<(), String> {
     let shared = Remote::shared();
-    let resume = shared
+    let host = shared
         .1
         .lock()
         .map_err(|_| "Remote service unavailable")?
@@ -235,7 +273,7 @@ pub(crate) fn set_enabled(root: &Path, enabled: bool) -> Result<(), String> {
     } else {
         Action::Disable
     };
-    control(resume, &shared.0, root.to_path_buf(), action).map(|_| ())
+    control(host, &shared.0, root.to_path_buf(), action).map(|_| ())
 }
 pub(crate) fn restore_on_launch_with(
     db: &rusqlite::Connection,
@@ -256,7 +294,11 @@ pub fn restore(app: &tauri::AppHandle, root: &Path) {
                 .await;
         });
     });
-    app.state::<Remote>().set_resume(resume.clone());
+    let host = Host {
+        resume,
+        app: Some(app.clone()),
+    };
+    app.state::<Remote>().set_host(host.clone());
     let isolated = isolated_profile();
     if isolated || !root.join("workspace.sqlite3").is_file() {
         return;
@@ -271,7 +313,7 @@ pub fn restore(app: &tauri::AppHandle, root: &Path) {
                 return Ok(());
             }
             store::invalidate_codes(&db)?;
-            match connect(resume, &root) {
+            match connect(host, &root) {
                 Ok(session) => {
                     *active = Some(session);
                     preference::set(&db, true, true)?;
@@ -327,12 +369,14 @@ pub async fn remote_control(
 ) -> Result<Value, String> {
     let root = profile.0.clone();
     let lock = Arc::clone(&remote.0);
-    let resume = remote
+    let host = remote
         .1
         .lock()
         .map_err(|_| "Remote service unavailable")?
         .clone();
-    tauri::async_runtime::spawn_blocking(move || control(resume, &lock, root, action))
+    tauri::async_runtime::spawn_blocking(move || control(host, &lock, root, action))
         .await
         .map_err(|e| e.to_string())?
 }
+#[cfg(test)]
+mod rpc_tests;

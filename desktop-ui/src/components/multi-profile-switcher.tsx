@@ -7,7 +7,7 @@ import {
   requireP2,
   validVaultAlias,
 } from "@/lib/p2-commands";
-import type { RunnerProfile } from "@/lib/runner-profiles";
+import { type RunnerProfile, resolveEffectiveProfile } from "@/lib/runner-profiles";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -17,29 +17,7 @@ import "./custom-provider-registry.css";
 
 type ProfileOption = Pick<RunnerProfile, "id" | "label" | "isActive" | "accountHint" | "connected">;
 
-export function resolveEffectiveProfile<T extends ProfileOption>({
-  profiles,
-  globalDefaultId,
-  pinnedProfileId,
-}: {
-  profiles: T[];
-  globalDefaultId?: string | null;
-  pinnedProfileId?: string | null;
-}): {
-  source: "pinned" | "global" | "fallback";
-  effectiveProfile: T | null;
-} {
-  if (pinnedProfileId) {
-    const pinned = profiles.find((item) => item.id === pinnedProfileId);
-    if (pinned) return { source: "pinned", effectiveProfile: pinned };
-  }
-  if (globalDefaultId) {
-    const globalMatch = profiles.find((item) => item.id === globalDefaultId);
-    if (globalMatch) return { source: "global", effectiveProfile: globalMatch };
-  }
-  const fallback = profiles.find((item) => item.isActive) ?? profiles[0] ?? null;
-  return { source: "fallback", effectiveProfile: fallback };
-}
+export { resolveEffectiveProfile };
 
 function formatProfileOption(profile: ProfileOption): string {
   const hint = profile.accountHint ? ` (${profile.accountHint})` : "";

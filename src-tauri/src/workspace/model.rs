@@ -42,6 +42,18 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+const RESTART_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS restart_resumes(request TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS restart_resume_links(target TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);";
+
+fn table_exists(db: &Connection, table: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)",
+        [table],
+        |r| r.get(0),
+    )
+    .map_err(error)
+}
+
 pub fn database(root: &Path) -> Result<Connection> {
     std::fs::create_dir_all(root).map_err(error)?;
     let mut db = Connection::open(root.join("workspace.sqlite3")).map_err(error)?;
@@ -64,6 +76,7 @@ pub fn database(root: &Path) -> Result<Connection> {
     db.execute_batch(crate::external_logs::SCHEMA)
         .map_err(error)?;
     db.execute_batch(decisions::SCHEMA).map_err(error)?;
+    db.execute_batch(RESTART_SCHEMA).map_err(error)?;
     db.execute_batch(memory_tools::SCHEMA).map_err(error)?;
     db.execute_batch(fallback::SCHEMA).map_err(error)?;
     db.execute_batch(crate::flows::SCHEMA).map_err(error)?;
@@ -478,7 +491,7 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
-pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
               FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
               LEFT JOIN thread_run_settings r ON r.thread=t.id
               LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
@@ -503,11 +516,12 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
             let mut bots = query(&tx, Query::Bots)?;
             bots.as_array_mut().ok_or("Invalid roster.")?.extend(crate::today::bots::creation::list(&tx,None,"pending")?);
             let sessions = rows(&tx, RENDERER_SESSIONS, [])?;
+            let approvals = decisions::pending(&tx, None, None)?;
             tx.commit().map_err(error)?;
-            Ok(json!({"projects": projects, "bots": bots, "sessions": sessions}))
+            Ok(json!({"projects": projects, "bots": bots, "sessions": sessions, "approvals": approvals}))
         }
         Query::Projects => rows(db,"SELECT json_object('id',id,'name',name,'org',org,'path',path) FROM spaces WHERE kind='project' AND connected=1 ORDER BY name,id",[]),
-        Query::Bots=>crate::today::bots::roster(db),
+        Query::Bots=>crate::today::bots::roster_index(db),
         Query::Threads{space,search,archived}=>rows(db,"SELECT json_object('id',t.id,'title',t.title,'provider',json_extract(r.settings,'$.runner'),'botId',b.id,'status',a.state)
          FROM threads t LEFT JOIN thread_run_settings r ON r.thread=t.id
          LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
@@ -701,20 +715,7 @@ const PINNED_BUDGET: usize = 1000;
 const PINNED_NOTE: usize = 200;
 const PINNED_HEAD: &str = "Key project notes (excerpt). Search the rest, saved prohibitions and run records with memory_list {query}, or read one in full with {id}.";
 fn saved_notes(db: &Connection, thread: &str) -> Result<String> {
-    let mut stmt = db
-        .prepare("SELECT id,category,body FROM memories WHERE space=(SELECT space FROM threads WHERE id=?) AND category!='run' AND archived=0 AND namespace!='do_not' ORDER BY category='decision' DESC,id DESC LIMIT 40")
-        .map_err(error)?;
-    let notes = stmt
-        .query_map([thread], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(error)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(error)?;
+    let notes = super::tools::memory::pinned_notes(db, thread)?;
     let mut text = PINNED_HEAD.to_owned();
     let mut used = text.chars().count();
     for (id, kind, body) in &notes {
@@ -763,15 +764,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
     }
     let mut db = database(root)?;
     crate::jobs::close_left_running(&db)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS restart_resumes(request TEXT PRIMARY KEY)")
-        .map_err(error)?;
-    let reviews: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='peer_reviews')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
+    let reviews = table_exists(&db, "peer_reviews")?;
     let review = if reviews {
         "EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread=t.id)"
     } else {
@@ -826,6 +819,8 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
+        let prior_root = fallback::root(&tx, &thread, &request)?
+            .unwrap_or(decisions::root_request(&tx, &thread, &request)?);
         let queued = followups::add(&tx, &thread, RESUME_PROMPT, options)?;
         let next: String = tx
             .query_row(
@@ -834,6 +829,11 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
                 |r| r.get(0),
             )
             .map_err(error)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO restart_resume_links(target,thread,root) VALUES(?,?,?)",
+            params![next, thread, prior_root],
+        )
+        .map_err(error)?;
         for id in [&request, &next] {
             tx.execute(
                 "INSERT OR IGNORE INTO restart_resumes(request) VALUES(?)",
@@ -1011,8 +1011,11 @@ pub fn turn_with_options(
         crate::today::proposals::note(&tx, tx.last_insert_rowid(), chrono::Utc::now().timestamp())?;
     }
     tx.execute(
-        "UPDATE threads SET draft='' WHERE id=? AND draft=?",
-        params![request.id, request.text],
+        "UPDATE threads SET draft='' WHERE id=?1 AND (draft=?2 OR draft=(
+            SELECT t.prompt FROM tasks t JOIN project_worktrees w ON w.thread=t.child
+            WHERE t.child=?1 AND t.request=?3 AND w.state='active'
+        ))",
+        params![request.id, request.text, request.request],
     )
     .map_err(error)?;
     link_attachments(&tx, &request.id, sent, &options.attachments, true)?;
@@ -1111,4 +1114,4 @@ pub fn turn_with_options(
 
 #[cfg(test)]
 #[path = "performance_tests.rs"]
-mod performance_tests;
+pub(crate) mod performance_tests;

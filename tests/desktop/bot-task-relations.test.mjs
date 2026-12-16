@@ -39,7 +39,8 @@ test("a bot's chat lists the tasks it handed off, a task started from another ta
     ].sort(),
   );
 
-  const list = () => s.doc().querySelector('.bot-chat-pane section[aria-label="task"]');
+  await s.click("task · 대기 3");
+  const list = () => s.doc().querySelector('.bot-tasks-popover section[aria-label="task"]');
   const lines = (root = list()) =>
     (root ? s.all(".task-line", root) : []).map((el) => ({
       el,
@@ -76,6 +77,7 @@ test("a bot's chat lists the tasks it handed off, a task started from another ta
   await until(() => lines(panel()).length === 3, "task panel rows");
   assert.deepEqual(shape(lines(panel())), shape(rows));
 
+  await s.click("task · 대기 3");
   await app.backend.invoke("workspace_run", {
     request: { id: review.id, request: "design-review", text: "Review the landing design" },
     options,

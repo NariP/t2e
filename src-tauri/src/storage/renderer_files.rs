@@ -17,8 +17,11 @@ pub fn project_artifacts(
     project_id: String,
     date: String,
 ) -> Result<Vec<Value>> {
-    let folder = project_folder(&root.0, &project_id)?;
-    let day = NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(err)?;
+    artifacts(&root.0, &project_id, &date)
+}
+pub(crate) fn artifacts(root: &Path, project_id: &str, date: &str) -> Result<Vec<Value>> {
+    let folder = project_folder(root, project_id)?;
+    let day = NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(err)?;
     let mut rows = Vec::new();
     for item in outputs::outputs(&folder)? {
         let path = folder.join(&item.name);
@@ -60,7 +63,7 @@ pub fn artifact_preview(
     }
     Ok(tauri::ipc::Response::new(bytes))
 }
-fn attachment(
+pub(crate) fn attachment(
     root: &ProfileRoot,
     project_id: &str,
     digest: &str,

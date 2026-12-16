@@ -40,7 +40,7 @@ const panels = {
   journal: "일지",
   create: "생성 요청",
   insights: "인사이트",
-  swarm: "협업 보드",
+  board: "협업 보드",
 };
 const pages = {
   connectors: "connectors",
@@ -243,7 +243,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
   );
   assert.equal((await runs(app)).length, 3, "the disabled skill was not sent");
 
-  await ui.choose("실행기 선택", "Codex");
+  await ui.chooseRunner("Codex");
   box = await ui.composer();
   ui.type(box, "$");
   await until(() => skills().length === 1, "Codex skills listed");
@@ -279,7 +279,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
   assert.deepEqual(problems(app), []);
 });
 
-test("/swarm passes the active project thread to the local board commands", async (t) => {
+test("/board passes the active project thread to the local board commands", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);
   const view = await app.restart();
@@ -288,7 +288,7 @@ test("/swarm passes the active project thread to the local board commands", asyn
   await ui.click("sample-app");
   await ui.send("Start");
   await ui.shows("Local runner response");
-  await ui.send("/swarm");
+  await ui.send("/board");
   const clickAction = async (name) => {
     const button = await until(
       () =>

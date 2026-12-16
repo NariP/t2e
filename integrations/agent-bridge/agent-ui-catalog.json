@@ -928,5 +928,27 @@
       ],
       "additionalProperties": false
     }
+  },
+  "Diagram": {
+    "description": "Mermaid architecture, flow, or sequence diagram (flowchart, graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt, pie, mindmap, timeline). No links, HTML, or styling directives.",
+    "props": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false
+    }
   }
 }

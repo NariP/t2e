@@ -1,0 +1,386 @@
+use super::{action, lookup};
+use crate::{
+    onboarding::{
+        profiles,
+        RunnerId::{self, Claude, Codex, Gemini},
+    },
+    workspace::{
+        model::{
+            database,
+            fallback::{
+                self, ActiveProfileCrossRunnerStrategy, FallbackContext, FallbackStrategy,
+                LocalRunnerReadiness, CONTINUE_PROMPT,
+            },
+            followups, turn_with_options, Turn,
+        },
+        Options, USAGE_LIMIT,
+    },
+};
+use rusqlite::Connection;
+use serde_json::json;
+use tempfile::tempdir;
+
+fn conversation(db: &mut Connection) -> String {
+    action(
+        db,
+        json!({"kind":"newThread","space":"today","title":"Recovery"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn fallback_requires_installation_and_login_and_never_rotates_profiles() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    profiles::ensure_schema(&db).unwrap();
+    db.execute("INSERT INTO runner_profiles(id,runner,label,account_hint,is_active,created_at,updated_at) VALUES('prof_claude_spare','claude','Spare','fixture',0,0,0)",[]).unwrap();
+    let strategy = ActiveProfileCrossRunnerStrategy::new(LocalRunnerReadiness);
+    let select = |current: RunnerId| {
+        strategy.select_next(&FallbackContext {
+            profile_root: Some(root.path()),
+            current,
+            tried: &[],
+        })
+    };
+    let ready = json!({"installed":true,"subscription":true});
+    let configure = |codex, gemini| {
+        std::fs::write(
+            root.path().join("fixture-engines.json"),
+            json!({"claude":ready,"codex":codex,"gemini":gemini}).to_string(),
+        )
+        .unwrap()
+    };
+    configure(ready.clone(), ready.clone());
+    assert_eq!(select(Claude), Some(Codex));
+    assert_eq!(select(Codex), Some(Gemini));
+    assert_eq!(select(Gemini), Some(Claude));
+    let offline = json!({"installed":true,"subscription":false});
+    let missing = json!({"installed":false,"subscription":true});
+    let source = Turn {
+        id: conversation(&mut db),
+        request: "source".into(),
+        text: "Original".into(),
+    };
+    let options = Options::builtin(Claude);
+    configure(offline.clone(), missing.clone());
+    assert!(
+        fallback::plan_with_strategy(&db, &source, &source.request, &options, &strategy)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(followups::list(&db, &source.id).unwrap(), json!([]));
+    for unavailable in [offline, missing] {
+        configure(unavailable, ready.clone());
+        assert_eq!(select(Claude), Some(Gemini));
+    }
+    let notice = fallback::plan_with_strategy(&db, &source, &source.request, &options, &strategy)
+        .unwrap()
+        .unwrap();
+    assert!(notice.contains("Gemini"));
+    let next = followups::claim(&mut db, &source.id).unwrap().unwrap();
+    assert_eq!(next.options.runner, Gemini);
+    assert!(next.options.custom_profile_id.is_none());
+    assert_eq!(next.text, CONTINUE_PROMPT);
+    assert_eq!(
+        profiles::active_profile(root.path(), Claude).unwrap().id,
+        profiles::default_id(Claude)
+    );
+}
+
+#[test]
+fn fallback_finishes_the_limited_followup_before_later_requests_without_replaying_it() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let thread = conversation(&mut db);
+    for text in ["first", "second", "third"] {
+        followups::add(&db, &thread, text, Options::builtin(Claude)).unwrap();
+    }
+    let mut calls = Vec::new();
+    followups::drain(
+        &mut db,
+        &thread,
+        |db, turn, opts| {
+            calls.push((turn.text.clone(), opts.runner));
+            turn_with_options(db, turn, &opts, |_| {
+                if turn.text == "first" {
+                    return Err(USAGE_LIMIT.into());
+                }
+                Ok(format!("done {}", calls.len()))
+            })
+        },
+        || {},
+    )
+    .unwrap();
+    assert_eq!(
+        calls,
+        [
+            ("first".into(), Claude),
+            (CONTINUE_PROMPT.into(), Codex),
+            ("second".into(), Claude),
+            ("third".into(), Claude)
+        ]
+    );
+    let feed = lookup(&db, json!({"kind":"messages","id":thread}));
+    let messages: Vec<_> = feed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["role"].as_str().unwrap(), m["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            ("user", "first"),
+            (
+                "system",
+                "Subscription limit reached. Continuing this conversation with Codex."
+            ),
+            ("assistant", "done 2"),
+            ("user", "second"),
+            ("assistant", "done 3"),
+            ("user", "third"),
+            ("assistant", "done 4")
+        ]
+    );
+    assert_eq!(followups::list(&db, &thread).unwrap(), json!([]));
+}
+
+#[test]
+fn followups_after_cli_failure_require_explicit_retry_and_skip_cancelled_work() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let thread = conversation(&mut db);
+    let mut calls = Vec::new();
+    let mut requests = Vec::new();
+    let mut drain = |db: &mut Connection| {
+        followups::drain(
+            db,
+            &thread,
+            |db, turn, options| {
+                calls.push(turn.text.clone());
+                requests.push(turn.request.clone());
+                turn_with_options(db, turn, &options, |_| {
+                    if calls.len() <= 2 {
+                        return Err("CLI exited 1".into());
+                    }
+                    Ok("done".into())
+                })
+            },
+            || {},
+        )
+        .unwrap()
+    };
+    for text in ["retry", "cancel", "next"] {
+        followups::add(&db, &thread, text, Options::builtin(Claude)).unwrap();
+    }
+    drain(&mut db);
+    drop(db);
+    let mut db = database(root.path()).unwrap();
+    followups::recover(&db, &thread).unwrap();
+    drain(&mut db);
+    let failures = followups::list(&db, &thread).unwrap();
+    assert_eq!(failures.as_array().unwrap().len(), 2);
+    for (index, op) in [(0, "retry"), (1, "delete")] {
+        let row = &failures[index];
+        assert_eq!(row["state"], "failed");
+        assert_eq!(row["error"], "CLI exited 1");
+        let control =
+            json!({"kind":"queueControl","thread":thread,"id":row["id"],"op":op,"text":""});
+        action(&mut db, control.clone()).unwrap();
+        assert!(action(&mut db, control).is_err());
+    }
+    drain(&mut db);
+    drain(&mut db);
+    assert_eq!(calls, ["retry", "cancel", "next", "retry"]);
+    assert_ne!(requests[0], requests[3]);
+    assert_eq!(followups::list(&db, &thread).unwrap(), json!([]));
+}
+
+#[test]
+fn fallback_preserves_build_cells_until_every_runner_has_hit_its_limit() {
+    let home = tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    crate::profile::ProfileRoot(home.path().to_owned())
+        .write(
+            "preferences",
+            &json!({
+                "tierRunners":{"build":"claude"},
+                "tiers":{"build":{
+                    "claude":{"model":"sonnet","effort":"low"},
+                    "codex":{"model":"codex-build","effort":"medium"},
+                    "gemini":{"model":"gemini-build","effort":"high"}
+                }}
+            }),
+        )
+        .unwrap();
+    let turn = Turn {
+        id: conversation(&mut db),
+        request: "build-turn".into(),
+        text: "Build".into(),
+    };
+    let options = Options::builtin(Claude).with_tier(home.path(), "build");
+    let failure = turn_with_options(&mut db, &turn, &options, |_| Err(USAGE_LIMIT.into()));
+    let mut calls = Vec::new();
+    let outcome = fallback::continue_if_needed(&mut db, &turn, failure, |db, next, opts| {
+        calls.push((opts.runner, opts.model().to_owned(), opts.effort_name()));
+        turn_with_options(db, next, &opts, |_| Err(USAGE_LIMIT.into()))
+    });
+    assert_eq!(outcome.unwrap_err(), USAGE_LIMIT);
+    assert_eq!(
+        calls,
+        vec![
+            (Codex, "codex-build".into(), Some("medium")),
+            (Gemini, "gemini-build".into(), Some("high"))
+        ]
+    );
+    let second = fallback::target(&db, &turn.id, &turn.request)
+        .unwrap()
+        .unwrap();
+    let third = fallback::target(&db, &turn.id, &second).unwrap().unwrap();
+    assert_eq!(fallback::target(&db, &turn.id, &third).unwrap(), None);
+    assert_eq!(
+        fallback::root(&db, &turn.id, &third).unwrap(),
+        Some(turn.request.clone())
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM runner_switch_attempts WHERE root=?",
+            [&turn.request],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        3
+    );
+    assert_eq!(
+        followups::list(&db, &turn.id)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn restarted_delegation_keeps_its_root_through_retry_and_reports_once() {
+    use crate::workspace::model::{decisions, delegation, recover_after_restart};
+    use rusqlite::params;
+
+    let root = tempdir().unwrap();
+    let folder = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let project = action(
+        &mut db,
+        json!({"kind":"connectProject","path":folder.path(),"org":"one"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','one');
+        INSERT INTO threads(id,space,title) VALUES('parent','bot','Plan');",
+    )
+    .unwrap();
+    let definition =
+        json!({"name":"Planner","duty":"Plan","skills":[],"projects":[project],"runner":null});
+    db.execute(
+        "INSERT INTO bot_config(bot,definition,revision) VALUES('bot',?,1)",
+        [definition.to_string()],
+    )
+    .unwrap();
+    let task = "task-before-restart";
+    let child = delegation::create(&db, "parent", &project, "Analyze Slack", task).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute(
+        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'Analyze Slack','submitted')",
+        params![task, child],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,?)",
+        params![
+            child,
+            task,
+            json!({"runner":"codex","model":"fixture","effort":null}).to_string()
+        ],
+    )
+    .unwrap();
+    db.execute("INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,'reading','',unixepoch())",params![child,task]).unwrap();
+    drop(db);
+    assert_eq!(recover_after_restart(root.path()).unwrap(), [child.clone()]);
+    let mut db = database(root.path()).unwrap();
+    let resumed = followups::claim(&mut db, &child).unwrap().unwrap();
+    assert_ne!(resumed.request, task);
+    let original = decisions::root_request(&db, &child, &resumed.request).unwrap();
+    assert_eq!(original, task);
+    assert!(delegation::is_task(&db, &child, &original).unwrap());
+    assert_eq!(
+        decisions::root_request(&db, "parent", &resumed.request).unwrap(),
+        resumed.request
+    );
+    followups::finish(&db, &resumed, Err("dispatch interrupted")).unwrap();
+    followups::control(&db, &child, resumed.id, followups::Control::Retry, "", None).unwrap();
+    followups::drain(
+        &mut db,
+        &child,
+        |db, turn, opts| {
+            assert_ne!(turn.request, resumed.request);
+            assert_eq!(decisions::root_request(db, &child, &turn.request)?, task);
+            turn_with_options(db, turn, &opts, |_| Ok("Analysis complete".into()))
+        },
+        || {},
+    )
+    .unwrap();
+    assert!(followups::list(&db, &child)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let status: (String, bool) = db
+        .query_row(
+            "SELECT state,finished IS NOT NULL FROM tasks WHERE request=?",
+            [task],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(status, ("done".into(), true));
+    let reports: i64 = db.query_row("SELECT count(*) FROM messages WHERE thread='parent' AND role='assistant' AND body LIKE '%Analysis complete%'",[],|r|r.get(0)).unwrap();
+    assert_eq!(reports, 1);
+}
+
+#[test]
+fn request_roots_follow_mixed_links_and_stop_at_cycles_or_eight_hops() {
+    use crate::workspace::model::decisions::root_request;
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE thread_decisions(thread TEXT,resume TEXT,root TEXT);
+        INSERT INTO thread_decisions VALUES('t','decision','restart');",
+    )
+    .unwrap();
+    assert_eq!(root_request(&db, "t", "decision").unwrap(), "restart");
+    db.execute_batch(
+        "CREATE TABLE restart_resume_links(thread TEXT,target TEXT,root TEXT);
+        CREATE TABLE runner_switches(thread TEXT,target TEXT,root TEXT);
+        INSERT INTO restart_resume_links VALUES('t','restart','switch');
+        INSERT INTO runner_switches VALUES('t','switch','original');",
+    )
+    .unwrap();
+    assert_eq!(root_request(&db, "t", "decision").unwrap(), "original");
+    db.execute_batch("INSERT INTO thread_decisions VALUES('t','original','decision');")
+        .unwrap();
+    assert_eq!(root_request(&db, "t", "decision").unwrap(), "decision");
+    for i in 0..10 {
+        db.execute(
+            "INSERT INTO runner_switches VALUES('t',?,?)",
+            [i.to_string(), (i + 1).to_string()],
+        )
+        .unwrap();
+    }
+    assert_eq!(root_request(&db, "t", "0").unwrap(), "8");
+}

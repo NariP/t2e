@@ -99,3 +99,60 @@ fn external_requests_require_the_selected_device_and_owner_review_and_do_not_rep
     store::revoke(&mut db, &device).unwrap();
     assert!(call(&mut db, &one, json!({"kind":"clientResult","id":id})).is_err());
 }
+
+#[test]
+fn multi_org_client_requests_follow_thread_ownership_and_current_device_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = model::database(dir.path()).unwrap();
+    let token = super::tests::multi_phone(dir.path(), &mut db);
+    let now = store::unix_now();
+    for org in ["a", "b", "c"] {
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1)",
+            [org],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1)",
+            [org],
+        )
+        .unwrap();
+        let id = Uuid::new_v4();
+        let request = store::Command::ClientRequest {
+            thread: org.into(),
+            id,
+            text: "question".into(),
+        };
+        let sent = store::access(&mut db, &token, request, now);
+        if org == "c" {
+            assert!(sent.is_err());
+            assert!(clients::inbox(&db, org, now)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty());
+            continue;
+        }
+        assert_eq!(sent.unwrap()["state"], "pending");
+        let inbox = clients::inbox(&db, org, now).unwrap();
+        assert_eq!(inbox.as_array().unwrap().len(), 1);
+        assert_eq!(inbox[0]["id"], id.to_string());
+        assert!(clients::accept(&mut db, "c", id, now).is_err());
+        clients::accept(&mut db, org, id, now).unwrap();
+        clients::respond(&mut db, org, id, org, now).unwrap();
+        assert_eq!(
+            store::access(&mut db, &token, store::Command::ClientResult { id }, now).unwrap()
+                ["response"],
+            org
+        );
+        if org == "b" {
+            db.execute("UPDATE remote_devices SET org='a'", []).unwrap();
+            assert_eq!(clients::inbox(&db, org, now).unwrap(), json!([]));
+            assert!(clients::accept(&mut db, org, id, now).is_err());
+            assert!(clients::respond(&mut db, org, id, org, now).is_err());
+            assert!(
+                store::access(&mut db, &token, store::Command::ClientResult { id }, now).is_err()
+            );
+        }
+    }
+}

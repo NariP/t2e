@@ -86,7 +86,7 @@ fn token_exchange_checks_scopes_preserves_refresh_and_never_routes_to_a_differen
 fn imported_desktop_client_exchanges_loopback_codes_for_both_scoped_services() {
     use std::cell::RefCell;
     let stop = AtomicBool::new(false);
-    for service in [Service::CalendarEdit, Service::Gmail] {
+    for service in [Service::CalendarEdit, Service::Gmail, Service::GmailEdit] {
         let desktop=parse_client(br#"{"installed":{"client_id":"test.apps.googleusercontent.com","client_secret":"test-secret"}}"#).unwrap();
         let expected = RefCell::new(String::new());
         let cap=sign_in(desktop,service,"127.0.0.1:41231",&stop,|auth|{
@@ -104,5 +104,57 @@ fn imported_desktop_client_exchanges_loopback_codes_for_both_scoped_services() {
         }).unwrap();
         assert_eq!(cap.service.name(), service.name());
         assert_eq!(cap.refresh, "fixture-refresh");
+    }
+}
+
+#[test]
+fn gmail_edit_requires_both_scopes_and_limits_requests_to_the_current_mailbox() {
+    let edit: Service = serde_json::from_value(json!("gmailEdit")).unwrap();
+    let read: Service = serde_json::from_value(json!("gmail")).unwrap();
+    assert_eq!(serde_json::to_value(edit).unwrap(), "gmailEdit");
+    assert_eq!(serde_json::to_value(read).unwrap(), "gmail");
+    assert_eq!(
+        read.scopes(),
+        "https://www.googleapis.com/auth/gmail.readonly"
+    );
+    assert_eq!(edit.name(), "google-gmail");
+    assert_eq!(read.name(), edit.name());
+    assert_eq!(
+        edit.scopes(),
+        "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send"
+    );
+    let issue = |service, scope: &str| {
+        Capsule::issue(
+            Client {
+                client_id: "fixture".into(),
+                client_secret: String::new(),
+            },
+            service,
+            json!({"access_token":"access","refresh_token":"refresh","token_type":"Bearer","expires_in":3600,"scope":scope}),
+            100,
+        )
+    };
+    for scope in edit.scopes().split_whitespace() {
+        assert!(issue(edit, scope).is_err());
+    }
+    let readonly = issue(read, read.scopes()).unwrap();
+    let writable = issue(edit, edit.scopes()).unwrap();
+    let messages = Url::parse("https://www.googleapis.com/gmail/v1/users/me/messages").unwrap();
+    assert!(readonly.allows(&messages, "GET"));
+    assert!(writable.allows(&messages, "GET"));
+    for method in ["POST", "DELETE"] {
+        assert!(writable.allows(&messages, method));
+        assert!(!readonly.allows(&messages, method));
+    }
+    assert!(!writable.allows(&messages, "PATCH"));
+    for url in [
+        "https://other.invalid/gmail/v1/users/me/messages",
+        "http://www.googleapis.com/gmail/v1/users/me/messages",
+        "https://www.googleapis.com/calendar/v3/calendars",
+        "https://www.googleapis.com/gmail/v1/users/other/messages",
+    ] {
+        for method in ["GET", "POST", "DELETE"] {
+            assert!(!writable.allows(&Url::parse(url).unwrap(), method));
+        }
     }
 }

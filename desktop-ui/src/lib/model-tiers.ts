@@ -1,6 +1,13 @@
+import type { Provider } from "./providers";
 import type { Session } from "./workspace";
 export type TierCell = { model: string; effort: string; fallback?: string };
-export type TierTable = Record<TierKey, { claude: TierCell; codex: TierCell; gemini: TierCell }>;
+export type TierRow = {
+  preferred?: Provider | "";
+  claude: TierCell;
+  codex: TierCell;
+  gemini: TierCell;
+};
+export type TierTable = Record<TierKey, TierRow>;
 export type TierKey = "lead" | "design" | "review" | "build" | "light";
 export const TIERS: { key: TierKey; label: string; use: string }[] = [
   { key: "lead", label: "지휘", use: "봇 대화 — 알아듣고, 나누고, 맡길 곳 정하고, 결과 판단" },

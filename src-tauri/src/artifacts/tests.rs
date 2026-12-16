@@ -439,9 +439,8 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
     }
 }
 
-#[test]
-fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
-    let base = super::execution::HttpAction {
+fn gmail_base() -> super::execution::HttpAction {
+    super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,
@@ -455,7 +454,267 @@ fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
         body: None,
         etag: None,
         headers: vec![],
+    }
+}
+
+fn gmail_bundle() -> Value {
+    let mut value = bundle("connector", "Gmail");
+    let manifest = &mut value["manifest"];
+    manifest["packageId"] = json!("google-gmail");
+    manifest["baseUrl"] = json!("https://www.googleapis.com");
+    manifest["provider"] = json!("googleGmail");
+    manifest["requiresAuth"] = json!(true);
+    manifest["actions"] = json!([
+        {"id":"unread","title":"Unread mail","operation":"read","path":"/gmail/v1/users/me/messages"},
+        {"id":"important","title":"Important unread mail","operation":"read","path":"/gmail/v1/users/me/messages"},
+        {"id":"send","title":"Send mail","operation":"create","path":"/gmail/v1/users/me/messages/send"},
+        {"id":"delete","title":"Delete mail","operation":"delete","path":"/gmail/v1/users/me/messages"}
+    ]);
+    value
+}
+
+#[test]
+fn gmail_manifest_binds_the_operation_and_path_to_each_action() {
+    let valid = gmail_bundle();
+    let validate = |value| {
+        serde_json::from_value::<manifest::Bundle>(value)
+            .unwrap()
+            .validate()
     };
+    validate(valid.clone()).unwrap();
+    for (index, field, wrong) in [
+        (0, "operation", "create"),
+        (2, "operation", "read"),
+        (2, "path", "/gmail/v1/users/me/messages"),
+        (3, "operation", "read"),
+        (3, "path", "/gmail/v1/users/me/messages/send"),
+        (3, "id", "trash"),
+    ] {
+        let mut bad = valid.clone();
+        bad["manifest"]["actions"][index][field] = json!(wrong);
+        assert!(validate(bad).is_err());
+    }
+    let mut bad = valid;
+    bad["manifest"]["baseUrl"] = json!("https://elsewhere.invalid");
+    assert!(validate(bad).is_err());
+}
+
+#[test]
+fn gmail_send_posts_utf8_mime_and_reply_metadata() {
+    use base64::{
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+        Engine,
+    };
+    let args = json!({
+        "to":"user@example.invalid", "subject":"보고서 확인", "body":"안녕하세요!\r\n두 번째 줄",
+        "threadId":"thread-1", "inReplyTo":"<b@example.invalid>", "references":"<a@example.invalid> <b@example.invalid>"
+    });
+    let response = super::gmail::run(&gmail_base(), "send", &args, &mut |call| {
+        assert_eq!(call.method, "POST");
+        assert_eq!(
+            call.url.as_str(),
+            "https://www.googleapis.com/gmail/v1/users/me/messages/send"
+        );
+        assert_eq!(call.account.as_deref(), Some("account-b"));
+        let body = call.body.as_ref().unwrap();
+        assert_eq!(body["threadId"], "thread-1");
+        let bytes = URL_SAFE_NO_PAD
+            .decode(body["raw"].as_str().unwrap())
+            .unwrap();
+        let mime = String::from_utf8(bytes).unwrap();
+        let (headers, text) = mime.split_once("\r\n\r\n").unwrap();
+        assert_eq!(text, args["body"]);
+        let subject = STANDARD.encode("보고서 확인");
+        for expected in [
+            "To: user@example.invalid",
+            &format!("Subject: =?UTF-8?B?{subject}?="),
+            "In-Reply-To: <b@example.invalid>",
+            "References: <a@example.invalid> <b@example.invalid>",
+            "MIME-Version: 1.0",
+            "Content-Type: text/plain; charset=\"UTF-8\"",
+            "Content-Transfer-Encoding: 8bit",
+        ] {
+            assert!(
+                headers.split("\r\n").any(|line| line == expected),
+                "{expected}"
+            );
+        }
+        Ok(json!({"id":"sent"}))
+    })
+    .unwrap();
+    assert_eq!(response, json!({"id":"sent"}));
+    let minimal = json!({"to":"a@example.invalid","body":"hello","threadId":""});
+    super::gmail::run(&gmail_base(), "send", &minimal, &mut |call| {
+        let body = call.body.as_ref().unwrap();
+        assert!(body.get("threadId").is_none());
+        let mime = String::from_utf8(
+            URL_SAFE_NO_PAD
+                .decode(body["raw"].as_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(mime.contains("\r\nSubject: \r\n"));
+        assert!(!mime.contains("In-Reply-To:") && !mime.contains("References:"));
+        Ok(json!({}))
+    })
+    .unwrap();
+}
+
+#[test]
+fn gmail_subject_folds_on_utf8_boundaries() {
+    use base64::{
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+        Engine,
+    };
+    let subject = "새 메시지 📮".repeat(20);
+    let args = json!({"to":"user@example.invalid", "subject":subject, "body":"hello"});
+    super::gmail::run(&gmail_base(), "send", &args, &mut |call| {
+        let body = call.body.as_ref().unwrap();
+        let mime = String::from_utf8(
+            URL_SAFE_NO_PAD
+                .decode(body["raw"].as_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let encoded = mime
+            .split_once("Subject: ")
+            .unwrap()
+            .1
+            .split_once("\r\nMIME-Version:")
+            .unwrap()
+            .0;
+        let mut decoded = String::new();
+        for word in encoded.split("\r\n ") {
+            assert!(word.len() <= 75);
+            let data = word
+                .strip_prefix("=?UTF-8?B?")
+                .unwrap()
+                .strip_suffix("?=")
+                .unwrap();
+            decoded.push_str(&String::from_utf8(STANDARD.decode(data).unwrap()).unwrap());
+        }
+        assert_eq!(decoded, subject);
+        Ok(json!({}))
+    })
+    .unwrap();
+}
+
+#[test]
+fn gmail_send_rejects_invalid_fields_before_transport() {
+    let valid = json!({"to":"user@example.invalid","body":"hello"});
+    let reject = |key: &str, value: Value| {
+        let mut invalid = valid.clone();
+        invalid[key] = value;
+        assert!(
+            super::gmail::run(&gmail_base(), "send", &invalid, &mut |_| panic!(
+                "unexpected send"
+            ))
+            .is_err()
+        );
+    };
+    for key in ["to", "subject", "inReplyTo", "references"] {
+        for separator in ["\r", "\n", "\r\n", "\0"] {
+            reject(
+                key,
+                json!(format!("x{separator}Bcc: other@example.invalid")),
+            );
+        }
+        reject(key, json!(false));
+    }
+    for key in ["to", "body"] {
+        reject(key, json!("  "));
+        reject(key, Value::Null);
+    }
+    reject("to", json!("x".repeat(4096)));
+    reject("threadId", json!(42));
+    reject("threadId", json!("bad\nthread"));
+    for args in [
+        json!({"body":"hello"}),
+        json!({"to":"user@example.invalid"}),
+        json!(["user@example.invalid", "hello"]),
+    ] {
+        assert!(
+            super::gmail::run(&gmail_base(), "send", &args, &mut |_| panic!(
+                "unexpected send"
+            ))
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn gmail_delete_posts_only_to_trash_for_valid_message_ids() {
+    for id in [
+        "",
+        "../other",
+        "a/b",
+        "x?y",
+        "a%2Fb",
+        "가",
+        &"x".repeat(256),
+    ] {
+        assert!(super::gmail::run(
+            &gmail_base(),
+            "delete",
+            &json!({"messageId":id}),
+            &mut |_| panic!("unexpected deletion")
+        )
+        .is_err());
+    }
+    let result = super::gmail::run(
+        &gmail_base(),
+        "delete",
+        &json!({"messageId":"ab-_23"}),
+        &mut |call| {
+            assert_eq!(call.method, "POST");
+            assert_eq!(
+                call.url.as_str(),
+                "https://www.googleapis.com/gmail/v1/users/me/messages/ab-_23/trash"
+            );
+            assert!(call.body.is_none());
+            Ok(json!({"labelIds":["TRASH"]}))
+        },
+    )
+    .unwrap();
+    assert_eq!(result, json!({"labelIds":["TRASH"]}));
+}
+
+#[test]
+fn gmail_writes_require_confirmation_once_in_risky_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let item = request(root, json!({"op":"create","requestId":Uuid::new_v4(),"bundle":gmail_bundle(),"context":ctx("work","p")})).unwrap();
+    for (action, body) in [
+        ("send", json!({"to":"user@example.invalid","body":"hello"})),
+        ("delete", json!({"messageId":"id-2"})),
+    ] {
+        let mut call = json!({"id":item["id"],"revision":1,"action":action,"body":body,"context":ctx("work","p"),"requestId":Uuid::new_v4(),"mode":"risky","confirmed":false});
+        let mut attempts = 0;
+        let mut invoke = |input: &Value| {
+            super::execution::execute(
+                root,
+                serde_json::from_value(input.clone()).unwrap(),
+                |plan| {
+                    attempts += 1;
+                    assert_eq!(plan.method, "POST");
+                    Ok(json!({"id":"ok"}))
+                },
+            )
+        };
+        assert_eq!(
+            invoke(&call).unwrap_err(),
+            super::execution::NEEDS_CONFIRMATION
+        );
+        call["confirmed"] = json!(true);
+        assert_eq!(invoke(&call).unwrap()["id"], "ok");
+        assert!(invoke(&call).is_err());
+        assert_eq!(attempts, 1);
+    }
+}
+
+#[test]
+fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
+    let base = gmail_base();
     let mut calls = 0;
     let response=super::gmail::run(&base,"important", &json!({}), &mut |call|{
         calls+=1;assert_eq!(call.account.as_deref(),Some("account-b"));
@@ -473,10 +732,8 @@ fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
     assert_eq!(response["nextPageToken"], "n");
 }
 
-#[test]
-fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
-    use super::manifest::Provider;
-    let plan = super::execution::HttpAction {
+fn comment_plan() -> super::execution::HttpAction {
+    super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,
@@ -490,7 +747,43 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
         body: None,
         etag: None,
         headers: vec![],
-    };
+    }
+}
+
+#[test]
+fn figma_collection_excludes_resolved_and_older_than_seven_days() {
+    let now = chrono::Utc::now();
+    let recent = (now - chrono::Duration::days(6)).to_rfc3339();
+    let old = (now - chrono::Duration::days(10)).to_rfc3339();
+    let response = super::comments::run(
+        &super::manifest::Provider::Figma,
+        &comment_plan(),
+        "collect",
+        &json!({"target":"Design123"}),
+        &mut |_| {
+            Ok(json!({"comments":[
+                {"id":"recent","created_at":recent,"resolved_at":null},
+                {"id":"resolved","created_at":recent,"resolved_at":recent},
+                {"id":"old","created_at":old},
+                {"id":"undated","resolved_at":" "},
+                {"id":"invalid","created_at":"unknown"}
+            ]}))
+        },
+    )
+    .unwrap();
+    let ids: Vec<_> = response["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["recent", "undated", "invalid"]);
+}
+
+#[test]
+fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
+    use super::manifest::Provider;
+    let plan = comment_plan();
     let page = "8288c24c-fb91-44bb-a637-c055110f74b5";
     for (provider, target, host) in [
         (Provider::Slack, "C123", "slack.com"),
@@ -753,21 +1046,7 @@ fn script_stops_on_failure_and_rejects_stale_review_and_out_of_scope_targets() {
 
 #[test]
 fn gmail_reads_today_s_inbox_without_promotions_or_social() {
-    let base = super::execution::HttpAction {
-        auth: Default::default(),
-        response: Default::default(),
-        oracle_cli: false,
-        public_no_credentials: false,
-        url: url::Url::parse("https://www.googleapis.com").unwrap(),
-        organization: "work".into(),
-        connector_id: Uuid::new_v4().to_string(),
-        account: Some("account-b".into()),
-        requires_auth: true,
-        method: "GET",
-        body: None,
-        etag: None,
-        headers: vec![],
-    };
+    let base = gmail_base();
     let mut query = String::new();
     let mut size = String::new();
     super::gmail::run(&base, "unread", &json!({}), &mut |call| {
@@ -1130,5 +1409,178 @@ fn registry_subpaths_are_bounded_relative_git_paths() {
     }
     for valid in ["packages/sample-1.2_A", &"x".repeat(256)] {
         assert_eq!(git::validate_subpath(valid).unwrap(), valid);
+    }
+}
+
+fn collect_slack(target: &str, mut send: impl FnMut(&str, &str) -> Result<Value, String>) -> Value {
+    let plan = comment_plan();
+    super::comments::run(
+        &super::manifest::Provider::Slack,
+        &plan,
+        "collect",
+        &json!({"target":target}),
+        &mut |call| {
+            assert_eq!(call.url.host_str(), Some("slack.com"));
+            assert_eq!(call.organization, plan.organization);
+            assert_eq!(call.account, plan.account);
+            let param = |name| {
+                call.url
+                    .query_pairs()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap_or_default()
+            };
+            let path = call.url.path();
+            let arg = match path {
+                "/api/users.info" => {
+                    assert_eq!(call.method, "GET");
+                    assert_eq!(call.url.query_pairs().count(), 1);
+                    param("user")
+                }
+                "/api/search.messages" => param("query"),
+                "/api/conversations.history" => {
+                    assert_eq!(param("channel"), target);
+                    param("cursor")
+                }
+                "/api/auth.test" => String::new(),
+                _ => panic!("unexpected Slack call"),
+            };
+            send(path, &arg)
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn slack_personal_resolves_direct_and_discussion_mentions_once_including_self() {
+    let mut lookups = Vec::new();
+    let now = chrono::Utc::now().timestamp();
+    let row = |offset: i64, user: &str, text: &str| {
+        json!({
+            "ts":format!("{}.1",now-offset),"channel":{"id":"C00000001"},"user":user,"text":text
+        })
+    };
+    let data = collect_slack("", |path, arg| match path {
+        "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U00000001"})),
+        "/api/users.info" => {
+            lookups.push(arg.to_owned());
+            let profile = match arg {
+                "U00000001" => json!({"profile":{"display_name":"Self"}}),
+                "U00000002" => json!({"profile":{"display_name":"  민지  ","real_name":"Other"}}),
+                "W00000003" => json!({"profile":{"display_name":"U00000003","real_name":"Robin"}}),
+                "U00000004" => json!({"real_name":"Lee"}),
+                _ => panic!("unexpected user"),
+            };
+            Ok(json!({"ok":true,"user":profile}))
+        }
+        "/api/search.messages" => {
+            let rows = if arg.starts_with("<@") {
+                vec![row(1, "U00000002", "안녕 <@U00000001> <@W00000003|old>")]
+            } else if arg.starts_with("from:me") {
+                vec![row(6, "U00000001", "Post")]
+            } else if arg.starts_with("in:") {
+                let mut reply = row(2, "W00000003", "<@U00000002> <@U00000004>");
+                reply["thread_ts"] = json!(format!("{}.1", now - 3));
+                vec![reply, row(3, "U00000002", "<@U00000001>")]
+            } else {
+                vec![]
+            };
+            Ok(json!({"ok":true,"messages":{"matches":rows}}))
+        }
+        _ => panic!("unexpected request"),
+    });
+    lookups.sort();
+    assert_eq!(
+        lookups,
+        ["U00000001", "U00000002", "U00000004", "W00000003"]
+    );
+    let rows = &data["messages"];
+    assert_eq!(rows[0]["senderName"], "민지");
+    assert_eq!(rows[0]["text"], "안녕 @Self @Robin");
+    assert_eq!(rows[1]["discussion"], true);
+    assert_eq!(rows[1]["senderName"], "Robin");
+    assert_eq!(rows[1]["text"], "@민지 @Self\n@Robin @민지 @Lee");
+}
+
+#[test]
+fn slack_channel_resolves_across_pages_and_caches_failed_lookups() {
+    let mut lookups = Vec::new();
+    let data = collect_slack("C00000001", |path, arg| match (path, arg) {
+        ("/api/conversations.history", "") => Ok(json!({"ok":true,"messages":[
+            {"user":"U00000001","username":"fallback","text":"<@W00000002|old> <@U00000003|별명> <#C00000001> <@bad>"},
+        ],"response_metadata":{"next_cursor":"next"}})),
+        ("/api/conversations.history", "next") => Ok(json!({"ok":true,"messages":[
+            {"user":"W00000002","text":"<@U00000001><@U00000003>"},
+            {"user":"U00000003","username":"W00000002","bot_profile":{"name":"Build"},"text":"<@U00000003|U00000003>"}
+        ]})),
+        ("/api/users.info", id) => {
+            lookups.push(id.to_owned());
+            match id {
+                "U00000001" => Ok(
+                    json!({"ok":true,"user":{"profile":{"display_name":"W00000001","real_name":"bad\nname"},"real_name":"x".repeat(120),"name":"Ada"}}),
+                ),
+                "W00000002" => Ok(json!({"ok":true,"user":{"real_name":"Lin","name":"other"}})),
+                "U00000003" => Err("unavailable".into()),
+                _ => panic!("invalid mention requested"),
+            }
+        }
+        _ => panic!("unexpected request"),
+    });
+    lookups.sort();
+    assert_eq!(lookups, ["U00000001", "U00000003", "W00000002"]);
+    let rows = &data["messages"];
+    assert_eq!(rows[0]["senderName"], "Ada");
+    assert_eq!(rows[0]["text"], "@Lin @별명 <#C00000001> <@bad>");
+    assert_eq!(rows[1]["senderName"], "Lin");
+    assert_eq!(rows[1]["text"], "@Ada<@U00000003>");
+    assert_eq!(rows[2]["senderName"], "Build");
+    assert_eq!(rows[2]["text"], "<@U00000003|U00000003>");
+}
+
+#[test]
+fn slack_missing_scope_stops_profile_calls_but_keeps_message_names() {
+    for target in ["", "C00000001"] {
+        let mut calls = 0;
+        let ts = chrono::Utc::now().timestamp();
+        let rows = json!([
+            {"ts":format!("{ts}.1"),"channel":{"id":"C00000001"},"user":"U00000002","username":"Reporter","bot_profile":{"name":"Other"},"text":"<@W00000004|Robin>"},
+            {"ts":format!("{ts}.2"),"channel":{"id":"C00000001"},"user":"U00000003","username":"  ","bot_profile":{"name":"Alerts"},"text":"update"}
+        ]);
+        let data = collect_slack(target, |path, _| match path {
+            "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U00000001"})),
+            "/api/search.messages" => Ok(json!({"ok":true,"messages":{"matches":rows}})),
+            "/api/conversations.history" => Ok(json!({"ok":true,"messages":rows})),
+            "/api/users.info" => {
+                calls += 1;
+                Ok(json!({"ok":false,"error":"missing_scope"}))
+            }
+            _ => panic!("unexpected request"),
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(data["messages"][0]["senderName"], "Reporter");
+        assert_eq!(data["messages"][0]["text"], "@Robin");
+        assert_eq!(data["messages"][1]["senderName"], "Alerts");
+    }
+}
+
+#[test]
+fn slack_profile_budget_counts_failed_lookups_and_the_personal_seed() {
+    for target in ["C00000001", ""] {
+        let mut calls = 0;
+        let mentions = (1..=45).map(|i| format!("<@U{i:08}>")).collect::<String>();
+        let ts = chrono::Utc::now().timestamp();
+        let rows = json!([{"user":"U00000001","channel":{"id":"C00000001"},"ts":format!("{ts}.1"),"text":mentions}]);
+        let data = collect_slack(target, |path, _| match path {
+            "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U00000099"})),
+            "/api/search.messages" => Ok(json!({"ok":true,"messages":{"matches":rows}})),
+            "/api/conversations.history" => Ok(json!({"ok":true,"messages":rows})),
+            "/api/users.info" => {
+                calls += 1;
+                Ok(json!({"ok":false,"error":"user_not_found"}))
+            }
+            _ => panic!("unexpected request"),
+        });
+        assert_eq!(calls, 40);
+        assert_eq!(data["messages"][0]["text"], mentions);
     }
 }

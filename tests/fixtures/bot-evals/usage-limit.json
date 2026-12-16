@@ -1,0 +1,17 @@
+{
+  "name": "usage-limit",
+  "category": "tool-recovery",
+  "history": [
+    {
+      "user": "Prepare the draft.",
+      "assistant": "Draft prepared."
+    }
+  ],
+  "request": "Continue the report without repeating completed work.",
+  "modelReply": "Subscription usage limit reached.",
+  "expectedPrompt": ["without repeating", "Draft prepared."],
+  "expectedReply": "Subscription usage limit reached.",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "usageLimit": true
+}

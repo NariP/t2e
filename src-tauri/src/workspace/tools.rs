@@ -21,7 +21,7 @@ mod inbox;
 mod inbox_manage;
 mod inquiries;
 mod journal;
-mod memory;
+pub(super) mod memory;
 mod migration;
 mod mobile;
 mod panels;

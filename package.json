@@ -16,6 +16,7 @@
     "package:release": "node scripts/toolchain.mjs tauri build --config src-tauri/tauri.release.conf.json",
     "release:macos": "node scripts/release-macos.mjs",
     "lint": "biome check . && pnpm lint:architecture",
+    "eval:live": "node scripts/eval-live.mjs",
     "eval:bots": "node --import ./tests/fixtures/network-guard.mjs --test tests/onboarding/bot-eval.test.mjs",
     "typecheck": "tsc --noEmit && tsc -p desktop-ui/tsconfig.json --noEmit",
     "test": "pnpm --filter @t2e/desktop-ui test && node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/test.mjs",
@@ -31,6 +32,7 @@
     "smoke:voice": "node --import ./tests/fixtures/network-guard.mjs --test tests/voice/*.test.mjs",
     "test:explore": "node scripts/explore.mjs",
     "audit:commands": "node scripts/desktop-commands.mjs",
+    "test:guards": "node --import ./tests/fixtures/network-guard.mjs --test tests/factory/desktop-ui-guards.test.mjs && node scripts/toolchain.mjs cargo test --locked --manifest-path quality/rust-properties/Cargo.toml --test source_policy",
     "test:renderer": "node --import ./tests/fixtures/network-guard.mjs --test tests/desktop/command-contract.test.mjs tests/desktop/renderer-actions.test.mjs && pnpm --filter @t2e/desktop-ui test",
     "smoke:renderer": "node tests/desktop/renderer-smoke.mjs"
   },

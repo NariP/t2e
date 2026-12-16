@@ -158,7 +158,7 @@ export function RemoteNavigation({
         <DialogDrawer className="remote-drawer">
           <DialogTitle className="sr-only">티투이 메뉴</DialogTitle>
           <div className="remote-drawer-brand">
-            <img src="/brand/paro-icon-128.png" alt="파로" />
+            <img src="/brand/t2e-face-128.webp" alt="티투이" />
             <DialogClose asChild>
               <Button
                 variant="ghost"
@@ -173,7 +173,7 @@ export function RemoteNavigation({
           <nav aria-label="티투이 메뉴">
             <section>
               <h2>오늘</h2>
-              {today ? (
+              {today && (
                 <MenuButton
                   size="lg"
                   aria-current={page === "work" && project?.id === today.id ? "page" : undefined}
@@ -183,9 +183,8 @@ export function RemoteNavigation({
                   오늘 대화
                   <ImportantNoticeBadge />
                 </MenuButton>
-              ) : (
-                data.projects.filter((p) => p.assistant).map(conversations)
               )}
+              {data.projects.filter((p) => p.assistant && p.org !== "all").map(conversations)}
             </section>
             {!!data.bots?.some((b) => b.status === "active" || b.status === "paused") && (
               <section className="remote-bots">

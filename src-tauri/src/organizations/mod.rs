@@ -2,6 +2,7 @@ pub mod background;
 pub mod clone;
 pub mod connector;
 pub mod env_import;
+pub mod gh_login;
 pub mod git_routing;
 pub mod github_cli;
 pub mod process;

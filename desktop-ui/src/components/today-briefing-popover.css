@@ -3,12 +3,39 @@
   align-items: center;
   justify-content: flex-start;
   width: 100%;
-  max-width: 780px;
-  margin: 0 auto 6px;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 18px;
+  box-sizing: border-box;
 }
 .today-briefing-bar > button {
   max-width: 100%;
   pointer-events: auto;
+  height: 30px;
+  padding: 0 12px;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+  border-bottom-left-radius: 0px;
+  border-bottom-right-radius: 0px;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+}
+.today-briefing-bar > button:hover,
+.today-briefing-bar > button[aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.today-briefing-bar > button > svg:last-child {
+  transition: transform 150ms ease;
+}
+.today-briefing-bar > button[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
 }
 .today-briefing-popover {
   z-index: 90;

@@ -1,0 +1,19 @@
+{
+  "name": "today-duplicate",
+  "category": "routing-bots",
+  "history": [],
+  "request": "Check if Morning review is scheduled. Do not duplicate it.",
+  "modelReply": "Morning review already exists. No duplicate added.",
+  "expectedPrompt": ["Do not duplicate it", "Morning review"],
+  "expectedReply": "No duplicate added",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "space": "today",
+  "tools": [
+    {
+      "action": "routines",
+      "args": {}
+    }
+  ],
+  "existingRoutine": "Morning review"
+}

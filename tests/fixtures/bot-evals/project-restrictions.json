@@ -1,0 +1,33 @@
+{
+  "name": "project-restrictions",
+  "category": "routing-bots",
+  "history": [],
+  "request": "Start the project and change its folder connection.",
+  "modelReply": "Bot chats must delegate with bot_run.",
+  "expectedPrompt": ["start_project", "bot_run"],
+  "expectedReply": "delegate with bot_run",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "tools": [
+    {
+      "action": "start_project",
+      "args": {
+        "action": "start"
+      }
+    },
+    {
+      "action": "start_project",
+      "args": {
+        "action": "connect"
+      }
+    },
+    {
+      "action": "start_project",
+      "args": {
+        "action": "disconnect"
+      }
+    }
+  ],
+  "expectedToolErrors": 3,
+  "errorIncludes": "Bot chats can only create managed projects"
+}

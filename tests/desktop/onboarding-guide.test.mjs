@@ -38,13 +38,17 @@ test("a new install starts the guide in English, offers language only after the 
   assert.equal(dialog.querySelector("form"), null);
   assert.notEqual(view.doc.activeElement, dialog.querySelector('[data-slot="dialog-close"]'));
   assert.ok(!dialog.textContent.includes("한국어"), "language waits for the AI connection");
+  assert.equal(dialog.querySelectorAll(".guide-progress-segment").length, 4);
+  assert.equal(dialog.querySelector(".guide-step-title")?.textContent, "Connect AI");
+  assert.equal(dialog.querySelector(".guide-actions button")?.textContent, "Continue");
+  assert.equal(dialog.querySelector(".guide-actions button").disabled, true);
   await view.click("Codex");
   await view.find(() => dialog.textContent.includes("Codex connected"), "connected runner");
   assert.match(dialog.textContent, /Choose your display language\./);
   await view.click("한국어");
   await view.find(() => dialog.textContent.includes("티투이 연결 가이드"), "Korean guide");
   assert.equal(dialog.getAttribute("lang"), "ko");
-  for (const label of ["닫기", "나중에 연결"]) await view.button(label);
+  for (const label of ["닫기", "건너뛰기"]) await view.button(label);
   assert.match(dialog.textContent, /Codex 연결됨/);
   assert.equal(dialog.querySelector("form"), null);
   assert.deepEqual(await app.backend.invoke("read_profile_section", { section: "onboarding" }), {
@@ -86,6 +90,8 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   );
   await view.click("Chrome 프로필 연결");
   await view.button("Personal");
+  assert.equal(dialog.querySelector('[data-slot="card"]'), null);
+  assert.equal(dialog.querySelectorAll(".guide-chrome-list .guide-chrome-row").length, 2);
   await view.click("Work");
   await view.find(
     () => dialog.textContent.includes("Work에서 티투이 확장을 열고 코드를 입력하세요"),
@@ -101,7 +107,21 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   ]);
   assert.equal((await app.backend.invoke("fixture_extension_pair", { code })).ok, true);
   await view.click("연결 확인");
-  await view.find(() => !view.doc.querySelector(".connection-guide"), "guide closes after pairing");
+  await view.button("GitHub로 로그인 (gh)");
+  assert.equal(dialog.querySelector(".guide-step-title").textContent, "Git 프로필 (선택)");
+  assert.equal(dialog.querySelector('[data-slot="card"]'), null);
+  await view.click("작성자 추가");
+  await view.field("작성자 이름", "Team Author");
+  await view.field("이메일", "team@example.test");
+  await view.click("저장");
+  await view.button("지금 바로 시작하기");
+  const directory = await app.backend.invoke("read_profile_section", { section: "organizations" });
+  assert.equal(directory.git.profiles[0].email, "team@example.test");
+  assert.deepEqual(directory.git.bindings, [
+    { org: "personal", repository: null, profile: directory.git.profiles[0].id },
+  ]);
+  await view.click("지금 바로 시작하기");
+  await view.find(() => !view.doc.querySelector(".connection-guide"), "guide closes after Git");
   assert.deepEqual(await app.backend.invoke("read_profile_section", { section: "onboarding" }), {
     runner: "codex",
     language: "ko",
@@ -128,13 +148,19 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   );
 });
 
-test("deferring Chrome finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired", async (t) => {
+test("deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired", async (t) => {
   const app = await openApp(t, { visible: true });
   await chromeFolder(app.root);
   const view = app.view;
   const dialog = await guideDialog(view);
   await view.click("Claude Code");
   await view.click("한국어");
+  await view.click("건너뛰기");
+  await view.button("GitHub로 로그인 (gh)");
+  assert.equal(
+    (await app.backend.invoke("read_profile_section", { section: "onboarding" })).guideFinished,
+    false,
+  );
   await view.click("나중에 연결");
   await view.find(
     () => !view.doc.querySelector(".connection-guide"),
@@ -220,7 +246,7 @@ test("deferring Chrome finishes the guide; the browser screen and the guide chat
     );
 });
 
-test("in-app sign-in shows signed-in badge, connects immediately when already signed in, supports waiting_browser cancel, and reveals code input only on needs_code", async (t) => {
+test("in-app sign-in shows profile status, waits for Continue when already signed in, supports waiting_browser cancel, and reveals code input only on needs_code", async (t) => {
   const cancelled = [];
   const submitted = [];
   let mode = "instant";
@@ -228,7 +254,7 @@ test("in-app sign-in shows signed-in badge, connects immediately when already si
     commands: {
       engines_status: () => ({
         nodeFound: true,
-        claude: { installed: true, subscription: true },
+        claude: { installed: true, subscription: true, accountHint: "casey@example.test" },
         codex: { installed: true, subscription: false },
         gemini: { installed: false, subscription: false },
       }),
@@ -253,11 +279,17 @@ test("in-app sign-in shows signed-in badge, connects immediately when already si
   const claudeBtn = [...dialog.querySelectorAll("button")].find(
     (b) => b.getAttribute("aria-label") === "Claude Code",
   );
-  assert.ok(claudeBtn?.textContent.includes("Signed in"));
+  assert.equal(
+    claudeBtn.querySelector('[data-slot="avatar-badge"] .sr-only')?.textContent,
+    "Signed in",
+  );
+  assert.equal(claudeBtn.querySelector(".guide-avatar-hint").textContent, "casey@example.test");
+  assert.doesNotMatch(dialog.textContent, /Continue with Claude Code/);
 
   mode = "browser";
   await view.click("Codex");
   await view.find(() => dialog.querySelector(".guide-login-progress"), "login progress");
+  assert.equal(dialog.querySelector(".guide-actions button").disabled, true);
   assert.equal(dialog.querySelector("form"), null, "code input hidden before needs_code");
   view.emit("t2e:onboarding-login", {
     id: "login-browser",
@@ -303,7 +335,7 @@ test("in-app sign-in shows signed-in badge, connects immediately when already si
     commands: {
       engines_status: () => ({
         nodeFound: true,
-        claude: { installed: true, subscription: true },
+        claude: { installed: true, subscription: true, accountHint: "casey@example.test" },
         codex: { installed: true, subscription: false },
         gemini: { installed: false, subscription: false },
       }),
@@ -313,6 +345,12 @@ test("in-app sign-in shows signed-in badge, connects immediately when already si
   const dialog2 = await guideDialog(app2.view);
   await app2.view.find(() => dialog2.textContent.includes("Signed in"), "signed-in badge 2");
   await app2.view.click("Claude Code");
+  assert.equal(
+    dialog2.querySelector('.guide-providers [aria-pressed="true"]')?.getAttribute("aria-label"),
+    "Claude Code",
+  );
+  assert.equal(dialog2.querySelector(".guide-step-title")?.textContent, "Connect AI");
+  await app2.view.click("Continue");
   await app2.view.find(
     () => dialog2.textContent.includes("Claude Code connected"),
     "instant connect without progress UI",

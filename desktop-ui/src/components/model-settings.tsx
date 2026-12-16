@@ -1,18 +1,11 @@
 import { Select } from "@/components/ui/select";
-import { appToast, notifyFailure } from "@/components/ui/toast";
-import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { lastChatModel } from "@/lib/host-chat";
 import { useHostEvent } from "@/lib/host-events";
 import { type ProviderProfile, type RegisteredProvider, p2, p2Available } from "@/lib/p2-commands";
 import { type Provider, providerName } from "@/lib/providers";
-import {
-  activateRunnerProfile,
-  displayProfileMeta,
-  filterVisibleProfiles,
-  useRunnerProfiles,
-} from "@/lib/runner-profiles";
+import { runnerProfileSelection, useRunnerProfiles } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
 import { type ModelChoice, call, nativeWorkspace } from "@/lib/workspace";
@@ -207,7 +200,6 @@ export function ModelSettings({
   autoLabel,
   remember = true,
   pinnedProfileId = null,
-  onSelectPinnedProfile,
   onChange,
 }: ModelSelection & {
   provider: Provider;
@@ -219,7 +211,6 @@ export function ModelSettings({
   autoLabel?: string;
   remember?: boolean;
   pinnedProfileId?: string | null;
-  onSelectPinnedProfile?: (profileId: string | null) => void;
   onChange: (selection: ModelSelection) => void;
 }) {
   const [expanded, setExpanded] = useState(!!openRequest);
@@ -250,22 +241,12 @@ export function ModelSettings({
   const custom = providers.find((item) => item.id === customProviderId);
   const { status: profilesStatus } = useRunnerProfiles();
   const hide = useHide();
-  const providerProfiles = profilesStatus?.providers?.[provider] ?? null;
-  const visibleProfiles = providerProfiles
-    ? filterVisibleProfiles(providerProfiles.profiles, hide)
-    : [];
-  const pinnedProfile = pinnedProfileId
-    ? (visibleProfiles.find((item) => item.id === pinnedProfileId) ?? null)
-    : null;
-  const activeProfile =
-    pinnedProfile ??
-    visibleProfiles.find(
-      (item) => item.id === providerProfiles?.activeProfileId || item.isActive,
-    ) ??
-    null;
-  const activeDisplay = activeProfile ? displayProfileMeta(activeProfile, hide) : null;
-  const activeProfileKey = activeProfile?.id ?? "";
-  const [switchingProfile, setSwitchingProfile] = useState(false);
+  const { effectiveProfile } = runnerProfileSelection(
+    profilesStatus?.providers?.[provider],
+    hide,
+    pinnedProfileId,
+  );
+  const activeProfileKey = effectiveProfile?.id ?? "";
   const [models, setModels] = useState<ModelChoice[] | null>(null);
   const [error, setError] = useState("");
   const seqRef = useRef(0);
@@ -313,24 +294,6 @@ export function ModelSettings({
       writeStored(`my-agent.effort.${provider}`, selection.effort);
     }
     onChange(enableCodeMode === undefined ? selection : { ...selection, enableCodeMode });
-  }
-  async function handleProfileSwitch(profileId: string) {
-    if (switchingProfile || !profileId || profileId === activeProfileKey) return;
-    setSwitchingProfile(true);
-    await attempt(
-      async () => {
-        const next = await activateRunnerProfile({ runner: provider, profileId });
-        catalogs.clear();
-        void loadCatalog(provider, profileId);
-        appToast.success(`${providerName(provider, true)} 프로필을 '${next.label}'로 전환했어요.`);
-      },
-      async (cause) => {
-        notifyFailure("runner-profile-switch", cause, "프로필을 전환하지 못했어요.");
-      },
-      async () => {
-        setSwitchingProfile(false);
-      },
-    );
   }
   function renderCatalogStatus() {
     if (!nativeWorkspace)
@@ -417,14 +380,8 @@ export function ModelSettings({
           type="button"
           className="composer-model-trigger"
           disabled={disabled}
-          aria-label={`모델 및 에포트: ${modelName}, ${effortName}${!customProviderId && activeDisplay ? `, 프로필 ${activeDisplay.label}` : ""}`}
+          aria-label={`모델 및 에포트: ${modelName}, ${effortName}`}
         >
-          {!customProviderId && activeDisplay && (
-            <span className="composer-profile-name">
-              {activeDisplay.label}
-              {!activeProfile?.connected ? " (!)" : ""}
-            </span>
-          )}
           <span className="composer-model-name">{modelName}</span>
           <span className="composer-effort-name">{effortName}</span>
           <ChevronDown size={12} />
@@ -464,48 +421,6 @@ export function ModelSettings({
             onChange={change}
             disabled={disabled}
           />
-        )}
-        {!customProviderId && providerProfiles && (
-          <div className="composer-profile-row">
-            <div className="composer-profile-head">
-              <span>프로필</span>
-              <Button
-                variant="link"
-                size="xs"
-                type="button"
-                onClick={() => {
-                  setExpanded(false);
-                  signals.settingsTab.send("agents");
-                }}
-              >
-                프로필 추가 · 로그인 관리…
-              </Button>
-            </div>
-            <Select
-              label={`${providerName(provider, true)} 프로필`}
-              value={activeProfile?.id ?? providerProfiles.activeProfileId}
-              disabled={disabled || switchingProfile}
-              onValueChange={(value) => {
-                if (onSelectPinnedProfile) {
-                  onSelectPinnedProfile(value === providerProfiles.activeProfileId ? null : value);
-                  return;
-                }
-                void handleProfileSwitch(value);
-              }}
-              options={visibleProfiles.map((item) => {
-                const shown = displayProfileMeta(item, hide);
-                const connection = item.connected ? "" : " · 로그인 필요";
-                return {
-                  value: item.id,
-                  label: `${shown.label}${shown.accountHint ? ` (${shown.accountHint})` : connection}`,
-                };
-              })}
-            />
-            {pinnedProfile && <StatusBadge tone="info">고정 프로필 적용 중</StatusBadge>}
-            <p className="composer-profile-hint">
-              전역 기본 프로필 변경은 새 실행부터 적용되며 실행 중인 세션은 중단되지 않아요.
-            </p>
-          </div>
         )}
         {customProviderId ? (
           <label className="model-setting">
