@@ -1,0 +1,96 @@
+.brief-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+}
+.brief-list p {
+  margin: 0;
+}
+.brief-list .brief-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  font-weight: 500;
+}
+.brief-summary > span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.brief-section header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  margin-bottom: 2px;
+}
+.brief-section h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.brief-section header > span {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.brief-section header > button {
+  margin-left: auto;
+}
+.brief-section ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brief-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 7px;
+}
+.brief-row:hover,
+.brief-row:focus-within {
+  background: var(--secondary);
+}
+.brief-label {
+  flex: 0 0 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.brief-row .brief-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brief-meta {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.brief-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+@media (hover: hover) {
+  .brief-row:not(:hover):not(:focus-within) .brief-extra {
+    display: none;
+  }
+}
