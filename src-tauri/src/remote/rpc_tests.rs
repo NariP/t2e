@@ -570,3 +570,207 @@ async fn remote_summaries_only_include_pending_questions_for_visible_tasks() {
         summary["approvals"]
     );
 }
+
+#[tokio::test]
+async fn phone_today_requires_every_visible_and_hidden_organization() {
+    use crate::workspace::model::{mutate, Mutation};
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::profile::ProfileRoot(dir.path().into());
+    let mut db = database(dir.path()).unwrap();
+    let a = uuid::Uuid::new_v4().to_string();
+    let b = uuid::Uuid::new_v4().to_string();
+    let directory = |name: &str| json!({"organizations":[{"id":"personal","name":"Personal"},{"id":a,"name":name},{"id":b,"name":"Second"}]});
+    root.write("organizations", &directory("First")).unwrap();
+    let mut pair = |orgs: &[String], writable| {
+        let now = store::unix_now();
+        let (code, _) = store::issue_many(&mut db, orgs, writable, now).unwrap();
+        store::pair(&mut db, &code, "phone", now).unwrap()
+    };
+    let orgs = ["personal".into(), a.clone(), b.clone()];
+    let full = pair(&orgs, true);
+    let reader = pair(&orgs, false);
+    let partial = pair(&orgs[..2], true);
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let empty = rpc(&router, &full, "workspace_state", json!({}), 200).await;
+    assert_eq!(empty["projects"][0]["id"], "today");
+    assert_eq!(empty["sessions"], json!([]));
+    for org in &orgs {
+        let space = format!("today:{org}");
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org) VALUES(?,'today','Today',?)",
+            [&space, org],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO threads(id,space,title) VALUES(?1,?1,'Legacy')",
+            [&space],
+        )
+        .unwrap();
+    }
+    db.execute_batch(r#"INSERT INTO threads(id,space,title) VALUES('desktop','today','Desktop'),('older','today','Old');
+        UPDATE thread_activity SET updated='2000-01-01' WHERE thread='older';
+        INSERT INTO messages(thread,role,body) VALUES('desktop','user','Shared conversation');
+        INSERT INTO thread_run_settings(thread,request,settings) VALUES('desktop','turn','{"runner":"codex","model":"fixture","effort":null}');
+        INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask','desktop','turn','turn','approval','Allow?','[]','{"runner":"codex","model":"fixture","effort":null}');"#).unwrap();
+    let details = json!({"request":{"details":{"desktop":null}}});
+    for token in [&full, &reader] {
+        let data = rpc(&router, token, "workspace_sync", details.clone(), 200).await;
+        assert_eq!(data["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(data["projects"][0]["org"], "all");
+        assert_eq!(data["sessions"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            data["details"][0]["messages"][0]["message"]["text"],
+            "Shared conversation"
+        );
+        assert_eq!(data["sessions"][0]["approvals"][0]["id"], "ask");
+        rpc(
+            &router,
+            token,
+            "workspace_sync",
+            json!({"request":{"details":{"today:personal":null}}}),
+            403,
+        )
+        .await;
+    }
+    let scoped = rpc(&router, &partial, "workspace_state", json!({}), 200).await;
+    assert_eq!(scoped["projects"], json!([]));
+    assert_eq!(scoped["sessions"], json!([]));
+    rpc(&router, &partial, "workspace_sync", details.clone(), 403).await;
+    let names = rpc(&router, &partial, "organizations", json!({}), 200).await;
+    assert_eq!(
+        names,
+        json!([{"id":"personal","name":"Personal"},{"id":a,"name":"First"}])
+    );
+    root.write("organizations", &directory("Renamed")).unwrap();
+    assert_eq!(
+        rpc(&router, &partial, "organizations", json!({}), 200).await[1]["name"],
+        "Renamed"
+    );
+    let send = json!({"projectId":"today","sessionId":"desktop","prompt":"Phone","clientMessageId":uuid::Uuid::new_v4(),"provider":"codex","attachments":[{"name":"image.png","dataUrl":"data:image/png;base64,aW1hZ2U="}]});
+    let answer = json!({"sessionId":"desktop","approvalId":"ask","allow":true});
+    for token in [&partial, &reader] {
+        rpc(&router, token, "start_work", send.clone(), 403).await;
+        rpc(&router, token, "submit_followup", send.clone(), 403).await;
+        rpc(&router, token, "answer_work", answer.clone(), 403).await;
+    }
+    let result = mutate(
+        &mut db,
+        Mutation::SubmissionThread {
+            space: "today".into(),
+            request: "racing-first-turn".into(),
+            title: "Phone".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(result["id"], "desktop");
+    assert_eq!(
+        rpc(&router, &full, "submit_followup", send.clone(), 200).await,
+        "desktop"
+    );
+    let feed = rpc(&router, &reader, "workspace_sync", details.clone(), 200).await;
+    assert_eq!(
+        feed["details"][0]["metadata"]["followUps"][0]["message"]["request"],
+        send["clientMessageId"]
+    );
+    let digest: String = db
+        .query_row(
+            "SELECT digest FROM media_links WHERE thread='desktop'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let image = json!({"projectId":"today","id":digest});
+    assert_eq!(
+        rpc(&router, &reader, "attachment_image", image.clone(), 200).await,
+        "data:image/png;base64,aW1hZ2U="
+    );
+    rpc(&router, &partial, "attachment_image", image, 403).await;
+    rpc(&router, &full, "answer_work", answer, 200).await;
+    root.write(
+        "preferences",
+        &json!({"privacy":{"enabled":true,"organizations":[b]}}),
+    )
+    .unwrap();
+    rpc(&router, &full, "workspace_sync", details, 403).await;
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM threads WHERE space LIKE 'today:%' AND title='Legacy'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        3
+    );
+}
+
+#[test]
+fn phone_conversation_menu_excludes_organization_today_without_removing_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let token = phone(&mut db, true);
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('today:shared','today','Today','shared'),('notes','project','Notes','shared');
+        INSERT INTO threads(id,space,title) VALUES('history','today:shared','Legacy'),('project','notes','Keep');").unwrap();
+    let data = store::access(&mut db, &token, store::Command::Threads, store::unix_now()).unwrap();
+    assert_eq!(data["threads"].as_array().unwrap().len(), 1);
+    assert_eq!(data["threads"][0]["id"], "project");
+}
+
+#[test]
+fn phone_first_submission_and_mentions_continue_the_same_desktop_today() {
+    use crate::{
+        today::dialogue,
+        workspace::model::{mutate, turn, Mutation, Turn},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let submit = |db: &mut rusqlite::Connection, request: &str| {
+        mutate(
+            db,
+            Mutation::SubmissionThread {
+                space: "today".into(),
+                request: request.into(),
+                title: "Today".into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let id = submit(&mut db, "from-phone");
+    turn(
+        &mut db,
+        &Turn {
+            id: id.clone(),
+            request: "from-phone".into(),
+            text: "On phone".into(),
+        },
+        |_| Ok("Fixture reply".into()),
+    )
+    .unwrap();
+    assert_eq!(submit(&mut db, "from-desktop"), id);
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Writer','personal')",
+        [],
+    )
+    .unwrap();
+    let request = dialogue::Request {
+        thread: id.clone(),
+        request: "mention".into(),
+        text: "@Writer draft".into(),
+        organization: "personal".into(),
+        language: "ko".into(),
+        kind: dialogue::Kind::Meeting,
+    };
+    dialogue::respond(&mut db, &request, &[], |_| Ok("Fixture response".into())).unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread=? AND role='user' AND request IN ('from-phone','mention')",[id],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM threads WHERE space LIKE 'today%'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+}

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 
-test("notice badges follow organization names and retain unknown IDs", async (t) => {
+test("notice badges follow organization names and hide unknown IDs", async (t) => {
   const src = resolve(import.meta.dirname, "../src");
   const bundle = await build({
     stdin: {
@@ -41,7 +41,7 @@ test("notice badges follow organization names and retain unknown IDs", async (t)
   });
   const labels = () =>
     Array.from(view.doc.querySelectorAll(".notice-account-badge"), (el: Element) => el.textContent);
-  assert.deepEqual(labels(), ["Team Alpha", "unknown"]);
+  assert.deepEqual(labels(), ["Team Alpha", "알 수 없는 조직"]);
   w.rename("Team Beta");
-  assert.deepEqual(labels(), ["Team Beta", "unknown"]);
+  assert.deepEqual(labels(), ["Team Beta", "알 수 없는 조직"]);
 });

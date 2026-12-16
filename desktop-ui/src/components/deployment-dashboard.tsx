@@ -3,6 +3,7 @@ import { useSession, useSyncedProjects } from "@/lib/bots";
 import { isDeploymentActivity } from "@/lib/deployment-activity";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage, optionalSync } from "@/lib/error-text";
+import { organizationName, useOrganizations } from "@/lib/orgs";
 import { signals } from "@/lib/signals";
 import { useNow } from "@/lib/use-now";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
@@ -29,7 +30,6 @@ import { type BuildQueue, CloudBuildApprovals } from "./cloud-build-approvals";
 import { CloudReleaseDisclosure, CloudReleases, type ReleaseQueue } from "./cloud-releases";
 import { type ActionsData, GitHubActions } from "./github-actions";
 import { ServerDeployment } from "./server-deployment";
-
 type Resource = {
   id: string;
   name: string;
@@ -269,7 +269,6 @@ function SnapshotBody({
     </>
   );
 }
-
 function ServerDeployments({
   snapshot,
   org,
@@ -342,7 +341,6 @@ function ServerDeployments({
     </div>
   );
 }
-
 export function DeploymentDashboard({
   org,
   active = true,
@@ -356,6 +354,7 @@ export function DeploymentDashboard({
   canExecute?: boolean;
   context?: DeploymentContext;
 }) {
+  const orgs = useOrganizations();
   const [data, setData] = useState<Overview>({ org, accounts: [] });
   const [detail, setDetail] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(active && nativeWorkspace);
@@ -644,7 +643,9 @@ export function DeploymentDashboard({
                   <header>
                     <div>
                       <h3>{s.account.label}</h3>
-                      {s.account.org !== org && <small>{s.account.org}</small>}
+                      {s.account.org !== org && (
+                        <small>{organizationName(s.account.org, orgs)}</small>
+                      )}
                     </div>
                     <Button
                       variant="ghost"
@@ -730,7 +731,6 @@ export function DeploymentDashboard({
     </section>
   );
 }
-
 export function ScopedDeploymentDashboard({
   scope,
   active,

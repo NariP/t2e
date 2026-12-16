@@ -116,7 +116,7 @@ export class RemoteRpcError extends Error {
     this.status = status;
   }
 }
-function remoteCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+export function remoteCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return fetch("/api/rpc", {
     method: "POST",
     credentials: "same-origin",

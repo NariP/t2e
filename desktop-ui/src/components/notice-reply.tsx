@@ -2,6 +2,7 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
+import { OrganizationName } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
 import { Check, ExternalLink, MessageSquareReply, Send } from "lucide-react";
 import { useState } from "react";
@@ -98,8 +99,8 @@ export function NoticeReply({ notice }: { notice: Notice }) {
         <DialogContent className="notice-todo-dialog notice-reply-dialog">
           <DialogTitle>답장하기</DialogTitle>
           <DialogDescription>
-            {draft?.account || notice.org} 계정으로 원문 스레드에 답장해요. 전송을 누르기 전에는
-            보내지 않아요.
+            {draft?.account || <OrganizationName id={notice.org} />} 계정으로 원문 스레드에
+            답장해요. 전송을 누르기 전에는 보내지 않아요.
           </DialogDescription>
           <div className="notice-reply-source">
             <strong>{display.context?.sender || display.title}</strong>

@@ -1,5 +1,5 @@
 import type { BotScope } from "./bots";
-import { ORGS, SHARED } from "./orgs.ts";
+import { ORGS, SHARED, organizationName } from "./orgs.ts";
 type ProjectOrg = { id: string; org: string };
 export function botOrg(
   bot: { scope?: BotScope; projectId: string },
@@ -14,15 +14,19 @@ export function botOrg(
     SHARED
   );
 }
-const groups = () => [
-  ...[...ORGS].reverse().map((o) => ({ id: o.id, label: o.label })),
-  { id: SHARED, label: SHARED },
+const groups = (orgs: typeof ORGS) => [
+  ...[...orgs].reverse().map((o) => ({ id: o.id, label: o.label })),
+  { id: SHARED, label: organizationName(SHARED) },
 ];
-export function groupByOrg<T>(rows: T[], orgOf: (row: T) => string) {
-  const BOT_ORG_GROUPS = groups();
+export function groupByOrg<T>(rows: T[], orgOf: (row: T) => string, orgs = ORGS) {
+  const BOT_ORG_GROUPS = groups(orgs);
   const known = BOT_ORG_GROUPS.map((g) => ({ ...g, rows: rows.filter((r) => orgOf(r) === g.id) }));
   const others = [
     ...new Set(rows.map(orgOf).filter((o) => !BOT_ORG_GROUPS.some((g) => g.id === o))),
-  ].map((o) => ({ id: o, label: o, rows: rows.filter((r) => orgOf(r) === o) }));
+  ].map((o) => ({
+    id: o,
+    label: organizationName(o, orgs),
+    rows: rows.filter((r) => orgOf(r) === o),
+  }));
   return [...known, ...others].filter((g) => g.rows.length);
 }

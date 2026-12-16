@@ -3,6 +3,7 @@ import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
+import { setOrganizations } from "@/lib/orgs";
 import { useProjectMemories } from "@/lib/project-memories";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { type Identity, deviceIdentity, usePairingCode } from "@/lib/remote-pairing";
@@ -180,6 +181,7 @@ export default function RemoteApp() {
         syncFailures.current = 0;
         setSyncNotice("");
         setReady(true);
+        setOrganizations(device.directory);
         setIdentity(device);
         const orgs = device.organizations;
         setDeploymentOrg((o) => (orgs.includes(o) ? o : orgs[0] || ""));
@@ -232,6 +234,7 @@ export default function RemoteApp() {
             changeProject("");
             writeStored("t2e.remote.lastConversation", null);
           }
+          setOrganizations([]);
           setIdentity(null);
           setData({ projects: [], sessions: [] });
           publishRemoteWorkspace({ projects: [], sessions: [] });
@@ -279,13 +282,15 @@ export default function RemoteApp() {
       setPage("work");
     }
   });
+  const matches = (item: Outgoing, m: Session["messages"][number]) =>
+    m.request === item.clientMessageId || m.id === `remote-${item.clientMessageId}`;
   const receipt = (item: Outgoing) =>
     data.sessions.find(
       (s) =>
         s.projectId === item.projectId &&
         (!item.sessionId || s.id === item.sessionId) &&
-        (s.messages.some((m) => m.id === `remote-${item.clientMessageId}`) ||
-          s.followUps?.some((q) => q.message.id === `remote-${item.clientMessageId}`)),
+        (s.messages.some((m) => matches(item, m)) ||
+          s.followUps?.some((q) => matches(item, q.message))),
     );
   const settled = (item: Outgoing) => item.phase !== "sending" && !!receipt(item);
   const sent = outbox.find(
@@ -1111,7 +1116,7 @@ export default function RemoteApp() {
                   label="배포 조직"
                   value={deploymentOrg}
                   onValueChange={setDeploymentOrg}
-                  options={identity.organizations.map((o) => ({ value: o, label: o }))}
+                  options={identity.directory.map(({ id, name }) => ({ value: id, label: name }))}
                 />
                 {deploymentOrg && (
                   <DeploymentDashboard
@@ -1218,6 +1223,7 @@ export default function RemoteApp() {
               setOutbox([]);
               changeProject("");
               writeStored("t2e.remote.lastConversation", null);
+              setOrganizations([]);
               setIdentity(null);
             })
           }

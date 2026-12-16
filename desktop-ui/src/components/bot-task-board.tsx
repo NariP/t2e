@@ -10,6 +10,7 @@ import {
 import { contextUsage } from "@/lib/context-usage";
 import { errorMessage } from "@/lib/error-text";
 import { modelLabel, taskModel, tierLabel } from "@/lib/model-tiers";
+import { OrganizationName } from "@/lib/orgs";
 import { useSessionGit } from "@/lib/session-git";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import type { Project, Session } from "@/lib/workspace";
@@ -182,7 +183,7 @@ export function BotTaskBoard({
                     className="bot-board-project"
                     title={project ? `${project.name} · ${project.path}` : undefined}
                   >
-                    {project?.org || "프로젝트"}
+                    {project?.org ? <OrganizationName id={project.org} /> : "프로젝트"}
                   </span>
                   <strong>{s.title}</strong>
                 </span>
