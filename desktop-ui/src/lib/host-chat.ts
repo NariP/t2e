@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { errorText } from "./error-text";
 import { ORGS } from "./orgs";
 import { isProvider } from "./providers";
-import { signals } from "./signals";
+import { publishOnSuccess, signals } from "./signals";
 export async function lastChatModel(id: string) {
   const { lastRun } = await invoke<{
     lastRun?: {
@@ -53,10 +53,40 @@ export async function startConversation(assistant: boolean, args: Record<string,
             request: { kind: "submissionThread", space, request, title: text.trim().slice(0, 80) },
           })
         ).id;
+  if (assistant && !files) {
+    const prompt = text.trim();
+    const choice = /^(?:제안 보기|open suggestion)\s*#(\d+)$/i.exec(prompt);
+    if (choice) {
+      const selection = {
+        organization: args.org,
+        action: { kind: "selectSuggestion", thread: id, selector: `#${choice[1]}` },
+      };
+      await publishOnSuccess("today_control", selection, invoke("today_control", selection));
+      return id;
+    }
+    if (
+      !args.customProviderId &&
+      /^(?:오늘 브리핑|데일리 브리핑|\/briefing|daily briefing)$/i.test(prompt)
+    ) {
+      await invoke("today_dialogue", {
+        request: {
+          thread: id,
+          organization: args.org,
+          request,
+          language: prompt.toLowerCase() === "daily briefing" ? "en" : "ko",
+          kind: "briefing",
+          text,
+        },
+        options: { runner, model: "", effort: null },
+      });
+      return id;
+    }
+  }
   const mode = threadPermission(args.permissionMode);
   await invoke("workspace_mutate", { request: { kind: "permission", id, mode } });
   const attachments = await selectedFiles(id, args.attachments);
   await invoke("workspace_run", {
+    ...(args.manualRunner === true && { manualRunner: true }),
     request: { id, text, request },
     options: {
       runner,

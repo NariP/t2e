@@ -415,3 +415,136 @@ fn fixture_engines_require_a_test_or_isolated_environment() {
     }
     assert!(LocalRunnerReadiness.is_ready(Some(root.path()), Claude));
 }
+
+#[test]
+fn tier_limit_tries_alternate_before_provider_and_returns_only_automatic_choices() {
+    let home = tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    crate::profile::ProfileRoot(home.path().to_owned()).write("preferences",&json!({"tiers":{"review":{"claude":{"model":"sonnet","fallback":"opus","effort":"low"},"codex":{"model":"review-codex"}}}})).unwrap();
+    let turn = Turn {
+        id: conversation(&mut db),
+        request: "review-request".into(),
+        text: "Check".into(),
+    };
+    let options = Options::builtin(Claude).with_tier(home.path(), "review");
+    let failure = turn_with_options(&mut db, &turn, &options, |_| Err(USAGE_LIMIT.into()));
+    let mut calls = vec![];
+    fallback::continue_if_needed(&mut db, &turn, failure, |db, next, opts| {
+        calls.push((opts.runner, opts.model().to_owned()));
+        turn_with_options(db, next, &opts, |_| {
+            if opts.runner == Claude {
+                Err(USAGE_LIMIT.into())
+            } else {
+                Ok("ok".into())
+            }
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        calls,
+        vec![(Claude, "opus".into()), (Codex, "review-codex".into())]
+    );
+}
+
+#[test]
+fn return_waits_for_last_window_and_never_overrides_manual_runner_after_restart() {
+    for manual in [false, true] {
+        let home = tempdir().unwrap();
+        let mut db = database(home.path()).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let turn = Turn {
+            id: conversation(&mut db),
+            request: "limited".into(),
+            text: "Check".into(),
+        };
+        for (bucket, percent, delay) in [("day", 100, 30), ("week", 99, 60), ("other", 15, 90)] {
+            db.execute(
+                "INSERT INTO usage_limits VALUES('claude',?,?,?,?,?)",
+                rusqlite::params![
+                    profiles::default_id(Claude),
+                    bucket,
+                    percent,
+                    now + delay,
+                    now
+                ],
+            )
+            .unwrap();
+        }
+        let original = Options::builtin(Claude);
+        let failed = turn_with_options(&mut db, &turn, &original, |_| Err(USAGE_LIMIT.into()));
+        fallback::continue_if_needed(&mut db, &turn, failed, |db, t, opts| {
+            turn_with_options(db, t, &opts, |_| Ok("ok".into()))
+        })
+        .unwrap();
+        drop(db);
+        let db = database(home.path()).unwrap();
+        let next = Turn {
+            id: turn.id,
+            request: "next".into(),
+            text: "continue".into(),
+        };
+        let resume = |runner, at| {
+            fallback::for_turn(
+                &db,
+                home.path(),
+                &next,
+                Options::builtin(runner),
+                now + at,
+                &fallback::TestDefaultReadiness,
+            )
+            .unwrap()
+            .0
+            .runner
+        };
+        assert_eq!(resume(Codex, 31), Codex);
+        if manual {
+            assert_eq!(resume(Gemini, 41), Gemini);
+            assert_eq!(resume(Codex, 61), Codex);
+        } else {
+            assert_eq!(resume(Codex, 61), Claude);
+            assert_eq!(resume(Codex, 62), Codex);
+        }
+    }
+}
+
+#[test]
+fn reselecting_the_automatic_runner_clears_return_even_after_quota_refresh() {
+    let home = tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    let turn = Turn {
+        id: conversation(&mut db),
+        request: "limit".into(),
+        text: "Check".into(),
+    };
+    let failure = turn_with_options(&mut db, &turn, &Options::builtin(Claude), |_| {
+        Err(USAGE_LIMIT.into())
+    });
+    fallback::continue_if_needed(&mut db, &turn, failure, |db, t, opts| {
+        turn_with_options(db, t, &opts, |_| Ok("ok".into()))
+    })
+    .unwrap();
+    let next = Turn {
+        id: turn.id,
+        request: "user".into(),
+        text: "again".into(),
+    };
+    db.execute(
+        "INSERT INTO usage_limits VALUES('claude',?,'day',15,unixepoch()+500,unixepoch()+1)",
+        [profiles::default_id(Claude)],
+    )
+    .unwrap();
+    for manual in [true, false] {
+        assert_eq!(
+            fallback::next_options(&db, &next, Options::builtin(Codex), manual)
+                .unwrap()
+                .runner,
+            Codex
+        );
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM runner_returns", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}

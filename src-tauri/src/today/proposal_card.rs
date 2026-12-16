@@ -40,7 +40,7 @@ pub fn pending(db: &Connection, org: &str, hidden: &[String]) -> Result<Vec<Prop
     list(db, org, hidden, "AND p.state='pending'")
 }
 fn scope(db: &Connection, org: &str, thread: &str) -> Result<()> {
-    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.kind='today' AND s.org=? AND t.archived=0)",params![thread,org],|r|r.get(0)).map_err(err)?;
+    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.kind='today' AND (s.org=? OR (s.id='today' AND s.org='')) AND t.archived=0)",params![thread,org],|r|r.get(0)).map_err(err)?;
     if ok {
         Ok(())
     } else {
@@ -76,7 +76,13 @@ pub fn choose(
     .map_err(err)?;
     tx.execute(
         "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-        params![thread, &chosen.title],
+        params![
+            thread,
+            format!(
+                "```t2e-suggestion\n{}\n```",
+                json!({"id":format!("repeat-{}",chosen.id)})
+            )
+        ],
     )
     .map_err(err)?;
     tx.execute("INSERT INTO proposal_card VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET proposal=excluded.proposal,message=excluded.message",params![thread,chosen.id,tx.last_insert_rowid()]).map_err(err)?;
@@ -97,7 +103,48 @@ pub fn card(db: &Connection, org: &str, thread: &str, hidden: &[String]) -> Resu
         return Ok(Value::Null);
     };
     let sql = format!("AND p.id={id}");
-    Ok(list(db,org,hidden,&sql)?.into_iter().next().map(|p|json!({"id":id,"message":message,"kind":p.kind,"title":p.title,"state":p.state,"steps":p.steps})).unwrap_or(Value::Null))
+    let Some(p) = list(db, org, hidden, &sql)?.into_iter().next() else {
+        return Ok(Value::Null);
+    };
+    let data = details(db, id)?;
+    let last: Option<String> = db
+        .query_row(
+            "SELECT json_extract(settings,'$.runner') FROM thread_run_settings WHERE thread=?",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?
+        .flatten();
+    let runner = match last {
+        Some(runner) => json!(runner),
+        None => profile(db)?
+            .read("onboarding")
+            .map_err(err)?
+            .unwrap_or_default()["runner"]
+            .clone(),
+    };
+    Ok(
+        json!({"id":id,"message":message,"kind":p.kind,"title":p.title,"state":p.state,"steps":p.steps,"summary":data["summary"],"procedure":data["procedure"],"runner":runner}),
+    )
+}
+fn profile(db: &Connection) -> Result<crate::profile::ProfileRoot> {
+    let root = db
+        .path()
+        .and_then(|s| std::path::Path::new(s).parent())
+        .ok_or("Missing profile")?;
+    Ok(crate::profile::ProfileRoot(root.to_owned()))
+}
+fn details(db: &Connection, id: i64) -> Result<Value> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT details FROM proposal_details WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    serde_json::from_str(raw.as_deref().unwrap_or("{}")).map_err(err)
 }
 pub fn decide(
     db: &mut Connection,
@@ -125,19 +172,13 @@ pub fn decide(
     } else {
         "dismissed"
     };
-    if current["state"] == "pending" {
+    let mut result = current;
+    if result["state"] == "pending" {
         if decision == "save" {
-            let content = format!(
-                "{} · {}",
-                current["kind"].as_str().unwrap_or_default(),
-                current["title"].as_str().unwrap_or_default()
-            );
-            tx.execute(
-                "INSERT INTO saved_requests(org,text,runner,done) VALUES(?,?,?,0)",
-                params![org, content, runner],
-            )
-            .map_err(err)?;
+            let data = details(&tx, id)?;
+            save::approve(&tx, org, thread, runner, &data, &mut result)?;
         }
+        result["state"] = json!(state);
         tx.execute(
             "UPDATE today_proposals SET state=? WHERE org=? AND id=?",
             params![state, org, id],
@@ -145,5 +186,44 @@ pub fn decide(
         .map_err(err)?;
     }
     tx.commit().map_err(err)?;
-    card(db, org, thread, hidden)
+    Ok(result)
+}
+
+#[path = "proposal_save.rs"]
+mod save;
+
+pub fn brief_items(
+    db: &Connection,
+    org: Option<&str>,
+    hidden_orgs: &[String],
+    hidden_bots: &[String],
+    ko: bool,
+) -> Result<Vec<String>> {
+    let mut q=db.prepare("SELECT p.id,p.title,coalesce(d.kind,'') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.id WHERE p.state='pending' AND (?1 IS NULL OR p.org=?1) AND p.org NOT IN (SELECT value FROM json_each(?2)) AND NOT EXISTS(SELECT 1 FROM json_each(d.spaces) WHERE value IN (SELECT value FROM json_each(?3))) ORDER BY p.id DESC LIMIT 5").map_err(err)?;
+    let rows = q
+        .query_map(
+            params![
+                org,
+                json!(hidden_orgs).to_string(),
+                json!(hidden_bots).to_string()
+            ],
+            |r| {
+                let (id, title, kind) = (
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                );
+                let (label, action) = if ko {
+                    ("제안", "제안 보기")
+                } else {
+                    ("Suggestion", "open suggestion")
+                };
+                if kind.is_empty() {
+                    return Ok(format!("{label} · {title}"));
+                }
+                Ok(format!("{label} · #{id} {kind} · {title} ({action} #{id})"))
+            },
+        )
+        .map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
 }

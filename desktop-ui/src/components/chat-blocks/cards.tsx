@@ -31,6 +31,7 @@ import { ChatHandoff } from "./handoff";
 import { ChatNext, nextSchema } from "./next";
 import { ChatPlan } from "./plan";
 import { ChatPrStack, prStackSchema } from "./pr-stack";
+import { RepeatSuggestion } from "./repeat-suggestion";
 import { ChatReview, reviewSchema } from "./review";
 import { ChatRoutine } from "./routine";
 import { ChatStorage } from "./storage";
@@ -132,9 +133,10 @@ export const CHAT_CARDS: readonly ChatCard[] = [
       />
     ),
   ),
-  card("t2e-suggestion", routineId, (id, { canExecute }) => (
-    <ChatSuggestion id={id} canExecute={canExecute} />
-  )),
+  card("t2e-suggestion", routineId, (id, context) => {
+    if (/^repeat-\d+$/.test(id)) return <RepeatSuggestion id={Number(id.slice(7))} {...context} />;
+    return <ChatSuggestion id={id} canExecute={context.canExecute} />;
+  }),
   card(
     "t2e-review",
     (source) => parseBlock(reviewSchema, source),
