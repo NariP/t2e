@@ -6,6 +6,7 @@ import {
   Bot,
   CalendarDays,
   ChevronRight,
+  Code,
   Folder,
   Image,
   LogOut,
@@ -29,6 +30,7 @@ import type { useRemoteTheme } from "./use-remote-theme";
 
 const tools = [
   { id: "artifacts", label: "결과물", icon: Image },
+  { id: "code", label: "코드 보기", icon: Code },
   { id: "memory", label: "메모리", icon: BookOpen },
   { id: "bots", label: "봇", icon: Bot },
   { id: "inbox", label: "알림함", icon: Bell },
@@ -138,6 +140,7 @@ export function RemoteNavigation({
     );
   }
   const projects = data.projects.filter((p) => !p.assistant);
+  const visibleTools = project && !project.assistant ? tools : tools.filter((t) => t.id !== "code");
   return (
     <header className="remote-topbar">
       <div className="remote-heading">
@@ -207,7 +210,7 @@ export function RemoteNavigation({
               ))}
             </section>
             <section>
-              {tools.map(({ id, label, icon: Icon }) => (
+              {visibleTools.map(({ id, label, icon: Icon }) => (
                 <MenuButton
                   size="lg"
                   key={id}

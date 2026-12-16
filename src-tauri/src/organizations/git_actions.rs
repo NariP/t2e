@@ -449,13 +449,15 @@ pub async fn project_git_action(
     action: Action,
 ) -> Result<Value> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        Cards::shared().handle(&root, &thread, action, |r| {
-            send(&ProfileRoot(root.clone()), r)
-        })
+    tauri::async_runtime::spawn_blocking(move || run_card(&root, &thread, action))
+        .await
+        .map_err(err)?
+}
+
+pub(crate) fn run_card(root: &Path, thread: &str, action: Action) -> Result<Value> {
+    Cards::shared().handle(root, thread, action, |r| {
+        send(&ProfileRoot(root.to_owned()), r)
     })
-    .await
-    .map_err(err)?
 }
 
 const CHANGING: [&str; 8] = [

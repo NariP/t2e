@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { type SessionGit, mergeTarget, prLabel } from "./session-git-format";
-import { call, nativeWorkspace } from "./workspace";
+import { call, nativeWorkspace, remoteWorkspace } from "./workspace";
 export { type SessionGit, mergeTarget, prLabel };
 const REFRESH_MS = 15000;
 const cache = new Map<string, { at: number; key: string; value: SessionGit | null }>();
@@ -86,12 +86,20 @@ export type GitOperation =
   | "push"
   | "stack"
   | "restack";
-export function gitOp(
+export async function gitOp(
   sessionId: string,
   operation: GitOperation,
   input: Record<string, unknown> = {},
 ) {
-  return call<{ result: string }>("git_op", { sessionId, operation, input });
+  const args = { sessionId, operation, input };
+  if (!remoteWorkspace) return call<{ result: string }>("git_op", args);
+  const review = await call<{ token: string; subject: Record<string, unknown> }>("git_op", args);
+  if (
+    !review.token ||
+    !window.confirm(`이 Git 작업을 실행할까요?\n${JSON.stringify(review.subject, null, 2)}`)
+  )
+    throw Error("Git 작업을 취소했어요.");
+  return call<{ result: string }>("git_op", { ...args, token: review.token });
 }
 export function onBase(g: SessionGit) {
   return !!g.base && g.base.replace(/^origin\//, "") === g.branch;

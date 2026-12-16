@@ -180,6 +180,15 @@ pub fn mutate_app_record(
 #[cfg(test)]
 mod tests;
 
+pub(crate) fn change_journal(
+    root: &ProfileRoot,
+    id: &str,
+    value: Option<Value>,
+    expected: Option<Value>,
+) -> Result<()> {
+    change(&mut storage(root)?, "journal", id, value, expected).map(|_| ())
+}
+
 pub(crate) fn journal_entries(root: &ProfileRoot) -> Result<Value> {
     read(&storage(root)?, "journal")
 }

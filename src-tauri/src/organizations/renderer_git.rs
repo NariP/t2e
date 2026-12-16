@@ -92,7 +92,10 @@ fn comparison(
 const LIMIT: usize = 4 * 1024 * 1024;
 #[tauri::command(async)]
 pub fn project_diff(root: State<ProfileRoot>, project_id: String) -> Result<Value, String> {
-    let dir = project_folder(&root.0, &project_id)?;
+    diff_for(&root, &project_id)
+}
+pub(crate) fn diff_for(root: &ProfileRoot, project_id: &str) -> Result<Value, String> {
+    let dir = project_folder(&root.0, project_id)?;
     if !dir.is_dir() {
         return Err("프로젝트 폴더를 열 수 없어요.".into());
     }
@@ -118,8 +121,22 @@ pub fn code_view(
     what: String,
     input: Option<Value>,
 ) -> Result<Value, String> {
-    let dir = cwd(&root, session_id.as_deref(), project_id.as_deref())?;
-    let input = input.unwrap_or(Value::Null);
+    view_for(
+        &root,
+        session_id.as_deref(),
+        project_id.as_deref(),
+        &what,
+        &input.unwrap_or(Value::Null),
+    )
+}
+pub(crate) fn view_for(
+    root: &ProfileRoot,
+    session: Option<&str>,
+    project: Option<&str>,
+    what: &str,
+    input: &Value,
+) -> Result<Value, String> {
+    let dir = cwd(root, session, project)?;
     if what == "files" {
         return Ok(
             json!({"files":names(&command(&dir,&["ls-files","-z","--cached","--others","--exclude-standard","--","."],LIMIT)?)?}),

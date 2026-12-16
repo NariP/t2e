@@ -1,0 +1,102 @@
+import { type CodeTarget, type FilePair, codeView, useCodeTarget } from "@/lib/code-view";
+import { errorMessage } from "@/lib/error-text";
+import { call } from "@/lib/workspace";
+import { useEffect, useState } from "react";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
+
+type Content = { files?: string[]; text?: string; error?: string };
+type Props = { projectId: string; target: CodeTarget };
+
+async function loadCode({ projectId, target }: Props): Promise<Content> {
+  const scope = { projectId, sessionId: target.sessionId };
+  if (target.path) {
+    const file = await codeView<FilePair>(scope, "file", { path: target.path, diff: false });
+    if (file.after.skipped)
+      return { text: "파일이 너무 크거나 텍스트 형식이 아니에요. Mac에서 확인해 주세요." };
+    return { text: file.after.text || "내용이 없는 파일이에요." };
+  }
+  if (target.tab === "files") return codeView<{ files: string[] }>(scope, "files");
+  const changes = await codeView<{ files: { path: string }[] }>(scope, "changes");
+  return { files: changes.files.map((file) => file.path) };
+}
+
+function CodeBody({ projectId, target }: Props) {
+  const [current, setCurrent] = useState(target);
+  const [content, setContent] = useState<Content>();
+  const [diff, setDiff] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      if (!diff) return loadCode({ projectId, target: current });
+      const result = await call<{ status: string; diff: string }>("project_diff", { projectId });
+      return {
+        text:
+          [result.status, result.diff].filter(Boolean).join("\n") ||
+          "프로젝트 폴더에 변경 사항이 없어요.",
+      };
+    };
+    void load()
+      .then((value) => {
+        if (live) setContent(value);
+      })
+      .catch((error) => {
+        if (live) setContent({ error: errorMessage(error, "코드를 불러오지 못했어요.") });
+      });
+    return () => {
+      live = false;
+    };
+  }, [projectId, current, diff]);
+  function select(tab: CodeTarget["tab"], path?: string, summary = false) {
+    setContent(undefined);
+    setDiff(summary);
+    setCurrent({ ...target, tab, path });
+  }
+  return (
+    <>
+      <div className="tool-controls">
+        <Button variant="outline" onClick={() => select("changes")}>
+          변경 파일
+        </Button>
+        <Button variant="outline" onClick={() => select("files")}>
+          전체 파일
+        </Button>
+        <Button variant="outline" onClick={() => select("changes", undefined, true)}>
+          프로젝트 변경점
+        </Button>
+      </div>
+      <div className="remote-code-body">
+        {!content && <p>불러오는 중…</p>}
+        {content?.error && <p role="alert">{content.error}</p>}
+        {content?.files?.length === 0 && <p>표시할 파일이 없어요.</p>}
+        {content?.files?.map((path) => (
+          <Button key={path} variant="ghost" onClick={() => select(current.tab, path)}>
+            {path}
+          </Button>
+        ))}
+        {current.path && <strong>{current.path}</strong>}
+        {content?.text && <pre>{content.text}</pre>}
+      </div>
+    </>
+  );
+}
+
+export function RemoteCode({ projectId }: { projectId: string }) {
+  const target = useCodeTarget();
+  const [closed, setClosed] = useState(target.nonce);
+  return (
+    <Dialog
+      open={closed !== target.nonce}
+      onOpenChange={(open) => {
+        if (!open) setClosed(target.nonce);
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>코드 보기</DialogTitle>
+        </DialogHeader>
+        <CodeBody key={target.nonce} projectId={projectId} target={target} />
+      </DialogContent>
+    </Dialog>
+  );
+}
