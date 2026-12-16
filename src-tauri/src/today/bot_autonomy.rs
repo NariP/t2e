@@ -13,35 +13,61 @@ use std::path::Path;
 #[path = "bot_autonomy_tests.rs"]
 mod tests;
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS bot_auto(id TEXT PRIMARY KEY,origin TEXT UNIQUE NOT NULL,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,project TEXT NOT NULL REFERENCES spaces(id),kind TEXT NOT NULL,phase TEXT NOT NULL,text TEXT NOT NULL,recommendation TEXT NOT NULL,state TEXT NOT NULL,target TEXT REFERENCES threads(id) ON DELETE CASCADE);CREATE INDEX IF NOT EXISTS bot_auto_due ON bot_auto(state);CREATE TABLE IF NOT EXISTS bot_auto_risk(job TEXT PRIMARY KEY REFERENCES bot_auto(id) ON DELETE CASCADE,category TEXT NOT NULL,design INTEGER NOT NULL);";
+#[path = "bot_design.rs"]
+mod design;
+#[path = "bot_receipts.rs"]
+mod receipts;
+
+pub(crate) fn install(db: &Connection) -> Result<()> {
+    db.execute_batch(receipts::SCHEMA).map_err(err)?;
+    db.execute_batch(design::SCHEMA).map_err(err)
+}
 pub fn finished(
     db: &Connection,
     parent: &str,
     child: &str,
     key: &str,
     prompt: &str,
+    body: &str,
     status: &str,
-) -> Result<()> {
-    if status != "done" {
-        return Ok(());
+) -> Result<bool> {
+    if design::advance(db, parent, child, key, body, status)? {
+        return Ok(true);
     }
-    let ctx:Option<(String,String)>=db.query_row("SELECT s.id,t.space FROM threads b JOIN spaces s ON s.id=b.space JOIN bot_config c ON c.bot=s.id JOIN threads t ON t.id=? JOIN spaces p ON p.id=t.space WHERE b.id=? AND s.kind='bot' AND c.autonomous=1 AND p.org=s.org AND p.connected=1",params![child,parent],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
-    let Some((bot, project)) = ctx else {
-        return Ok(());
+    let ctx:Option<(String,String,String,Option<String>)>=db.query_row("SELECT b.id,b.org,p.id,coalesce(a.phase,json_extract(r.settings,'$.tier'))
+        FROM threads t JOIN spaces b ON b.id=t.space JOIN threads c ON c.id=?1 JOIN spaces p ON p.id=c.space
+        LEFT JOIN thread_run_settings r ON r.thread=c.id LEFT JOIN bot_auto a ON a.id=?2
+        LEFT JOIN bot_renderer_settings x ON x.bot=b.id
+        WHERE t.id=?3 AND b.kind='bot' AND b.connected=1 AND p.org=b.org AND p.connected=1 AND coalesce(x.paused,0)=0
+        AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=?2)",params![child,key,parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
+    let Some((bot, org, project, tier)) = ctx else {
+        return Ok(false);
     };
-    let prior: Option<String> = db
-        .query_row("SELECT phase FROM bot_auto WHERE id=?", [key], |r| r.get(0))
-        .optional()
-        .map_err(err)?;
-    let lower = prompt.to_lowercase();
-    let phase = prior.unwrap_or_else(|| {
-        if lower.contains("design") || prompt.contains("설계") {
-            "design".into()
+    if !covers(db, &bot, &org, &project)? || !delegation::is_task(db, child, key)? {
+        return Ok(false);
+    }
+    if status == "done"
+        && tier.as_deref() == Some("design")
+        && !db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM bot_design_reviews WHERE design=?1 OR review=?1)",
+                [child],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(err)?
+    {
+        design::start(db, parent, child, &project, prompt, body)?;
+        return Ok(true);
+    }
+    let phase = tier.as_deref().unwrap_or_else(|| {
+        if prompt.to_lowercase().contains("design") || prompt.contains("설계") {
+            "design"
         } else {
-            "review".into()
+            "review"
         }
     });
-    db.execute("INSERT OR IGNORE INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)VALUES(?,?,?,?,?,'review',?,'Choose the next useful step for this completed task. Use the latest completion report. Call the bot_next tool with phase=design/review/build, text, recommendation and risk=read/publish/merge/send/delete-outside. Pick your recommendation when safe. If no further work is needed, report completion in plain text.','','ready',?)",params![uuid::Uuid::new_v4().to_string(),format!("completed:{key}"),bot,parent,project,phase,parent]).map_err(err)?;
-    Ok(())
+    receipts::record(db, parent, child, key, status, phase, body)?;
+    Ok(false)
 }
 pub fn provide(
     db: &Connection,
@@ -95,14 +121,36 @@ pub fn provide(
     Ok(Some(format!("{prefix}: {recommendation}")))
 }
 pub fn gates(db: &Connection, org: &str, bot: &str) -> Result<Value> {
-    basic(db, org, bot)?;
-    let mut q=db.prepare("SELECT a.id,a.phase,a.text,a.recommendation,coalesce(r.category,'unknown'),coalesce(r.design,0) FROM bot_auto a LEFT JOIN bot_auto_risk r ON r.job=a.id WHERE a.bot=? AND a.state='gated' ORDER BY a.rowid").map_err(err)?;
-    let rows=q.query_map([bot],|r|Ok(json!({"id":r.get::<_,String>(0)?,"phase":r.get::<_,String>(1)?,"text":r.get::<_,String>(2)?,"recommendation":r.get::<_,String>(3)?,"risk":r.get::<_,String>(4)?,"design":r.get::<_,bool>(5)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    let projects = definition(db, org, bot)?.projects;
+    let mut q=db.prepare("SELECT a.id,a.phase,a.text,a.recommendation,coalesce(r.category,'unknown'),coalesce(r.design,0),s.name
+        FROM bot_auto a JOIN spaces s ON s.id=a.project AND s.org=?2 AND s.connected=1
+        LEFT JOIN bot_auto_risk r ON r.job=a.id WHERE a.bot=?1 AND a.state='gated'
+        AND (json_array_length(?3)=0 OR a.project IN (SELECT value FROM json_each(?3))) ORDER BY a.rowid").map_err(err)?;
+    let rows = q
+        .query_map(params![bot, org, json!(projects).to_string()], |r| {
+            Ok(json!({
+                "id":r.get::<_,String>(0)?,
+                "phase":r.get::<_,String>(1)?,
+                "text":r.get::<_,String>(2)?,
+                "recommendation":r.get::<_,String>(3)?,
+                "risk":r.get::<_,String>(4)?,
+                "design":r.get::<_,bool>(5)?,
+                "project":r.get::<_,String>(6)?
+            }))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
     Ok(json!(rows))
 }
 pub fn approve(db: &Connection, org: &str, bot: &str, id: &str, yes: bool) -> Result<()> {
-    basic(db, org, bot)?;
-    let n=db.execute("UPDATE bot_auto SET state=? WHERE id=? AND bot=? AND state='gated' AND EXISTS(SELECT 1 FROM bot_config WHERE bot=? AND autonomous=1)",params![if yes{"ready"}else{"stopped"},id,bot,bot]).map_err(err)?;
+    let projects = definition(db, org, bot)?.projects;
+    let n=db.execute("UPDATE bot_auto SET state=?1 WHERE id=?2 AND bot=?3 AND state='gated'
+        AND EXISTS(SELECT 1 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot
+            WHERE c.bot=?3 AND c.autonomous=1 AND coalesce(x.paused,0)=0)
+        AND EXISTS(SELECT 1 FROM spaces s WHERE s.id=bot_auto.project AND s.org=?4 AND s.connected=1)
+        AND (json_array_length(?5)=0 OR project IN (SELECT value FROM json_each(?5)))",
+        params![if yes{"ready"}else{"stopped"},id,bot,org,json!(projects).to_string()]).map_err(err)?;
     if n != 1 {
         return Err("The bot no longer has that recommendation pending.".into());
     }
@@ -125,16 +173,58 @@ type Claimed = (
     String,
     String,
 );
+#[cfg(test)]
 pub fn claim(db: &mut Connection) -> Result<Option<Job>> {
+    claim_at(db, chrono::Utc::now().timestamp() + 5)
+}
+fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
-    let row:Option<Claimed>=tx.query_row("SELECT a.id,a.bot,a.parent,a.project,a.text,a.kind,s.org,a.phase FROM bot_auto a JOIN bot_config c ON c.bot=a.bot JOIN spaces s ON s.id=a.bot WHERE a.state='ready' AND c.autonomous=1 AND (a.kind='review' OR (SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent WHERE p.space=a.bot AND t.state='ready')<3) ORDER BY a.rowid LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional().map_err(err)?;
+    receipts::flush(&tx, now)?;
+    let row:Option<Claimed>=tx.query_row("SELECT a.id,a.bot,a.parent,a.project,a.text,a.kind,s.org,a.phase FROM bot_auto a LEFT JOIN bot_config c ON c.bot=a.bot JOIN spaces s ON s.id=a.bot JOIN spaces p ON p.id=a.project
+        LEFT JOIN bot_renderer_settings x ON x.bot=a.bot
+        WHERE a.state='ready' AND s.connected=1 AND p.connected=1 AND p.org=s.org AND coalesce(x.paused,0)=0
+        AND (a.kind IN ('check','fix','report') OR c.autonomous=1)
+        AND (a.kind NOT IN ('check','fix') OR EXISTS(SELECT 1 FROM tasks WHERE child=a.target AND state='ready'))
+        AND (a.kind NOT IN ('report','review') OR coalesce(json_extract(x.meta,'$.autonomy'),'suggest')<>'quiet')
+        AND (a.kind<>'work' OR (SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent WHERE p.space=a.bot AND t.state='ready')<3) ORDER BY a.rowid LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional().map_err(err)?;
     let Some((id, bot, parent, project, text, kind, org, phase)) = row else {
+        tx.commit().map_err(err)?;
         return Ok(None);
     };
-    let target = if kind == "review" {
-        parent
+    let root = Path::new(tx.path().unwrap_or_default())
+        .parent()
+        .ok_or("Missing local profile.")?;
+    if !covers(&tx, &bot, &org, &project)?
+        || crate::today::dialogue::privacy(root, &org)?.contains(&bot)
+    {
+        tx.execute("UPDATE bot_auto SET state='blocked' WHERE id=?", [&id])
+            .map_err(err)?;
+        if matches!(kind.as_str(), "check" | "fix") {
+            let child: String = tx
+                .query_row("SELECT target FROM bot_auto WHERE id=?", [&id], |r| {
+                    r.get(0)
+                })
+                .map_err(err)?;
+            delegation::report(
+                &tx,
+                &child,
+                &id,
+                "The project is outside this bot's scope.",
+                "failed",
+            )?;
+        }
+        tx.commit().map_err(err)?;
+        return Ok(None);
+    }
+    let target = if kind != "work" {
+        tx.query_row(
+            "SELECT coalesce(target,parent) FROM bot_auto WHERE id=?",
+            [&id],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(err)?
     } else {
         match delegation::create(&tx, &parent, &project, &text, &id) {
             Ok(created) => created["id"]
@@ -194,16 +284,23 @@ pub fn advance(
     first: bool,
 ) -> Result<Option<i64>> {
     use tauri::Emitter;
-    let Some(start) = begin(root, db, first)? else {
-        return Ok(None);
+    let Some(start) = begin_at(root, db, first, chrono::Utc::now().timestamp())? else {
+        return receipts::next(db);
     };
     let app = app.clone();
     let root = root.to_owned();
     let _ = app.emit("t2e:jobs", ());
     std::thread::spawn(move || {
         let Start { job, options } = start;
-        let outcome = options
-            .and_then(|o| workspace::run_locally(&app, &root, &job.turn, o, job.kind == "work"));
+        let outcome = options.and_then(|o| {
+            workspace::run_locally(
+                &app,
+                &root,
+                &job.turn,
+                o,
+                matches!(job.kind.as_str(), "work" | "check" | "fix"),
+            )
+        });
         if let Ok(db) = workspace::model::database(&root) {
             let _ = conclude(&db, &job, outcome);
         }
@@ -225,11 +322,20 @@ pub fn dispatch(
     let Some(Start { job, options }) = begin(root, db, first)? else {
         return Ok(None);
     };
-    let outcome = options.and_then(|o| run(&job.turn, o, job.kind == "work"));
+    let outcome = options.and_then(|o| {
+        run(
+            &job.turn,
+            o,
+            matches!(job.kind.as_str(), "work" | "check" | "fix"),
+        )
+    });
     conclude(db, &job, outcome)?;
     Ok(Some(chrono::Utc::now().timestamp()))
 }
-pub fn begin(root: &Path, db: &mut Connection, first: bool) -> Result<Option<Start>> {
+fn begin(root: &Path, db: &mut Connection, first: bool) -> Result<Option<Start>> {
+    begin_at(root, db, first, chrono::Utc::now().timestamp() + 5)
+}
+fn begin_at(root: &Path, db: &mut Connection, first: bool, now: i64) -> Result<Option<Start>> {
     if first {
         db.execute(
             "UPDATE bot_auto SET state='uncertain' WHERE state='running'",
@@ -237,11 +343,11 @@ pub fn begin(root: &Path, db: &mut Connection, first: bool) -> Result<Option<Sta
         )
         .map_err(err)?;
     }
-    let Some(mut job) = claim(db)? else {
+    let Some(mut job) = claim_at(db, now)? else {
         return Ok(None);
     };
     let options = (|| -> Result<Options> {
-        let tier = if job.kind == "review" {
+        let tier = if matches!(job.kind.as_str(), "review" | "report") {
             "lead"
         } else if ["design", "review", "build"].contains(&job.phase.as_str()) {
             job.phase.as_str()
@@ -302,11 +408,7 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
             params![job.turn.id, e],
         )
         .map_err(err)?;
-        db.execute(
-            "UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=? AND state='ready'",
-            [&job.turn.request],
-        )
-        .map_err(err)?;
+        delegation::report(db, &job.turn.id, &job.turn.request, &e, "failed")?;
     }
     Ok(())
 }

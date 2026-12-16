@@ -32,6 +32,7 @@ type Thread = {
   permission: "allow" | "ask" | "risky";
 };
 type NativeBot = {
+  next?: BotRow["next"];
   ask?: BotAskKind[];
   definition?: { duty: string; skills: string[]; projects: string[] };
   revision?: number;
@@ -192,6 +193,7 @@ function bot(row: NativeBot, sessions: Session[], order: number, lineage?: Linea
   return {
     id: row.id,
     key: row.id,
+    next: row.next ?? [],
     name: row.name,
     org: row.org,
     projectId: row.projectId ?? row.id,

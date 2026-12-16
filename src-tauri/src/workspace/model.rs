@@ -169,6 +169,7 @@ fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
     crate::runners::custom::ensure_schema(db)?;
     crate::jobs::swarm_board::ensure_schema(db)?;
     crate::jobs::prepare_overview(db)?;
+    crate::today::bots::autonomy::install(db)?;
     crate::routines::model::install(db)?;
     db.execute_batch(crate::skill_delivery::SCHEMA)
         .map_err(error)?;
@@ -568,7 +569,7 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
-pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent,'taskRequest',a.request,'runId',r.request,'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(activity.updated,''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) OR EXISTS(SELECT 1 FROM bot_design_reviews br WHERE br.review=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent,'taskRequest',a.request,'runId',r.request,'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(activity.updated,''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
               FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
               LEFT JOIN thread_run_settings r ON r.thread=t.id
               LEFT JOIN run_outcomes o ON o.thread=t.id AND o.request=r.request
@@ -1076,7 +1077,7 @@ pub fn turn_with_options(
             read_only: {
                 tx.execute_batch(super::review::SCHEMA).map_err(error)?;
                 tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=?1 AND ?2 LIKE request||'-%')",
+                    "SELECT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=?1 AND ?2 LIKE request||'-%') OR EXISTS(SELECT 1 FROM bot_design_reviews WHERE review=?1)",
                     params![request.id, request.request],
                     |r| r.get(0),
                 )

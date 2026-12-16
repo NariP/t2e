@@ -29,6 +29,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { BotNextApproval } from "./bot-next-approval";
 import { BotLiveAvatar } from "./bot-roster";
 import { SoulChangeNoticeBanner, normalizeSoulChangeNotice } from "./bot-settings";
 import { BotTaskBoard } from "./bot-task-board";
@@ -269,6 +270,7 @@ export function BotHome({
                 {error}
               </p>
             )}
+            <BotNextApproval bot={bot} canExecute={canExecute} />
             {sessionId && (chat || remoteWorkspace) ? (
               <Suspense
                 fallback={<p className="bot-board-empty bot-home-loading">대화를 여는 중…</p>}
@@ -380,6 +382,7 @@ export function BotSidePanel({
           ))}
         </section>
       )}
+      <BotNextApproval bot={bot} canExecute={canExecute} />
       <BotFlows bot={bot} projects={projects} canExecute={canExecute} />
       <section aria-label="task">
         <h3>task {bot.sessionIds?.length || 0}</h3>

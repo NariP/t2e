@@ -100,7 +100,7 @@ pub(super) fn queue(db: &Connection, job: &str, thread: &str, summary: &str) -> 
     }
     Ok(())
 }
-fn exists(db: &Connection, table: &str) -> Result<bool> {
+pub(super) fn exists(db: &Connection, table: &str) -> Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)",
         [table],
@@ -108,7 +108,16 @@ fn exists(db: &Connection, table: &str) -> Result<bool> {
     )
     .map_err(err)
 }
+pub(super) fn review_pending(db: &Connection, thread: &str) -> Result<bool> {
+    if !exists(db, "bot_design_reviews")? {
+        return Ok(false);
+    }
+    db.query_row("SELECT EXISTS(SELECT 1 FROM bot_design_reviews WHERE design=? AND state IN ('checking','fixing'))",[thread],|r|r.get(0)).map_err(err)
+}
 pub(super) fn conversation_result(db: &Connection, thread: &str) -> Result<Option<String>> {
+    if review_pending(db, thread)? {
+        return Ok(None);
+    }
     let latest:Option<(String,String)>=db.query_row("SELECT role,substr(body,1,3500) FROM messages WHERE thread=? AND role IN ('assistant','error') ORDER BY rowid DESC LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
     let Some((role, body)) = latest else {
         let terminal:Option<String>=db.query_row("SELECT json_extract(record,'$.state') FROM run_jobs WHERE thread=? AND json_extract(record,'$.state') IN ('succeeded','failed','cancelled','uncertain') ORDER BY rowid DESC LIMIT 1",[thread],|r|r.get(0)).optional().map_err(err)?;

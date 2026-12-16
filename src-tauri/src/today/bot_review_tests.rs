@@ -1,0 +1,406 @@
+use super::*;
+fn profile(mode: &str) -> (tempfile::TempDir, Connection) {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');
+    INSERT INTO threads(id,space,title) VALUES('parent','b','Plan');").unwrap();
+    db.execute(
+        "INSERT INTO bot_config(bot,autonomous,definition)VALUES('b',?,?)",
+        params![
+            mode == "auto",
+            json!({"name":"Planner","duty":"Plan","projects":["p"],"skills":[],"runner":"codex"})
+                .to_string()
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO bot_renderer_settings(bot,meta)VALUES('b',?)",
+        [json!({"autonomy":mode}).to_string()],
+    )
+    .unwrap();
+    (home, db)
+}
+fn task(db: &Connection, key: &str) -> String {
+    model::delegation::create(db, "parent", "p", "Prepare notes", key).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+fn count(db: &Connection, sql: &str) -> i64 {
+    db.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+fn run(db: &mut Connection, turn: &Turn, tier: &str, reply: &str, readonly: bool) {
+    let options =
+        serde_json::from_value(json!({"runner":"codex","model":"fixture","tier":tier})).unwrap();
+    model::turn_with_options(db, turn, &options, |ctx| {
+        assert_eq!(ctx.agent.unwrap().read_only, readonly);
+        Ok(reply.into())
+    })
+    .unwrap();
+}
+fn design(db: &mut Connection) -> String {
+    let id = task(db, "plan");
+    run(
+        db,
+        &Turn {
+            id: id.clone(),
+            request: "plan".into(),
+            text: "Prepare notes".into(),
+        },
+        "design",
+        "Design document",
+        false,
+    );
+    id
+}
+#[test]
+fn p67_suggest_groups_success_and_failure_and_claims_only_once() {
+    let (_home, mut db) = profile("suggest");
+    for (key, state) in [("a", "done"), ("b", "failed")] {
+        let id = task(&db, key);
+        for _ in 0..2 {
+            model::delegation::report(&db, &id, key, key, state).unwrap();
+        }
+    }
+    let report = claim(&mut db).unwrap().expect("lead report");
+    assert_eq!(report.turn.id, "parent");
+    assert!(
+        report.turn.text.contains("2건")
+            && report.turn.text.contains("실패")
+            && report.turn.text.contains("완료")
+    );
+    assert!(claim(&mut db).unwrap().is_none());
+    assert!(provide(&db, "parent", &report.turn.request, &json!({}))
+        .unwrap()
+        .is_none());
+}
+#[test]
+fn p67_auto_batches_only_related_projects_and_quiet_does_not_run() {
+    for mode in ["auto", "quiet"] {
+        let (_home, mut db) = profile(mode);
+        for key in ["first", "second"] {
+            let id = task(&db, key);
+            model::delegation::report(&db, &id, key, "ready", "done").unwrap();
+        }
+        let report = claim(&mut db).unwrap();
+        if mode == "auto" {
+            assert!(report.unwrap().turn.text.contains("2건"));
+        } else {
+            assert!(report.is_none());
+        }
+        assert!(claim(&mut db).unwrap().is_none());
+    }
+}
+#[test]
+fn p67_design_is_checked_read_only_then_corrected_in_place_and_stops_after_second_fix() {
+    let (_home, mut db) = profile("auto");
+    let id = design(&mut db);
+    let first = claim(&mut db).unwrap().expect("independent review");
+    assert_ne!(first.turn.id, "parent");
+    assert_ne!(first.turn.id, id);
+    assert!(
+        first.turn.text.contains("Design document") && first.turn.text.contains("Prepare notes")
+    );
+    let fix="```t2e-review\n{\"verdict\":\"fix\",\"summary\":\"Missing input\",\"issues\":[{\"text\":\"Check empty names\",\"where\":\"form\"}]}\n```";
+    run(&mut db, &first.turn, "review", fix, true);
+    let correction = claim(&mut db).unwrap().unwrap();
+    assert_eq!(correction.turn.id, id);
+    assert!(correction.turn.text.contains("Check empty names"));
+    model::delegation::report(&db, &id, "plan", "Duplicate design", "done").unwrap();
+    assert!(claim(&mut db).unwrap().is_none());
+    run(
+        &mut db,
+        &correction.turn,
+        "design",
+        "Corrected design",
+        false,
+    );
+    let second = claim(&mut db).unwrap().unwrap();
+    assert_eq!(second.turn.id, first.turn.id);
+    assert!(second.turn.text.contains("Corrected design"));
+    run(&mut db, &second.turn, "review", fix, true);
+    assert!(claim(&mut db).unwrap().is_none());
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM messages WHERE thread='parent' AND body LIKE '%t2e-review%'"
+        ),
+        2
+    );
+    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND body LIKE '%decide%' AND body LIKE '%\"round\":2%'"),1);
+}
+#[test]
+fn p67_pass_requires_user_choice_before_build_and_lists_the_real_gate() {
+    let (_home, mut db) = profile("auto");
+    design(&mut db);
+    let check = claim(&mut db).unwrap().unwrap();
+    run(
+        &mut db,
+        &check.turn,
+        "review",
+        "```t2e-review\n{\"verdict\":\"pass\",\"summary\":\"Ready\"}\n```",
+        true,
+    );
+    let lead = claim(&mut db).unwrap().unwrap();
+    let next =
+        json!({"phase":"build","text":"Implement","recommendation":"Use the plan","risk":"read"});
+    let saved = crate::today::bots::calls::next(&db, "parent", &lead.turn.request, &next).unwrap();
+    assert_eq!(saved["state"], "gated");
+    let pending = crate::today::bots::roster_index(&db).unwrap()[0]["next"][0].clone();
+    assert_eq!(pending["id"], saved["id"]);
+    assert_eq!(pending["design"], true);
+    assert!(claim(&mut db).unwrap().is_none());
+    approve(&db, "one", "b", pending["id"].as_str().unwrap(), true).unwrap();
+    assert!(approve(&db, "one", "b", pending["id"].as_str().unwrap(), true).is_err());
+    assert_eq!(claim(&mut db).unwrap().unwrap().turn.text, "Implement");
+}
+#[test]
+fn p67_rejects_stale_or_paused_next_and_exposes_pending_recommendation() {
+    let (_home, db) = profile("auto");
+    db.execute_batch("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state)VALUES('review','origin','b','parent','p','review','build','Report','','running')").unwrap();
+    let saved = crate::today::bots::calls::next(
+        &db,
+        "parent",
+        "review",
+        &json!({"phase":"build","text":"Publish","recommendation":"Release now","risk":"publish"}),
+    )
+    .unwrap();
+    assert!(saved["id"].is_string());
+    let id = saved["id"].as_str().unwrap();
+    assert_eq!(roster_index(&db).unwrap()[0]["next"][0]["id"], id);
+    db.execute_batch("UPDATE bot_renderer_settings SET paused=1")
+        .unwrap();
+    assert!(approve(&db, "one", "b", id, true).is_err());
+    db.execute_batch("UPDATE bot_renderer_settings SET paused=0")
+        .unwrap();
+    approve(&db, "one", "b", id, false).unwrap();
+    assert!(approve(&db, "one", "b", id, true).is_err());
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM bot_auto WHERE state='stopped'"),
+        1
+    );
+}
+
+#[test]
+fn p67_matching_single_or_group_wait_owns_the_report() {
+    use crate::jobs::{WaitFor, WaitPolicy};
+    for grouped in [false, true] {
+        let (home, mut db) = profile("auto");
+        let id = task(&db, "task");
+        let session = WaitFor::Conversation { id: id.clone() };
+        let wait = if grouped {
+            WaitFor::Group {
+                policy: WaitPolicy::AllSettled,
+                targets: vec![session],
+            }
+        } else {
+            session
+        };
+        let options = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+        crate::jobs::park_conversation_until(
+            home.path(),
+            "parent",
+            &wait,
+            None,
+            None,
+            &options,
+            "wait for task",
+        )
+        .unwrap();
+        model::delegation::report(&db, &id, "task", "done", "done").unwrap();
+        assert!(
+            claim(&mut db).unwrap().is_none(),
+            "wait_for must own this wake"
+        );
+    }
+}
+#[test]
+fn p67_report_deadlines_survive_upgrade_and_resolved_approvals_disappear() {
+    let (_home, db) = profile("suggest");
+    let child = task(&db, "task");
+    let other = task(&db, "other");
+    let id = task(&db, "completed");
+    let old = tempfile::tempdir().unwrap();
+    db.execute(
+        "VACUUM INTO ?",
+        [old.path().join("workspace.sqlite3").to_str().unwrap()],
+    )
+    .unwrap();
+    let legacy = Connection::open(old.path().join("workspace.sqlite3")).unwrap();
+    legacy
+        .execute_batch(
+            "DROP TABLE IF EXISTS bot_receipts; DROP TABLE IF EXISTS bot_design_reviews;",
+        )
+        .unwrap();
+    drop(legacy);
+    let mut db = model::database(old.path()).unwrap();
+    for (key, thread) in [("task", &child), ("other", &other)] {
+        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)VALUES(?1,?2,?1,?1,'approval',?1,'[]','{}')",params![key,thread]).unwrap();
+    }
+    db.execute_batch("UPDATE thread_decisions SET state='answered' WHERE id='other'")
+        .unwrap();
+    model::delegation::report(&db, &id, "completed", "finished", "done").unwrap();
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM bot_receipts WHERE due BETWEEN unixepoch()+4 AND unixepoch()+5"
+        ),
+        1
+    );
+    assert!(claim(&mut db)
+        .unwrap()
+        .unwrap()
+        .turn
+        .text
+        .contains("finished"));
+    assert!(claim(&mut db).unwrap().is_none());
+    assert!(
+        count(
+            &db,
+            "SELECT min(due)-unixepoch() FROM bot_receipts WHERE status='waiting'"
+        ) >= 299
+    );
+    db.execute_batch("UPDATE bot_receipts SET due=0 WHERE status='waiting'")
+        .unwrap();
+    let report = claim(&mut db).unwrap().unwrap();
+    assert!(
+        report.turn.text.contains("승인 대기")
+            && report.turn.text.contains(&child)
+            && !report.turn.text.contains(&other)
+    );
+    assert!(claim(&mut db).unwrap().is_none());
+}
+
+#[test]
+fn p67_batches_across_the_same_bots_chats_only_when_the_first_deadline_arrives() {
+    let (_home, mut db) = profile("suggest");
+    let first = task(&db, "a");
+    db.execute(
+        "INSERT INTO threads(id,space,title) VALUES('latest','b','Latest')",
+        [],
+    )
+    .unwrap();
+    let other = model::delegation::create(&db, "latest", "p", "Check notes", "b").unwrap();
+    model::delegation::report(&db, &first, "a", "A", "done").unwrap();
+    model::delegation::report(&db, other["id"].as_str().unwrap(), "b", "B", "done").unwrap();
+    db.execute("UPDATE bot_receipts SET due=100 WHERE request='a'", [])
+        .unwrap();
+    assert!(claim_at(&mut db, 99).unwrap().is_none());
+    let report = claim_at(&mut db, 100).unwrap().unwrap();
+    assert_eq!(report.turn.id, "latest");
+    assert!(report.turn.text.contains("2건"));
+    assert!(claim(&mut db).unwrap().is_none());
+}
+#[test]
+fn p67_wait_registered_during_batch_delay_consumes_the_receipt() {
+    let (home, mut db) = profile("suggest");
+    let id = task(&db, "a");
+    run(
+        &mut db,
+        &Turn {
+            id: id.clone(),
+            request: "a".into(),
+            text: "Test".into(),
+        },
+        "build",
+        "Done",
+        false,
+    );
+    assert_eq!(count(&db, "SELECT count(*) FROM bot_receipts"), 1);
+    let options = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    crate::jobs::park_conversation_until(
+        home.path(),
+        "parent",
+        &crate::jobs::WaitFor::Conversation { id },
+        None,
+        None,
+        &options,
+        "wait for task",
+    )
+    .unwrap();
+    assert_eq!(count(&db, "SELECT count(*) FROM bot_receipts"), 0);
+    assert!(claim(&mut db).unwrap().is_none());
+}
+#[test]
+fn p67_malformed_verdict_reports_failure_and_never_schedules_build() {
+    let (_home, mut db) = profile("auto");
+    design(&mut db);
+    let check = claim(&mut db).unwrap().unwrap();
+    run(&mut db, &check.turn, "review", "not a verdict", true);
+    let report = claim(&mut db).unwrap().unwrap();
+    assert_eq!(report.kind, "report");
+    assert!(report.turn.text.contains("실패"));
+    assert!(claim(&mut db).unwrap().is_none());
+}
+#[test]
+fn p67_approval_is_only_reported_once_per_run_without_waking_a_quiet_bot() {
+    let (_home, mut db) = profile("quiet");
+    let child = task(&db, "a");
+    for key in ["first", "second"] {
+        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)VALUES(?1,?2,?1,'a','approval','Approve','[]','{}')",params![key,child]).unwrap();
+        db.execute_batch("UPDATE bot_receipts SET due=0 WHERE due IS NOT NULL")
+            .unwrap();
+        assert!(claim(&mut db).unwrap().is_none());
+        db.execute(
+            "UPDATE thread_decisions SET state='answered' WHERE id=?",
+            [key],
+        )
+        .unwrap();
+    }
+    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND role='system' AND body LIKE '%승인 대기%'"),1);
+}
+
+#[test]
+fn p67_moved_project_cannot_expose_or_approve_a_stale_gate() {
+    let (_home, db) = profile("auto");
+    db.execute_batch("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state)VALUES('next','origin','b','parent','p','work','build','Publish','Publish notes','gated');
+    UPDATE spaces SET org='two' WHERE id='p';").unwrap();
+    assert!(gates(&db, "one", "b")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(approve(&db, "one", "b", "next", true).is_err());
+}
+
+#[test]
+fn p67_wait_on_delegated_request_during_batch_delay_consumes_only_its_result() {
+    let (home, mut db) = profile("suggest");
+    let turn = Turn {
+        id: task(&db, "finished"),
+        request: "finished".into(),
+        text: "Prepare notes".into(),
+    };
+    crate::jobs::with_slot(
+        home.path(),
+        &turn,
+        crate::onboarding::RunnerId::Codex,
+        true,
+        || {
+            run(&mut db, &turn, "build", "Done", false);
+            Ok(())
+        },
+    )
+    .unwrap();
+    let other = task(&db, "unrelated");
+    model::delegation::report(&db, &other, "unrelated", "Other", "done").unwrap();
+    let options = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    crate::jobs::park_conversation_until(
+        home.path(),
+        "parent",
+        &crate::jobs::WaitFor::Background { id: turn.request },
+        None,
+        None,
+        &options,
+        "wait for job",
+    )
+    .unwrap();
+    assert_eq!(count(&db, "SELECT count(*) FROM bot_receipts"), 1);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM bot_receipts WHERE request='unrelated'"
+        ),
+        1
+    );
+}

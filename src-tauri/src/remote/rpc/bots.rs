@@ -80,6 +80,7 @@ impl Rpc<'_> {
             }
         }
         match op {
+            "decideNext" => self.bot_operation(&org,json!({"kind":"decideNext","bot":bot,"id":field(input,"gateId")?,"approve":input["approve"]})),
             "chat" => self.bot_operation(&org, json!({"kind":"openChat","bot":bot})),
             "save" | "pause" | "activate" | "get" => {
                 let settings = json!({"kind":"rendererSettings","bot":bot,"op":op,"revision":input["revision"],"patch":input["patch"]});
