@@ -70,7 +70,7 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
     [],
     "read operations create no pending decisions",
   );
-  assert.equal(view.doc.querySelector(".approval-card"), null);
+  assert.ok(!view.doc.querySelector(".approval-card"));
 
   await ui.send("마지막 커밋 메시지 고쳐줘");
   const firstCard = await approval(view, "Git · amend");

@@ -81,7 +81,7 @@ test("unterminated fences and mixed delimiters stay literal inside their own mes
     blocks,
     cases.map(([, expected]) => expected),
   );
-  assert.equal(doc.querySelector(".agent-ui, .chat-block-error"), null);
+  assert.ok(!doc.querySelector(".agent-ui, .chat-block-error"));
   intact();
 });
 
@@ -103,7 +103,7 @@ test("empty, unsupported and syntactically broken Mermaid retain source and leav
     (el: Element) => el.textContent,
   );
   assert.deepEqual(sources, cases);
-  assert.equal(doc.querySelector(".chat-diagram img, .chat-diagram-measure"), null);
+  assert.ok(!doc.querySelector(".chat-diagram img, .chat-diagram-measure"));
   intact();
 });
 
@@ -157,9 +157,9 @@ test("a 30KB log preserves the neighboring card input and an editable composer a
   assert.ok(Buffer.byteLength(log) >= 30000);
   show(log, card);
   assert.equal(doc.querySelector("article:nth-child(2) p")?.textContent, log);
-  assert.equal(doc.querySelector(".agent-ui-card input"), input);
+  assert.ok(doc.querySelector(".agent-ui-card input") === input);
   assert.equal(input.value, "보존할 메모");
-  assert.equal(doc.querySelector("textarea"), composer);
+  assert.ok(doc.querySelector("textarea") === composer);
   assert.equal(composer.value, "작성 중");
   await field("요청", "전송 전");
   await find(() => doc.querySelector("#draft")?.textContent === "전송 전", "continued typing");

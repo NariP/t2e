@@ -114,7 +114,7 @@ test("Today greets with confirmation and running counts across every organizatio
   });
   const view = await app.restart();
   const greeting = await view.find(() => view.doc.querySelector(".t2e-message"), "T2E greeting");
-  assert.equal(view.doc.querySelector('[aria-label="오늘 기록 바로가기"]'), null);
+  assert.ok(!view.doc.querySelector('[aria-label="오늘 기록 바로가기"]'));
   assert.ok(
     ![...view.doc.querySelectorAll("button")].some((b) => b.textContent.trim() === "알림함 보기"),
   );

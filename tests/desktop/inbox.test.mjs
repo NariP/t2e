@@ -123,7 +123,7 @@ test("a Slack vault account installs and binds its inbox preset before the first
   await openSettings(view);
   await view.button("Gmail 커넥터 연결");
   await view.button("Telegram 커넥터 연결");
-  assert.equal(ui(view).byText("button", "백그라운드 수집 켜기"), undefined);
+  assert.ok(!ui(view).byText("button", "백그라운드 수집 켜기"));
   await register(view, ui(view), "Slack", { account: account.label, target: "C123" });
   await view.find(
     () => view.doc.querySelector(".inbox-settings article")?.textContent.includes("Slack"),
@@ -811,7 +811,7 @@ test("inbox notices display timestamp and original link when present, open saved
     app.errors.filter(([cmd]) => cmd.startsWith("inbox_") || cmd === "chrome_open_url"),
     [],
   );
-  assert.equal(view.doc.querySelector('.notification-inbox [role="alert"]'), null);
+  assert.ok(!view.doc.querySelector('.notification-inbox [role="alert"]'));
   const gmailCard = cardByTitle("Fixture mail");
   const gmailTime = gmailCard.querySelector("time.notice-chat-time");
   assert.ok(gmailTime, "gmail time element");

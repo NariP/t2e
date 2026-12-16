@@ -93,7 +93,7 @@ test("the briefing opens above the trigger and closes on an action, Escape or an
       () => !content() && trigger.getAttribute("aria-expanded") === "false",
       "closed briefing",
     );
-  assert.equal(content(), null);
+  assert.ok(!content());
   await open();
   await view.click("프로젝트 열기");
   await closed();
@@ -187,7 +187,7 @@ test("Today shares one overview and moves the inline briefing above the composer
     "inline briefing",
   );
   assert.ok(doc.querySelector(".today-welcome"));
-  assert.equal(doc.querySelector(".today-briefing-bar"), null);
+  assert.ok(!doc.querySelector(".today-briefing-bar"));
   const field = doc.querySelector(".today-composer textarea");
   Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(
     field,
@@ -196,7 +196,7 @@ test("Today shares one overview and moves the inline briefing above the composer
   field.dispatchEvent(new win.Event("input", { bubbles: true }));
   await view.click("요청 보내기");
   await view.find(() => doc.querySelector(".today-workspace.is-conversation"), "conversation");
-  assert.equal(doc.querySelector(".today-welcome, .today-content .briefing-cards"), null);
+  assert.ok(!doc.querySelector(".today-welcome, .today-content .briefing-cards"));
   assert.ok(doc.querySelector(".today-composer-dock > .today-briefing-bar + form.today-composer"));
   const trigger = await view.button("오늘 브리핑 열기");
   assert.equal(trigger.textContent, "오늘 브리핑 · 확인 2 · 진행 1 · 미결 1");

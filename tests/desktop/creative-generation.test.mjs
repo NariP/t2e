@@ -165,7 +165,7 @@ async function studio(t) {
     reviewed,
     packages.map((pkg) => pkg.packageId),
   );
-  assert.equal(h.byText("button", "Unrelated 추가"), undefined);
+  assert.ok(!h.byText("button", "Unrelated 추가"));
   await view.find(() => all('[role="combobox"][aria-label="생성 서비스"]').length, "services");
   return { app, view, h, thread, reference, choose, typeInto, all };
 }
@@ -284,7 +284,7 @@ test("video options and a music request reach their providers and both results a
   await bind(s, "mureka", "Mureka music");
   await s.choose("생성 유형", "audio");
   await s.typeInto("생성 프롬프트", "Soft piano loop");
-  assert.equal(s.h.byText("button", "화면 비율"), undefined);
+  assert.ok(!s.h.byText("button", "화면 비율"));
   await approve(s);
   const media = await tick(s, (rows) => rows.length === 3);
   const posts = (await ledger(s.app)).filter((r) => r.method === "POST");

@@ -77,13 +77,13 @@ async function renderButton(t: TestContext, status: string | Error) {
 test("a rejected background release check renders no alert or update button", async (t) => {
   const { doc } = await renderButton(t, new Error("offline"));
   assert.equal(doc.querySelector('[role="alert"]')?.textContent, undefined);
-  assert.equal(doc.querySelector("button"), null);
+  assert.ok(!doc.querySelector("button"));
 });
 
 test("a rejected update install shows an alert only after clicking the button", async (t) => {
   const { doc, calls } = await renderButton(t, "0.2.0");
   assert.equal(doc.querySelector("button")?.textContent, "v0.2.0으로 업데이트");
-  assert.equal(doc.querySelector('[role="alert"]'), null);
+  assert.ok(!doc.querySelector('[role="alert"]'));
   await doc.defaultView.install();
   assert.deepEqual(calls, [
     ["release_status", undefined],

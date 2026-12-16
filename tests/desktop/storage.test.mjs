@@ -98,7 +98,7 @@ test("/storage asks the agent in this conversation, the card lists only the chos
   clean.click();
   await view.find(() => card.textContent.includes("정리했어요"), "cleanup done");
   assert.equal(calls(app, "storage_clean_reviewed").length, 1, "the card cleans once");
-  assert.equal(button(card, "정리"), undefined);
+  assert.ok(!button(card, "정리"));
   assert.equal(managed(app.root, "cache/old.bin"), false);
   for (const kept of [
     "cache/keep.bin",
@@ -125,7 +125,7 @@ test("/storage asks the agent in this conversation, the card lists only the chos
     async () => (await ledger(app, "fixture-run-calls.jsonl")).some((r) => r.text === REVIEW_AGAIN),
     "review again request reaches the runner",
   );
-  assert.equal(button(second, "다시 확인하기"), undefined, "asked once");
+  assert.ok(!button(second, "다시 확인하기"), "asked once");
 
   const reopened = await app.restart();
   const used = await reopened.find(
@@ -136,7 +136,7 @@ test("/storage asks the agent in this conversation, the card lists only the chos
     used.textContent,
     "정리 내용을 불러오지 못했어요. 이미 정리했거나 확인한 지 15분이 지났어요. 정리할 항목을 다시 확인해 주세요.",
   );
-  assert.equal(button(cards(reopened)[0], "정리"), undefined);
+  assert.ok(!button(cards(reopened)[0], "정리"));
   assert.ok(managed(app.root, "cache/keep.bin"));
 });
 
@@ -213,7 +213,7 @@ test("Today shows the storage notice once when idle cache and temp reach 2 GB, a
     return notice(view);
   };
   let view = await app.restart();
-  assert.equal(await checked(view), null, "1,999,999,999 bytes shows nothing");
+  assert.ok(!(await checked(view)), "1,999,999,999 bytes shows nothing");
 
   await sized("temp/one.tmp", 1);
   view = await app.restart();
@@ -224,15 +224,15 @@ test("Today shows the storage notice once when idle cache and temp reach 2 GB, a
     async () => (await composer(view)).value.includes("저장 공간"),
     "cleanup request in the composer",
   );
-  assert.equal(notice(view), null);
+  assert.ok(!notice(view));
   assert.equal(calls(app, "start_assistant").length, 0, "the notice only fills the composer");
 
   view = await app.restart();
-  assert.equal(await checked(view), null, "the same state does not show it again");
+  assert.ok(!(await checked(view)), "the same state does not show it again");
 
   await rm(file("temp/one.tmp"));
   view = await app.restart();
-  assert.equal(await checked(view), null);
+  assert.ok(!(await checked(view)));
 
   await sized("temp/one.tmp", 1);
   view = await app.restart();

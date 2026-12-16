@@ -159,7 +159,7 @@ for (const method of ["sync", "snapshot"] as const) {
     const resolved = await read();
     assert.equal(resolved.approvals.length, 0);
     assert.equal(resolved.status, "running");
-    assert.equal(view.doc.querySelector(region), null);
+    assert.ok(!view.doc.querySelector(region));
     assert.equal(view.doc.querySelector("#summary")?.textContent, "진행 중 1");
   });
 }

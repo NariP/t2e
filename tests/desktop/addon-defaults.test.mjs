@@ -39,7 +39,7 @@ test("a new install opens the bundled simulator and notification settings, colle
   await app.backend.invoke("fixture_bundled_addons");
   const view = await app.restart();
   const h = ui(view);
-  assert.equal(view.doc.querySelector('[aria-label="음악 플레이어"]'), null);
+  assert.ok(!view.doc.querySelector('[aria-label="음악 플레이어"]'));
   await view.click("오늘");
   assert.ok(!(await composerMenu(view)).includes("YouTube"));
   const composer = await view.find(
@@ -124,11 +124,11 @@ test("a new install opens the bundled simulator and notification settings, colle
   await view.click("YouTube 닫기");
   await view.find(() => !h.tabs().includes("YouTube"), "player tab closed");
   assert.equal(playerPanels().length, 1, "the player stays alive after its tab closes");
-  assert.equal(playerPanels()[0], panel);
+  assert.ok(playerPanels()[0] === panel);
   assert.ok(panel.closest("[hidden]"), "the closed player is hidden, not removed");
   await ask("유튜브");
   await view.find(() => h.tabs().includes("YouTube"), "player tab from a typed request");
-  assert.equal(playerPanels()[0], panel);
+  assert.ok(playerPanels()[0] === panel);
   assert.ok(!panel.closest("[hidden]"));
   assert.equal(runs(), before, "player requests never reach the runner");
   const manager = await h.openSettingsTab("애드온");

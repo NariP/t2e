@@ -153,7 +153,7 @@ test("the button opens the live board despite the stored hide setting and closes
   const view = await taskButton(t);
   view.render([{ status: "running" }, { status: "queued" }]);
   const trigger = await view.button("task · 진행 중 1 · 대기 1");
-  assert.equal(view.doc.querySelector(".task-line"), null);
+  assert.ok(!view.doc.querySelector(".task-line"));
   trigger.click();
   const board = await view.find(() => view.doc.querySelector(".bot-tasks-popover"), "live board");
   assert.equal(board.querySelectorAll(".task-line").length, 2);
