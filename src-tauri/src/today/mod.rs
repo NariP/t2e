@@ -3,7 +3,7 @@ pub mod open_threads;
 pub mod overview;
 pub use bots::autonomy::dispatch as dispatch_bot_task;
 pub(crate) mod proposals;
-pub use proposals::tick as scan_proposals;
+pub use proposals::{tick as scan_proposals, tick_with as scan_proposals_with};
 mod reports;
 use reports::set_report;
 pub use reports::{pending_reports, report_tick, summarize_reports, DAILY_EN, DAILY_KO};

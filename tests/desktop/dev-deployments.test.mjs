@@ -197,7 +197,7 @@ test("the deployment dashboard reads Cloud Run, jobs and VMs for a GCP project a
   await until(() => !ui.text().includes("이 빌드를 거절할까요?"), "dialog closed");
   await ui.click("승인");
   await ui.shows("이 빌드를 승인할까요?");
-  assert.ok(ui.text().includes("personal · Studio GCP"));
+  assert.ok(ui.text().includes("Personal · Studio GCP"));
   const approve = `${BUILD}/${ID}:approve?fields=name%2Cdone%2Cerror.code`;
   assert.equal(
     (await httpCalls(app)).filter((c) => c.url === approve).length,
@@ -782,7 +782,7 @@ test("F13-08 Vercel release lists deployments from a local loopback API and prom
   const posts = () => api.requests.filter((r) => r.method === "POST");
   await ui.click("서비스에 적용");
   await ui.shows("확인하고 적용");
-  assert.ok(ui.text().includes("personal · Vercel API Release"));
+  assert.ok(ui.text().includes("Personal · Vercel API Release"));
   assert.ok(ui.text().includes("선택한 운영 배포로 도메인 변경"));
   assert.equal(posts().length, 0, "prepare sends no mutating POST");
 

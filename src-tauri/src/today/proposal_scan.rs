@@ -239,7 +239,15 @@ fn evaluate(
 
     Ok(())
 }
-#[cfg(test)]
+pub fn tick_with(
+    db: &mut Connection,
+    now: i64,
+    mut judge: impl FnMut(&Value) -> Result<Value>,
+) -> Result<Option<i64>> {
+    scan_with(db, now, |item| {
+        judge(&json!({"kind":item.kind,"samples":item.evidence}))
+    })
+}
 pub(super) fn scan_with(
     db: &mut Connection,
     now: i64,

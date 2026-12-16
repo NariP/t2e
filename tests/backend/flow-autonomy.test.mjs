@@ -79,7 +79,7 @@ test("approved bot flow automatically reviews a design, waits for user and decis
   assert.equal((await list()).flows.filter((f) => f.state === "draft").length, 1);
 });
 
-test("a flow proposed through the flow_propose tool stays a draft behind its card, retry repeats only its failed child, foreign projects and replay are rejected", async (t) => {
+test("a flow proposed through the flow_propose tool stays a draft behind its card, retry continues only its failed child, foreign projects and replay are rejected", async (t) => {
   const h = await makeWorkspaceHost(t);
   const act = (request) => h.invoke("workspace_mutate", { request });
   const paths = {};
@@ -140,7 +140,8 @@ test("a flow proposed through the flow_propose tool stays a draft behind its car
   const [done] = (await command({ op: "retry", id: failed.id, rev: failed.rev })).flows;
   assert.equal(done.state, "done");
   assert.equal(done.steps[0].child, failed.steps[0].child);
-  assert.notEqual(done.steps[1].child, failed.steps[1].child);
+  assert.equal(failed.steps[1].attempts, 2);
+  assert.equal(done.steps[1].child, failed.steps[1].child);
   await assert.rejects(command({ op: "retry", id: failed.id, rev: failed.rev }), /changed/);
   assert.equal(await h.invoke("fixture_flow_autonomy"), 0);
 });
