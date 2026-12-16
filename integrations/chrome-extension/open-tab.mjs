@@ -30,6 +30,7 @@ async function groupTab(api, group, tab) {
 export async function openRequestedTab(api, token, event) {
   if (event?.type !== "openUrl" || !/^[a-f\d]{32}$/.test(event.request)) return;
   let opened = false;
+  let reason = null;
   try {
     const state = await api.storage.local.get(["token", "paused"]);
     if (state.token === token && !state.paused) {
@@ -40,10 +41,13 @@ export async function openRequestedTab(api, token, event) {
         (!/^[a-f0-9]{64}$/i.test(group.key) ||
           typeof group.title !== "string" ||
           !group.title.trim() ||
-          [...group.title].length > 64 ||
-          !(await api.permissions.contains({ permissions: ["tabGroups"] })))
+          [...group.title].length > 64)
       )
+        throw Error("Invalid conversation group.");
+      if (group && !(await api.permissions.contains({ permissions: ["tabGroups"] }))) {
+        reason = "tab_groups_permission_required";
         throw Error("Enable conversation tab groups in the extension.");
+      }
       const tab = await api.tabs.create({ url, active: true });
       if (group) {
         try {
@@ -67,5 +71,6 @@ export async function openRequestedTab(api, token, event) {
     token,
     request: event.request,
     opened,
+    ...(reason ? { reason } : {}),
   });
 }

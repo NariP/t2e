@@ -13,7 +13,7 @@ use std::{
 const PROFILE_UNAVAILABLE: &str = "Open or resume the paired Chrome profile, then try again";
 type Channel = Arc<Mutex<UnixStream>>;
 type ChannelKey = (PathBuf, String);
-type Answer = (String, mpsc::SyncSender<bool>);
+type Answer = (String, mpsc::SyncSender<(bool, Option<String>)>);
 #[derive(Default)]
 struct Channels {
     profiles: HashMap<ChannelKey, Channel>,
@@ -106,7 +106,10 @@ pub fn serve_one(root: &Path, mut stream: UnixStream) -> Result<()> {
                 return Err("Unknown tab request".into());
             }
             let (_, sender) = registry.pending.remove(&key).ok_or("Unknown tab request")?;
-            sender.try_send(opened).map_err(|_| "Tab request expired")?;
+            let reason = input["reason"].as_str().map(str::to_owned);
+            sender
+                .try_send((opened, reason))
+                .map_err(|_| "Tab request expired")?;
             Ok(json!({"ok":true}))
         })()
     } else {
@@ -291,7 +294,7 @@ where
     let answer = receiver.recv_timeout(timeout);
     locked()?.pending.remove(&ref_id);
     match answer {
-        Ok(true) => {
+        Ok((true, _)) => {
             if let Some((group, _)) = group {
                 super::review::offer(
                     root,
@@ -305,7 +308,11 @@ where
                 Ok(())
             }
         }
-        Ok(false) => Err("The paired browser declined this tab".into()),
+        Ok((false, reason)) if reason.as_deref() == Some("tab_groups_permission_required") => Err(
+            "Enable conversation tab groups in the T2E Chrome extension popup, then try again."
+                .into(),
+        ),
+        Ok((false, _)) => Err("The paired browser declined this tab".into()),
         Err(_) => Err(
             "Chrome did not confirm the new tab. Check the selected profile before retrying."
                 .into(),

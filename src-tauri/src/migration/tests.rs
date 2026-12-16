@@ -688,3 +688,60 @@ fn assistant_today_routines_survive_migration_under_target_today_space() {
 }
 
 mod lifecycle;
+
+#[test]
+fn migration_preserves_quiet_and_requires_confirmation_for_automatic_bots() {
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    drop(backup(source.path()));
+    let cases = [
+        ("auto", "suggest"),
+        ("suggest", "suggest"),
+        ("quiet", "quiet"),
+        ("missing", "suggest"),
+    ];
+    let bots: Vec<_> = cases
+        .iter()
+        .map(|&(id, _)| {
+            let mut bot = json!({"id":id,"projectId":"p1","name":id,"status":"active"});
+            if id != "missing" {
+                bot["autonomy"] = json!(id);
+            }
+            bot
+        })
+        .collect();
+    fs::write(
+        source.path().join("app-agent-bots.json"),
+        json!(bots).to_string(),
+    )
+    .unwrap();
+    let staged = prepare(source.path()).unwrap();
+    let mut db = crate::workspace::model::database(target.path()).unwrap();
+    apply(
+        &staged,
+        &mut db,
+        &BTreeMap::from([("hobby".into(), "personal".into())]),
+    )
+    .unwrap();
+    let index =
+        crate::workspace::model::query(&db, crate::workspace::model::Query::RendererIndex).unwrap();
+    for (id, expected) in cases {
+        let bot = target_id("bot", id);
+        let detail = crate::today::bots::control(
+            &mut db,
+            "personal",
+            serde_json::from_value(json!({"kind":"details","bot":bot})).unwrap(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(detail["autonomous"], false, "{id}");
+        let row = index["bots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == bot)
+            .unwrap();
+        assert_eq!(row["meta"]["autonomy"], expected, "{id}");
+        assert_eq!(detail["meta"]["autonomy"], expected, "{id}");
+    }
+}

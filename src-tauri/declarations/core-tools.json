@@ -421,6 +421,7 @@
   },
   {
     "name": "browser",
+    "botChat": true,
     "batch": {"actions": ["", "list", "snapshot", "inspect", "receipts", "login_accounts"]},
     "mutating": true,
     "description": "browser:{action?:list|open|show|navigate|back|forward|reload|close|inspect|snapshot|receipts|link|button|scroll|search|login_accounts|login_fill|autofill,org?,tabId?,url?,show?,started?,target?,label?,direction?,text?,accountId?} controls the isolated in-app WebView for this organization. Reads (list, inspect, snapshot, receipts, login_accounts) run directly; mutations require approval and never expose saved passwords or contact profile field values. Page publication must still be confirmed by the user in the side panel.",
@@ -438,6 +439,7 @@
   },
   {
     "name": "chrome_profile",
+    "botChat": true,
     "batch": {"actions": ["", "status", "receipts"]},
     "mutating": true,
     "description": "chrome_profile:{action?:status|receipts|open|revoke,org?,profileId?,url?,grouped?} checks paired Chrome profiles, reads conversation review receipts, opens an HTTP(S) URL in the paired profile, or revokes pairing for this organization.",

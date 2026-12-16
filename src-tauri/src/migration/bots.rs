@@ -70,6 +70,15 @@ pub fn restore(
         params![target, d.to_string()],
     )
     .map_err(|e| e.to_string())?;
+    let autonomy = match body["autonomy"].as_str() {
+        Some("quiet") => "quiet",
+        _ => "suggest",
+    };
+    db.execute(
+        "INSERT INTO bot_renderer_settings(bot,meta) VALUES(?,?)",
+        params![target, json!({"autonomy":autonomy}).to_string()],
+    )
+    .map_err(|e| e.to_string())?;
     let report = &body["dailyReport"];
     if !report.is_null() {
         let time =

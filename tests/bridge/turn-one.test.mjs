@@ -321,3 +321,20 @@ test("Claude's own command output is capped unless the user set a limit", async 
   assert.ok(capped.env.includes("BASH_MAX_OUTPUT_LENGTH"));
   assert.ok(capped.env.includes("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"));
 });
+
+test("the first in-app browser result gives bots the same web guidance as help", async (t) => {
+  const result = await run(t, { botChat: true }, undefined, {
+    kind: "codex",
+    env: { FAKE_TOOL_CALL: JSON.stringify({ action: "browser", input: '{"action":"list"}' }) },
+    respond(event) {
+      if (event.type === "app_tool") {
+        return { type: "tool_result", id: event.id, result: { tabs: [] } };
+      }
+    },
+  });
+  assert.equal(result.success, true);
+  const text = JSON.stringify(result.contentItems);
+  assert.match(text, /browserRules/u);
+  assert.doesNotMatch(text, /playwright_browser|agent_browser/u);
+  assert.match(text, /chrome_profile/u);
+});

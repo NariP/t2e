@@ -503,3 +503,44 @@ fn a_sent_link_is_not_reopened_when_confirmation_times_out() {
     assert_eq!(read_frame(&mut peer).unwrap()["type"], "openUrl");
     revoke(&root.0, "mint", "Default").unwrap();
 }
+
+#[test]
+fn grouped_tab_rejections_distinguish_missing_permission_from_other_declines() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let token = root.pair("mint", "Default");
+    let (mut peer, _) = root.subscribe(&token);
+    let declined = "The paired browser declined this tab";
+    for (reason, expected) in [
+        (None, declined),
+        (Some("unknown"), declined),
+        (
+            Some("tab_groups_permission_required"),
+            "Enable conversation tab groups in the T2E Chrome extension popup, then try again.",
+        ),
+    ] {
+        let error = std::thread::scope(|scope| {
+            let response = scope.spawn(|| {
+                t2e_chrome_host::open_in_group(
+                    &root.0,
+                    "mint",
+                    None,
+                    "https://example.invalid",
+                    Some((&"b".repeat(64), "Review")),
+                    Duration::from_secs(2),
+                )
+            });
+            let request = read_frame(&mut peer).unwrap();
+            let mut ack = json!({"protocol":1,"action":"ackOpen","token":token,"request":request["request"],"opened":false});
+            if let Some(code) = reason {
+                ack["reason"] = json!(code);
+            }
+            let (mut client, server) = UnixStream::pair().unwrap();
+            write_frame(&mut client, &ack).unwrap();
+            serve_one(&root.0, server).unwrap();
+            assert_eq!(read_frame(&mut client).unwrap()["ok"], true);
+            response.join().unwrap().unwrap_err()
+        });
+        assert_eq!(error, expected);
+    }
+    revoke(&root.0, "mint", "Default").unwrap();
+}

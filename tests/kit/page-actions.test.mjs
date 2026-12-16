@@ -195,8 +195,14 @@ test("grouped Chrome opens use the explicit conversation key, reuse its group, a
   await send("2".repeat(64), "Weekly");
   assert.deepEqual([...groups.values()], [[1, 2], [3]]);
   assert.equal(acks.filter((a) => a.opened).length, 3);
+  assert.ok(acks.every((ack) => !("reason" in ack)));
   api.permissions.contains = async () => false;
+  await send("invalid", "Separate");
+  assert.equal(acks.at(-1).opened, false);
+  assert.ok(!("reason" in acks.at(-1)));
   await send("3".repeat(64), "Separate");
+  assert.equal(acks.at(-1).action, "ackOpen");
+  assert.equal(acks.at(-1).reason, "tab_groups_permission_required");
   assert.equal(tab, 3);
   assert.equal(acks.at(-1).opened, false);
 });

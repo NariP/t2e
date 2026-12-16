@@ -67,12 +67,19 @@ fn bot(b: &Value, order: usize, sessions: &[Value], projects: &[Value]) -> Value
     } else {
         "active"
     };
+    let autonomy = b["meta"]["autonomy"]
+        .as_str()
+        .unwrap_or(if b["autonomous"] == true {
+            "auto"
+        } else {
+            "suggest"
+        });
     json!({"id":b["id"],"key":b["id"],"name":b["name"],"org":b["org"],"projectId":b.get("projectId").unwrap_or(&b["id"]),
         "provider":b["runner"].as_str().unwrap_or("claude"),"scope":scope,"ask":rows(&b["ask"]),"memory":b["memory"],"status":status,
         "responsibility":d["duty"].as_str().unwrap_or(""),"reason":"","skills":rows(&d["skills"]),"revision":b["revision"].as_i64().unwrap_or_default(),
         "sessionIds":tasks,"chatSessionId":chats.first(),"chatHistory":chats,"taskInfo":info,
         "dailyReport":b["dailyReport"].as_object().map_or_else(||json!({"enabled":false,"time":"18:00"}),|v|json!(v)),
-        "autonomy":b["meta"]["autonomy"].as_str().unwrap_or("quiet"),"avatar":b["meta"]["avatar"],"watch":b["meta"]["watch"],
+        "autonomy":autonomy,"avatar":b["meta"]["avatar"],"watch":b["meta"]["watch"],
         "chain":0,"order":order,"plans":rows(&b["plans"])})
 }
 

@@ -423,3 +423,44 @@ async fn rpc_artifacts_and_previews_are_bound_to_project_and_device_scope() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn rpc_snapshot_uses_saved_autonomy_before_the_automatic_execution_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let token = phone(&mut db, true);
+    for (id, automatic, mode) in [
+        ("manual", false, None),
+        ("automatic", true, None),
+        ("silent", false, Some("quiet")),
+        ("confirmed", false, Some("auto")),
+    ] {
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org) VALUES(?1,'bot',?1,'shared')",
+            [id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO bot_config(bot,autonomous) VALUES(?,?)",
+            rusqlite::params![id, automatic],
+        )
+        .unwrap();
+        if let Some(mode) = mode {
+            db.execute(
+                "INSERT INTO bot_renderer_settings(bot,meta) VALUES(?,?)",
+                rusqlite::params![id, json!({"autonomy":mode}).to_string()],
+            )
+            .unwrap();
+        }
+    }
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let data = rpc(&router, &token, "workspace_state", json!({}), 200).await;
+    let mut modes = json!({});
+    for bot in data["bots"].as_array().unwrap() {
+        modes[bot["id"].as_str().unwrap()] = bot["autonomy"].clone();
+    }
+    assert_eq!(
+        modes,
+        json!({"manual":"suggest","automatic":"auto","silent":"quiet","confirmed":"auto"})
+    );
+}

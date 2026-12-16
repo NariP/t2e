@@ -166,6 +166,13 @@ function readable(line: string, lang: Language) {
 
 const HINTS: [RegExp, Copy][] = [
   [
+    /Enable conversation tab groups in the T2E Chrome extension popup/iu,
+    {
+      ko: "Chrome 확장 팝업에서 '대화 탭 그룹 허용'을 먼저 켜 주세요.",
+      en: "Enable conversation tab groups in the T2E Chrome extension popup, then try again.",
+    },
+  ],
+  [
     /request expired because the run has ended/iu,
     {
       ko: "실행이 이미 끝나서 이 요청에는 더 답할 수 없어요.",
