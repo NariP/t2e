@@ -1634,5 +1634,49 @@ fn p0_foundation_migrates_memories_fts5_context_sections_and_open_threads() {
     assert!(items.is_empty());
 }
 
+#[test]
+fn renderer_index_prioritizes_pending_task_decisions_until_resolved() {
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('builder','bot','Builder','shared'),('project','project','Project','shared');
+         INSERT INTO threads(id,space,title) VALUES('parent','builder','Chat'),('child','project','Task');
+         INSERT INTO tasks(request,parent,child,prompt) VALUES('job','parent','child','Task');
+         INSERT INTO deliveries(request,thread,text,state) VALUES('job','child','Task','submitted');
+         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         VALUES('ask','child','job','job','approval','Check changes','[]','{}');",
+    ).unwrap();
+    let pending = conditional_query(&db, Query::RendererIndex, true, None).unwrap();
+    fn task(index: &Value) -> &Value {
+        index["rows"]["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "child")
+            .unwrap()
+    }
+    assert_eq!(task(&pending)["botId"], "builder");
+    assert_eq!(task(&pending)["status"], "waiting");
+    let approvals = pending["rows"]["approvals"].as_array().unwrap();
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0]["id"], "ask");
+    assert_eq!(approvals[0]["thread"], "child");
+    assert_eq!(approvals[0]["prompt"], "Check changes");
+    db.execute(
+        "UPDATE thread_decisions SET state='approved' WHERE id='ask'",
+        [],
+    )
+    .unwrap();
+    let resolved = conditional_query(
+        &db,
+        Query::RendererIndex,
+        true,
+        pending["revision"].as_str(),
+    )
+    .unwrap();
+    assert_eq!(task(&resolved)["status"], "running");
+    assert_eq!(resolved["rows"]["approvals"], json!([]));
+}
+
 #[path = "recovery_tests.rs"]
 mod recovery_tests;

@@ -99,6 +99,10 @@ fn performance_contract_renderer_index_reads_reviews_and_deliveries_through_thre
     assert!(steps
         .iter()
         .any(|s| s.contains("USING COVERING INDEX deliveries_by_thread")));
+    assert!(steps
+        .iter()
+        .any(|s| s.contains("USING COVERING INDEX pending_by_thread")));
+    assert!(!steps.iter().any(|s| s == "SCAN td"));
     assert!(!steps.iter().any(|s| s == "SCAN pr" || s == "SCAN d"));
 }
 

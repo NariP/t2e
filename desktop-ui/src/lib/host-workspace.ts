@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BotAskKind, BotRow } from "./bots";
 import { classifiedPrompt } from "./connector-actions";
-import { decisionQuestions } from "./decision-format";
+import { type DecisionRow, decisionQuestions } from "./decision-format";
 import { optionalRead } from "./error-text";
 import { ORGS, currentOrg, subscribeOrganizations } from "./orgs";
 import type { Provider } from "./providers";
@@ -43,7 +43,16 @@ type NativeBot = {
   runner: Provider | null;
   memory: string;
 };
-type Index = { projects: Project[]; sessions: Thread[]; bots: NativeBot[] };
+type PendingDecision = DecisionRow & {
+  thread: string;
+  options?: { operation?: unknown } | null;
+};
+type Index = {
+  projects: Project[];
+  sessions: Thread[];
+  bots: NativeBot[];
+  approvals?: PendingDecision[];
+};
 type Page = {
   cursor: { message: number; edit: number };
   more: boolean;
@@ -139,7 +148,11 @@ function permissionMode(permission: Thread["permission"]): Session["permissionMo
   return permission === "ask" ? "ask" : "guarded";
 }
 
-function session(row: Thread, lineage?: Lineage): Session {
+function session(
+  row: Thread,
+  lineage?: Lineage,
+  approvalsByThread?: Map<string, Session["approvals"]>,
+): Session {
   const botId =
     row.spaceKind === "bot" ? row.projectId : (row.botId ?? lineage?.get(row.id)?.bot ?? undefined);
   return {
@@ -160,7 +173,7 @@ function session(row: Thread, lineage?: Lineage): Session {
     settingsHistory: [],
     messages: [],
     activities: [],
-    approvals: [],
+    approvals: approvalsByThread?.get(row.id) ?? [],
     remoteId: row.remoteId ?? null,
     reviewOnly: row.reviewOnly ?? false,
     context: "",
@@ -225,6 +238,28 @@ function approvalText(kind: string, prompt: string) {
   const [title = "", ...rest] = prompt.split("\n");
   return { title, details: rest.join("\n").trim() };
 }
+function toApproval(d: PendingDecision): Session["approvals"][number] {
+  const classified = d.kind === "approval" ? classifiedPrompt(d.prompt, d.options) : null;
+  const questions = decisionQuestions(d);
+  return {
+    id: d.id,
+    kind: d.kind,
+    ...(classified?.operation ? classified : approvalText(d.kind, d.prompt)),
+    ...(questions ? { questions } : {}),
+  };
+}
+
+function groupApprovals(decisions: PendingDecision[]) {
+  const byThread = new Map<string, Session["approvals"]>();
+  for (const decision of decisions) {
+    const group = byThread.get(decision.thread);
+    const item = toApproval(decision);
+    if (group) group.push(item);
+    else byThread.set(decision.thread, [item]);
+  }
+  return byThread;
+}
+
 function feedCursor(history: History, cursor: Page["cursor"]) {
   const oldest = history.messages.length ? Number(history.messages[0]?.id) : undefined;
   return { cursor, oldest };
@@ -241,16 +276,7 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
       kind: "followups",
       id,
     }),
-    query<
-      {
-        id: string;
-        prompt: string;
-        kind: string;
-        choices: string[];
-        options?: { operation?: unknown } | null;
-        questions?: unknown[];
-      }[]
-    >({
+    query<PendingDecision[]>({
       kind: "pendingDecisions",
       thread: id,
     }),
@@ -269,16 +295,7 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
     immediate: false,
     error: row.error,
   }));
-  const approvals = decisions.map((d) => {
-    const classified = d.kind === "approval" ? classifiedPrompt(d.prompt, d.options) : null;
-    const questions = decisionQuestions(d);
-    return {
-      id: d.id,
-      kind: d.kind,
-      ...(classified?.operation ? classified : approvalText(d.kind, d.prompt)),
-      ...(questions ? { questions } : {}),
-    };
-  });
+  const approvals = decisions.map(toApproval);
   const activities = reported.map((row) => ({ text: row.text, detail: row.detail }));
   const meter = firstPage.context;
   const usage = meter
@@ -358,9 +375,10 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
         !hiddenBots.has(row.botId ?? ""),
     );
     const lineage = await taskLineage(threads);
+    const approvalsByThread = groupApprovals(native.approvals ?? []);
     const mapped = new Map<string, Session>();
     for (const row of threads) {
-      const item = session(row, lineage);
+      const item = session(row, lineage, approvalsByThread);
       const old = summaries.get(row.id);
       if (reset || !old || JSON.stringify(item) !== JSON.stringify(old)) {
         next.sessions.push(item);
@@ -422,6 +440,7 @@ export async function workspaceSnapshot() {
   const rows = await query<Index>({ kind: "rendererIndex" });
   const orgs = new Set(ORGS.map((row) => row.id));
   const projects = rows.projects.filter((p) => orgs.has(p.org));
+  const approvalsByThread = groupApprovals(rows.approvals ?? []);
   const sessions = rows.sessions
     .filter(
       (t) =>
@@ -429,7 +448,7 @@ export async function workspaceSnapshot() {
         !hiddenBots.has(t.projectId) &&
         !hiddenBots.has(t.botId ?? ""),
     )
-    .map((row) => session(row));
+    .map((row) => session(row, undefined, approvalsByThread));
   const bots = rows.bots
     .filter((b) => orgs.has(b.org) && !hiddenBots.has(b.id))
     .map((b, order) =>

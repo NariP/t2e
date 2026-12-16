@@ -8,7 +8,7 @@ fn rows(value: &Value) -> &[Value] {
 fn ids(values: &[Value]) -> Vec<&Value> {
     values.iter().map(|v| &v["id"]).collect()
 }
-fn summary(t: &Value) -> Value {
+fn summary(t: &Value, approvals: Vec<Value>) -> Value {
     let (kind, bot) = if t["spaceKind"] == "bot" {
         ("bot-chat", &t["projectId"])
     } else if !t["botId"].is_null() {
@@ -30,7 +30,7 @@ fn summary(t: &Value) -> Value {
     json!({"id":t["id"],"projectId":t["projectId"],"title":t["title"],"archived":t["archived"],
         "provider":t["runner"].as_str().unwrap_or("claude"),"model":t["model"],"effort":t["effort"],"botId":bot,
         "kind":kind,"status":status,"runId":t["runId"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
-        "permissionMode":mode,"summaryOnly":true,"settingsHistory":[],"messages":[],"activities":[],"approvals":[],
+        "permissionMode":mode,"summaryOnly":true,"settingsHistory":[],"messages":[],"activities":[],"approvals":approvals,
         "remoteId":t["remoteId"],"reviewOnly":t["reviewOnly"],"context":"","usage":null,"error":null})
 }
 
@@ -123,6 +123,13 @@ impl Rpc<'_> {
             .filter(|p| allowed(p))
             .cloned()
             .collect();
+        let mut approvals_by_thread: HashMap<&str, Vec<Value>> = HashMap::new();
+        for decision in rows(&index["approvals"]) {
+            approvals_by_thread
+                .entry(field(decision, "thread")?)
+                .or_default()
+                .push(approval(decision));
+        }
         let mut sessions = Vec::new();
         for t in rows(&index["sessions"]) {
             if !allowed(t)
@@ -134,7 +141,10 @@ impl Rpc<'_> {
             if t["spaceKind"] == "today" && !projects.iter().any(|p| p["id"] == t["projectId"]) {
                 projects.push(json!({"id":t["projectId"],"name":"오늘","org":t["org"],"path":"","assistant":true}));
             }
-            sessions.push(summary(t));
+            let approvals = approvals_by_thread
+                .remove(field(t, "id")?)
+                .unwrap_or_default();
+            sessions.push(summary(t, approvals));
         }
         let bots: Vec<_> = rows(&index["bots"])
             .iter()
@@ -197,8 +207,6 @@ impl Rpc<'_> {
             let state=match q["state"].as_str().unwrap_or_default(){"ready"=>"pending","held"=>"editing",other=>other};
             json!({"message":{"id":q["id"].to_string(),"role":"user","text":q["text"],"request":q["request"]},"state":state,"immediate":false,"error":q["error"]})
         }).collect());
-        let decisions = model::decisions::pending(self.db, None, Some(id))?;
-        metadata["approvals"] = Value::Array(rows(&decisions).iter().map(approval).collect());
         let activities = model::query(self.db, Query::Activities { id: id.into() })?;
         metadata["activities"] = Value::Array(
             rows(&activities)
