@@ -448,14 +448,21 @@ pub fn session_git(
     ids: Vec<String>,
     pr: Option<bool>,
 ) -> Result<Value, String> {
+    session_git_for(&root, ids, pr)
+}
+pub(crate) fn session_git_for(
+    root: &ProfileRoot,
+    ids: Vec<String>,
+    pr: Option<bool>,
+) -> Result<Value, String> {
     if ids.len() > 12 {
         return Err("Choose at most 12 conversations.".into());
     }
     let want_pr = pr.unwrap_or(false);
     let mut rows = serde_json::Map::new();
     for id in ids {
-        let row = session_status_with(&root, &id, want_pr, |cwd, org, branch, source| {
-            lookup_pr_live(&root, cwd, org, branch, source)
+        let row = session_status_with(root, &id, want_pr, |cwd, org, branch, source| {
+            lookup_pr_live(root, cwd, org, branch, source)
         })
         .unwrap_or(Value::Null);
         rows.insert(id, row);

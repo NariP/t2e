@@ -45,9 +45,8 @@ pub fn restore(
         }
         Some(_) => true,
     };
+    let paused = park || body["status"].as_str() != Some("active");
     if park {
-        db.execute("UPDATE spaces SET connected=0 WHERE id=?", [target])
-            .map_err(|e| e.to_string())?;
         projects.push(mapped_project.to_owned());
     }
     let skills = body["skills"]
@@ -75,8 +74,8 @@ pub fn restore(
         _ => "suggest",
     };
     db.execute(
-        "INSERT INTO bot_renderer_settings(bot,meta) VALUES(?,?)",
-        params![target, json!({"autonomy":autonomy}).to_string()],
+        "INSERT INTO bot_renderer_settings(bot,meta,paused) VALUES(?,?,?)",
+        params![target, json!({"autonomy":autonomy}).to_string(), paused],
     )
     .map_err(|e| e.to_string())?;
     let report = &body["dailyReport"];
@@ -89,12 +88,39 @@ pub fn restore(
             params![
                 target,
                 time.format("%H:%M").to_string(),
-                report["enabled"].as_bool().unwrap_or(true) && !park,
+                report["enabled"].as_bool().unwrap_or(true) && !paused,
                 "ko",
                 report["lastDate"].as_str()
             ],
         )
         .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub(super) fn recover(tx: &rusqlite::Transaction) -> Result<(), String> {
+    tx.execute_batch(
+        "INSERT INTO bot_renderer_settings(bot,paused)
+        SELECT s.id,1 FROM spaces s JOIN migration_ids m ON m.target=s.id
+        WHERE m.kind='bot' AND s.kind='bot' AND s.connected=0
+        ON CONFLICT(bot) DO UPDATE SET paused=1;
+        UPDATE bot_report SET enabled=0 WHERE bot IN (
+            SELECT s.id FROM spaces s JOIN migration_ids m ON m.target=s.id
+            WHERE m.kind='bot' AND s.kind='bot' AND s.connected=0);
+        UPDATE spaces SET connected=1 WHERE kind='bot' AND connected=0 AND id IN
+            (SELECT target FROM migration_ids WHERE kind='bot');",
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn recover_imported_bots(db: &mut Connection) -> Result<(), String> {
+    let missing:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces s JOIN migration_ids m ON m.target=s.id WHERE m.kind='bot' AND s.kind='bot' AND s.connected=0)",[],|r|r.get(0)).map_err(|e|e.to_string())?;
+    if missing {
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        recover(&tx)?;
+        tx.commit().map_err(|e| e.to_string())?;
     }
     Ok(())
 }

@@ -70,6 +70,7 @@ type Page = {
     role: string;
     text: string;
     request?: string | null;
+    internal?: boolean;
     attachments?: Session["messages"][number]["attachments"];
   }[];
   context?: {
@@ -348,10 +349,18 @@ async function readDetail(
         old?.text === row.text &&
         old.role === row.role &&
         old.request === request &&
+        old.internal === row.internal &&
         JSON.stringify(old.attachments) === JSON.stringify(attachments)
       )
         continue;
-      const message = { id: key, role: row.role, text: row.text, request, attachments };
+      const message = {
+        id: key,
+        role: row.role,
+        text: row.text,
+        internal: row.internal,
+        request,
+        attachments,
+      };
       history.positions.set(key, index);
       history.messages[index] = message;
       changes.set(index, message);

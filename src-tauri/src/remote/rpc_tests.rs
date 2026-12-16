@@ -58,6 +58,7 @@ async fn remote_assets_are_restricted_to_the_bundle() {
         Default::default(),
         std::sync::Arc::new(|_| Some(b"bundle".to_vec())),
         super::Host {
+            answer: None,
             resume: std::sync::Arc::new(|_| {}),
             app: None,
         },
@@ -663,7 +664,7 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         rpc(&router, &partial, "organizations", json!({}), 200).await[1]["name"],
         "Renamed"
     );
-    let send = json!({"projectId":"today","sessionId":"desktop","prompt":"Phone","clientMessageId":uuid::Uuid::new_v4(),"provider":"codex","attachments":[{"name":"image.png","dataUrl":"data:image/png;base64,aW1hZ2U="}]});
+    let send = json!({"projectId":"today","sessionId":"desktop","prompt":"Phone","clientMessageId":uuid::Uuid::new_v4(),"provider":"codex","manualRunner":true,"attachments":[{"name":"image.png","dataUrl":"data:image/png;base64,aW1hZ2U="}]});
     let answer = json!({"sessionId":"desktop","approvalId":"ask","allow":true});
     for token in [&partial, &reader] {
         rpc(&router, token, "start_work", send.clone(), 403).await;
@@ -684,6 +685,8 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         rpc(&router, &full, "submit_followup", send.clone(), 200).await,
         "desktop"
     );
+    let route:(String,bool)=db.query_row("SELECT json_extract(f.options,'$.runner'),json_extract(q.body,'$.manualRunner') FROM renderer_queue_submissions q JOIN followups f ON f.id=q.row_id WHERE q.request=?",[send["clientMessageId"].as_str().unwrap()],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(route, ("codex".into(), true));
     let feed = rpc(&router, &reader, "workspace_sync", details.clone(), 200).await;
     assert_eq!(
         feed["details"][0]["metadata"]["followUps"][0]["message"]["request"],
@@ -912,7 +915,7 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
     let saved = rpc(&router, &writer, "mutate_app_record", change.clone(), 200).await;
     assert_eq!(saved.as_array().unwrap().len(), 1);
     assert_eq!(saved[0]["title"], "Plan");
-    rpc(&router, &writer, "mutate_app_record", change.clone(), 403).await;
+    rpc(&router, &writer, "mutate_app_record", change.clone(), 400).await;
     let mut edit = change.clone();
     edit["expected"] = saved[0].clone();
     edit["value"]["title"] = json!("Updated");
@@ -959,7 +962,7 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
         rpc(&router, &writer, "chat_routine_toggle", args.clone(), 200).await["enabled"],
         true
     );
-    rpc(&router, &writer, "chat_routine_toggle", args.clone(), 403).await;
+    rpc(&router, &writer, "chat_routine_toggle", args.clone(), 400).await;
     let mut item = card;
     item["prompt"] = json!("Revised");
     rpc(&router, &reader, "save_routine", json!({"item":item}), 403).await;
@@ -1048,7 +1051,7 @@ async fn mobile_code_and_git_use_the_reviewed_project_session() {
         rpc(&router, &writer, "git_op", args.clone(), 200).await["result"],
         "done"
     );
-    rpc(&router, &writer, "git_op", args, 403).await;
+    rpc(&router, &writer, "git_op", args, 400).await;
 }
 
 #[tokio::test]
@@ -1116,7 +1119,7 @@ async fn p71_mobile_suggestions_enforce_all_orgs_and_share_desktop_decisions() {
     let act = json!({"operation":"accept","id":rows[0]["id"],"patch":{"name":"Editor","responsibility":"Edit docs"}});
     let result = rpc(&router, &full, cmd, act.clone(), 200).await;
     assert!(result["result"]["bot"]["id"].is_string());
-    rpc(&router, &full, cmd, act, 403).await;
+    rpc(&router, &full, cmd, act, 400).await;
     let before = rpc(
         &router,
         &reader,
@@ -1162,3 +1165,6 @@ async fn p71_mobile_suggestions_enforce_all_orgs_and_share_desktop_decisions() {
         1
     );
 }
+
+#[path = "rpc_stage_tests.rs"]
+mod stage;

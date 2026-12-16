@@ -745,3 +745,5 @@ fn migration_preserves_quiet_and_requires_confirmation_for_automatic_bots() {
         assert_eq!(detail["meta"]["autonomy"], expected, "{id}");
     }
 }
+
+mod parity;

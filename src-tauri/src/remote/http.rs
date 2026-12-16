@@ -61,7 +61,9 @@ async fn protect(State(c): State<Context>, req: Request, next: Next) -> Response
     if is_preview {
         h.insert(
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("sandbox; default-src 'none'; frame-ancestors 'none'"),
+            if h.get(header::CONTENT_TYPE).is_some_and(|v|v=="application/pdf") {
+                HeaderValue::from_static("default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+            }else{HeaderValue::from_static("sandbox; default-src 'none'; frame-ancestors 'none'")},
         );
     }
     response
@@ -108,6 +110,7 @@ fn device_token(headers: &HeaderMap) -> Option<String> {
 async fn preview(
     State(c): State<Context>,
     axum::extract::Path(id): axum::extract::Path<uuid::Uuid>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
     headers: HeaderMap,
 ) -> Response {
     let Some(token) = device_token(&headers) else {
@@ -143,7 +146,11 @@ async fn preview(
             if payload.mime == "application/pdf" {
                 response.headers_mut().insert(
                     header::CONTENT_DISPOSITION,
-                    HeaderValue::from_static("attachment; filename=preview.pdf"),
+                    HeaderValue::from_static(if query.as_deref() == Some("download=1") {
+                        "attachment; filename=preview.pdf"
+                    } else {
+                        "inline; filename=preview.pdf"
+                    }),
                 );
             }
             with_cookie(response, &token)
@@ -238,6 +245,62 @@ async fn logout(State(c): State<Context>, headers: HeaderMap) -> Response {
         _ => deny(StatusCode::INTERNAL_SERVER_ERROR, "Logout failed"),
     }
 }
+fn rpc_failure(error: &str) -> Response {
+    match error {
+        "Read-only device"
+        | "Outside device scope"
+        | "Hidden space"
+        | "Choose a visible organization."
+        | "Choose a visible bot."
+        | "Select a file inside the connected project."
+        | "Unsupported record"
+        | "Wrong source"
+        | "Wrong project"
+        | "Wrong organization"
+        | "Wrong parent"
+        | "Wrong session"
+        | "Unsupported command"
+        | "Unknown command"
+        | "봇 제안은 모든 조직을 공유한 기기에서만 볼 수 있어요." => deny(
+            StatusCode::FORBIDDEN,
+            "This action is unavailable for this device",
+        ),
+        "다른 화면에서 대기 메시지를 변경했어요."
+        | "다른 대기 메시지에 사용된 요청 ID입니다."
+        | "대기 메시지 저장 실패"
+        | "다른 화면에서 변경된 기록입니다. 다시 확인해 주세요."
+        | "Wait for the active run or maintenance to finish before importing or cleaning up."
+        | "This request was already submitted. Check its conversation history."
+        | "Selected attachment is unavailable in this conversation"
+        | "This cleanup review is no longer available. Review it again."
+        | "Storage changed. Review the selection again."
+        | "Unsupported preview format"
+        | "This request already has a recorded or interrupted attempt."
+        | "Choose a visible suggestion."
+        | "Choose a pending suggestion."
+        | "Routine unavailable in this organization."
+        | "The bot changed since this proposal. Review a new proposal."
+        | "Connector draft not found."
+        | "Package draft not found."
+        | "This draft was discarded."
+        | "This draft is already saved."
+        | "This draft is already registered."
+        | "Invalid request"
+        | "Choose a project"
+        | "Unknown project"
+        | "Unknown conversation"
+        | "Choose one organization"
+        | "Expired review"
+        | "Review unavailable"
+        | "Too many pending reviews"
+        | "Choose at most 12 conversations."
+        | "Choose a regular file of at most 8 MiB"
+        | "Preview limit reached. Revoke an active link or wait for expiry"
+        | "Desktop unavailable"
+        | "Enter between 1 and 256 characters." => deny(StatusCode::BAD_REQUEST, error),
+        _ => deny(StatusCode::BAD_REQUEST, "요청을 처리하지 못했어요."),
+    }
+}
 async fn rpc(
     State(c): State<Context>,
     headers: HeaderMap,
@@ -272,13 +335,7 @@ async fn rpc(
         Ok(Err(error)) if error == "Device disconnected" => {
             deny(StatusCode::UNAUTHORIZED, "Pair this phone")
         }
-        Ok(Err(error)) if error == "Invalid request" => {
-            deny(StatusCode::BAD_REQUEST, "Invalid request")
-        }
-        Ok(Err(_)) => deny(
-            StatusCode::FORBIDDEN,
-            "This action is unavailable for this device",
-        ),
+        Ok(Err(error)) => rpc_failure(&error),
         Err(_) => deny(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Remote service unavailable",
@@ -324,11 +381,29 @@ pub(super) fn with_resume(
     previews: super::previews::Shared,
     resume: std::sync::Arc<dyn Fn(String) + Send + Sync>,
 ) -> Router {
+    with_host(
+        root,
+        origin,
+        previews,
+        super::Host {
+            app: None,
+            resume,
+            answer: None,
+        },
+    )
+}
+#[cfg(test)]
+pub(super) fn with_host(
+    root: PathBuf,
+    origin: String,
+    previews: super::previews::Shared,
+    host: super::Host,
+) -> Router {
     let ctx = Context {
         root,
         origin,
         previews,
-        host: super::Host { app: None, resume },
+        host,
         assets: None,
     };
     routes(legacy(), ctx)

@@ -158,6 +158,25 @@ fn check_available(root: &Path) -> Result<(), String> {
 }
 
 fn send_human(sim: &Simulator, app: Option<&AppHandle>, request: Value) -> Result<Value, String> {
+    let timeout = Duration::from_secs(if request["action"] == "connect" {
+        150
+    } else {
+        20
+    });
+    send_with_timeout(sim, app, request, timeout)
+}
+
+fn send_with_timeout(
+    sim: &Simulator,
+    app: Option<&AppHandle>,
+    mut request: Value,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let call_id = uuid::Uuid::new_v4().to_string();
+    request
+        .as_object_mut()
+        .ok_or("Invalid simulator request")?
+        .insert("callId".into(), json!(call_id));
     let mut slot = sim.0.lock().map_err(|_| "Simulator is unavailable.")?;
     if slot.host.is_none() && request["action"] == "sessions" {
         return Ok(json!([]));
@@ -170,7 +189,7 @@ fn send_human(sim: &Simulator, app: Option<&AppHandle>, request: Value) -> Resul
     if bytes.len() > 64000 {
         return Err("Simulator request is too long".into());
     }
-    let response = {
+    let response = (|| -> Result<Value, String> {
         let host = slot.host.as_mut().ok_or("Simulator could not start")?;
         let input = host.input.as_mut().ok_or("Simulator closed")?;
         input
@@ -178,14 +197,15 @@ fn send_human(sim: &Simulator, app: Option<&AppHandle>, request: Value) -> Resul
             .and_then(|_| input.write_all(b"\n"))
             .and_then(|_| input.flush())
             .map_err(|e| e.to_string())?;
-        host.replies
-            .recv_timeout(Duration::from_secs(if request["action"] == "connect" {
-                150
-            } else {
-                20
-            }))
-            .map_err(|_| "Simulator did not respond".to_string())?
-    };
+        let reply = host
+            .replies
+            .recv_timeout(timeout)
+            .map_err(|_| "Simulator did not respond")??;
+        if reply["callId"] != call_id {
+            return Err("Unexpected simulator response".into());
+        }
+        Ok(reply)
+    })();
     match response {
         Ok(v) if v.get("ok").is_some() => {
             let ok = v["ok"].clone();
@@ -299,4 +319,42 @@ pub async fn simulator_control(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn p78_failed_transport_retires_host_and_grants() {
+        for (input, stale) in [(false, false), (true, false), (true, true)] {
+            let mut child = Command::new("/bin/cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let pipe = child.stdin.take().filter(|_| input);
+            let (tx, replies) = mpsc::channel();
+            if stale {
+                tx.send(Ok(json!({"callId":"old","ok":1}))).unwrap();
+            }
+            let sim = Simulator::default();
+            {
+                let mut state = sim.0.lock().unwrap();
+                state.host = Some(Host {
+                    child,
+                    input: pipe,
+                    replies,
+                });
+                state
+                    .grants
+                    .insert(("th".into(), "session".into()), "fake".into());
+            }
+            assert!(
+                send_with_timeout(&sim, None, json!({"action":"frame"}), Duration::ZERO).is_err()
+            );
+            drop(tx);
+            let state = sim.0.lock().unwrap();
+            assert!(state.host.is_none() && state.grants.is_empty());
+        }
+    }
 }

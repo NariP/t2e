@@ -71,6 +71,8 @@ async fn p71_commands_acknowledge_start_then_drain_in_order_without_overlapping(
                 text: text.into(),
                 request: uuid::Uuid::new_v4().to_string(),
                 first: false,
+                provider: None,
+                manual_runner: false,
                 attachments: vec![],
             },
         )

@@ -50,3 +50,39 @@ test("a reviewed login fills one empty login form at the exact HTTPS document an
   }
   dom.window.close();
 });
+
+test("separate login steps deliver only the requested field and notify form listeners", async () => {
+  const code = await readFile("integrations/webview/login-form.js", "utf8");
+  const url = "https://accounts.example.test/login";
+  for (const [markup, expected] of [
+    ["<input type=email autocomplete=username>", "example@example.test"],
+    ["<input type=email>", "example@example.test"],
+    ["<input type=password autocomplete=current-password>", "fake-password"],
+    ["<input type=password autocomplete=new-password>", null],
+    ["<input autocomplete=username><input autocomplete=username>", null],
+    ["<input autocomplete=username><input autocomplete=one-time-code>", null],
+  ]) {
+    const dom = new JSDOM(`<form>${markup}</form>`, { url, runScripts: "outside-only" });
+    const { document, HTMLElement } = dom.window;
+    HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 24 }];
+    const events = [];
+    for (const type of ["input", "change", "submit"])
+      document.addEventListener(type, () => events.push(type));
+    const run = dom.window.eval(`(${code.trim().replace(/;$/, "")})`);
+    const preview = run({ kind: "review", url });
+    assert.equal(preview.ok, expected !== null);
+    if (expected) {
+      const result = run({
+        kind: "fill",
+        started: preview.started,
+        url,
+        username: preview.username ? "example@example.test" : null,
+        password: preview.password ? "fake-password" : null,
+      });
+      assert.deepEqual({ ...result }, { ok: true });
+      assert.equal(document.querySelector("input").value, expected);
+      assert.deepEqual(events, ["input", "change"]);
+    }
+    dom.window.close();
+  }
+});

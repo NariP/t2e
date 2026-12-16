@@ -107,11 +107,8 @@ pub(super) fn call_with(
     } else {
         raw_action.as_str()
     };
-    if action == "publish" {
-        return Err(
-            "Publication confirmation runs only in the browser panel; inspect the page and let the user confirm there."
-                .into(),
-        );
+    if matches!(action, "publish" | "choosefile" | "attach" | "upload") {
+        return Err("Use connected Chrome for attachments and publication.".into());
     }
     let read_only_allowed = matches!(
         action,
@@ -139,10 +136,10 @@ pub(super) fn call_with(
                 tab,
                 url: parsed.to_string(),
                 bounds: browser::default_bounds(),
-                hidden: !show,
+                hidden: true,
             })?;
             let mut out = if show {
-                panels::opened(scope, args, "browser", json!({"tabId": tab.to_string()}))
+                panels::opened(scope, args, "browser", json!({"browser":{"org":org,"id":tab,"url":parsed.as_str()}}))
             } else {
                 json!({})
             };
@@ -156,14 +153,7 @@ pub(super) fn call_with(
             let tab = parse_uuid(args, "tabId", "Provide tabId from browser list or open.")?;
             let url = tab_url_or_arg(args, host, &org, tab)?;
             let parsed = browser::web_url(&url)?;
-            host.apply(Request::Show {
-                org: org.clone(),
-                tab,
-                url: parsed.to_string(),
-                bounds: browser::default_bounds(),
-                hidden: false,
-            })?;
-            let mut out = panels::opened(scope, args, "browser", json!({"tabId": tab.to_string()}));
+            let mut out = panels::opened(scope, args, "browser", json!({"browser":{"org":org,"id":tab,"url":parsed.as_str()}}));
             out["tabId"] = json!(tab.to_string());
             out["org"] = json!(org);
             out["url"] = json!(parsed.as_str());
@@ -270,7 +260,7 @@ pub(super) fn call_with(
                     json!({"ref": f["ref"], "kind": kind})
                 })
                 .collect();
-            let mut out = panels::opened(scope, args, "browser", json!({"tabId": tab.to_string()}));
+            let mut out = panels::opened(scope, args, "browser", json!({"browser":{"org":org,"id":tab,"url":preview["url"],"autofill":true}}));
             out["tabId"] = json!(tab.to_string());
             out["org"] = json!(org);
             out["url"] = preview["url"].clone();

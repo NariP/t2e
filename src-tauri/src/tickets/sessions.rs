@@ -251,6 +251,7 @@ fn commit(
             }
         }
         Action::Delete => {
+            let _maintenance = crate::storage::maintenance::exclusive(env.root)?;
             let review = crate::storage::media::plan_sessions(db, &ids)?;
             if serde_json::to_value(&review).map_err(error)? != payload["review"] {
                 return Err(changed());

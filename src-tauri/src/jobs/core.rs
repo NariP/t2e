@@ -344,6 +344,7 @@ fn execute_bound(
     delegated: bool,
     execute: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+    let _maintenance = crate::storage::maintenance::execution(root, &turn.id)?;
     let mut db = database(root)?;
     let job = enroll(&mut db, turn, runner, delegated, now())?;
     match job.state {

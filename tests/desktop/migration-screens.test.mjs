@@ -27,7 +27,7 @@ async function migrated(t) {
     attachmentReference: 1,
     bot: 1,
     journal: 1,
-    message: 2,
+    message: 3,
     project: 1,
     routine: 1,
     session: 1,
@@ -70,6 +70,7 @@ test("after migration_apply, reconnecting the folder restores conversations, bot
   assert.equal((await ask(app, { kind: "projects" })).length, 1, "no second project is made");
   await ui.openSession("Seed plan");
   await ui.shows("Start with herbs");
+  assert.ok(!ui.text().includes("Internal planning instruction"));
   assert.deepEqual(
     ui.all("article.work-message .markdown p").map((el) => el.textContent),
     ["Plan the spring beds", "Start with herbs"],
@@ -263,6 +264,7 @@ test("project_reconnect lists disconnected imported projects, requires approval 
   await ui.shows("Garden notes");
   await ui.openSession("Seed plan");
   await ui.shows("Start with herbs");
+  assert.ok(!ui.text().includes("Internal planning instruction"));
   assert.deepEqual(
     ui.all("article.work-message .markdown p").map((el) => el.textContent),
     ["Plan the spring beds", "Start with herbs"],

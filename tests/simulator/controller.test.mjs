@@ -50,8 +50,8 @@ test("explicit connect, frame, tap, agent handoff, revocation and independent sc
     const frame = await host.human({ ...req, action: "frame" });
     assert.equal(frame.src, "data:image/png;base64,Zml4dHVyZQ==");
     const act = { ...req, action: "tap", x: 0.25, y: 0.5, epoch: s.epoch, requestId: "one" };
-    assert.equal((await host.human(act)).delivery, "completed");
-    await host.human(act);
+    assert.equal((await host.human({ ...act, callId: "first" })).delivery, "completed");
+    await host.human({ ...act, callId: "retry" });
     assert.deepEqual(events, ["test-ios", "tap"]);
     await assert.rejects(host.human({ ...req, scope: "another", action: "frame" }));
     const handoff = await host.human({ ...req, action: "handoff", epoch: s.epoch });

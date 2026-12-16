@@ -576,3 +576,16 @@ fn p71_rechecks_inflight_watch_and_does_not_reclassify_on_retry() {
         );
     }
 }
+
+#[test]
+fn p78_a11_fenced_classification_is_not_discarded() {
+    let (dir, mut db) = profile();
+    let root = configured(&dir);
+    let id = source(&mut db, "org");
+    ingest(&mut db, "org", &id, &sample(1)).unwrap();
+    analysis::process(&root, &mut db, 100, |ctx, opts| {
+        Ok(format!("```json\n{}\n```", reply(&answer(&ctx, &opts))))
+    })
+    .unwrap();
+    assert_eq!(notices(&mut db, "org")[0]["summary"]["status"], "ready");
+}

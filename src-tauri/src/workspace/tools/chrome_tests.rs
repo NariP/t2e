@@ -230,7 +230,8 @@ fn open_receipts_and_revoke_enforce_url_validation_and_read_only() {
 
 #[test]
 fn today_conversation_requires_org_for_chrome_profile() {
-    let (dir, db, thread, _) = setup(false, "org-a");
+    let (dir, db, _, _) = setup(false, "org-a");
+    let thread = model::new_thread(&db, "today", "Overview").unwrap();
     let options: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let opts = options;
@@ -251,6 +252,26 @@ fn today_conversation_requires_org_for_chrome_profile() {
     let fake = FakeChrome::new();
     let err = call_with(&ctx, &today_scope, &json!({}), &fake).unwrap_err();
     assert!(err.contains("org"));
+    let request = json!({"action":"open","org":"org-a","url":"https://example.invalid/"});
+    assert_eq!(
+        call_with(&ctx, &today_scope, &request, &fake).unwrap()["grouped"],
+        true
+    );
+    assert_eq!(fake.opened.borrow()[0].3.as_deref(), Some("Overview"));
+    let receipts = json!({"action":"receipts","org":"org-a"});
+    assert_eq!(
+        call_with(&ctx, &today_scope, &receipts, &fake).unwrap()["receipts"],
+        fake.receipts
+    );
+    crate::profile::ProfileRoot(dir.path().into())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"organizations":["org-a"]}}),
+        )
+        .unwrap();
+    assert!(call_with(&ctx, &today_scope, &request, &fake).is_err());
+    assert!(call_with(&ctx, &today_scope, &receipts, &fake).is_err());
+    assert_eq!(fake.opened.borrow().len(), 1);
 }
 
 #[test]

@@ -7,7 +7,14 @@ import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-command
 import { errorMessage } from "@/lib/error-text";
 import { setOrganizations } from "@/lib/orgs";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
-import { type Identity, deviceIdentity, usePairingCode } from "@/lib/remote-pairing";
+import {
+  type Identity,
+  actionError,
+  deviceIdentity,
+  phoneError,
+  updateLocation,
+  usePairingCode,
+} from "@/lib/remote-pairing";
 import { linkedSession, remoteTarget } from "@/lib/remote-session-link";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
@@ -28,6 +35,7 @@ import { type SyncResponse, createWorkspaceSync } from "@/lib/workspace-sync";
 import { ArrowUp, Plus, Square } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
+import { BotNextApproval } from "./bot-next-approval";
 import { BotTierButton } from "./bot-tier-button";
 import { BotsPanel } from "./bots-panel";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
@@ -56,20 +64,6 @@ import { useRemoteTheme } from "./use-remote-theme";
 import { VoiceInput } from "./voice-input";
 import "./remote.css";
 import { withKeys } from "@/lib/keys";
-function actionError(error: unknown) {
-  return error instanceof TypeError
-    ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
-    : errorMessage(error, "Mac에서 요청을 처리하지 못했어요.");
-}
-function updateLocation(project: string, session = "") {
-  const url = new URL(location.href);
-  if (project) url.searchParams.set("project", project);
-  else url.searchParams.delete("project");
-  if (session) url.searchParams.set("session", session);
-  else url.searchParams.delete("session");
-  window.history.replaceState(null, "", url);
-  if (session) writeStored("t2e.remote.lastConversation", url.search);
-}
 export default function RemoteApp() {
   const [voiceActive, setVoiceActive] = useState(false);
   const [identity, setIdentity] = useState<Identity | null>(null);
@@ -225,7 +219,7 @@ export default function RemoteApp() {
       (e) => {
         if (version < appliedVersion.current) return;
         appliedVersion.current = version;
-        if (e instanceof RemoteRpcError && [401, 403].includes(e.status)) {
+        if (e instanceof RemoteRpcError && e.status === 401) {
           if (identity) {
             initialized.current = false;
             botChatId.current = "";
@@ -246,7 +240,7 @@ export default function RemoteApp() {
           const notice = errorMessage(e, "Mac과 연결하지 못했어요.");
           setSyncNotice(notice === "기기를 연결해 주세요." ? "" : notice);
         } else if (e instanceof RemoteRpcError && e.status < 500) {
-          setSyncNotice(errorMessage(e, "Mac의 최신 내용을 받지 못했어요."));
+          setSyncNotice(phoneError(e, "Mac의 최신 내용을 받지 못했어요."));
         } else {
           syncFailures.current++;
           setSyncNotice(syncFailures.current > 1 ? reconnecting : "");
@@ -277,8 +271,7 @@ export default function RemoteApp() {
     if (!target) return;
     const session = data.sessions.find((s) => s.id === target.sessionId);
     if (session) {
-      setProjectId(session.projectId);
-      setSessionId(session.id);
+      choose(session);
       setPage("work");
     }
   });
@@ -401,6 +394,7 @@ export default function RemoteApp() {
       },
     );
   }
+  signals.openBot.useOn((id) => void openBotChat(id));
   const arrived = pendingBotChat ? data.sessions.find((x) => x.id === pendingBotChat) : undefined;
   if (arrived) {
     setPendingBotChat("");
@@ -482,7 +476,7 @@ export default function RemoteApp() {
           phase: "failed",
           rejected,
           error: rejected
-            ? errorMessage(e, "Mac이 이 요청을 받지 않았어요.")
+            ? phoneError(e, "Mac이 이 요청을 받지 않았어요.")
             : "Mac의 전송 확인을 받지 못했어요.",
         });
       },
@@ -942,6 +936,7 @@ export default function RemoteApp() {
 
   const renderWorkPage = () => {
     const canEditOutgoing = !busy && !prompt && !attachment.files.length && !attachment.loading;
+    const activeBot = botChat && data.bots?.find((b) => b.id === session?.botId);
     const isEmptyBotChat = botChat && !session?.messages.length && !outgoing;
     return (
       <>
@@ -967,6 +962,7 @@ export default function RemoteApp() {
           projectId={projectId}
           name={getTranscriptName()}
         >
+          {activeBot && <BotNextApproval bot={activeBot} canExecute={identity.execute} />}
           {outgoing && !acknowledged && (
             <RemoteOutgoingMessage
               item={outgoing}

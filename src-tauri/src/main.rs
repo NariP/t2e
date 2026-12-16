@@ -277,7 +277,6 @@ fn main() {
                 organizations::gh_login::gh_login_cancel,
                 organizations::gh_login::gh_login_open,
                 organizations::clone::clone_git_repository,
-                t2e::native_controls::native_control,
                 organizations::store_key,
                 organizations::vault::vault_control,
                 organizations::vault_transfer::choose_vault_transfer,

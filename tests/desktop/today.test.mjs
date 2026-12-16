@@ -438,6 +438,11 @@ test("Today queues Enter and followup controls while the current run's model set
     h.type(box(), "Second followup");
     await view.click("다음 차례에 보내기");
     await view.find(() => queued().length === 2, "followup control while running");
+    const started = app.backend.calls.find((c) => c.command === "workspace_run");
+    for (const { args } of queued()) {
+      assert.equal(args.request.provider, started.args.options.runner);
+      assert.equal(args.request.manualRunner, false);
+    }
     assert.deepEqual(
       queued().map((c) => c.args.request.text),
       ["First followup", "Second followup"],

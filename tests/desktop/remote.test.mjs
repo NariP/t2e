@@ -14,6 +14,10 @@ const code = build({
 import {createRoot} from "react-dom/client";
 import {botAlerts} from "./lib/bots";
 window.botAlerts=botAlerts;
+import {RemoteArtifacts} from "./components/remote-artifacts";
+import {ChatGit} from "./components/chat-blocks/git";
+window.artifacts=()=>createRoot(document.getElementById("root")).render(<RemoteArtifacts projectId="p" canEdit={false}/>);
+window.git=()=>createRoot(document.getElementById("root")).render(<ChatGit card={{op:"rebase",result:"conflict",state:{branch:"b",base:"main",conflicts:["old"]}}} sessionId="s" canExecute/>);
 import {ChatSuggestion} from "./components/suggestions-panel";
 window.openCard=(canExecute)=>createRoot(document.getElementById("root")).render(<ChatSuggestion id="proposal-1" canExecute={canExecute}/>);
 `,
@@ -127,4 +131,55 @@ test("bot alert list matches subscription cursor, Slack reply and pause state", 
     ["3"],
   );
   assert.equal(alerts({ ...bot, status: "paused" }, notices).length, 0);
+});
+
+async function mountedPhone(t, reply) {
+  const view = mountDesktop(
+    (await code).outputFiles[0].text,
+    {},
+    { path: "/remote", visible: true },
+  );
+  t.after(() => view.close());
+  const w = view.doc.defaultView;
+  w.fetch = async (_url, init) => ({
+    ok: true,
+    json: async () => ({ result: reply(JSON.parse(init.body)) }),
+  });
+  return { view, w };
+}
+test("read-only phone opens snapshots without create or refresh", async (t) => {
+  const { view, w } = await mountedPhone(t, ({ command }) =>
+    command === "preview_list"
+      ? [{ id: "saved", name: "Saved", files: [], modified: 1 }]
+      : [{ name: "Media", path: "media", size: 1024 }],
+  );
+  w.artifacts();
+  await view.find(
+    () => view.doc.querySelectorAll(".remote-artifact-row").length === 2,
+    "media loaded",
+  );
+  assert.deepEqual(
+    [...view.doc.querySelectorAll(".remote-artifact-row button")].map((b) => b.textContent.trim()),
+    ["열기"],
+  );
+});
+test("continuing a git conflict reports conflict without success", async (t) => {
+  const { view, w } = await mountedPhone(t, ({ args }) =>
+    args.token ? { result: "conflict" } : { token: "t", subject: {} },
+  );
+  w.confirm = () => true;
+  w.git();
+  await view.click("continue");
+  await view.find(
+    () => view.doc.querySelector("output") || view.doc.querySelector("[role=alert]"),
+    "continue response",
+  );
+  assert.ok(!view.doc.querySelector("output"));
+  assert.match(view.doc.querySelector("[role=alert]").textContent, /conflict/u);
+});
+test("Mac-only export and account setup use a phone handoff", () => {
+  for (const block of ["addon-draft", "connector-draft"]) {
+    const card = readFileSync(`desktop-ui/src/components/chat-blocks/${block}.tsx`, "utf8");
+    assert.ok(card.includes("remoteWorkspace") && card.includes("Mac에서 열어 주세요"));
+  }
 });

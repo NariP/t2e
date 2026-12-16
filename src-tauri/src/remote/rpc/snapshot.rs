@@ -16,13 +16,45 @@ struct Feed {
     history: u64,
 }
 static FEEDS: Mutex<VecDeque<(u64, Feed)>> = Mutex::new(VecDeque::new());
-fn summary(t: &Value, approvals: Vec<Value>) -> Value {
+fn task_owners(threads: &[Value]) -> HashMap<&str, &str> {
+    let mut owners = HashMap::new();
+    let mut children: HashMap<&str, Vec<&Value>> = HashMap::new();
+    let mut queue = VecDeque::new();
+    for row in threads {
+        if row["spaceKind"] == "bot" {
+            continue;
+        }
+        if let Some(parent) = row["taskParent"].as_str() {
+            children.entry(parent).or_default().push(row);
+        }
+        if let (Some(id), Some(bot)) = (row["id"].as_str(), row["botId"].as_str()) {
+            owners.insert(id, bot);
+            queue.push_back((row, id, bot, 0));
+        }
+    }
+    while let Some((row, id, bot, depth)) = queue.pop_front() {
+        if row["archived"] == true || depth >= 6 {
+            continue;
+        }
+        for child in children.remove(id).unwrap_or_default() {
+            let Some(key) = child["id"].as_str() else {
+                continue;
+            };
+            if child["org"] == row["org"] && !owners.contains_key(key) {
+                owners.insert(key, bot);
+                queue.push_back((child, key, bot, depth + 1));
+            }
+        }
+    }
+    owners
+}
+fn summary(t: &Value, approvals: Vec<Value>, owner: Option<&str>) -> Value {
     let (kind, bot) = if t["spaceKind"] == "bot" {
-        ("bot-chat", &t["projectId"])
-    } else if !t["botId"].is_null() {
-        ("bot-task", &t["botId"])
+        ("bot-chat", t["projectId"].as_str())
+    } else if owner.is_some() {
+        ("bot-task", owner)
     } else {
-        ("", &Value::Null)
+        ("", None)
     };
     let status = match t["status"].as_str().unwrap_or("idle") {
         "ready" => "queued",
@@ -42,7 +74,13 @@ fn summary(t: &Value, approvals: Vec<Value>) -> Value {
         "remoteId":t["remoteId"],"reviewOnly":t["reviewOnly"],"context":"","usage":null,"error":null})
 }
 
-fn bot(b: &Value, order: usize, sessions: &[Value], projects: &[Value]) -> Value {
+fn bot(
+    b: &Value,
+    order: usize,
+    sessions: &[Value],
+    projects: &[Value],
+    task_rows: &HashMap<&str, &Value>,
+) -> Value {
     let mut chats = Vec::new();
     let mut tasks = Vec::new();
     let mut info = json!({});
@@ -51,7 +89,14 @@ fn bot(b: &Value, order: usize, sessions: &[Value], projects: &[Value]) -> Value
             chats.push(&s["id"]);
         } else if let Some(id) = s["id"].as_str() {
             tasks.push(id);
-            info[id] = json!({"projectId":s["projectId"],"requestId":s["runId"].as_str().unwrap_or(""),"createdAt":"","origin":""});
+            let task = task_rows[id];
+            info[id] = json!({"projectId":s["projectId"],"requestId":task["taskRequest"].as_str().unwrap_or(""),"createdAt":"","origin":""});
+            if let Some(parent) = task["taskParent"]
+                .as_str()
+                .filter(|parent| task_rows.contains_key(parent))
+            {
+                info[id]["parent"] = json!(parent);
+            }
         }
     }
     let d = &b["definition"];
@@ -88,7 +133,7 @@ fn bot(b: &Value, order: usize, sessions: &[Value], projects: &[Value]) -> Value
         "sessionIds":tasks,"chatSessionId":chats.first(),"chatHistory":chats,"taskInfo":info,
         "dailyReport":b["dailyReport"].as_object().map_or_else(||json!({"enabled":false,"time":"18:00"}),|v|json!(v)),
         "autonomy":autonomy,"avatar":b["meta"]["avatar"],"watch":b["meta"]["watch"],"watchAfter":b["watchAfter"],"watchSeen":b["watchSeen"],
-        "chain":0,"order":order,"plans":rows(&b["plans"])})
+        "next":rows(&b["next"]),"chain":0,"order":order,"plans":rows(&b["plans"])})
 }
 
 fn approval(d: &Value) -> Value {
@@ -146,7 +191,10 @@ impl Rpc<'_> {
                 .push(approval(decision));
         }
         let mut sessions = Vec::new();
+        let mut task_rows = HashMap::new();
+        let owners = task_owners(rows(&index["sessions"]));
         for t in rows(&index["sessions"]) {
+            let owner = owners.get(field(t, "id")?).copied();
             let in_scope = if t["spaceKind"] == "today" {
                 t["projectId"] == "today" && today.as_deref() == Some(field(t, "id")?)
             } else {
@@ -154,14 +202,17 @@ impl Rpc<'_> {
             };
             if !in_scope
                 || !self.visible(field(t, "projectId")?)
-                || !self.visible(t["botId"].as_str().unwrap_or_default())
+                || !self.visible(owner.unwrap_or_default())
             {
                 continue;
             }
             let approvals = approvals_by_thread
                 .remove(field(t, "id")?)
                 .unwrap_or_default();
-            sessions.push(summary(t, approvals));
+            if owner.is_some() {
+                task_rows.insert(field(t, "id")?, t);
+            }
+            sessions.push(summary(t, approvals, owner));
         }
         let bots: Vec<_> = rows(&index["bots"])
             .iter()
@@ -173,12 +224,12 @@ impl Rpc<'_> {
                         .is_none_or(|id| self.space(id).is_ok())
             })
             .enumerate()
-            .map(|(order, b)| bot(b, order, &sessions, &projects))
+            .map(|(order, b)| bot(b, order, &sessions, &projects, &task_rows))
             .collect();
         if !sync {
             return Ok(json!({"projects":projects,"sessions":sessions,"bots":bots}));
         }
-        let selected: HashSet<_> = request["details"]
+        let mut selected: HashSet<_> = request["details"]
             .as_object()
             .into_iter()
             .flat_map(|map| map.keys().map(String::as_str))
@@ -190,13 +241,13 @@ impl Rpc<'_> {
             .filter(|_| request["epoch"] == self.device.id)
             .and_then(|rev| sync::previous(rev, &scope));
         let mut details = Vec::new();
-        let mut found = 0;
+
         for session in &sessions {
             let id = field(session, "id")?;
-            if !selected.contains(id) {
+            if !selected.remove(id) {
                 continue;
             }
-            found += 1;
+
             let previous = prior
                 .as_ref()
                 .filter(|index| request["details"][id].as_u64() == Some(index.revision))
@@ -223,8 +274,18 @@ impl Rpc<'_> {
             cache.push_front((current, feed));
             cache.truncate(32);
         }
-        if found != selected.len() {
-            return Err("Outside device scope".into());
+        for id in selected {
+            if self
+                .db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM threads WHERE id=?)",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| e.to_string())?
+            {
+                return Err("Outside device scope".into());
+            }
         }
         let mut response = json!({"projects":projects,"sessions":sessions,"bots":bots});
         if self.shares_all()? {
@@ -300,7 +361,7 @@ impl Rpc<'_> {
                     index
                 }
             };
-            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"attachments":m["attachments"]});
+            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"internal":m["internal"],"attachments":m["attachments"]});
             messages.push(json!({"index":index,"message":message}));
         }
         let queue = model::followups::list(self.db, id)?;

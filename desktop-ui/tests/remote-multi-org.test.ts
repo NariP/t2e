@@ -16,6 +16,10 @@ const bundle = build({
       window.approvals = (org,canExecute) => createRoot(document.getElementById("root")).render(<CloudBuildApprovals org={org} project="sample" accountId="cloud" canExecute={canExecute} />);
       import {gitOp} from "./lib/session-git";
       window.gitOp = gitOp;
+      import {openBotPage} from "./lib/bots";
+      import {openCaptureSource} from "./lib/capture-records";
+      window.openBotPage=openBotPage;
+      window.openCaptureSource=openCaptureSource;
       import RemoteApp from "./components/remote-app";
       import {QRCodeSVG} from "qrcode.react";
       import {renderToStaticMarkup} from "react-dom/server";
@@ -180,7 +184,7 @@ test("RemoteApp fills leading zeros and scrubs pairing credentials without losin
 
 const first = "aaaaaaaa-1111-4222-8333-444444444444";
 const second = "bbbbbbbb-1111-4222-8333-444444444444";
-async function paired(t: TestContext, full: boolean, writable: boolean) {
+async function paired(t: TestContext, full: boolean, writable: boolean, withBot = false) {
   const view = mountDesktop(
     (await bundle).outputFiles[0].text,
     {},
@@ -210,14 +214,49 @@ async function paired(t: TestContext, full: boolean, writable: boolean) {
     settingsHistory: [],
     context: "",
   };
+  const task = {
+    ...session,
+    id: "nested",
+    projectId: "project",
+    title: "Task",
+    kind: "bot-task",
+    botId: "writer",
+    approvals: [{ id: "nested-request", kind: "approval", title: "Nested task?", details: "" }],
+  };
+  const botChat = {
+    ...session,
+    id: "chat",
+    projectId: "writer",
+    title: "Writer",
+    botId: "writer",
+    kind: "bot-chat",
+    approvals: [],
+  };
+  const source = {
+    ...session,
+    id: "source",
+    projectId: "project",
+    title: "Source",
+    approvals: [],
+    provider: "claude",
+    model: "opus",
+    permissionMode: "ask",
+  };
+  if (withBot) projects.push({ id: "writer", org: first, path: "", name: "Writer" });
+  const sessions = full ? [session] : [];
+  if (withBot) sessions.push(task, botChat, source);
+  const decisions: string[] = [];
   const messages = [{ id: "1", role: "user", text: "From desktop", request: "previous" }];
   const sent: {
     prompt: string;
     projectId: string;
     sessionId: string;
     permissionMode: string;
+    model: string;
+    provider: string;
   }[] = [];
   let name = "First Team";
+  let syncError = 0;
   const frames: string[] = [];
   new w.MutationObserver(() => frames.push(view.doc.body.textContent)).observe(view.doc.body, {
     childList: true,
@@ -240,6 +279,10 @@ async function paired(t: TestContext, full: boolean, writable: boolean) {
         ].filter((row) => organizations.includes(row.id)),
       );
     }
+    if (command === "bot_control") {
+      if (args.operation === "decideNext") decisions.push(args.input.gateId);
+      return result({ sessionId: "chat" });
+    }
     if (command === "start_work") {
       sent.push(args);
       messages.push({
@@ -250,13 +293,25 @@ async function paired(t: TestContext, full: boolean, writable: boolean) {
       });
       return result(session.id);
     }
+    if (command === "workspace_sync" && syncError) {
+      return {
+        ok: false,
+        status: syncError,
+        json: async () => ({
+          error:
+            syncError === 400
+              ? "Choose a pending suggestion."
+              : "This action is unavailable for this device",
+        }),
+      };
+    }
     if (command === "workspace_sync")
       return result({
         epoch: "test",
         revision: 1,
         reset: true,
         projects,
-        sessions: full ? [session] : [],
+        sessions,
         bots: [
           {
             id: "writer",
@@ -265,14 +320,26 @@ async function paired(t: TestContext, full: boolean, writable: boolean) {
             org: first,
             scope: { kind: "orgs", orgs: [first] },
             status: "active",
-            sessionIds: [],
+            sessionIds: withBot ? ["nested"] : [],
+            chatSessionId: withBot ? "chat" : undefined,
+            next: withBot
+              ? [
+                  {
+                    id: "gate",
+                    phase: "review",
+                    text: "Review next",
+                    recommendation: "Wait",
+                    risk: "read",
+                  },
+                ]
+              : [],
             chatHistory: [],
             taskInfo: {},
             plans: [],
             order: 0,
           },
         ],
-        order: { projects: projects.map((p) => p.id), sessions: full ? ["desktop"] : [] },
+        order: { projects: projects.map((p) => p.id), sessions: sessions.map((s) => s.id) },
         details: Object.hasOwn(args.request.details, "desktop")
           ? [
               {
@@ -316,6 +383,10 @@ async function paired(t: TestContext, full: boolean, writable: boolean) {
         ],
       });
     if (command === "answer_work") {
+      if (args.sessionId === "nested" && args.approvalId === "nested-request" && args.allow) {
+        decisions.push(args.sessionId);
+        task.approvals = [];
+      }
       const isApproved =
         args.sessionId === "desktop" && args.approvalId === "approval" && args.allow;
       if (isApproved) session.approvals = [];
@@ -330,6 +401,11 @@ async function paired(t: TestContext, full: boolean, writable: boolean) {
     calls,
     sent,
     frames,
+    decisions,
+    rejectSync(status: number) {
+      syncError = status;
+      w.dispatchEvent(new w.Event("online"));
+    },
     rename() {
       name = "Renamed Team";
       w.dispatchEvent(new w.Event("online"));
@@ -345,6 +421,63 @@ function checkPhoneCommands(calls: Set<string>) {
     assert.match(rpc, new RegExp(`"${command}"\\s*(?:\\||=>|if )`), command);
 }
 
+test("phone keeps a draft after 403 and unpairs after 401", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const w = view.doc.defaultView;
+  const input = view.doc.querySelector(".remote-compose-dock textarea");
+  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
+    input,
+    "Draft",
+  );
+  input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  view.rejectSync(400);
+  await view.find(() => view.doc.querySelector(".remote-sync-notice"), "business error");
+  assert.match(
+    view.doc.querySelector(".remote-sync-notice").textContent,
+    /Choose a pending suggestion/u,
+  );
+  view.rejectSync(403);
+  await view.find(() => {
+    const notice = view.doc.querySelector(".remote-sync-notice");
+    return notice && !notice.textContent.includes("Choose a pending suggestion");
+  }, "access notice");
+  assert.equal(view.doc.querySelector(".remote-compose-dock textarea").value, "Draft");
+  view.rejectSync(401);
+  await view.find(() => view.doc.body.textContent.includes("연결 코드를 입력"), "unpaired");
+  assert.ok(!view.doc.querySelector(".remote-compose-dock textarea"));
+});
+test("a bot link opens next approvals and answers delegated tasks on the right thread", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  view.doc.defaultView.openBotPage("writer");
+  await view.find(() => view.doc.body.textContent.includes("Review next"), "next gate");
+  view.doc.querySelector(".bot-next-approval button").click();
+  await view.find(() => view.decisions.includes("gate"), "gate decision");
+  await view.find(() => view.doc.body.textContent.includes("Nested task?"), "nested approval");
+  await view.click("이번만 허용");
+  await view.find(() => view.decisions.includes("nested"), "nested decision");
+});
+test("source links reset model and permission before sending", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  w.openCaptureSource({ sessionId: "source", messageId: "1" });
+  await view.find(() => w.location.search.includes("source"), "source conversation");
+  const input = view.doc.querySelector(".remote-compose-dock textarea");
+  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
+    input,
+    "from card",
+  );
+  input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  await view.click("전송");
+  await view.find(() => view.sent.length > 0, "source send");
+  const { sessionId, provider, permissionMode, model } = view.sent[0];
+  assert.deepEqual(
+    { sessionId, provider, permissionMode, model },
+    { sessionId: "source", provider: "claude", permissionMode: "ask", model: "opus" },
+  );
+});
 test("partial phone loads names before rendering and explains why Today is unavailable", async (t) => {
   const view = await paired(t, false, true);
   await view.click("메뉴 열기");

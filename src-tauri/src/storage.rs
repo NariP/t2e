@@ -2,6 +2,7 @@
 mod conversation_file_tests;
 pub mod creative;
 mod disk;
+pub(crate) mod maintenance;
 pub(crate) mod media;
 pub mod media_host;
 #[cfg(test)]
@@ -247,6 +248,7 @@ pub fn review_items(root: &std::path::Path, ticket: &str) -> Result<serde_json::
     Ok(serde_json::json!({"items": items, "expires": expires}))
 }
 pub fn clean_reviewed(root: &std::path::Path, ticket: &str) -> Result<()> {
+    let _maintenance = maintenance::exclusive(root)?;
     let db = crate::workspace::model::database(root)?;
     let (selected, items, _) = reviewed(&db, ticket)?;
     if db
@@ -308,6 +310,7 @@ pub fn storage_clean(
     state: State<Maintenance>,
     ticket: u64,
 ) -> Result<()> {
+    let _maintenance = maintenance::exclusive(&root.0)?;
     let mut disk = lock(&state.disk)?;
     if Some(ticket) != disk.plan.as_ref().map(|(id, _)| *id) {
         return Err("Review this selection again".into());

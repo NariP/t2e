@@ -17,7 +17,7 @@ test("opening the simulator and reading sessions never requires the agent handof
   ];
   const run = spawnSync(process.execPath, [resolve("integrations/simulator/host.mjs")], {
     env: { TMPDIR: blocked, TMP: blocked, TEMP: blocked, HOME: directory, PATH: "/usr/bin:/bin" },
-    input: `${commands.map((command) => JSON.stringify(command)).join("\n")}\n`,
+    input: `${commands.map((command, index) => JSON.stringify({ ...command, callId: String(index) })).join("\n")}\n`,
     encoding: "utf8",
     timeout: 8000,
   });
@@ -26,7 +26,8 @@ test("opening the simulator and reading sessions never requires the agent handof
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  assert.deepEqual(before, { ok: [] });
+  assert.deepEqual(before, { ok: [], callId: "0" });
   assert.equal(typeof denied.error, "string");
-  assert.deepEqual(after, before);
+  assert.equal(denied.callId, "1");
+  assert.deepEqual(after, { ok: [], callId: "2" });
 });

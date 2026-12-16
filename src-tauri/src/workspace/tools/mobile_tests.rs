@@ -6,16 +6,16 @@ use std::cell::RefCell;
 struct FakeMobile {
     human_calls: RefCell<Vec<Value>>,
     agent_calls: RefCell<Vec<(String, String, Value)>>,
-    granted_org: String,
+    granted_thread: String,
     granted_id: String,
 }
 
 impl FakeMobile {
-    fn new(org: &str, id: &str) -> Self {
+    fn new(thread: &str, id: &str) -> Self {
         Self {
             human_calls: RefCell::new(Vec::new()),
             agent_calls: RefCell::new(Vec::new()),
-            granted_org: org.to_owned(),
+            granted_thread: thread.to_owned(),
             granted_id: id.to_owned(),
         }
     }
@@ -33,7 +33,7 @@ impl MobileHost for FakeMobile {
         }
     }
     fn agent(&self, _root: &Path, scope: &str, id: &str, request: Value) -> Result<Value> {
-        if scope != self.granted_org || id != self.granted_id {
+        if scope != self.granted_thread || id != self.granted_id {
             return Err(
                 "Grant agent control in the simulator panel before controlling this device.".into(),
             );
@@ -93,13 +93,13 @@ fn status_list_and_frame_work_in_read_only_while_mutations_validate_and_require_
         read_only: true,
         ..rw
     };
-    let fake = FakeMobile::new("org-a", "sim-1");
+    let fake = FakeMobile::new("th", "sim-1");
 
     let list = call_with(&ro, &scope, &json!({"operation": "list"}), &fake).unwrap();
     assert_eq!(list[0]["deviceId"], "ios-1");
 
     let status = call_with(&ro, &scope, &json!({"operation": "status"}), &fake).unwrap();
-    assert_eq!(status[0]["scope"], "org-a");
+    assert_eq!(status[0]["scope"], "th");
     assert!(status.get("panel").is_none());
 
     let frame = call_with(
@@ -109,6 +109,11 @@ fn status_list_and_frame_work_in_read_only_while_mutations_validate_and_require_
         &fake,
     )
     .unwrap();
+    assert_eq!(
+        frame["image"],
+        json!({"mimeType":"image/png","data":"AAAA"})
+    );
+    assert!(frame.get("src").is_none());
     assert_eq!(frame["frameId"], "f1");
     assert!(frame.get("panel").is_none());
 
@@ -212,16 +217,16 @@ fn status_list_and_frame_work_in_read_only_while_mutations_validate_and_require_
     .unwrap();
     assert_eq!(text_ok["action"], "text");
 
-    let other_scope = Scope {
-        org: "org-b".into(),
-        ..scope
+    let other = Context {
+        thread: "other",
+        ..rw
     };
-    let cross_org = call_with(
-        &rw,
-        &other_scope,
+    let cross_thread = call_with(
+        &other,
+        &scope,
         &json!({"operation": "request", "id": "sim-1", "action": "frame"}),
         &fake,
     )
     .unwrap_err();
-    assert!(cross_org.contains("Grant agent control"));
+    assert!(cross_thread.contains("Grant agent control"));
 }

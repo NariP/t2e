@@ -116,7 +116,16 @@ export function ChatGit({
     setError("");
     await attempt(
       async () => {
-        await work();
+        const result = await work();
+        if (
+          result &&
+          typeof result === "object" &&
+          "result" in result &&
+          result.result === "conflict"
+        ) {
+          setError(`conflict · ${describe({ ...card, result: "conflict" }).line}`);
+          return;
+        }
         setUsed(name);
       },
       (e) => {

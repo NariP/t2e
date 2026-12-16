@@ -33,7 +33,12 @@ impl Remote {
         SHARED.get_or_init(Remote::default)
     }
     pub fn set_resume(&self, resume: Resume) {
-        self.set_host(Host { resume, app: None });
+        self.set_host(Host {
+            resume,
+            app: None,
+            #[cfg(test)]
+            answer: None,
+        });
     }
     fn set_host(&self, host: Host) {
         if let Ok(mut saved) = self.1.lock() {
@@ -49,6 +54,8 @@ impl Remote {
 pub type Resume = Arc<dyn Fn(String) + Send + Sync>;
 #[derive(Clone)]
 struct Host {
+    #[cfg(test)]
+    answer: Option<Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>>,
     resume: Resume,
     app: Option<tauri::AppHandle>,
 }
@@ -295,6 +302,8 @@ pub fn restore(app: &tauri::AppHandle, root: &Path) {
         });
     });
     let host = Host {
+        #[cfg(test)]
+        answer: None,
         resume,
         app: Some(app.clone()),
     };

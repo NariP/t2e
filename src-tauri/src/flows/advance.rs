@@ -119,6 +119,56 @@ fn settle(db: &Connection, s: &mut Step) -> Result<()> {
     Ok(())
 }
 
+fn has_question(db: &Connection, id: Uuid) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_flow_jobs j JOIN tasks a ON a.request=j.request
+        JOIN thread_decisions q ON q.thread=a.child WHERE j.flow=? AND q.state='pending')",
+        [id.to_string()],
+        |r| r.get(0),
+    )
+    .map_err(err)
+}
+
+pub(super) fn due(db: &Connection) -> Result<(bool, Vec<(String, Action)>)> {
+    let mut stmt=db.prepare("SELECT f.thread,f.body FROM bot_flows f
+        JOIN threads t ON t.id=f.thread JOIN spaces s ON s.id=t.space
+        LEFT JOIN bot_renderer_settings x ON x.bot=s.id
+        WHERE s.kind='bot' AND s.connected=1 AND t.archived=0 AND coalesce(x.paused,0)=0
+          AND (json_extract(f.body,'$.state')='running'
+            OR (json_extract(f.body,'$.state')='waiting'
+              AND EXISTS(SELECT 1 FROM json_each(f.body,'$.steps') WHERE json_extract(value,'$.state')='running')
+              AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs j JOIN tasks a ON a.request=j.request
+                JOIN thread_decisions q ON q.thread=a.child WHERE j.flow=f.id)))").map_err(err)?;
+    let mut actions = vec![];
+    let mut pending = false;
+    let mut rows = stmt.query([]).map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        pending = true;
+        let thread: String = row.get(0).map_err(err)?;
+        if !agent_settled(db, &thread)? {
+            continue;
+        }
+        let f: Flow = serde_json::from_str(&row.get::<_, String>(1).map_err(err)?).map_err(err)?;
+        let mut busy = false;
+        for s in f.steps.iter().filter(|s| s.state == "running") {
+            if let Some(child) = s.child.as_deref() {
+                busy |= !agent_settled(db, child)?;
+            }
+        }
+        if busy && !has_question(db, f.id)? {
+            continue;
+        }
+        actions.push((
+            thread,
+            Action::Resume {
+                id: f.id,
+                rev: f.rev,
+            },
+        ));
+    }
+    Ok((pending, actions))
+}
+
 pub(super) fn advance(
     db: &mut Connection,
     thread: &str,
@@ -179,7 +229,7 @@ pub(super) fn advance(
         if batch.is_empty() {
             if f.steps.iter().any(|s| s.state == "failed") {
                 f.state = "failed".into();
-            } else if f.steps.iter().any(|s| s.state == "running")
+            } else if has_question(&tx, id)?
                 || idx(&f)
                     .is_some_and(|i| matches!(f.steps[i].seed.kind, Kind::Decision | Kind::User))
             {
@@ -190,6 +240,18 @@ pub(super) fn advance(
         tx.commit().map_err(err)?;
         if batch.is_empty() {
             return Ok(false);
+        }
+        let profile = db
+            .path()
+            .and_then(|s| Path::new(s).parent())
+            .ok_or("Missing flow profile")?;
+        for ((i, _), (_, opts)) in indices.iter().zip(batch.iter_mut()) {
+            let tier = match f.steps[*i].seed.kind {
+                Kind::Design => "design",
+                Kind::Review => "review",
+                _ => "build",
+            };
+            *opts = opts.flow_step(profile, tier);
         }
         let results = run(batch);
         let tx = db

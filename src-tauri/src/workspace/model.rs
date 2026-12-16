@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 pub type Result<T> = std::result::Result<T, String>;
-pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
+pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
 pub(crate) fn with_file_types(list: &mut Value) {
     for message in list.as_array_mut().into_iter().flatten() {
         for file in message["attachments"].as_array_mut().into_iter().flatten() {
@@ -137,7 +137,7 @@ fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
     add_thread_session_profile(db)?;
     crate::onboarding::profiles::ensure_schema(db)?;
     feed::migrate(db)?;
-    add_message_request(db)?;
+    add_message_columns(db)?;
     migrate_memories(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL,row_id INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS thread_activity(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,updated TEXT NOT NULL);
@@ -160,6 +160,7 @@ fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
         .map_err(error)?;
     crate::organizations::run_records::prune_due(db, root)?;
     imported_folders::setup(db)?;
+    crate::migration::recover_imported_bots(db)?;
     sync::install(db)?;
     crate::usage::setup(db)?;
     crate::tickets::setup(db)?;
@@ -179,20 +180,32 @@ fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
         .map_err(error)?;
     Ok(())
 }
-fn add_message_request(db: &Connection) -> Result<()> {
-    let sql = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='request')";
-    let present: bool = db.query_row(sql, [], |r| r.get(0)).map_err(error)?;
-    if present {
-        return Ok(());
-    }
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(error)?;
-    let present: bool = tx.query_row(sql, [], |r| r.get(0)).map_err(error)?;
-    if !present {
-        tx.execute_batch("ALTER TABLE messages ADD COLUMN request TEXT")
+fn add_message_columns(db: &Connection) -> Result<()> {
+    let sql = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name=?)";
+    for (name, statement) in [
+        ("request", "ALTER TABLE messages ADD COLUMN request TEXT"),
+        (
+            "internal",
+            "ALTER TABLE messages ADD COLUMN internal INTEGER NOT NULL DEFAULT 0",
+        ),
+    ] {
+        if db
+            .query_row(sql, [name], |r| r.get::<_, bool>(0))
+            .map_err(error)?
+        {
+            continue;
+        }
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
+        if !tx
+            .query_row(sql, [name], |r| r.get::<_, bool>(0))
+            .map_err(error)?
+        {
+            tx.execute_batch(statement).map_err(error)?;
+        }
+        tx.commit().map_err(error)?;
     }
-    tx.commit().map_err(error)
+    Ok(())
 }
 fn migrate_memories(db: &Connection) -> Result<()> {
     let had_fts: bool = db
@@ -411,6 +424,9 @@ pub enum Mutation {
         request: String,
         text: String,
         first: bool,
+        provider: Option<crate::onboarding::RunnerId>,
+        #[serde(default, rename = "manualRunner")]
+        manual_runner: bool,
         attachments: Vec<crate::storage::runner_files::Selected>,
     },
     QueueMessage {
@@ -660,15 +676,26 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         },
         Mutation::RelayMessage(letter)=>relay::send(&tx,letter)?,
         Mutation::QueueMessage{id,text,options}=>{crate::jobs::cancel_waits(&tx,&id)?;followups::add(&tx,&id,&text,options)?},
-        Mutation::QueueSubmission{thread,request,text,first,attachments}=>{
+        Mutation::QueueSubmission{thread,request,text,first,attachments,provider,manual_runner}=>{
             uuid::Uuid::parse_str(&request).map_err(error)?;
-            let body=json!({"text":text,"attachments":attachments,"first":first}).to_string();
+            let mut body=json!({"text":text,"attachments":attachments,"first":first});
+            if let Some(runner)=provider{
+                body["provider"]=json!(runner.name());
+                body["manualRunner"]=json!(manual_runner);
+            }
+            let body=body.to_string();
             let previous:Option<(String,String,i64)>=tx.query_row("SELECT thread,body,row_id FROM renderer_queue_submissions WHERE request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?;
             if let Some((owner,prior,id))=previous {
                 if owner!=thread||prior!=body{return Err("다른 대기 메시지에 사용된 요청 ID입니다.".into());}json!({"id":id})
             }else{
                 let settings:String=tx.query_row("SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread=?",[&thread],|r|r.get(0)).map_err(|_|"먼저 대화에서 실행기를 선택해 주세요.")?;
-                let mut opts:super::Options=serde_json::from_str(&settings).map_err(error)?;opts.attachments=attachments;
+                let mut opts:super::Options=serde_json::from_str(&settings).map_err(error)?;
+                if let Some(runner)=provider {
+                    if runner!=opts.runner||crate::today::bots::calls::this_bot(&tx,&thread)?.is_some() {
+                        opts=super::Options::builtin(runner);
+                    }
+                }
+                opts.attachments=attachments;
                 crate::jobs::cancel_waits(&tx,&thread)?;
                 let row=followups::add(&tx,&thread,&text,opts)?;let id=row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
                 if first { followups::control(&tx,&thread,id,followups::Control::First,"",None)?; }
@@ -1212,8 +1239,8 @@ pub fn turn_with_options(
         .map_err(error)?;
         sent = Some(tx.last_insert_rowid());
     }
-    if uuid::Uuid::parse_str(&request.request).is_ok() {
-        crate::today::proposals::note(&tx, tx.last_insert_rowid(), chrono::Utc::now().timestamp())?;
+    if let Some(id) = sent.filter(|_| uuid::Uuid::parse_str(&request.request).is_ok()) {
+        crate::today::proposals::note(&tx, id, chrono::Utc::now().timestamp())?;
     }
     tx.execute(
         "UPDATE threads SET draft='' WHERE id=?1 AND (draft=?2 OR draft=(
@@ -1223,6 +1250,17 @@ pub fn turn_with_options(
         params![request.id, request.text, request.request],
     )
     .map_err(error)?;
+    let design_parent: Option<String> = if options.tier.as_deref() == Some("design") {
+        tx.query_row(
+            "SELECT parent FROM tasks WHERE child=?",
+            [&request.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?
+    } else {
+        None
+    };
     link_attachments(&tx, &request.id, sent, &options.attachments, true)?;
     tx.commit().map_err(error)?;
     let result = run(RunContext { prompt, cwd, agent }).and_then(|s| {
@@ -1244,20 +1282,24 @@ pub fn turn_with_options(
         Ok(v) => ("assistant", v, "done"),
         Err(e) => ("error", e, "failed"),
     };
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(error)?;
-    let root = switched.unwrap_or(decisions::root_request(&tx, &request.id, &request.request)?);
-    let fallback = if options.custom_provider_id.is_none()
+    let root = switched.unwrap_or(decisions::root_request(db, &request.id, &request.request)?);
+    let prepared = if options.custom_provider_id.is_none()
         && result
             .as_ref()
             .err()
             .is_some_and(|message| message == crate::workspace::USAGE_LIMIT)
     {
-        fallback::plan(&tx, request, &root, options)?
+        Some(fallback::prepare(db, request, &root, options)?)
     } else {
         None
     };
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let fallback = prepared
+        .map(|plan| plan.record(&tx, request))
+        .transpose()?
+        .flatten();
     if let (Some(through), Ok(summary)) = (history.compact_through, &result) {
         history::save(&tx, &request.id, through, summary)?;
     }
@@ -1308,6 +1350,9 @@ pub fn turn_with_options(
     crate::today::bots::autonomy::settle(&tx, &root, status, unfinished)?;
     if !unfinished {
         relay::report(&tx, &request.id, &root, body, status)?;
+        if let Some(parent) = design_parent.filter(|_| status == "done") {
+            tx.execute("INSERT INTO messages(thread,role,body) SELECT ?,'system','부모 대화가 보관되었거나 삭제되어 설계 검토를 건너뛰었어요.' WHERE NOT EXISTS(SELECT 1 FROM threads WHERE id=? AND archived=0)",params![request.id,parent]).map_err(error)?;
+        }
         delegation::report(&tx, &request.id, &root, body, status)?;
     }
     tx.commit().map_err(error)?;

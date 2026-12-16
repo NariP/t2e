@@ -76,6 +76,7 @@ fn apply(ctx: &Context, args: &Value) -> Result<Value> {
     })
     .to_string();
     if let Some(token) = args["confirmToken"].as_str() {
+        let guard = crate::storage::maintenance::exclusive_for(ctx.root, Some(ctx.thread))?;
         let used: Option<String> = ctx
             .db
             .query_row(
@@ -88,7 +89,7 @@ fn apply(ctx: &Context, args: &Value) -> Result<Value> {
         if used.is_none() {
             return Err("This approval expired or does not match the request. Ask again.".into());
         }
-        let added = crate::migration::apply_selected(ctx.root, ticket, &organizations)?;
+        let added = crate::migration::apply_locked(ctx.root, ticket, &organizations, guard)?;
         return Ok(json!({
             "ticket": ticket,
             "applied": true,

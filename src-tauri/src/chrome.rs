@@ -125,10 +125,11 @@ pub(crate) fn conversation_group(
     thread: &str,
 ) -> Result<(String, String), String> {
     use sha2::{Digest, Sha256};
+    crate::workspace::tools::validate_org(root, org)?;
     let hidden = crate::today::dialogue::privacy(root, org)?;
     let db = crate::workspace::model::database(root)?;
     let (space,title):(String,String)=db.query_row(
-        "SELECT s.id,substr(t.title,1,60) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.org=? AND t.archived=0 AND s.connected=1",
+        "SELECT s.id,substr(t.title,1,60) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND (s.org=? OR (s.kind='today' AND s.id='today' AND s.org='')) AND t.archived=0 AND s.connected=1",
         rusqlite::params![thread,org],
         |r|Ok((r.get(0)?,r.get(1)?)),
     ).map_err(|_|"Choose a conversation in this organization")?;

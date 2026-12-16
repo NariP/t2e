@@ -163,6 +163,25 @@ pub fn recover(db: &Connection, thread: &str) -> Result<()> {
     Ok(())
 }
 
+fn selected_options(db: &Connection, turn: &super::Turn, item: &Claim) -> Result<Options> {
+    if !super::table_exists(db, "renderer_queue_submissions")? {
+        return Ok(item.options.clone());
+    }
+    let manual: Option<bool> = db
+        .query_row(
+            "SELECT json_extract(body,'$.manualRunner') FROM renderer_queue_submissions
+         WHERE thread=? AND row_id=? AND json_extract(body,'$.provider') IS NOT NULL",
+            params![turn.id, item.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    match manual {
+        Some(manual) => super::fallback::next_options(db, turn, item.options.clone(), manual),
+        None => Ok(item.options.clone()),
+    }
+}
+
 pub fn drain(
     db: &mut Connection,
     thread: &str,
@@ -176,7 +195,8 @@ pub fn drain(
             request: item.request.clone(),
             text: item.text.clone(),
         };
-        let mut outcome = dispatch(db, &turn, item.options.clone());
+        let mut outcome =
+            selected_options(db, &turn, &item).and_then(|options| dispatch(db, &turn, options));
         if outcome
             .as_ref()
             .err()

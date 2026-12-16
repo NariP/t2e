@@ -8,8 +8,6 @@ import deploymentsManifest from "../../../../addons/deployment-dashboard/artifac
 import deploymentsPanel from "../../../../addons/deployment-dashboard/panels/deployments.json";
 import petManifest from "../../../../addons/desktop-pet/artifact.json";
 import petPanel from "../../../../addons/desktop-pet/panels/pet.json";
-import nativeManifest from "../../../../addons/native-controls/artifact.json";
-import nativePanel from "../../../../addons/native-controls/panels/native.json";
 import { nativeAddons } from "../../../../addons/native.ts";
 import simulatorManifest from "../../../../addons/simulator/artifact.json";
 import simulatorPanel from "../../../../addons/simulator/panels/devices.json";
@@ -20,20 +18,12 @@ import { library } from "../artifacts/client";
 import { reviewedAddon } from "../artifacts/reviewed";
 import type { NativeAddon } from "./native-types";
 
-export type BuiltinPanel =
-  | "simulator"
-  | "deployments"
-  | "create"
-  | "polish"
-  | "usage"
-  | "pet"
-  | "native";
+export type BuiltinPanel = "simulator" | "deployments" | "create" | "polish" | "usage" | "pet";
 const builtins: [BuiltinPanel, (item: Artifact) => boolean][] = [
   ["create", reviewedAddon(creativeManifest, { "panels/materials.json": creativePanel })],
   ["polish", reviewedAddon(editorManifest, { "panels/edit.json": editorPanel })],
   ["usage", reviewedAddon(billingManifest, { "panels/balance.json": billingPanel })],
   ["pet", reviewedAddon(petManifest, { "panels/pet.json": petPanel })],
-  ["native", reviewedAddon(nativeManifest, { "panels/native.json": nativePanel })],
   ["simulator", reviewedAddon(simulatorManifest, { "panels/devices.json": simulatorPanel })],
   [
     "deployments",
@@ -69,6 +59,7 @@ export type AddonHeader = {
   native: NativeAddon | null;
 };
 
+const retiredNativeControls = "65a68d91-4297-429a-b937-17eae5ab293f";
 type Installed = { items: Artifact[]; ready: boolean; error: string };
 const useInstalled = create<Installed>(() => ({ items: [], ready: false, error: "" }));
 let loading: Promise<void> | null = null;
@@ -83,7 +74,14 @@ export function refreshAddons() {
     .then(
       (rows) =>
         useInstalled.setState({
-          items: rows.filter((row) => row.origin && row.bundle.manifest.kind === "addon"),
+          items: rows.filter((row) => {
+            const manifest = row.bundle.manifest;
+            return (
+              row.origin &&
+              manifest.kind === "addon" &&
+              manifest.packageId !== retiredNativeControls
+            );
+          }),
           ready: true,
           error: "",
         }),

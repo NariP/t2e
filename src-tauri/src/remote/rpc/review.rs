@@ -64,11 +64,13 @@ impl Review {
     pub(super) fn take(self, id: &str) -> Result<String> {
         let mut pending = PENDING.lock().map_err(|_| "Review unavailable")?;
         let id = Uuid::parse_str(id).map_err(|_| "Invalid review")?;
-        if !pending
-            .get(&id)
-            .is_some_and(|p| p.owner == self && p.expires > Instant::now())
-        {
-            return Err("Review unavailable".into());
+        let item = pending.get(&id).ok_or("Review unavailable")?;
+        if item.owner != self {
+            return Err("Outside device scope".into());
+        }
+        if item.expires <= Instant::now() {
+            pending.remove(&id);
+            return Err("Expired review".into());
         }
         Ok(pending.remove(&id).ok_or("Review unavailable")?.token)
     }

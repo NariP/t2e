@@ -320,3 +320,13 @@ fn bot_autonomy_isolates_build_work_but_not_design_or_reviews() {
 
 #[path = "bot_review_tests.rs"]
 mod review_cases;
+
+#[test]
+fn p78_a12_disabled_bot_can_reject_but_not_accept() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES('a','x','b','parent','p','work','build','build','do','gated');").unwrap();
+    assert!(approve(&db, "one", "b", "a", true).is_err());
+    approve(&db, "one", "b", "a", false).unwrap();
+    assert_eq!(gates(&db, "one", "b").unwrap(), json!([]));
+}

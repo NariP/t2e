@@ -205,6 +205,7 @@ pub fn archived_clean(
     state: State<Maintenance>,
     ticket: String,
 ) -> Result<()> {
+    let _maintenance = super::maintenance::exclusive(&root.0)?;
     let mut state = lock(&state.media)?;
     if state.review.as_ref().is_none_or(|(id, _)| *id != ticket) {
         return Err("Review the selected sessions again".into());

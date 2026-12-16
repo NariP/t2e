@@ -1,5 +1,6 @@
 mod actions;
 mod bots;
+mod cards;
 mod deployment;
 mod inbox;
 mod mobile;
@@ -114,7 +115,14 @@ impl Rpc<'_> {
         Ok(org)
     }
     fn session(&self, id: &str) -> Result<String> {
-        let (space,bot):(String,Option<String>)=self.db.query_row("SELECT t.space,b.id FROM threads t LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads p ON p.id=a.parent LEFT JOIN spaces b ON b.id=p.space AND b.kind='bot' WHERE t.id=?",[id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Unknown conversation")?;
+        let (space,bot):(String,Option<String>)=self.db.query_row(
+            "WITH RECURSIVE parents(id,space,org,kind,depth) AS (
+                SELECT t.id,t.space,s.org,s.kind,0 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=?1
+                UNION ALL
+                SELECT t.id,t.space,s.org,s.kind,p.depth+1 FROM parents p JOIN tasks a ON a.child=p.id JOIN threads t ON t.id=a.parent JOIN spaces s ON s.id=t.space
+                WHERE p.depth<7 AND p.kind!='bot' AND (s.kind='bot' OR (s.org=p.org AND t.archived=0))
+            ) SELECT space,(SELECT space FROM parents WHERE kind='bot' AND depth>0 LIMIT 1) FROM parents WHERE depth=0",
+            [id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Unknown conversation")?;
         self.space(&space)?;
         if space == "today" && model::active_today(self.db)?.as_deref() != Some(id) {
             return Err("Outside device scope".into());
@@ -128,6 +136,29 @@ impl Rpc<'_> {
         match cmd {
             "workspace_state" | "workspace_sync" => {
                 self.snapshot(cmd == "workspace_sync", &args["request"])
+            }
+            "ticket_review"
+            | "ticket_cancel"
+            | "ticket_commit"
+            | "storage_review"
+            | "storage_clean_reviewed"
+            | "connector_draft_review"
+            | "connector_draft_decide"
+            | "addon_draft_review"
+            | "addon_draft_decide" => self.card(cmd, args),
+            "session_git" => {
+                let ids: Vec<String> = parse(args["ids"].clone())?;
+                if ids.len() > 12 {
+                    return Err("Choose at most 12 conversations.".into());
+                }
+                for id in &ids {
+                    self.session(id)?;
+                }
+                crate::organizations::renderer_git::session_git_for(
+                    &self.root,
+                    ids,
+                    args["pr"].as_bool(),
+                )
             }
             "organizations" => self.organizations(),
             "bots" => Ok(self.snapshot(false, &Value::Null)?["bots"].take()),

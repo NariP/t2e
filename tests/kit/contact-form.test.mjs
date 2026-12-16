@@ -48,3 +48,37 @@ test("contact form review returns field names only, binds the exact document and
   assert.equal(run(fill).ok, false);
   assert.deepEqual(submit, []);
 });
+
+test("contact review matches names and labels and fills through the native setter", async (t) => {
+  const code = await readFile("integrations/webview/contact-form.js", "utf8");
+  const url = "https://form.example.test/edit";
+  const dom = new JSDOM(
+    '<form><label>이메일<input type=email></label><input name="full_name"><input name=email autocomplete=off><input name=credit_card><input aria-label="Phone number"></form>',
+    { url, runScripts: "outside-only" },
+  );
+  t.after(() => dom.window.close());
+  const { document, HTMLElement } = dom.window;
+  HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 24 }];
+  const run = dom.window.eval(`(${code})`);
+  const preview = run({ kind: "preview", url });
+  assert.deepEqual(
+    Array.from(preview.fields, (field) => field.key),
+    ["email", "name", "tel"],
+  );
+  const input = document.querySelector("input");
+  const native = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value");
+  Object.defineProperty(input, "value", {
+    get: native.get,
+    set: () => assert.fail("intercepted setter"),
+  });
+  const events = [];
+  document.addEventListener("input", (event) => events.push(event.target.value));
+  const result = run({
+    kind: "fill",
+    url,
+    revision: preview.revision,
+    fields: [{ ...preview.fields[0], value: "fixture@example.test" }],
+  });
+  assert.equal(result.filled, 1);
+  assert.deepEqual(events, ["fixture@example.test"]);
+});
