@@ -186,3 +186,14 @@ test("AppResult helpers, all 12 common error codes, and masked English details w
   );
   assert.equal(isMissingCommand("Install the codex CLI", "onboarding_login_start"), false);
 });
+
+test("missing tab group permission points to the Chrome extension popup", () => {
+  const message =
+    "Enable conversation tab groups in the T2E Chrome extension popup, then try again.";
+  const openFailed = { ko: "탭을 열지 못했어요.", en: "Could not open the tab." };
+  assert.equal(
+    errorMessage(message, openFailed, "ko"),
+    "탭을 열지 못했어요. Chrome 확장 팝업에서 '대화 탭 그룹 허용'을 먼저 켜 주세요.",
+  );
+  assert.equal(errorMessage(message, openFailed, "en"), message);
+});

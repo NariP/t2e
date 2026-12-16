@@ -31,6 +31,7 @@ type NativeBot = {
   definition?: { duty: string; skills: string[]; projects: string[] };
   revision?: number;
   paused?: boolean;
+  autonomous?: boolean;
   dailyReport?: BotRow["dailyReport"];
   meta?: Pick<BotRow, "autonomy" | "watch" | "avatar">;
   plans?: BotRow["plans"];
@@ -211,7 +212,7 @@ function bot(row: NativeBot, sessions: Session[], order: number, lineage?: Linea
       }),
     ),
     dailyReport: row.dailyReport ?? { enabled: false, time: "18:00" },
-    autonomy: row.meta?.autonomy ?? "quiet",
+    autonomy: row.meta?.autonomy ?? (row.autonomous ? "auto" : "suggest"),
     avatar: row.meta?.avatar,
     watch: row.meta?.watch,
     chain: 0,

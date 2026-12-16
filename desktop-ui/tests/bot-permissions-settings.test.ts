@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import type { BotScope } from "../src/lib/bots.ts";
+import type { BotAutonomy, BotScope } from "../src/lib/bots.ts";
 
 const src = resolve(import.meta.dirname, "../src");
 const bundle = build({
@@ -53,7 +53,13 @@ const bundle = build({
 async function settings(
   t: TestContext,
   scope: BotScope,
-  options: { ask?: string[]; minimal?: boolean; canExecute?: boolean } = {},
+  options: {
+    ask?: string[];
+    minimal?: boolean;
+    canExecute?: boolean;
+    autonomous?: boolean;
+    autonomy?: BotAutonomy;
+  } = {},
 ) {
   const projects = [
     { id: "one", org: "home", name: "릴리즈" },
@@ -70,6 +76,8 @@ async function settings(
     runner: "claude",
     revision: 7,
     ask: options.ask,
+    autonomous: options.autonomous,
+    meta: { autonomy: options.autonomy },
   };
   const patches: Record<string, unknown>[] = [];
   const view = mountDesktop(
@@ -226,3 +234,15 @@ test("minimal settings omit scope and approval permissions on save", async (t) =
   assert.equal(askField, undefined);
   assert.deepEqual(Object.keys(await save()).sort(), ["autonomy", "dailyReport"]);
 });
+
+for (const [autonomous, autonomy, expected] of [
+  [false, undefined, "suggest"],
+  [true, undefined, "auto"],
+  [false, "quiet", "quiet"],
+] as const) {
+  test(`desktop bot settings load and save ${expected} autonomy`, async (t) => {
+    const { loaded, save } = await settings(t, { kind: "all" }, { autonomous, autonomy });
+    assert.equal(loaded.autonomy, expected);
+    assert.equal((await save()).autonomy, expected);
+  });
+}

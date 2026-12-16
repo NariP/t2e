@@ -9,9 +9,7 @@ const claudeQuery = query as unknown as Parameters<typeof answerInquiry>[2];
 const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 import {waitForRecheck,newWaitBudget} from './task-wait.ts';
-import {chromeInstructions as baseChromeInstructions} from './chrome-routing.ts';
-import {BrowserLearningBatch,browserLearningInstructions} from './browser-learning.ts';
-const chromeInstructions = baseChromeInstructions + '\n' + browserLearningInstructions;
+import {BrowserLearningBatch} from './browser-learning.ts';
 
 import {approveCaptchaResult} from './captcha-tools.ts';
 import {answerToolQuestion} from './tool-question.ts';
@@ -60,8 +58,6 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(args.action==="help"&&parsed.action==="wait_for"&&parsed.kind){delete parsed.action;args={...args,action:"wait_for"};}
  if(args.action==="help")return {...toolHelp(parsed.action)};
  args={...args,action:sharedTodoAction(args.action,parsed)};
- if(args.action==="agent_browser")args={...args,action:"playwright_browser"};
- if(args.action==='playwright_browser' && parsed.action==='learning_flush')return {error:'학습 정리는 실행이 끝나면 티투이가 자동으로 처리해요.'};
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
@@ -92,9 +88,9 @@ async function appRequest(action: string,parsed: unknown,timeoutMs=120000): Prom
 }
 let browserRulesSent=false;
 function withBrowserRules(action: string,result: ToolResult): ToolResult{
- if(browserRulesSent||!['playwright_browser','browser_control','agent_browser','browser'].includes(action)||!result||typeof result!=='object')return result;
+ if(browserRulesSent||!['browser','chrome_profile'].includes(action)||!result||typeof result!=='object')return result;
  browserRulesSent=true;
- return {...result,browserRules:chromeInstructions};
+ return {...result,browserRules:toolHelp("web").instructions};
 }
 let steer: ((message: Inbound) => Promise<void> | void) | undefined;
 const steerAck=(id: string | undefined,status: string)=>emit({type:"steer_ack",id,status});
