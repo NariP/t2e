@@ -7,6 +7,7 @@ import { afterCommand, commandSignals, commandTopics } from "../src/lib/command-
 const src = new URL("../src/", import.meta.url).pathname;
 
 const samples: Record<string, Record<string, unknown>> = {
+  today_control: { action: { kind: "selectSuggestion", thread: "day", selector: "#1" } },
   chrome_link_settings: { change: { scope: "global", org: "mint", profileId: "Default" } },
   delete_archived_sessions: { sessionIds: ["a", "b"] },
   connector_draft_decide: { id: "d", decision: "register" },

@@ -10,7 +10,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS runner_switches(source TEXT PRIMARY KEY,target TEXT NOT NULL UNIQUE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS runner_switch_attempts(root TEXT NOT NULL, runner TEXT NOT NULL, PRIMARY KEY(root, runner));";
+CREATE TABLE IF NOT EXISTS runner_switch_attempts(root TEXT NOT NULL, runner TEXT NOT NULL, PRIMARY KEY(root, runner));
+CREATE TABLE IF NOT EXISTS runner_returns(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,origin TEXT NOT NULL,profile TEXT NOT NULL,settings TEXT NOT NULL,target TEXT NOT NULL,reset INTEGER,since INTEGER NOT NULL);";
 pub const CONTINUE_PROMPT: &str = "이전 실행이 사용 한도로 중단돼 실행기를 바꿔 이어서 진행해요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 작업 기록을 확인해 남은 일을 이어서 해 주세요.";
 
 pub struct FallbackContext<'a> {
@@ -164,11 +165,12 @@ pub fn plan_with_strategy(
     strategy: &dyn FallbackStrategy,
 ) -> Result<Option<String>> {
     let root_key = root(db, &turn.id, &turn.request)?.unwrap_or_else(|| original.to_owned());
-    db.execute(
-        "INSERT OR IGNORE INTO runner_switch_attempts(root,runner) VALUES(?,?)",
-        params![root_key, options.runner.name()],
-    )
-    .map_err(error)?;
+    let first = db
+        .execute(
+            "INSERT OR IGNORE INTO runner_switch_attempts(root,runner) VALUES(?,?)",
+            params![root_key, options.runner.name()],
+        )
+        .map_err(error)?;
     let tried = db
         .prepare("SELECT runner FROM runner_switch_attempts WHERE root=?")
         .map_err(error)?
@@ -184,6 +186,16 @@ pub fn plan_with_strategy(
             p.parent()
         }
     });
+    if first == 1 {
+        if let Some(next) = profile_root.and_then(|p| alternate(p, options)) {
+            let name = next.model.clone();
+            enqueue(db, turn, &root_key, next)?;
+            return Ok(Some(format!(
+                "Subscription limit reached. Continuing this conversation with {} ({name}).",
+                options.runner.adapter().label()
+            )));
+        }
+    }
     let Some(runner) = strategy.select_next(&FallbackContext {
         profile_root,
         current: options.runner,
@@ -204,6 +216,14 @@ pub fn plan_with_strategy(
     } else {
         next.tier = options.tier.clone();
     }
+    remember_switch(db, turn, &root_key, options, runner)?;
+    enqueue(db, turn, &root_key, next)?;
+    Ok(Some(format!(
+        "Subscription limit reached. Continuing this conversation with {name}."
+    )))
+}
+
+fn enqueue(db: &Connection, turn: &Turn, root_key: &str, next: Options) -> Result<()> {
     let row = followups::add(db, &turn.id, CONTINUE_PROMPT, next)?;
     let id = row["id"].as_i64().ok_or("Missing fallback queue entry.")?;
     followups::control(db, &turn.id, id, followups::Control::First, "", None)?;
@@ -217,9 +237,7 @@ pub fn plan_with_strategy(
         params![turn.request, new, turn.id, root_key],
     )
     .map_err(error)?;
-    Ok(Some(format!(
-        "Subscription limit reached. Continuing this conversation with {name}."
-    )))
+    Ok(())
 }
 
 pub fn plan(
@@ -271,4 +289,194 @@ pub fn continue_if_needed(
         followups::finish(db, &item, status)?;
     }
     result
+}
+
+fn alternate(path: &Path, options: &Options) -> Option<Options> {
+    use crate::workspace::tiers;
+    let tier = options.tier.as_deref()?;
+    let preferences = Options::tier_preferences(path);
+    let defaults: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../desktop-ui/src/lib/tier-defaults.json"
+    ))
+    .ok()?;
+    let runner = options.runner;
+    let saved = &preferences["tiers"][tier][runner.name()];
+    let cell = if saved.is_object() {
+        saved
+    } else {
+        &defaults[tier][runner.name()]
+    };
+    let fallback = cell["fallback"].as_str()?;
+    let primary = cell["model"].as_str()?;
+    let catalog = if tiers::needs_catalog(runner, primary, Some(fallback)) {
+        tiers::catalog(runner)
+    } else {
+        vec![]
+    };
+    if tiers::resolve(&catalog, runner, primary)? != options.model {
+        return None;
+    }
+    let model = tiers::resolve(&catalog, runner, fallback)?;
+    if model == options.model {
+        return None;
+    }
+    Some(Options {
+        model,
+        ..options.clone()
+    })
+}
+
+fn profile(db: &Connection, runner: RunnerId) -> Result<String> {
+    db.query_row(
+        "SELECT id FROM runner_profiles WHERE runner=? AND is_active=1",
+        [runner.name()],
+        |r| r.get(0),
+    )
+    .map_err(error)
+}
+fn reset(db: &Connection, runner: RunnerId, profile: &str, now: i64) -> Result<Option<i64>> {
+    db.query_row("SELECT max(reset) FROM usage_limits WHERE provider=?1 AND (profile_id=?2 OR (profile_id='' AND ?2=?3)) AND used>=99 AND reset>?4",params![runner.name(),profile,profiles::default_id(runner),now],|r|r.get(0)).map_err(error)
+}
+fn remember_switch(
+    db: &Connection,
+    turn: &Turn,
+    key: &str,
+    options: &Options,
+    target: RunnerId,
+) -> Result<()> {
+    let now = chrono::Utc::now().timestamp();
+    let active = profile(db, options.runner)?;
+    let until = reset(db, options.runner, &active, now)?;
+    let mut original = options.clone();
+    original.attachments.clear();
+    if let (Some(path), Some(tier)) = (
+        db.path().and_then(|s| Path::new(s).parent()),
+        options.tier.as_deref(),
+    ) {
+        let primary = options.fresh().apply_tier_for_current_runner(path, tier);
+        if alternate(path, &primary).is_some_and(|alt| alt.model == options.model) {
+            original.model = primary.model;
+        }
+    }
+    db.execute("INSERT INTO runner_returns(thread,origin,profile,settings,target,reset,since) VALUES(?,?,?,?,?,?,?) ON CONFLICT(thread) DO UPDATE SET target=excluded.target",params![turn.id,key,active,serde_json::to_string(&original).map_err(error)?,target.name(),until,now]).map_err(error)?;
+    Ok(())
+}
+
+pub(crate) fn for_turn(
+    db: &Connection,
+    path: &Path,
+    turn: &Turn,
+    mut options: Options,
+    now: i64,
+    readiness: &dyn RunnerReadiness,
+) -> Result<(Options, bool)> {
+    if root(db, &turn.id, &turn.request)?.is_some() {
+        return Ok((options, true));
+    }
+    let pending = db
+        .query_row(
+            "SELECT profile,settings,target,reset,since FROM runner_returns WHERE thread=?",
+            [&turn.id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(error)?;
+    let Some((active, settings, target, until, since)) = pending else {
+        return Ok((options, false));
+    };
+    let mut original: Options = serde_json::from_str(&settings).map_err(error)?;
+    let clear = || {
+        db.execute("DELETE FROM runner_returns WHERE thread=?", [&turn.id])
+            .map_err(error)
+    };
+    if options.runner.name() != target
+        || options.custom_provider_id.is_some()
+        || profile(db, original.runner)? != active
+    {
+        clear()?;
+        return Ok((options, true));
+    }
+    if let Some(next) = reset(db, original.runner, &active, now)? {
+        db.execute(
+            "UPDATE runner_returns SET reset=? WHERE thread=?",
+            params![next, turn.id],
+        )
+        .map_err(error)?;
+        return Ok((options, true));
+    }
+    let refreshed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM usage_limits WHERE provider=? AND profile_id=? AND used<99 AND seen>?)",params![original.runner.name(),active,since],|r|r.get(0)).map_err(error)?;
+    if (until.is_some_and(|t| t <= now) || refreshed)
+        && readiness.is_ready(Some(path), original.runner)
+    {
+        original.attachments = std::mem::take(&mut options.attachments);
+        original.enable_code_mode = options.enable_code_mode;
+        clear()?;
+        return Ok((original, true));
+    }
+    Ok((options, true))
+}
+
+pub(super) fn next_options(
+    db: &Connection,
+    turn: &Turn,
+    options: Options,
+    manual: bool,
+) -> Result<Options> {
+    let Some(root) = db.path().and_then(|s| Path::new(s).parent()) else {
+        return Ok(options);
+    };
+    #[cfg(test)]
+    let readiness = TestDefaultReadiness;
+    #[cfg(not(test))]
+    let readiness = LocalRunnerReadiness;
+    let (options, preserve) = if manual {
+        db.execute("DELETE FROM runner_returns WHERE thread=?", [&turn.id])
+            .map_err(error)?;
+        (options, true)
+    } else {
+        for_turn(
+            db,
+            root,
+            turn,
+            options,
+            chrono::Utc::now().timestamp(),
+            &readiness,
+        )?
+    };
+    if preserve
+        && options.tier.is_none()
+        && options.model.is_empty()
+        && options.custom_provider_id.is_none()
+        && crate::today::bots::calls::this_bot(db, &turn.id)?.is_some()
+    {
+        return Ok(options.apply_tier_for_current_runner(root, "lead"));
+    }
+    Ok(options)
+}
+
+#[tauri::command]
+pub async fn workspace_run(
+    app: tauri::AppHandle,
+    profile: tauri::State<'_, crate::profile::ProfileRoot>,
+    request: Turn,
+    options: Options,
+    manual_runner: Option<bool>,
+) -> Result<()> {
+    let path = profile.0.clone();
+    let (request, options) = tauri::async_runtime::spawn_blocking(move || {
+        let db = super::database(&path)?;
+        let options = next_options(&db, &request, options, manual_runner.unwrap_or(false))?;
+        Ok::<_, String>((request, options))
+    })
+    .await
+    .map_err(error)??;
+    crate::workspace::workspace_run(app, profile, request, options).await
 }

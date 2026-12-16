@@ -282,6 +282,7 @@ export function ProjectWorkspace({
   const [sessionId, setSessionId] = useState(
     () => seed?.sessionId || readStored(`t2e.session.${paneId}`) || "",
   );
+  const chosenRunnerThread = useRef<string | null>(null);
   const [provider, setProvider] = useState<Provider>(seed?.provider || "claude");
   const [prompt, setPrompt] = useState(seed?.prompt || "");
   const [model, setModel] = useState(
@@ -668,6 +669,7 @@ export function ProjectWorkspace({
           });
         } else {
           const sid = await call<string>("start_work", {
+            manualRunner: !!session?.id && chosenRunnerThread.current === session?.id,
             clientMessageId,
             permissionMode: permission,
             projectId: project.id,
@@ -679,6 +681,7 @@ export function ProjectWorkspace({
             model: selection.model || null,
             effort: selection.effort || null,
           });
+          chosenRunnerThread.current = null;
           submission.landed(clientMessageId, sid);
           if (currentDraftKey.current === draftKey) {
             const nextKey = `t2e.draft:${project.id}:${sid}`;
@@ -1212,6 +1215,9 @@ export function ProjectWorkspace({
                             disabled={!!active || !!session?.reviewOnly}
                           />
                           <ProviderProfileSelect
+                            onChooseRunner={() => {
+                              chosenRunnerThread.current = session?.id || null;
+                            }}
                             label="실행기 선택"
                             provider={provider}
                             disabled={!!active || busy || sending || !!session?.followUps?.length}

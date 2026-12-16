@@ -23,6 +23,7 @@ type Props = {
   label?: string;
   disabled?: boolean;
   pinnedProfileId?: string | null;
+  onChooseRunner?: () => void;
   onChangeProvider: (provider: Provider) => void;
   onSelectPinnedProfile?: (profileId: string | null) => void;
 };
@@ -62,6 +63,7 @@ export function ProviderProfileSelect({
   label = "실행기",
   disabled = false,
   pinnedProfileId,
+  onChooseRunner,
   onChangeProvider,
   onSelectPinnedProfile,
 }: Props) {
@@ -87,6 +89,7 @@ export function ProviderProfileSelect({
     await attempt(
       async () => {
         await switchRunnerProfile(runner, item, onSelectPinnedProfile);
+        onChooseRunner?.();
         if (runner !== provider) onChangeProvider(runner);
         setOpen(false);
       },

@@ -602,7 +602,6 @@ fn execute_stream(
 pub fn stop_work(profile: State<'_, ProfileRoot>, session_id: String) -> Result<(), String> {
     cancel::stop_in(&profile.0, session_id)
 }
-#[tauri::command]
 pub async fn workspace_run(
     app: tauri::AppHandle,
     profile: State<'_, ProfileRoot>,

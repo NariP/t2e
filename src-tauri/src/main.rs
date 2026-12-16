@@ -353,7 +353,7 @@ fn main() {
                 workspace::workspace_mutate,
                 workspace::workspace_pick_folder,
                 workspace::stop_work,
-                workspace::workspace_run,
+                workspace::model::fallback::workspace_run,
                 workspace::workspace_drain,
                 workspace::review::workspace_review,
                 t2e::speech_input::speech_input_start,
