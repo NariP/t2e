@@ -120,7 +120,18 @@ pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
                     continue;
                 }
                 e.id = string(raw, "ts");
-                e.sender = string(raw, "user");
+                e.sender = [
+                    &raw["senderName"],
+                    &raw["username"],
+                    &raw["bot_profile"]["name"],
+                    &raw["user"],
+                ]
+                .into_iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .find(|name| !name.is_empty())
+                .unwrap_or_default()
+                .to_owned();
                 e.body = string(raw, "text");
                 e.title = cut(&e.body, 150);
                 e.target = raw["thread_ts"].as_str().unwrap_or(&e.id).to_owned();

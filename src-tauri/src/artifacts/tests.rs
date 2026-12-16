@@ -732,10 +732,8 @@ fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
     assert_eq!(response["nextPageToken"], "n");
 }
 
-#[test]
-fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
-    use super::manifest::Provider;
-    let plan = super::execution::HttpAction {
+fn comment_plan() -> super::execution::HttpAction {
+    super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,
@@ -749,7 +747,13 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
         body: None,
         etag: None,
         headers: vec![],
-    };
+    }
+}
+
+#[test]
+fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
+    use super::manifest::Provider;
+    let plan = comment_plan();
     let page = "8288c24c-fb91-44bb-a637-c055110f74b5";
     for (provider, target, host) in [
         (Provider::Slack, "C123", "slack.com"),
@@ -1375,5 +1379,178 @@ fn registry_subpaths_are_bounded_relative_git_paths() {
     }
     for valid in ["packages/sample-1.2_A", &"x".repeat(256)] {
         assert_eq!(git::validate_subpath(valid).unwrap(), valid);
+    }
+}
+
+fn collect_slack(target: &str, mut send: impl FnMut(&str, &str) -> Result<Value, String>) -> Value {
+    let plan = comment_plan();
+    super::comments::run(
+        &super::manifest::Provider::Slack,
+        &plan,
+        "collect",
+        &json!({"target":target}),
+        &mut |call| {
+            assert_eq!(call.url.host_str(), Some("slack.com"));
+            assert_eq!(call.organization, plan.organization);
+            assert_eq!(call.account, plan.account);
+            let param = |name| {
+                call.url
+                    .query_pairs()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap_or_default()
+            };
+            let path = call.url.path();
+            let arg = match path {
+                "/api/users.info" => {
+                    assert_eq!(call.method, "GET");
+                    assert_eq!(call.url.query_pairs().count(), 1);
+                    param("user")
+                }
+                "/api/search.messages" => param("query"),
+                "/api/conversations.history" => {
+                    assert_eq!(param("channel"), target);
+                    param("cursor")
+                }
+                "/api/auth.test" => String::new(),
+                _ => panic!("unexpected Slack call"),
+            };
+            send(path, &arg)
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn slack_personal_resolves_direct_and_discussion_mentions_once_including_self() {
+    let mut lookups = Vec::new();
+    let now = chrono::Utc::now().timestamp();
+    let row = |offset: i64, user: &str, text: &str| {
+        json!({
+            "ts":format!("{}.1",now-offset),"channel":{"id":"C00000001"},"user":user,"text":text
+        })
+    };
+    let data = collect_slack("", |path, arg| match path {
+        "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U00000001"})),
+        "/api/users.info" => {
+            lookups.push(arg.to_owned());
+            let profile = match arg {
+                "U00000001" => json!({"profile":{"display_name":"Self"}}),
+                "U00000002" => json!({"profile":{"display_name":"  민지  ","real_name":"Other"}}),
+                "W00000003" => json!({"profile":{"display_name":"U00000003","real_name":"Robin"}}),
+                "U00000004" => json!({"real_name":"Lee"}),
+                _ => panic!("unexpected user"),
+            };
+            Ok(json!({"ok":true,"user":profile}))
+        }
+        "/api/search.messages" => {
+            let rows = if arg.starts_with("<@") {
+                vec![row(1, "U00000002", "안녕 <@U00000001> <@W00000003|old>")]
+            } else if arg.starts_with("from:me") {
+                vec![row(6, "U00000001", "Post")]
+            } else if arg.starts_with("in:") {
+                let mut reply = row(2, "W00000003", "<@U00000002> <@U00000004>");
+                reply["thread_ts"] = json!(format!("{}.1", now - 3));
+                vec![reply, row(3, "U00000002", "<@U00000001>")]
+            } else {
+                vec![]
+            };
+            Ok(json!({"ok":true,"messages":{"matches":rows}}))
+        }
+        _ => panic!("unexpected request"),
+    });
+    lookups.sort();
+    assert_eq!(
+        lookups,
+        ["U00000001", "U00000002", "U00000004", "W00000003"]
+    );
+    let rows = &data["messages"];
+    assert_eq!(rows[0]["senderName"], "민지");
+    assert_eq!(rows[0]["text"], "안녕 @Self @Robin");
+    assert_eq!(rows[1]["discussion"], true);
+    assert_eq!(rows[1]["senderName"], "Robin");
+    assert_eq!(rows[1]["text"], "@민지 @Self\n@Robin @민지 @Lee");
+}
+
+#[test]
+fn slack_channel_resolves_across_pages_and_caches_failed_lookups() {
+    let mut lookups = Vec::new();
+    let data = collect_slack("C00000001", |path, arg| match (path, arg) {
+        ("/api/conversations.history", "") => Ok(json!({"ok":true,"messages":[
+            {"user":"U00000001","username":"fallback","text":"<@W00000002|old> <@U00000003|별명> <#C00000001> <@bad>"},
+        ],"response_metadata":{"next_cursor":"next"}})),
+        ("/api/conversations.history", "next") => Ok(json!({"ok":true,"messages":[
+            {"user":"W00000002","text":"<@U00000001><@U00000003>"},
+            {"user":"U00000003","username":"W00000002","bot_profile":{"name":"Build"},"text":"<@U00000003|U00000003>"}
+        ]})),
+        ("/api/users.info", id) => {
+            lookups.push(id.to_owned());
+            match id {
+                "U00000001" => Ok(
+                    json!({"ok":true,"user":{"profile":{"display_name":"W00000001","real_name":"bad\nname"},"real_name":"x".repeat(120),"name":"Ada"}}),
+                ),
+                "W00000002" => Ok(json!({"ok":true,"user":{"real_name":"Lin","name":"other"}})),
+                "U00000003" => Err("unavailable".into()),
+                _ => panic!("invalid mention requested"),
+            }
+        }
+        _ => panic!("unexpected request"),
+    });
+    lookups.sort();
+    assert_eq!(lookups, ["U00000001", "U00000003", "W00000002"]);
+    let rows = &data["messages"];
+    assert_eq!(rows[0]["senderName"], "Ada");
+    assert_eq!(rows[0]["text"], "@Lin @별명 <#C00000001> <@bad>");
+    assert_eq!(rows[1]["senderName"], "Lin");
+    assert_eq!(rows[1]["text"], "@Ada<@U00000003>");
+    assert_eq!(rows[2]["senderName"], "Build");
+    assert_eq!(rows[2]["text"], "<@U00000003|U00000003>");
+}
+
+#[test]
+fn slack_missing_scope_stops_profile_calls_but_keeps_message_names() {
+    for target in ["", "C00000001"] {
+        let mut calls = 0;
+        let ts = chrono::Utc::now().timestamp();
+        let rows = json!([
+            {"ts":format!("{ts}.1"),"channel":{"id":"C00000001"},"user":"U00000002","username":"Reporter","bot_profile":{"name":"Other"},"text":"<@W00000004|Robin>"},
+            {"ts":format!("{ts}.2"),"channel":{"id":"C00000001"},"user":"U00000003","username":"  ","bot_profile":{"name":"Alerts"},"text":"update"}
+        ]);
+        let data = collect_slack(target, |path, _| match path {
+            "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U00000001"})),
+            "/api/search.messages" => Ok(json!({"ok":true,"messages":{"matches":rows}})),
+            "/api/conversations.history" => Ok(json!({"ok":true,"messages":rows})),
+            "/api/users.info" => {
+                calls += 1;
+                Ok(json!({"ok":false,"error":"missing_scope"}))
+            }
+            _ => panic!("unexpected request"),
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(data["messages"][0]["senderName"], "Reporter");
+        assert_eq!(data["messages"][0]["text"], "@Robin");
+        assert_eq!(data["messages"][1]["senderName"], "Alerts");
+    }
+}
+
+#[test]
+fn slack_profile_budget_counts_failed_lookups_and_the_personal_seed() {
+    for target in ["C00000001", ""] {
+        let mut calls = 0;
+        let mentions = (1..=45).map(|i| format!("<@U{i:08}>")).collect::<String>();
+        let ts = chrono::Utc::now().timestamp();
+        let rows = json!([{"user":"U00000001","channel":{"id":"C00000001"},"ts":format!("{ts}.1"),"text":mentions}]);
+        let data = collect_slack(target, |path, _| match path {
+            "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U00000099"})),
+            "/api/search.messages" => Ok(json!({"ok":true,"messages":{"matches":rows}})),
+            "/api/conversations.history" => Ok(json!({"ok":true,"messages":rows})),
+            "/api/users.info" => {
+                calls += 1;
+                Ok(json!({"ok":false,"error":"user_not_found"}))
+            }
+            _ => panic!("unexpected request"),
+        });
+        assert_eq!(calls, 40);
+        assert_eq!(data["messages"][0]["text"], mentions);
     }
 }

@@ -181,6 +181,7 @@ pub fn run(
             for r in &mut rows {
                 r["channel"] = json!({"id":channel});
             }
+            personal::enrich_slack_rows(&call, &mut rows, Default::default(), send);
             Ok(json!({"messages":rows}))
         }
         (Provider::Slack, "reply") => {
