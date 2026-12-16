@@ -13,6 +13,15 @@ fn runner(ctx: &Context, args: &Value) -> Result<String> {
         .ok_or_else(|| "Choose the runner whose skills to use.".into())
 }
 
+fn placed(mut row: Value) -> Value {
+    row["scope"] = json!(if row["scope"] == "Project" {
+        "project"
+    } else {
+        "global"
+    });
+    row
+}
+
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let action = args["action"].as_str().unwrap_or("list");
     if matches!(action, "observe" | "proposals" | "verify" | "rank") {
@@ -39,18 +48,14 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let profile = ProfileRoot(ctx.root.to_path_buf());
     let project = scope.project.then(|| scope.space.clone());
     if action == "list" {
-        let rows: Vec<Value> = skills::list_for(&profile, project, runner.clone())?
-            .into_iter()
-            .map(|mut row| {
-                row["scope"] = json!(if row["scope"] == "Project" {
-                    "project"
-                } else {
-                    "global"
-                });
-                row
-            })
-            .collect();
-        return Ok(json!({"runner": runner, "skills": rows}));
+        let rows = skills::list_for(&profile, project.clone(), runner.clone())?;
+        let mut result = json!({"runner": runner});
+        if args["runner"].is_null() {
+            let others = skills::elsewhere(&profile, project, &runner, &rows)?;
+            result["otherRunners"] = json!(others.into_iter().map(placed).collect::<Vec<_>>());
+        }
+        result["skills"] = json!(rows.into_iter().map(placed).collect::<Vec<_>>());
+        return Ok(result);
     }
     if !matches!(action, "read" | "create" | "save" | "enable" | "disable") {
         return Err("skills action is list, read, create, save, enable, disable, observe, proposals, verify or rank.".into());

@@ -278,6 +278,39 @@ pub fn runner_skills(
 pub fn list_for(root: &ProfileRoot, project: Option<String>, runner: String) -> Result<Vec<Value>> {
     list_rows(&scopes(root, project, runner)?)
 }
+pub fn elsewhere(
+    root: &ProfileRoot,
+    project: Option<String>,
+    runner: &str,
+    known: &[Value],
+) -> Result<Vec<Value>> {
+    let mut names: std::collections::HashSet<String> = known
+        .iter()
+        .filter_map(|row| row["name"].as_str().map(str::to_owned))
+        .collect();
+    let mut found = vec![];
+    for other in [RunnerId::Claude, RunnerId::Codex, RunnerId::Gemini] {
+        let name = json!(other);
+        if name == runner {
+            continue;
+        }
+        let id = name.as_str().ok_or("Unknown runner.")?.to_owned();
+        for folder in scopes(root, project.clone(), id)? {
+            let base = folder.base.join(folder.rel);
+            for row in list_rows(std::slice::from_ref(&folder))? {
+                let title = row["name"].as_str().unwrap_or_default();
+                let readable = row["enabled"] == true && row["editable"] == true;
+                if !readable || !names.insert(title.to_owned()) {
+                    continue;
+                }
+                let key = row["folder"].as_str().and_then(|f| f.split_once(':'));
+                let path = key.map(|(_, inner)| base.join(inner));
+                found.push(json!({"name":title,"runner":name,"scope":row["scope"],"folder":row["folder"],"path":path}));
+            }
+        }
+    }
+    Ok(found)
+}
 pub fn handle(
     root: &ProfileRoot,
     project: Option<String>,
