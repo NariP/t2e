@@ -9,7 +9,7 @@
   margin: 0;
   border: 0;
   border-radius: 7px;
-  background: transparent;
+  background: none;
   color: var(--muted-foreground);
   cursor: pointer;
 }
@@ -38,7 +38,7 @@
   color: var(--foreground);
   font-size: 12px;
 }
-.context-xray-popover {
+.context-usage-popover {
   z-index: 1100;
   width: min(360px, calc(100vw - 24px));
   padding: 14px;
@@ -46,96 +46,80 @@
   border-radius: 12px;
   background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow: 0 8px 28px color-mix(in srgb, var(--foreground) 14%, transparent);
+  box-shadow: 0 8px 28px var(--shadow-popover);
 }
-.context-xray {
+.context-usage {
   display: flex;
   flex-direction: column;
   gap: 10px;
   font-size: 12px;
 }
-.context-xray-head {
+.context-usage-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
-.context-xray-head > :is(div, [data-block="div"]):first-child {
+.context-usage-head > :is(div, [data-block="div"]):first-child {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.context-xray-head strong {
+.context-usage-head strong {
   font-size: 13px;
 }
-.context-xray-head small {
+.context-usage-head small {
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
-.context-xray-badges {
+.context-usage-badges {
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
 }
-.context-xray-compaction {
+.context-usage-compaction {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.context-xray-compaction-row {
+.context-usage-compaction-row {
   display: flex;
   justify-content: space-between;
   gap: 8px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
-.context-xray-track {
+.context-usage-track {
   height: 6px;
   border-radius: 999px;
   background: var(--secondary);
   overflow: hidden;
 }
-.context-xray-fill {
+.context-usage-fill {
   display: block;
   height: 100%;
   border-radius: 999px;
   background: var(--status-info);
 }
-.context-xray-fill.is-near {
+.context-usage-fill.is-near {
   background: var(--status-warning);
 }
-.context-xray-bar {
+.context-usage-bar {
   display: flex;
   height: 8px;
   border-radius: 999px;
   overflow: hidden;
   background: var(--secondary);
 }
-.context-xray-bar-segment,
-.context-xray-swatch {
-  background: var(--muted-foreground);
-}
-.context-xray-bar-segment[data-segment="frozenPrefix"],
-.context-xray-swatch[data-segment="frozenPrefix"] {
-  background: var(--brand);
-}
-.context-xray-bar-segment[data-segment="toolSchemas"],
-.context-xray-swatch[data-segment="toolSchemas"] {
-  background: var(--status-info);
-}
-.context-xray-bar-segment[data-segment="pinnedContext"],
-.context-xray-swatch[data-segment="pinnedContext"] {
+.context-usage-bar-segment[data-segment="cached"],
+.context-usage-swatch[data-segment="cached"] {
   background: var(--status-success);
 }
-.context-xray-bar-segment[data-segment="skills"],
-.context-xray-swatch[data-segment="skills"] {
-  background: var(--status-review);
+.context-usage-bar-segment[data-segment="fresh"],
+.context-usage-swatch[data-segment="fresh"] {
+  background: var(--status-info);
 }
-.context-xray-bar-segment[data-segment="conversation"],
-.context-xray-swatch[data-segment="conversation"] {
-  background: var(--status-warning);
-}
-.context-xray-list {
+.context-usage-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -143,36 +127,36 @@
   flex-direction: column;
   gap: 6px;
 }
-.context-xray-row {
+.context-usage-row {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.context-xray-swatch {
+.context-usage-swatch {
   width: 8px;
   height: 8px;
   border-radius: 999px;
   flex: none;
 }
-.context-xray-name {
+.context-usage-name {
   display: flex;
   align-items: baseline;
   gap: 6px;
   min-width: 0;
   flex: 1;
 }
-.context-xray-name small {
+.context-usage-name small {
   color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.context-xray-value {
+.context-usage-value {
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.context-xray-note {
+.context-usage-note {
   margin: 0;
   color: var(--muted-foreground);
   line-height: 1.5;

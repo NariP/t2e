@@ -33,7 +33,7 @@ async function loadModules() {
     configurable: true,
   });
 
-  const dir = mkdtempSync(join(tmpdir(), "t2e-bot-xray-"));
+  const dir = mkdtempSync(join(tmpdir(), "t2e-context-usage-"));
   try {
     const outFile = join(dir, "bundle.mjs");
     await build({
@@ -52,11 +52,7 @@ async function loadModules() {
             resolveSubagentCount,
             resolveWorktreeBuildLock,
           } from "./src/components/bot-task-board.tsx";
-          export {
-            COMPACTION_BOUNDARY_TOKENS,
-            ContextXRayPanel,
-            buildContextXRay,
-          } from "./src/components/context-indicator.tsx";
+          export * from "./src/components/context-indicator.tsx";
           export function renderInto(target, Component, props) {
             const root = createRoot(target);
             act(() => {
@@ -195,47 +191,117 @@ test("BotTaskBoard exposes Subagent count and Worktree Build Lock state badges",
   }
 });
 
-test("ContextXRay computes Frozen Prefix, tool schemas, Pinned Context, skills, and 130k boundary", async () => {
+const retiredCopy =
+  /Context X-Ray|Frozen Prefix|Pinned Context|Tail Delta|비중을 추정했어요|Compaction 경계/;
+
+test("context usage shows measured Claude and Codex inputs separately from the window total", async () => {
   const { mod, dom, close } = await loadModules();
   try {
     assert.equal(mod.COMPACTION_BOUNDARY_TOKENS, 130000);
-    const xray = mod.buildContextXRay({
+    const claude = {
       context: { usedTokens: 117000, windowTokens: 200000 },
       cache_read_input_tokens: 90000,
       input_tokens: 10000,
-      breakdown: {
-        frozenPrefix: 18000,
-        toolSchemas: 9000,
-        pinnedContext: 4000,
-        skills: 6000,
-        conversation: 80000,
-      },
-    });
-    assert.equal(xray.estimated, false);
-    assert.equal(xray.nearCompaction, true);
-    assert.equal(xray.compactionPercent, 90);
-    assert.equal(xray.segments.length, 5);
-
-    const rootEl = dom.window.document.getElementById("root")!;
-    mod.renderInto(rootEl, mod.ContextXRayPanel, {
-      session: {
-        usage: {
-          context: { usedTokens: 117000, windowTokens: 200000 },
-          breakdown: {
-            frozenPrefix: 18000,
-            toolSchemas: 9000,
-            pinnedContext: 4000,
-            skills: 6000,
-            conversation: 80000,
-          },
+    };
+    const codex = {
+      context: { usedTokens: 100000, windowTokens: 200000 },
+      last: { inputTokens: 100000, cachedInputTokens: 80000 },
+    };
+    const summary = mod.buildContextSummary(claude);
+    assert.equal(summary.nearCompaction, true);
+    assert.equal(summary.compactionPercent, 90);
+    assert.equal(summary.cacheHitRate, 90);
+    for (const [usage, cached, fresh, percent] of [
+      [claude, 90000, 10000, 90],
+      [codex, 80000, 20000, 80],
+    ] as const) {
+      const measured = mod.buildContextSummary(usage);
+      assert.deepEqual(measured.segments, [
+        { key: "cached", label: "캐시 재사용", hint: "이전 맥락 재사용", tokens: cached, percent },
+        {
+          key: "fresh",
+          label: "신규 입력",
+          hint: "이번 턴 새로 읽음",
+          tokens: fresh,
+          percent: 100 - percent,
         },
-      },
+      ]);
+      const panel = dom.window.document.createElement("div");
+      mod.renderInto(panel, mod.ContextUsagePanel, { session: { usage } });
+      const text = panel.textContent ?? "";
+      assert.match(text, /컨텍스트 사용량/);
+      assert.match(text, /자동 압축 기준 · 130,000 토큰/);
+      assert.match(text, /캐시 재사용/);
+      assert.match(text, /신규 입력/);
+      assert.doesNotMatch(text, retiredCopy);
+      assert.equal(panel.querySelectorAll(".context-usage-bar-segment").length, 2);
+      assert.equal(panel.querySelectorAll(".context-usage-row").length, 2);
+      if (usage === claude) assert.match(text, /90% · 압축 임박/);
+    }
+  } finally {
+    close();
+  }
+});
+
+test("context usage never estimates a breakdown when the runner only reports totals", async () => {
+  const { mod, dom, close } = await loadModules();
+  try {
+    const usage = { context: { usedTokens: 50000, windowTokens: 200000 } };
+    const summary = mod.buildContextSummary(usage);
+    assert.deepEqual(summary.segments, []);
+    assert.equal(summary.cacheHitRate, null);
+    assert.equal(summary.nearCompaction, false);
+    const panel = dom.window.document.createElement("div");
+    mod.renderInto(panel, mod.ContextUsageDetails, { session: { usage } });
+    const text = panel.textContent ?? "";
+    assert.match(text, /컨텍스트 사용량/);
+    assert.match(text, /50,000 \/ 200,000 토큰/);
+    assert.match(text, /자동 압축 기준/);
+    assert.doesNotMatch(text, retiredCopy);
+    assert.doesNotMatch(text, /캐시 재사용|신규 입력|추정/);
+    assert.equal(panel.querySelector(".context-usage-list, .context-usage-bar"), null);
+  } finally {
+    close();
+  }
+});
+
+test("context usage handles missing counters, cache creation, rounding and bounds", async () => {
+  const { mod, dom, close } = await loadModules();
+  try {
+    const summary = mod.buildContextSummary;
+    for (const usage of [
+      undefined,
+      { inputTokens: 10 },
+      { cachedInputTokens: 4 },
+      { cache_read_input_tokens: 0 },
+      { inputTokens: 0, cachedInputTokens: 0 },
+      { breakdown: { conversation: 1000 } },
+    ]) {
+      assert.deepEqual(summary(usage).segments, []);
+    }
+    const panel = dom.window.document.createElement("div");
+    mod.renderInto(panel, mod.ContextUsagePanel, {});
+    assert.match(panel.textContent ?? "", /실행기 토큰 보고 대기 중/);
+    assert.match(panel.textContent ?? "", /잔여 미확인/);
+    assert.equal(summary(undefined).compactionPercent, null);
+    const claude = summary({
+      cache_read_input_tokens: 1,
+      input_tokens: 3,
+      cache_creation_input_tokens: 4,
     });
-    const text = rootEl.textContent ?? "";
-    assert.match(text, /Frozen Prefix/);
-    assert.match(text, /도구 스키마/);
-    assert.match(text, /Pinned Context/);
-    assert.match(text, /130,000|130k/);
+    assert.equal(claude.segments[1].tokens, 7);
+    assert.equal(claude.segments[0].percent, 13);
+    assert.equal(claude.segments[1].percent, 87);
+    const capped = summary({
+      context: { usedTokens: 150000 },
+      inputTokens: 10,
+      cachedInputTokens: 12,
+    });
+    assert.equal(capped.compactionPercent, 100);
+    assert.equal(capped.segments[0].tokens, 10);
+    assert.equal(capped.segments[1].tokens, 0);
+    assert.equal(summary({ context: { usedTokens: 110499 } }).nearCompaction, false);
+    assert.equal(summary({ context: { usedTokens: 110500 } }).nearCompaction, true);
   } finally {
     close();
   }

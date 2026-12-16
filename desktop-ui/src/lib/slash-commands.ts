@@ -61,7 +61,7 @@ export const slashCommands = [
   { name: "changes", label: "변경 파일", description: "프로젝트 변경 사항 보기", panel: "changes" },
   { name: "artifacts", label: "결과물", description: "생성한 파일 모아 보기", panel: "artifacts" },
   {
-    name: "swarm",
+    name: "board",
     label: "협업 보드",
     description: "프로젝트 태스크 점유·완료와 인계 멘션 확인",
     panel: "swarm",

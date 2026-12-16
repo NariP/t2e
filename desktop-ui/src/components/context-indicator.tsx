@@ -10,31 +10,24 @@ import "./context-indicator.css";
 
 export const COMPACTION_BOUNDARY_TOKENS = 130_000;
 
-export type ContextSegmentKey =
-  | "frozenPrefix"
-  | "toolSchemas"
-  | "pinnedContext"
-  | "skills"
-  | "conversation";
+export type ContextSegmentKey = "cached" | "fresh";
 
-export type ContextXRaySegment = {
+export type ContextUsageSegment = {
   key: ContextSegmentKey;
   label: string;
   hint: string;
   tokens: number;
   percent: number;
-  cacheable: boolean;
 };
 
-export type ContextXRayBreakdown = {
+export type ContextUsageSummary = {
   totalUsed: number | null;
   limit: number | null;
   compactionBoundary: number;
   compactionPercent: number | null;
   nearCompaction: boolean;
   cacheHitRate: number | null;
-  estimated: boolean;
-  segments: ContextXRaySegment[];
+  segments: ContextUsageSegment[];
 };
 
 const objectOf = (value: unknown): Record<string, unknown> =>
@@ -43,199 +36,155 @@ const objectOf = (value: unknown): Record<string, unknown> =>
 const tokenCount = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
 
-export function buildContextXRay(usage: unknown): ContextXRayBreakdown {
-  const { used, limit } = contextUsage(usage);
-  const hitRate = cacheRate(usage);
+function inputSegments(cached: number, fresh: number): ContextUsageSegment[] {
+  const sum = cached + fresh;
+  if (sum === 0) return [];
+  const cachedPercent = Math.round((cached / sum) * 100);
+  return [
+    {
+      key: "cached",
+      label: "캐시 재사용",
+      hint: "이전 맥락 재사용",
+      tokens: cached,
+      percent: cachedPercent,
+    },
+    {
+      key: "fresh",
+      label: "신규 입력",
+      hint: "이번 턴 새로 읽음",
+      tokens: fresh,
+      percent: 100 - cachedPercent,
+    },
+  ];
+}
+
+function measuredInputs(usage: unknown): ContextUsageSegment[] {
   const data = objectOf(usage);
-  const raw = objectOf(data.breakdown ?? data.sections ?? objectOf(data.context).breakdown);
-
-  const explicitFrozen =
-    tokenCount(raw.frozenPrefix) ?? tokenCount(raw.systemPrompt) ?? tokenCount(raw.system);
-  const explicitTools =
-    tokenCount(raw.toolSchemas) ?? tokenCount(raw.tools) ?? tokenCount(raw.toolDefinitions);
-  const explicitPinned =
-    tokenCount(raw.pinnedContext) ?? tokenCount(raw.pinned) ?? tokenCount(raw.memory);
-  const explicitSkills = tokenCount(raw.skills);
-  const explicitConversation =
-    tokenCount(raw.conversation) ?? tokenCount(raw.messages) ?? tokenCount(raw.history);
-
-  const hasExplicit = [
-    explicitFrozen,
-    explicitTools,
-    explicitPinned,
-    explicitSkills,
-    explicitConversation,
-  ].some((v) => v !== null);
-
-  let frozenPrefix = explicitFrozen ?? 0;
-  let toolSchemas = explicitTools ?? 0;
-  let pinnedContext = explicitPinned ?? 0;
-  let skills = explicitSkills ?? 0;
-  let conversation = explicitConversation ?? 0;
-
-  if (!hasExplicit && used !== null && used > 0) {
-    frozenPrefix = Math.min(used, Math.round(used * 0.14));
-    toolSchemas = Math.min(Math.max(0, used - frozenPrefix), Math.round(used * 0.12));
-    pinnedContext = Math.min(
-      Math.max(0, used - frozenPrefix - toolSchemas),
-      Math.min(1200, Math.round(used * 0.04)),
-    );
-    skills = Math.min(
-      Math.max(0, used - frozenPrefix - toolSchemas - pinnedContext),
-      Math.round(used * 0.06),
-    );
-    conversation = Math.max(0, used - frozenPrefix - toolSchemas - pinnedContext - skills);
+  const read = tokenCount(data.cache_read_input_tokens);
+  if (read !== null) {
+    const fresh =
+      (tokenCount(data.input_tokens) ?? 0) + (tokenCount(data.cache_creation_input_tokens) ?? 0);
+    return inputSegments(read, fresh);
   }
+  const last = objectOf(data.last);
+  const source = Object.keys(last).length ? last : data;
+  const cached = tokenCount(source.cachedInputTokens);
+  const input = tokenCount(source.inputTokens);
+  if (cached === null || input === null || input === 0) return [];
+  const reused = Math.min(cached, input);
+  return inputSegments(reused, input - reused);
+}
 
-  const segmentSum = frozenPrefix + toolSchemas + pinnedContext + skills + conversation;
-  const totalUsed = used ?? (segmentSum > 0 ? segmentSum : null);
-  let denominator = 1;
-  if (totalUsed && totalUsed > 0) denominator = totalUsed;
-  else if (segmentSum > 0) denominator = segmentSum;
-
-  const pct = (tokens: number) =>
-    totalUsed || segmentSum > 0 ? Math.round((tokens / denominator) * 100) : 0;
-
-  const compactionPercent =
-    totalUsed !== null
-      ? Math.min(100, Math.round((totalUsed / COMPACTION_BOUNDARY_TOKENS) * 100))
-      : null;
-
+export function buildContextSummary(usage: unknown): ContextUsageSummary {
+  const { used, limit } = contextUsage(usage);
   return {
-    totalUsed,
+    totalUsed: used,
     limit,
     compactionBoundary: COMPACTION_BOUNDARY_TOKENS,
-    compactionPercent,
-    nearCompaction: totalUsed !== null && totalUsed >= COMPACTION_BOUNDARY_TOKENS * 0.85,
-    cacheHitRate: hitRate,
-    estimated: !hasExplicit,
-    segments: [
-      {
-        key: "frozenPrefix",
-        label: "Frozen Prefix",
-        hint: "시스템 프롬프트",
-        tokens: frozenPrefix,
-        percent: pct(frozenPrefix),
-        cacheable: true,
-      },
-      {
-        key: "toolSchemas",
-        label: "도구 스키마",
-        hint: "고정 Tool 정의",
-        tokens: toolSchemas,
-        percent: pct(toolSchemas),
-        cacheable: true,
-      },
-      {
-        key: "pinnedContext",
-        label: "Pinned Context",
-        hint: "핵심 기억 Tail Delta",
-        tokens: pinnedContext,
-        percent: pct(pinnedContext),
-        cacheable: false,
-      },
-      {
-        key: "skills",
-        label: "스킬",
-        hint: "세션 허용 스킬",
-        tokens: skills,
-        percent: pct(skills),
-        cacheable: true,
-      },
-      {
-        key: "conversation",
-        label: "대화 본문",
-        hint: "메시지·도구 결과",
-        tokens: conversation,
-        percent: pct(conversation),
-        cacheable: false,
-      },
-    ],
+    compactionPercent:
+      used === null ? null : Math.min(100, Math.round((used / COMPACTION_BOUNDARY_TOKENS) * 100)),
+    nearCompaction: used !== null && used >= COMPACTION_BOUNDARY_TOKENS * 0.85,
+    cacheHitRate: cacheRate(usage),
+    segments: measuredInputs(usage),
   };
 }
 
-export function ContextXRayPanel({ session }: { session?: Session }) {
-  const { used, limit, percent } = contextUsage(session?.usage);
-  const xray = buildContextXRay(session?.usage);
+function usageLine({ totalUsed, limit }: ContextUsageSummary) {
+  if (totalUsed === null) return "실행기 토큰 보고 대기 중";
+  const used = totalUsed.toLocaleString("ko-KR");
+  if (limit === null) return `${used} 토큰`;
+  return `${used} / ${limit.toLocaleString("ko-KR")} 토큰`;
+}
+
+function remainingLabel(percent: number | null) {
+  return percent === null ? "잔여 미확인" : `${100 - percent}% 남음`;
+}
+
+function compactionLabel({ compactionPercent, nearCompaction }: ContextUsageSummary) {
+  if (compactionPercent === null) return "—";
+  const suffix = nearCompaction ? " · 압축 임박" : "";
+  return `${compactionPercent}%${suffix}`;
+}
+
+function indicatorLabel(remaining: number | null, rate: number | null) {
+  const remainingText = remaining === null ? "잔여량 미확인" : `${remaining}% 남음`;
+  const cacheText = rate === null ? "" : ` · 캐시 적중 ${rate}%`;
+  return `컨텍스트 ${remainingText}${cacheText} · 자세히 보기`;
+}
+
+export function ContextUsagePanel({ session }: { session?: Session }) {
+  const { percent } = contextUsage(session?.usage);
+  const summary = buildContextSummary(session?.usage);
 
   return (
-    <section className="context-xray" aria-label="Context X-Ray">
-      <header className="context-xray-head">
+    <section className="context-usage" aria-label="컨텍스트 사용량">
+      <header className="context-usage-head">
         <div>
-          <strong>Context X-Ray</strong>
-          <small>
-            {used === null
-              ? "실행기 토큰 보고 대기 중"
-              : `${used.toLocaleString()}${limit === null ? "" : ` / ${limit.toLocaleString()}`} 토큰`}
-          </small>
+          <strong>컨텍스트 사용량</strong>
+          <small>{usageLine(summary)}</small>
         </div>
-        <div className="context-xray-badges">
+        <div className="context-usage-badges">
           <StatusBadge tone={percent !== null && percent >= 80 ? "warning" : "neutral"}>
-            {percent === null ? "잔여 미확인" : `${100 - percent}% 남음`}
+            {remainingLabel(percent)}
           </StatusBadge>
-          {xray.cacheHitRate !== null && (
-            <StatusBadge tone={xray.cacheHitRate >= 80 ? "success" : "info"}>
-              캐시 {xray.cacheHitRate}%
+          {summary.cacheHitRate !== null && (
+            <StatusBadge tone={summary.cacheHitRate >= 80 ? "success" : "info"}>
+              캐시 {summary.cacheHitRate}%
             </StatusBadge>
           )}
         </div>
       </header>
 
-      <div className="context-xray-compaction">
-        <div className="context-xray-compaction-row">
-          <span>{COMPACTION_BOUNDARY_TOKENS.toLocaleString()} Compaction 경계</span>
-          <span>
-            {xray.compactionPercent === null
-              ? "—"
-              : `${xray.compactionPercent}%${xray.nearCompaction ? " · 압축 임박" : ""}`}
-          </span>
+      <div className="context-usage-compaction">
+        <div className="context-usage-compaction-row">
+          <span>자동 압축 기준 · {summary.compactionBoundary.toLocaleString("ko-KR")} 토큰</span>
+          <span>{compactionLabel(summary)}</span>
         </div>
-        <div className="context-xray-track" aria-hidden="true">
+        <div className="context-usage-track" aria-hidden="true">
           <span
-            className={`context-xray-fill${xray.nearCompaction ? " is-near" : ""}`}
-            style={{ width: `${xray.compactionPercent ?? 0}%` }}
+            className={`context-usage-fill${summary.nearCompaction ? " is-near" : ""}`}
+            style={{ width: `${summary.compactionPercent ?? 0}%` }}
           />
         </div>
       </div>
 
-      <div className="context-xray-bar" aria-label="컨텍스트 항목별 비중">
-        {xray.segments.map((seg) => (
-          <span
-            key={seg.key}
-            className="context-xray-bar-segment"
-            data-segment={seg.key}
-            style={{ width: `${seg.percent}%` }}
-            title={`${seg.label}: ${seg.tokens.toLocaleString()} (${seg.percent}%)`}
-          />
-        ))}
-      </div>
+      {summary.segments.length > 0 && (
+        <>
+          <div className="context-usage-bar" aria-hidden="true">
+            {summary.segments.map((seg) => (
+              <span
+                key={seg.key}
+                className="context-usage-bar-segment"
+                data-segment={seg.key}
+                style={{ width: `${seg.percent}%` }}
+                title={`${seg.label} · ${seg.tokens.toLocaleString("ko-KR")} 토큰 (${seg.percent}%)`}
+              />
+            ))}
+          </div>
+          <ul className="context-usage-list">
+            {summary.segments.map((seg) => (
+              <li key={seg.key} className="context-usage-row">
+                <span className="context-usage-swatch" data-segment={seg.key} aria-hidden="true" />
+                <span className="context-usage-name">
+                  <strong>{seg.label}</strong>
+                  <small>{seg.hint}</small>
+                </span>
+                <span className="context-usage-value">
+                  {seg.tokens.toLocaleString("ko-KR")} · {seg.percent}%
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
-      <ul className="context-xray-list">
-        {xray.segments.map((seg) => (
-          <li key={seg.key} className="context-xray-row">
-            <span className="context-xray-swatch" data-segment={seg.key} aria-hidden="true" />
-            <span className="context-xray-name">
-              <strong>{seg.label}</strong>
-              <small>{seg.hint}</small>
-            </span>
-            <span className="context-xray-value">
-              {seg.tokens.toLocaleString()} · {seg.percent}%
-            </span>
-          </li>
-        ))}
-      </ul>
-
-      <p className="context-xray-note">
-        {xray.estimated
-          ? "세부 토큰 보고 전이라 현재 사용량을 기준으로 비중을 추정했어요."
-          : "Frozen Prefix·도구 스키마를 고정하고 변동 맥락만 Tail로 붙여 캐시를 보호해요."}
-      </p>
+      <p className="context-usage-note">실행기가 보고한 이번 턴 입력 토큰 기준이에요.</p>
     </section>
   );
 }
 
 export function ContextUsageDetails({ session }: { session?: Session }) {
-  return <ContextXRayPanel session={session} />;
+  return <ContextUsagePanel session={session} />;
 }
 
 export function ContextIndicator({ session }: { session?: Session }) {
@@ -243,7 +192,7 @@ export function ContextIndicator({ session }: { session?: Session }) {
   const { percent } = contextUsage(session?.usage);
   const remaining = percent === null ? null : 100 - percent;
   const rate = cacheRate(session?.usage);
-  const label = `컨텍스트 ${remaining === null ? "잔여량 미확인" : `${remaining}% 남음`}${rate === null ? "" : ` · 캐시 적중 ${rate}%`} · X-Ray 보기`;
+  const label = indicatorLabel(remaining, rate);
 
   return (
     <Popover open={expanded} onOpenChange={setExpanded}>
@@ -281,8 +230,8 @@ export function ContextIndicator({ session }: { session?: Session }) {
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <PopoverContent className="context-xray-popover" side="top" align="end" sideOffset={8}>
-        <ContextXRayPanel session={session} />
+      <PopoverContent className="context-usage-popover" side="top" align="end" sideOffset={8}>
+        <ContextUsagePanel session={session} />
       </PopoverContent>
     </Popover>
   );
