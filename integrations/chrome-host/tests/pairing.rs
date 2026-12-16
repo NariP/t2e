@@ -1,6 +1,9 @@
 use serde_json::json;
-use std::{fs, path::PathBuf};
-use t2e_chrome_host::{exchange, issue, random_string, revoke, status};
+use std::{fs, os::unix::net::UnixStream, path::PathBuf, time::Duration};
+use t2e_chrome_host::{
+    exchange, issue, now, open_in_group_with, random_string, read_frame, revoke, serve_one, status,
+    valid_profile_directory, write_frame,
+};
 
 struct TestProfile(PathBuf);
 impl Drop for TestProfile {
@@ -186,15 +189,11 @@ fn two_javascript_profiles_use_the_pinned_kit_against_authoritative_native_hosts
     );
 }
 
-#[test]
-fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_acknowledgement() {
-    use std::{os::unix::net::UnixStream, time::Duration};
-    use t2e_chrome_host::{now, open_in_group, open_url, read_frame, serve_one, write_frame};
-    let profile = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
-    let make = |org: &str, name: &str| {
-        let code = issue(&profile.0, org, name, now()).unwrap();
+impl TestProfile {
+    fn pair(&self, org: &str, name: &str) -> String {
+        let code = issue(&self.0, org, name, now()).unwrap();
         exchange(
-            &profile.0,
+            &self.0,
             json!({"protocol":1,"action":"pair","code":code}),
             now(),
         )
@@ -202,10 +201,8 @@ fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_ack
             .as_str()
             .unwrap()
             .to_owned()
-    };
-    let mint = make("mint", "guest");
-    let rose = make("rose", "guest");
-    let subscribe = |token: &str| {
+    }
+    fn subscribe(&self, token: &str) -> (UnixStream, UnixStream) {
         let (mut peer, server) = UnixStream::pair().unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         write_frame(
@@ -213,12 +210,20 @@ fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_ack
             &json!({"protocol":1,"action":"listenOpen","token":token}),
         )
         .unwrap();
-        serve_one(&profile.0, server).unwrap();
+        serve_one(&self.0, server.try_clone().unwrap()).unwrap();
         assert_eq!(read_frame(&mut peer).unwrap()["ok"], true);
-        peer
-    };
-    let mut first = subscribe(&mint);
-    let mut other = subscribe(&rose);
+        (peer, server)
+    }
+}
+
+#[test]
+fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_acknowledgement() {
+    use t2e_chrome_host::{open_in_group, open_url};
+    let profile = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let mint = profile.pair("mint", "guest");
+    let rose = profile.pair("rose", "guest");
+    let (mut first, _) = profile.subscribe(&mint);
+    let (mut other, _) = profile.subscribe(&rose);
     assert!(open_url(
         &profile.0,
         "mint",
@@ -291,7 +296,7 @@ fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_ack
         .set_read_timeout(Some(Duration::from_millis(20)))
         .unwrap();
     assert!(read_frame(&mut other).is_err());
-    make("mint", "second");
+    profile.pair("mint", "second");
     assert!(open_url(
         &profile.0,
         "mint",
@@ -359,4 +364,142 @@ fn a_reviewed_billing_grant_receives_one_amount_in_the_selected_profile_only() {
     let got = take(&root.0, "org", "one", 404).unwrap().unwrap();
     assert_eq!(got.value, "12.31");
     assert!(take(&root.0, "org", "one", 405).unwrap().is_none());
+}
+
+#[test]
+fn only_standard_chrome_profile_directory_names_are_launchable() {
+    for name in ["Default", "Profile 1", "Profile 12"] {
+        assert!(valid_profile_directory(name), "{name:?}");
+    }
+    for name in [
+        "",
+        "guest",
+        "../Default",
+        "Default\0",
+        "Profile ",
+        "Profile 3a",
+        "Profile １",
+        "Profile 2/..",
+    ] {
+        assert!(!valid_profile_directory(name), "{name:?}");
+    }
+}
+
+#[test]
+fn plain_links_launch_the_selected_profile_once_without_a_live_socket() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    root.pair("mint", "Default");
+    root.pair("mint", "Profile 12");
+    assert_plain_launch(&root);
+}
+
+#[test]
+fn failed_send_removes_the_stale_socket_and_launches_the_profile_once() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let token = root.pair("mint", "Profile 12");
+    let (_peer, server) = root.subscribe(&token);
+    server.shutdown(std::net::Shutdown::Write).unwrap();
+    assert_plain_launch(&root);
+    assert_eq!(
+        group_error(&root),
+        "Open or resume the paired Chrome profile, then try again"
+    );
+}
+
+fn assert_plain_launch(root: &TestProfile) {
+    let mut launches = Vec::new();
+    open_in_group_with(
+        &root.0,
+        "mint",
+        Some("Profile 12"),
+        "https://EXAMPLE.invalid/a b?q=1",
+        None,
+        Duration::ZERO,
+        |profile, url| {
+            launches.push((profile.to_owned(), url.to_owned()));
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        launches,
+        [(
+            "Profile 12".to_owned(),
+            "https://example.invalid/a%20b?q=1".to_owned()
+        )]
+    );
+}
+
+fn group_error(root: &TestProfile) -> String {
+    open_in_group_with(
+        &root.0,
+        "mint",
+        Some("Profile 12"),
+        "https://example.invalid",
+        Some((&"a".repeat(64), "Weekly report")),
+        Duration::ZERO,
+        |_, _| panic!("A group needs the extension"),
+    )
+    .unwrap_err()
+}
+
+#[test]
+fn groups_never_launch_directly_even_when_the_socket_breaks() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let token = root.pair("mint", "Profile 12");
+    assert_eq!(
+        group_error(&root),
+        "Open or resume the paired Chrome profile, then try again"
+    );
+    let (_peer, server) = root.subscribe(&token);
+    server.shutdown(std::net::Shutdown::Write).unwrap();
+    assert_eq!(group_error(&root), "Browser connection closed");
+}
+
+#[test]
+fn inactive_or_unpaired_profiles_never_launch() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let token = root.pair("mint", "Default");
+    let open = |org| {
+        open_in_group_with(
+            &root.0,
+            org,
+            None,
+            "https://example.invalid",
+            None,
+            Duration::ZERO,
+            |_, _| panic!("An active pairing is required"),
+        )
+        .unwrap_err()
+    };
+    let unpaired = "Pair a Chrome profile in this organization first";
+    assert_eq!(open("rose"), unpaired);
+    exchange(
+        &root.0,
+        json!({"protocol":1,"action":"pause","token":token}),
+        now(),
+    )
+    .unwrap();
+    assert_eq!(open("mint"), "Selected Chrome profile is paused");
+    revoke(&root.0, "mint", "Default").unwrap();
+    assert_eq!(open("mint"), unpaired);
+}
+
+#[test]
+fn a_sent_link_is_not_reopened_when_confirmation_times_out() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    let (mut peer, _) = root.subscribe(&root.pair("mint", "Default"));
+    let error = open_in_group_with(
+        &root.0,
+        "mint",
+        None,
+        "https://example.invalid",
+        None,
+        Duration::ZERO,
+        |_, _| panic!("A delivered tab request must not be repeated"),
+    )
+    .unwrap_err();
+    assert!(error.contains("did not confirm"));
+    assert_eq!(read_frame(&mut peer).unwrap()["type"], "openUrl");
+    revoke(&root.0, "mint", "Default").unwrap();
 }

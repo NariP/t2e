@@ -448,14 +448,12 @@
   flex-direction: column;
   gap: 10px;
 }
-.bot-colors {
-  display: flex;
+.bot-settings fieldset.bot-tails,
+.bot-settings fieldset.bot-colors {
+  flex-direction: row;
   flex-wrap: wrap;
-  gap: 8px;
 }
-.bot-tails {
-  display: flex;
-  flex-wrap: wrap;
+.bot-settings fieldset.bot-tails {
   gap: 6px;
 }
 .bot-tails button {
@@ -514,7 +512,7 @@
 .bot-autonomy input {
   margin-top: 4px;
 }
-.bot-autonomy :is(span, [data-inline="span"]) {
+.bot-autonomy label > :is(span, [data-inline="span"]) {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -900,6 +898,8 @@
   min-width: 0;
 }
 .bots-shell-content > .tool-pane.bots-page {
+  flex: 1;
+  min-height: 0;
   padding: 24px 28px;
   overflow: auto;
 }
