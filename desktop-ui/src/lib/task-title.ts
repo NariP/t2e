@@ -21,5 +21,5 @@ export function taskTitle(title: string) {
     outside.length >= 4
       ? outside
       : inside.map(clean).find((s) => s.length >= 4) || outside || "작업";
-  return picked.length > 30 ? `${picked.slice(0, 30)}…` : picked;
+  return picked;
 }

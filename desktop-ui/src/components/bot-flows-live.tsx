@@ -175,7 +175,7 @@ export function TaskLine({
               └
             </span>
           )}
-          <b>{row.title}</b>
+          <b title={row.title}>{row.title}</b>
           {row.stage && <small>{row.stage}</small>}
         </span>
         {elapsed && <small className="task-line-time">{elapsed}</small>}

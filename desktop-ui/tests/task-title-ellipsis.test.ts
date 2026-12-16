@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { JSDOM } from "jsdom";
+import { promptTitle, rowTitle } from "../src/lib/task-list.ts";
+import { taskTitle } from "../src/lib/task-title.ts";
+import type { Session } from "../src/lib/workspace.ts";
+
+const restriction = "코드 수정·커밋·push·댓글·Slack 발송 금지";
+const request = "로그인 토큰 만료 원인을 추적하고 재발 방지책을 정리해 줘";
+
+test("taskTitle keeps the full cleaned Korean and English title", () => {
+  const title =
+    "로그인 화면의 Session Refresh 오류를 재현하고 브라우저를 다시 열었을 때의 복구 과정을 문서화하기";
+  assert.equal(taskTitle(`봇 · ${title} — 참고`), title);
+});
+
+test("promptTitle preserves the entire first task sentence", () => {
+  const task =
+    "모바일과 데스크톱에서 로그인 세션이 만료된 뒤 사용자가 작성 중이던 내용을 잃지 않고 다시 작업을 이어갈 수 있는지 확인해 줘";
+  assert.equal(promptTitle(`요청: ${task}. 다음 단계는 나중에 정해 줘.`), task);
+});
+
+test("promptTitle skips short limits and long prohibitions before the request", () => {
+  assert.equal(promptTitle(`분석만 한다. ${restriction}. ${request}`), request);
+  for (const ending of ["하지 마", "하지 않는다", "하지 말 것"]) {
+    assert.equal(promptTitle(`검토 결과를 외부 채널에 공유${ending}. ${request}`), request);
+  }
+});
+
+test("rowTitle recovers the task from the first public user message or supplied prompt", () => {
+  const session = {
+    title: restriction,
+    messages: [
+      { role: "user", internal: true, text: "내부 안내 메시지" },
+      { role: "user", text: `분석만 한다. ${request}` },
+    ],
+  } as Session;
+  assert.equal(rowTitle(session), request);
+  assert.equal(rowTitle(session, "Design the landing page"), "Design the landing page");
+});
+
+test("rowTitle keeps the entire cleaned restriction if no task is available", () => {
+  const title = "코드 수정·커밋·push·댓글·외부 서비스 배포·Slack 메시지 발송 금지";
+  const session = { title: `봇 · ${title}.` } as Session;
+  assert.equal(rowTitle(session, "분석만 한다."), title);
+});
+
+test("rowTitle keeps meaningful English and short titles", () => {
+  const title = "Design the landing page";
+  assert.equal(rowTitle({ title } as Session, request), title);
+  assert.equal(rowTitle({ title: "검토" } as Session), "검토");
+});
+
+test("the task title can shrink inside its grid cell and ellipsizes on a single line", (t) => {
+  const css = readFileSync(new URL("../src/components/bots.css", import.meta.url), "utf8");
+  const { window } = new JSDOM(`<style>${css}</style>
+    <button class="task-line-row"><span class="task-line-text"><b>${request}</b></span></button>`);
+  t.after(() => window.close());
+  function style(selector: string) {
+    const element = window.document.querySelector(selector);
+    assert.ok(element, selector);
+    return window.getComputedStyle(element);
+  }
+  const row = style(".task-line-row");
+  assert.equal(row.display, "grid");
+  assert.equal(row.gridTemplateColumns, "auto minmax(0, 1fr) auto");
+  assert.equal(style(".task-line-text").minWidth, "0px");
+  const title = style(".task-line-text b");
+  assert.equal(title.whiteSpace, "nowrap");
+  assert.equal(title.overflow, "hidden");
+  assert.equal(title.textOverflow, "ellipsis");
+});
+
+test("TaskLine exposes the same full title on hover", () => {
+  const source = readFileSync(
+    new URL("../src/components/bot-flows-live.tsx", import.meta.url),
+    "utf8",
+  );
+  const taskLine = source.split("export function TaskLine(")[1]?.split(/^}$/m)[0];
+  assert.ok(taskLine);
+  assert.match(taskLine, /<b title=\{row\.title\}>\{row\.title\}<\/b>/);
+});
