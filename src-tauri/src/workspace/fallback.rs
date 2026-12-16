@@ -462,8 +462,8 @@ pub(super) fn next_options(
     Ok(options)
 }
 
-#[tauri::command(rename = "workspace_run")]
-pub async fn run_with_recovery(
+#[tauri::command]
+pub async fn workspace_run(
     app: tauri::AppHandle,
     profile: tauri::State<'_, crate::profile::ProfileRoot>,
     request: Turn,
