@@ -124,6 +124,22 @@ pub(super) fn enroll(
     tx.commit().map_err(err)?;
     Ok(job)
 }
+pub(super) fn keep_request(
+    db: &Connection,
+    turn: &Turn,
+    options: &crate::workspace::Options,
+) -> Result<()> {
+    db.execute(
+        "UPDATE run_jobs SET record=json_set(record,'$.payload.text',?,'$.payload.options',json(?)) WHERE id=? AND json_extract(record,'$.state')='queued'",
+        params![
+            turn.text,
+            serde_json::to_string(options).map_err(err)?,
+            turn.request
+        ],
+    )
+    .map_err(err)?;
+    Ok(())
+}
 const LEASE: i64 = 1200;
 static LIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
@@ -203,12 +219,52 @@ fn active(db: &Connection, time: i64) -> Result<Vec<(String, Active)>> {
     }
     Ok(running)
 }
-pub fn close_left_running(db: &Connection) -> Result<()> {
+pub struct LeftQueued {
+    pub id: String,
+    pub thread: String,
+    pub queued_at: i64,
+    pub text: Option<String>,
+    pub options: Option<String>,
+}
+pub fn left_queued(db: &Connection) -> Result<Vec<LeftQueued>> {
     let mut stmt = db
-        .prepare("SELECT id FROM run_jobs WHERE json_extract(record,'$.state')='running'")
+        .prepare("SELECT id,thread,json_extract(record,'$.nextAt'),json_extract(record,'$.payload.text'),json_extract(record,'$.payload.options') FROM run_jobs WHERE json_extract(record,'$.state')='queued' ORDER BY rowid")
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(LeftQueued {
+                id: r.get(0)?,
+                thread: r.get(1)?,
+                queued_at: r.get(2)?,
+                text: r.get(3)?,
+                options: r.get(4)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(err)?;
+    Ok(rows)
+}
+pub fn forget_queued(db: &Connection, id: &str) -> Result<()> {
+    db.execute(
+        "DELETE FROM run_jobs WHERE id=? AND json_extract(record,'$.state')='queued'",
+        [id],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+pub fn close_left_running(db: &Connection) -> Result<()> {
+    close_left(db, "running")
+}
+pub fn close_left_queued(db: &Connection) -> Result<()> {
+    close_left(db, "queued")
+}
+fn close_left(db: &Connection, state: &str) -> Result<()> {
+    let mut stmt = db
+        .prepare("SELECT id FROM run_jobs WHERE json_extract(record,'$.state')=?")
         .map_err(err)?;
     let ids = stmt
-        .query_map([], |r| r.get::<_, String>(0))
+        .query_map([state], |r| r.get::<_, String>(0))
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
@@ -295,6 +351,9 @@ fn execute_bound(
         State::Queued => (),
         _ => return Err("Request already has a recorded execution. Check its status.".into()),
     }
+    if let Some(options) = options.filter(|_| delegated) {
+        keep_request(&db, turn, options)?;
+    }
     let _stop = crate::workspace::cancel::Run::begin(&turn.id)?;
     let claimed = loop {
         if let Some(job) = admit(&mut db, &turn.request, now())? {
@@ -319,7 +378,7 @@ fn execute_bound(
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(err)?;
             let registered=set_wait(&tx,&claimed,&target,minutes,now()).and_then(|_|{
-                if let Some(options)=options{super::resume::remember(&tx,&claimed.id,options)?;}
+                if let Some(options)=options{super::resume::remember(&tx,&claimed.id,options)?;super::resume::bind_root(&tx,&claimed.id,&turn.id,None)?;}
                 tx.execute("INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",params![turn.id,turn.text]).map_err(err)?;
                 tx.execute("INSERT INTO messages(thread,role,body) VALUES(?,'system','Waiting for the selected result')",[&turn.id]).map_err(err)?;
                 tx.commit().map_err(err)
@@ -765,15 +824,23 @@ pub(super) fn park_until(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
     crate::workspace::cancel::check()?;
-    cancel_waits(&tx, thread)?;
+    let earlier = super::resume::parked_root(&tx, thread)?;
+    drop_waits(&tx, thread)?;
     let id = watch_with_until(&tx, thread.to_owned(), target, minutes, until, time)?;
     super::resume::remember(&tx, &id, options)?;
+    super::resume::bind_root(&tx, &id, thread, earlier)?;
     tx.execute("UPDATE run_jobs SET record=json_set(record,'$.payload',json_object('reason',?)) WHERE id=?",params![reason,id]).map_err(err)?;
     tx.commit().map_err(err)?;
     CHANGED.1.notify_all();
     Ok(())
 }
 pub(crate) fn cancel_waits(tx: &Connection, thread: &str) -> Result<bool> {
+    let root = super::resume::parked_root(tx, thread)?;
+    let cancelled = drop_waits(tx, thread)?;
+    super::resume::abandon(tx, thread, root)?;
+    Ok(cancelled)
+}
+fn drop_waits(tx: &Connection, thread: &str) -> Result<bool> {
     let removed=tx.execute("DELETE FROM followups WHERE thread=? AND state IN ('ready','held') AND id IN (SELECT followup FROM wait_resumes WHERE followup IS NOT NULL)",[thread]).map_err(err)?;
     let mut earlier = tx
         .prepare("SELECT j.id FROM run_jobs j WHERE j.thread=? AND j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting'")
@@ -1242,6 +1309,12 @@ pub(super) fn cancel(db: &mut Connection, id: &str) -> Result<()> {
     if !matches!(job.state, State::Queued | State::Waiting) {
         return Err("Only a pending job may be cancelled".into());
     }
+    let root: Option<String> = tx
+        .query_row("SELECT root FROM wait_roots WHERE job=?", [id], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(err)?;
     kit::finish(
         &Selected { db: &tx, id },
         &job,
@@ -1254,6 +1327,7 @@ pub(super) fn cancel(db: &mut Connection, id: &str) -> Result<()> {
         [id],
     )
     .map_err(err)?;
+    super::resume::abandon(&tx, &job.scope, root)?;
     tx.commit().map_err(err)?;
     CHANGED.1.notify_all();
     Ok(())

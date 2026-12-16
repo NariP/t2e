@@ -1,0 +1,256 @@
+use super::{core, WaitFor};
+use crate::workspace::{
+    model::{self, delegation, followups, turn_with_options, Turn},
+    Options,
+};
+use rusqlite::{params, Connection};
+use serde_json::json;
+use std::path::Path;
+use tempfile::{tempdir, TempDir};
+
+struct Desk {
+    root: TempDir,
+    _folder: TempDir,
+    db: Connection,
+}
+fn options() -> Options {
+    serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap()
+}
+fn desk() -> Desk {
+    let root = tempdir().unwrap();
+    let folder = tempdir().unwrap();
+    let db = model::database(root.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Project','one',?)",
+        [folder.path().to_str().unwrap()],
+    )
+    .unwrap();
+    let definition =
+        json!({"name":"Planner","duty":"Plan","skills":[],"projects":["p"],"runner":null});
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','one');
+        INSERT INTO threads(id,space,title) VALUES('parent','bot','Plan');",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO bot_config(bot,definition,revision) VALUES('bot',?,1)",
+        [definition.to_string()],
+    )
+    .unwrap();
+    Desk {
+        root,
+        _folder: folder,
+        db,
+    }
+}
+impl Desk {
+    fn task(&self, key: &str) -> String {
+        delegation::create(&self.db, "parent", "p", "Build the page", key).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+    fn state(&self, key: &str) -> String {
+        self.db
+            .query_row("SELECT state FROM tasks WHERE request=?", [key], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    }
+    fn reports(&self) -> i64 {
+        self.db
+            .query_row(
+                "SELECT count(*) FROM messages WHERE thread='parent'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+    fn park(&mut self, child: &str, key: &str, at: i64) {
+        let turn = Turn {
+            id: child.into(),
+            request: key.into(),
+            text: "Build the page".into(),
+        };
+        let root = self.root.path().to_owned();
+        turn_with_options(&mut self.db, &turn, &options(), |_| {
+            wait(&root, child, at);
+            Ok("The build is running".into())
+        })
+        .unwrap();
+    }
+    fn reopen(&mut self) -> Vec<String> {
+        model::recover_after_restart(self.root.path()).unwrap()
+    }
+}
+fn wait(root: &Path, child: &str, at: i64) {
+    let mut db = model::database(root).unwrap();
+    core::park(
+        &mut db,
+        child,
+        &WaitFor::Timer { at },
+        Some(60),
+        &options(),
+        at - 100,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_task_that_waits_reports_only_its_final_result() {
+    let mut desk = desk();
+    let child = desk.task("job");
+    desk.park(&child, "job", 1000);
+    assert_eq!(desk.state("job"), "ready");
+    assert_eq!(desk.reports(), 0);
+    assert_eq!(delegation::archive_due(&desk.db, i64::MAX / 2).unwrap(), 0);
+    core::wake(&mut desk.db, 1001).unwrap();
+    let root = desk.root.path().to_owned();
+    followups::drain(
+        &mut desk.db,
+        &child,
+        |db, turn, opts| {
+            turn_with_options(db, turn, &opts, |_| {
+                wait(&root, &child, 2000);
+                Ok("Still building".into())
+            })
+        },
+        || {},
+    )
+    .unwrap();
+    assert_eq!(desk.state("job"), "ready");
+    core::wake(&mut desk.db, 2001).unwrap();
+    followups::drain(
+        &mut desk.db,
+        &child,
+        |db, turn, opts| turn_with_options(db, turn, &opts, |_| Ok("Build passed".into())),
+        || {},
+    )
+    .unwrap();
+    assert_eq!(desk.state("job"), "done");
+    let body: String = desk
+        .db
+        .query_row("SELECT body FROM messages WHERE thread='parent'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(body.contains("Build passed"), "{body}");
+}
+
+#[test]
+fn ending_a_wait_early_closes_the_task_and_tells_the_bot() {
+    for archive in [false, true] {
+        let mut desk = desk();
+        let child = desk.task("job");
+        desk.park(&child, "job", 1000);
+        if archive {
+            desk.db
+                .execute("UPDATE threads SET archived=1 WHERE id=?", [&child])
+                .unwrap();
+            core::wake(&mut desk.db, 1001).unwrap();
+        } else {
+            assert!(core::cancel_waits(&desk.db, &child).unwrap());
+        }
+        assert_eq!(desk.state("job"), "failed", "archive {archive}");
+        assert_eq!(desk.reports(), 1);
+    }
+}
+
+#[test]
+fn an_old_finished_task_is_not_archived_while_its_conversation_waits() {
+    let mut desk = desk();
+    let child = desk.task("job");
+    desk.db
+        .execute("UPDATE tasks SET state='done',finished=1", [])
+        .unwrap();
+    desk.park(&child, "later", 1000);
+    assert_eq!(delegation::next_archive_at(&desk.db).unwrap(), None);
+    assert_eq!(delegation::archive_due(&desk.db, 900_000).unwrap(), 0);
+    core::cancel_waits(&desk.db, &child).unwrap();
+    assert_eq!(delegation::archive_due(&desk.db, 900_000).unwrap(), 1);
+}
+
+#[test]
+fn a_task_still_waiting_for_a_seat_starts_after_the_app_reopens() {
+    let mut desk = desk();
+    let (fresh, old) = (desk.task("fresh"), desk.task("old"));
+    let at = core::now();
+    for (child, key, queued) in [(&fresh, "fresh", at - 60), (&old, "old", at - 7200)] {
+        let turn = Turn {
+            id: child.clone(),
+            request: key.into(),
+            text: "Build the page\n\nUse the worktree".into(),
+        };
+        core::enroll(
+            &mut desk.db,
+            &turn,
+            crate::onboarding::RunnerId::Codex,
+            true,
+            queued,
+        )
+        .unwrap();
+        core::keep_request(&desk.db, &turn, &options()).unwrap();
+    }
+    assert_eq!(desk.reopen(), vec![fresh.clone()]);
+    let next = followups::claim(&mut desk.db, &fresh).unwrap().unwrap();
+    assert_eq!(
+        (next.request.as_str(), next.text.as_str()),
+        ("fresh", "Build the page\n\nUse the worktree")
+    );
+    assert_eq!(desk.state("fresh"), "ready");
+    assert_eq!(desk.state("old"), "failed");
+    assert_eq!(desk.reports(), 1);
+    let queued: i64 = desk
+        .db
+        .query_row(
+            "SELECT count(*) FROM run_jobs WHERE json_extract(record,'$.state')='queued'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(queued, 0);
+}
+
+#[test]
+fn a_queued_message_returns_to_the_queue_when_the_app_closed_before_it_started() {
+    let mut desk = desk();
+    let child = desk.task("job");
+    desk.db
+        .execute("UPDATE tasks SET state='done',finished=1", [])
+        .unwrap();
+    followups::add(&desk.db, &child, "One more thing", options()).unwrap();
+    let claim = followups::claim(&mut desk.db, &child).unwrap().unwrap();
+    let turn = Turn {
+        id: child.clone(),
+        request: claim.request.clone(),
+        text: claim.text,
+    };
+    core::enroll(
+        &mut desk.db,
+        &turn,
+        crate::onboarding::RunnerId::Codex,
+        false,
+        core::now(),
+    )
+    .unwrap();
+    assert_eq!(desk.reopen(), vec![child.clone()]);
+    let again = followups::claim(&mut desk.db, &child).unwrap().unwrap();
+    assert_eq!(again.request, claim.request);
+}
+
+#[test]
+fn a_task_interrupted_long_ago_frees_its_bot_and_reports_once() {
+    let mut desk = desk();
+    let child = desk.task("job");
+    desk.db
+        .execute(
+            "INSERT INTO deliveries(request,thread,text,state) VALUES('job',?,'Build','submitted')",
+            params![child],
+        )
+        .unwrap();
+    assert!(desk.reopen().is_empty());
+    assert_eq!(desk.state("job"), "failed");
+    assert_eq!(desk.reports(), 1);
+    assert!(desk.reopen().is_empty());
+    assert_eq!(desk.reports(), 1);
+}

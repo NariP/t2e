@@ -849,6 +849,10 @@ fn saved_notes(db: &Connection, thread: &str) -> Result<String> {
 }
 pub const RESUME_PROMPT: &str = "앱이 다시 시작되면서 실행이 끊겼어요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 파일 상태를 확인해서 남은 일을 이어서 해 주세요.";
 const RESUME_NOTE: &str = "앱을 다시 켜서 하던 일을 이어서 진행해요.";
+const TASK_INTERRUPTED: &str =
+    "앱이 꺼져 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.";
+const WAIT_ENDED: &str =
+    "기다리던 중에 작업이 멈췄어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.";
 const RESUME_WINDOW: i64 = 30 * 60;
 const RESUME_LIMIT: usize = 8;
 static RESUMABLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -867,12 +871,91 @@ pub fn resume_failed(root: &Path, thread: &str, reason: &str) -> Result<()> {
         .map_err(error)?;
     Ok(())
 }
+pub(crate) fn running_root(db: &Connection, thread: &str) -> Result<Option<String>> {
+    if !table_exists(db, "restart_resume_links")? {
+        return Ok(None);
+    }
+    let request: Option<String> = db
+        .query_row(
+            "SELECT request FROM deliveries WHERE thread=? AND state='submitted' ORDER BY rowid DESC LIMIT 1",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    request
+        .map(|request| match fallback::root(db, thread, &request)? {
+            Some(root) => Ok(root),
+            None => decisions::root_request(db, thread, &request),
+        })
+        .transpose()
+}
+pub(crate) fn continue_root(
+    db: &Connection,
+    thread: &str,
+    followup: Option<i64>,
+    root: &str,
+) -> Result<()> {
+    if table_exists(db, "restart_resume_links")? {
+        db.execute(
+            "INSERT OR REPLACE INTO restart_resume_links(target,thread,root) SELECT request,?,? FROM followups WHERE id=?",
+            params![thread, root, followup],
+        )
+        .map_err(error)?;
+    }
+    Ok(())
+}
+pub(crate) fn close_parked(db: &Connection, thread: &str, root: &str) -> Result<()> {
+    if !table_exists(db, "restart_resume_links")? {
+        return Ok(());
+    }
+    crate::today::bots::autonomy::settle(db, root, "failed", false)?;
+    relay::report(db, thread, root, WAIT_ENDED, "failed")?;
+    delegation::report(db, thread, root, WAIT_ENDED, "failed")
+}
+fn restart_unstarted(db: &mut Connection, now: i64) -> Result<Vec<String>> {
+    let mut restarted = Vec::new();
+    for job in crate::jobs::left_queued(db)? {
+        if now - job.queued_at > RESUME_WINDOW {
+            continue;
+        }
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(error)?;
+        let mut kept = tx
+            .execute(
+                "UPDATE followups SET state='ready' WHERE thread=? AND request=? AND state='running'
+                 AND EXISTS(SELECT 1 FROM threads t WHERE t.id=followups.thread AND t.archived=0)",
+                params![job.thread, job.id],
+            )
+            .map_err(error)?;
+        if let (0, Some(text), Some(options)) = (kept, &job.text, &job.options) {
+            kept = tx
+                .execute(
+                    "INSERT INTO followups(thread,text,options,rank,request)
+                     SELECT t.id,?2,?3,coalesce((SELECT min(rank)-1 FROM followups WHERE thread=t.id),0),?4
+                     FROM threads t JOIN tasks k ON k.child=t.id
+                     WHERE t.id=?1 AND t.archived=0 AND k.request=?4 AND k.state='ready'",
+                    params![job.thread, text, options, job.id],
+                )
+                .map_err(error)?;
+        }
+        if kept > 0 {
+            crate::jobs::forget_queued(&tx, &job.id)?;
+            tx.commit().map_err(error)?;
+            restarted.push(job.thread);
+        }
+    }
+    crate::jobs::close_left_queued(db)?;
+    Ok(restarted)
+}
 pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
     if !root.join("workspace.sqlite3").is_file() {
         return Ok(vec![]);
     }
     let mut db = database(root)?;
     crate::jobs::close_left_running(&db)?;
+    let mut resumed = restart_unstarted(&mut db, chrono::Utc::now().timestamp())?;
     let reviews = table_exists(&db, "peer_reviews")?;
     let review = if reviews {
         "EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread=t.id)"
@@ -910,7 +993,6 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         *eligible && now - seen <= RESUME_WINDOW && settings.is_some()
     });
     rows.sort_by_key(|row| std::cmp::Reverse(row.3));
-    let mut resumed = Vec::new();
     for (thread, request, _, _, settings) in rows.into_iter().take(RESUME_LIMIT) {
         let saved: Value =
             serde_json::from_str(settings.as_deref().unwrap_or("{}")).map_err(error)?;
@@ -958,6 +1040,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         tx.commit().map_err(error)?;
         resumed.push(thread);
     }
+    delegation::close_orphans(&mut db, TASK_INTERRUPTED)?;
     if let Ok(mut list) = RESUMABLE.lock() {
         list.extend(resumed.iter().cloned());
     }
@@ -1220,13 +1303,10 @@ pub fn turn_with_options(
     {
         crate::organizations::run_records::record(&tx, &request.id, &root, text, body)?;
     }
-    crate::today::bots::autonomy::settle(
-        &tx,
-        &root,
-        status,
-        pending.is_some() || fallback.is_some(),
-    )?;
-    if pending.is_none() && fallback.is_none() {
+    let parked = status == "done" && crate::jobs::parked(&tx, &request.id, &root)?;
+    let unfinished = pending.is_some() || fallback.is_some() || parked;
+    crate::today::bots::autonomy::settle(&tx, &root, status, unfinished)?;
+    if !unfinished {
         relay::report(&tx, &request.id, &root, body, status)?;
         delegation::report(&tx, &request.id, &root, body, status)?;
     }

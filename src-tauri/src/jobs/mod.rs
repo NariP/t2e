@@ -13,9 +13,13 @@ pub use core::{
     acknowledge_interrupted_work, awaiting_user, close_left_running, format_interrupted_notice,
     interrupted_work_for_thread, wake_waiting_runs, with_options, with_slot, InterruptedWork,
 };
-pub(crate) use core::{cancel_waits, decision_denied, WaitFor, WaitPolicy};
+pub(crate) use core::{
+    cancel_waits, close_left_queued, decision_denied, forget_queued, left_queued, WaitFor,
+    WaitPolicy,
+};
 #[cfg(test)]
 use policy::{Active, Policy};
+pub(crate) use resume::parked;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -29,6 +33,8 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
+#[cfg(test)]
+mod task_wait_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

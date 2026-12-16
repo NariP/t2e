@@ -306,15 +306,58 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
     }
     Ok(())
 }
+const RESTING: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=tasks.child AND d.state='submitted')
+    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting')
+    OR EXISTS(SELECT 1 FROM followups f WHERE f.thread=tasks.child AND f.state IN ('ready','running','sending','held','awaiting_start'))";
+pub(super) fn close_orphans(db: &mut Connection, reason: &str) -> Result<()> {
+    let orphans: Vec<(String, String, String)> = {
+        let mut stmt = db
+            .prepare(&format!(
+                "SELECT child,request,coalesce((SELECT active FROM bot_design_reviews WHERE (design=child OR review=child) AND state IN ('checking','fixing')),request)
+                 FROM tasks WHERE state='ready' AND NOT({RESTING})
+                 AND NOT EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread=tasks.child AND q.state='pending')
+                 AND coalesce((SELECT d.state FROM deliveries d WHERE d.thread=tasks.child ORDER BY d.rowid DESC LIMIT 1),
+                     (SELECT json_extract(j.record,'$.state') FROM run_jobs j WHERE j.id=tasks.request))='uncertain'"
+            ))
+            .map_err(error)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(error)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(error)?;
+        rows
+    };
+    for (child, request, key) in orphans {
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(error)?;
+        if report(&tx, &child, &key, reason, "failed").is_ok() {
+            tx.commit().map_err(error)?;
+        } else {
+            drop(tx);
+            db.execute(
+                "UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=?",
+                [request],
+            )
+            .map_err(error)?;
+        }
+    }
+    Ok(())
+}
 pub fn archive_due(db: &Connection, at: i64) -> Result<usize> {
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     let cutoff = at.saturating_sub(1800);
-    let changed=tx.execute("UPDATE threads SET archived=1 WHERE archived=0 AND id IN (SELECT child FROM tasks WHERE state='done' AND finished<=?) AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=threads.id AND d.state='submitted')",[cutoff]).map_err(error)?;
+    let changed=tx.execute(&format!("UPDATE threads SET archived=1 WHERE archived=0 AND id IN (SELECT child FROM tasks WHERE state='done' AND finished<=? AND NOT({RESTING}))"),[cutoff]).map_err(error)?;
     tx.execute("UPDATE tasks SET state='archived' WHERE state='done' AND finished<=? AND EXISTS(SELECT 1 FROM threads t WHERE t.id=tasks.child AND t.archived=1)",[cutoff]).map_err(error)?;
     tx.commit().map_err(error)?;
     Ok(changed)
 }
 pub fn next_archive_at(db: &Connection) -> Result<Option<i64>> {
-    db.query_row("SELECT min(finished)+1800 FROM tasks WHERE state='done' AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=tasks.child AND d.state='submitted')",[],|r|r.get(0)).map_err(error)
+    db.query_row(
+        &format!("SELECT min(finished)+1800 FROM tasks WHERE state='done' AND NOT({RESTING})"),
+        [],
+        |r| r.get(0),
+    )
+    .map_err(error)
 }

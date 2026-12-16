@@ -13,6 +13,7 @@ pub(super) fn init(db: &Connection) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS async_results(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,kind TEXT NOT NULL,target TEXT NOT NULL,summary TEXT NOT NULL DEFAULT '',handled INTEGER NOT NULL DEFAULT 0,followup INTEGER UNIQUE REFERENCES followups(id) ON DELETE SET NULL,lease INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(thread,kind,target));
         CREATE INDEX IF NOT EXISTS async_pending ON async_results(handled) WHERE handled=0;
         CREATE TABLE IF NOT EXISTS wait_resumes(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,options TEXT NOT NULL,followup INTEGER UNIQUE,lease INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS wait_roots(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,root TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS wait_group_items(job TEXT NOT NULL REFERENCES run_jobs(id) ON DELETE CASCADE,idx INTEGER NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',outcome TEXT,PRIMARY KEY(job,idx));",
     )
     .map_err(err)?;
@@ -59,6 +60,55 @@ pub(super) fn seed_group(
     }
     Ok(())
 }
+const PARKED: &str = "SELECT r.root AS root,j.thread AS thread,j.rowid AS at FROM wait_roots r JOIN run_jobs j ON j.id=r.job
+    LEFT JOIN wait_resumes w ON w.job=r.job LEFT JOIN followups f ON f.id=w.followup
+    WHERE (j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting') OR f.state IN ('ready','held')";
+pub(super) fn parked_root(db: &Connection, thread: &str) -> Result<Option<String>> {
+    if !exists(db, "wait_roots")? || !exists(db, "followups")? {
+        return Ok(None);
+    }
+    db.query_row(
+        &format!("SELECT root FROM ({PARKED}) WHERE thread=? ORDER BY at DESC LIMIT 1"),
+        [thread],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(err)
+}
+pub(crate) fn parked(db: &Connection, thread: &str, root: &str) -> Result<bool> {
+    if !exists(db, "wait_roots")? {
+        return Ok(false);
+    }
+    db.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM ({PARKED}) WHERE thread=? AND root=?)"),
+        params![thread, root],
+        |r| r.get(0),
+    )
+    .map_err(err)
+}
+pub(super) fn bind_root(
+    db: &Connection,
+    job: &str,
+    thread: &str,
+    earlier: Option<String>,
+) -> Result<()> {
+    let root = match earlier {
+        Some(root) => Some(root),
+        None => crate::workspace::model::running_root(db, thread)?,
+    };
+    db.execute(
+        "INSERT OR REPLACE INTO wait_roots(job,root) VALUES(?,?)",
+        params![job, root.as_deref().unwrap_or(job)],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+pub(super) fn abandon(db: &Connection, thread: &str, root: Option<String>) -> Result<()> {
+    match root {
+        Some(root) => crate::workspace::model::close_parked(db, thread, &root),
+        None => Ok(()),
+    }
+}
 pub(super) fn remember(db: &Connection, job: &str, options: &Options) -> Result<()> {
     db.execute(
         "INSERT INTO wait_resumes(job,options) VALUES(?,?)",
@@ -78,8 +128,14 @@ pub(super) fn queue(db: &Connection, job: &str, thread: &str, summary: &str) -> 
         .map_err(err)?;
     if let Some(options) = opt {
         let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.archived=0 AND s.connected=1)",[thread],|r|r.get(0)).map_err(err)?;
+        let root: Option<String> = db
+            .query_row("SELECT root FROM wait_roots WHERE job=?", [job], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err)?;
         if !active {
-            return Ok(());
+            return abandon(db, thread, root);
         }
         let text = format!(
             "Continue the prior request using this wait receipt as reference data: {}",
@@ -97,6 +153,9 @@ pub(super) fn queue(db: &Connection, job: &str, thread: &str, summary: &str) -> 
             params![claim["id"].as_i64(), job],
         )
         .map_err(err)?;
+        if let Some(root) = root {
+            crate::workspace::model::continue_root(db, thread, claim["id"].as_i64(), &root)?;
+        }
     }
     Ok(())
 }
