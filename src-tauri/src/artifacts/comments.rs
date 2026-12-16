@@ -264,9 +264,23 @@ pub fn run(
                     json!({"comment_id":token(args,"comment_id")?,"message":message(args["message"].as_str())?}),
                 );
             }
-            let result = response(provider, &call, send)?;
-            if !write && !result["comments"].is_array() {
-                return Err("Figma returned an invalid comment list".into());
+            let mut result = response(provider, &call, send)?;
+            if !write {
+                let comments = result
+                    .get_mut("comments")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("Figma returned an invalid comment list")?;
+                let cutoff = chrono::Utc::now() - chrono::Duration::days(7);
+                comments.retain(|comment| {
+                    let resolved = comment["resolved_at"]
+                        .as_str()
+                        .is_some_and(|s| !s.trim().is_empty());
+                    let too_old = comment["created_at"]
+                        .as_str()
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                        .is_some_and(|created| created < cutoff);
+                    !resolved && !too_old
+                });
             }
             Ok(result)
         }

@@ -732,10 +732,8 @@ fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
     assert_eq!(response["nextPageToken"], "n");
 }
 
-#[test]
-fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
-    use super::manifest::Provider;
-    let plan = super::execution::HttpAction {
+fn comment_plan() -> super::execution::HttpAction {
+    super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
         oracle_cli: false,
@@ -749,7 +747,43 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
         body: None,
         etag: None,
         headers: vec![],
-    };
+    }
+}
+
+#[test]
+fn figma_collection_excludes_resolved_and_older_than_seven_days() {
+    let now = chrono::Utc::now();
+    let recent = (now - chrono::Duration::days(6)).to_rfc3339();
+    let old = (now - chrono::Duration::days(10)).to_rfc3339();
+    let response = super::comments::run(
+        &super::manifest::Provider::Figma,
+        &comment_plan(),
+        "collect",
+        &json!({"target":"Design123"}),
+        &mut |_| {
+            Ok(json!({"comments":[
+                {"id":"recent","created_at":recent,"resolved_at":null},
+                {"id":"resolved","created_at":recent,"resolved_at":recent},
+                {"id":"old","created_at":old},
+                {"id":"undated","resolved_at":" "},
+                {"id":"invalid","created_at":"unknown"}
+            ]}))
+        },
+    )
+    .unwrap();
+    let ids: Vec<_> = response["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["recent", "undated", "invalid"]);
+}
+
+#[test]
+fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
+    use super::manifest::Provider;
+    let plan = comment_plan();
     let page = "8288c24c-fb91-44bb-a637-c055110f74b5";
     for (provider, target, host) in [
         (Provider::Slack, "C123", "slack.com"),
