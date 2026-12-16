@@ -9,7 +9,11 @@
   ],
   "request": "Suggest the change for review.",
   "modelReply": "I proposed the role update for your review.",
-  "expectedPrompt": ["Suggest the change", "user must approve", "I can propose a role update."],
+  "expectedPrompt": [
+    "Suggest the change",
+    "Never approve for the user",
+    "I can propose a role update."
+  ],
   "expectedReply": "for your review",
   "expectedPending": 0,
   "expectedMemory": "",
