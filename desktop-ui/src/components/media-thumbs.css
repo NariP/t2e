@@ -51,8 +51,8 @@
   min-width: 96px;
   height: 180px;
 }
-.media-thumb-frame > img,
-.media-thumb-frame > video {
+.markdown .media-thumb .media-thumb-frame > img,
+.markdown .media-thumb .media-thumb-frame > video {
   display: block;
   width: auto;
   max-width: 280px;
@@ -95,8 +95,8 @@
   .media-thumb-missing {
     height: 140px;
   }
-  .media-thumb-frame > img,
-  .media-thumb-frame > video {
+  .markdown .media-thumb .media-thumb-frame > img,
+  .markdown .media-thumb .media-thumb-frame > video {
     max-width: 200px;
   }
 }
