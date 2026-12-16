@@ -180,6 +180,18 @@ test("bot_run help comes from the app declaration without stale steered claims a
   assert.doesNotMatch(handoff, /bot_run:|steered/);
 });
 
+test("every offered tool keeps the line that explains its own arguments", () => {
+  const inBotChat = declared.filter((tool) => tool.botChat);
+  for (const offered of [declared, inBotChat]) {
+    offerAsApp(offered.map((tool) => tool.name));
+    for (const { name, description } of offered) {
+      if (!description.startsWith(`${name}:`)) continue;
+      const usage = description.split(/(?<=[.!?])\s+/)[0];
+      assert.ok(toolHelp(name).instructions.startsWith(usage), name);
+    }
+  }
+});
+
 test("settings skips duplicate bridge approval for read queries and backend-approved changes", () => {
   offerAsApp(["settings"]);
   assert.equal(needsAppToolApproval("settings", {}), false);
