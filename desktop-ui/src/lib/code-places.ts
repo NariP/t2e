@@ -1,0 +1,54 @@
+import type { BotRow } from "./bots";
+import type { Project, Session, Workspace } from "./workspace";
+
+export type CodeScope = { sessionId?: string; projectId: string };
+export type CodePlace = CodeScope & { value: string; label: string };
+const RECENT_TASKS = 8;
+
+function owner(bots: BotRow[], projectId: string, session?: Session) {
+  return bots.find(
+    (bot) => bot.id === projectId || bot.id === session?.botId || bot.projectId === projectId,
+  );
+}
+
+function inScope(bot: BotRow, projects: Project[]) {
+  const scope = bot.scope ?? { kind: "projects", ids: [bot.projectId] };
+  if (scope.kind === "all") return projects;
+  if (scope.kind === "orgs") return projects.filter((p) => scope.orgs.includes(p.org));
+  return projects.filter((p) => scope.ids.includes(p.id));
+}
+
+export function codePlaces(
+  data: Workspace,
+  projectId: string,
+  sessionId: string | undefined,
+): { direct: CodeScope | null; places: CodePlace[] } {
+  const bots = data.bots ?? [];
+  const botIds = new Set(bots.map((bot) => bot.id));
+  const real = data.projects.filter((p) => !p.assistant && !botIds.has(p.id));
+  const names = new Map(real.map((p) => [p.id, p.name]));
+  if (names.has(projectId)) return { direct: { projectId, sessionId }, places: [] };
+
+  const current = data.sessions.find((s) => s.id === sessionId);
+  const bot = owner(bots, projectId, current);
+  const org = data.projects.find((p) => p.id === projectId)?.org ?? "all";
+  const projects = bot ? inScope(bot, real) : real.filter((p) => org === "all" || p.org === org);
+  const tasks = data.sessions
+    .filter((s) => bot && s.botId === bot.id && s.kind === "bot-task" && names.has(s.projectId))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, RECENT_TASKS);
+  const opened = current && names.has(current.projectId) ? [current] : [];
+  const sessions = [...new Map([...opened, ...tasks].map((s) => [s.id, s])).values()];
+  return {
+    direct: null,
+    places: [
+      ...sessions.map((s) => ({
+        value: `session:${s.id}`,
+        label: `${s.title} · ${names.get(s.projectId)}`,
+        sessionId: s.id,
+        projectId: s.projectId,
+      })),
+      ...projects.map((p) => ({ value: `project:${p.id}`, label: p.name, projectId: p.id })),
+    ],
+  };
+}
