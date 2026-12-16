@@ -116,6 +116,10 @@ export async function queueConversation(args: Record<string, unknown>) {
       request: args.clientMessageId,
       text: args.prompt,
       first: args.immediate === true,
+      ...(isProvider(args.provider) && {
+        provider: args.provider,
+        manualRunner: args.manualRunner === true,
+      }),
       attachments,
     },
   });

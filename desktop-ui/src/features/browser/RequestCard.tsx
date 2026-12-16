@@ -64,16 +64,13 @@ function HiddenTabStep({
   const [result, report] = useState("");
   const [error, fail] = useState("");
   const t = (en: string, kr: string) => (ko ? kr : en);
-  if (!tab) return null;
   if (!step)
     return (
       <p className="text-[13px] text-muted-foreground">
-        {t(
-          "Do this step yourself from Review page actions in the browser.",
-          "이 단계는 브라우저 화면의 '페이지 동작 검토'에서 직접 진행해 주세요.",
-        )}
+        {t("Use connected Chrome for this step.", "이 단계는 연결된 Chrome에서 진행해 주세요.")}
       </p>
     );
+  if (!tab) return null;
   async function run() {
     if (!step || !tab || busy || result) return;
     wait(true);
@@ -152,6 +149,7 @@ export function BrowserRequestCard({
     return <output>{t("Unsupported browser request", "지원하지 않는 브라우저 요청")}</output>;
   const draft = (text: string) => signals.uiRequest.send({ projectId, sessionId, text });
   const detail = details(request, ko);
+  const isChromeOnly = request.action === "chooseFile" || request.action === "publish";
   async function receipts() {
     if (!request) return;
     wait(true);
@@ -183,9 +181,11 @@ export function BrowserRequestCard({
         {browserSteps[request.action][ko ? 1 : 0]} · {request.url}
       </p>
       {detail && <p className="text-[13px] text-muted-foreground">{detail}</p>}
-      <Button onClick={() => signals.openChatLink.send({ url: request.url, org })}>
-        {t("Review proposed browser step", "제안한 브라우저 작업 검토")}
-      </Button>
+      {!isChromeOnly && (
+        <Button onClick={() => signals.openChatLink.send({ url: request.url, org })}>
+          {t("Review proposed browser step", "제안한 브라우저 작업 검토")}
+        </Button>
+      )}
       <HiddenTabStep key={source + org} request={request} org={org} ko={ko} onDraft={draft} />
       <PairedChrome
         org={org}

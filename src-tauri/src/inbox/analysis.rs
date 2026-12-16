@@ -184,7 +184,8 @@ pub(super) fn process(
         };
         let model = options.model().to_owned();
         let Ok(raw) = run(ctx, options) else { break };
-        let Ok(parsed) = serde_json::from_str::<Answers>(raw.trim()) else {
+        let Ok(parsed) = serde_json::from_str::<Answers>(crate::today::proposals::json_body(&raw))
+        else {
             continue;
         };
         let tx = db

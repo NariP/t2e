@@ -61,9 +61,11 @@ async function openHandoff() {
 const lines = createInterface({ input: process.stdin });
 try {
   for await (const line of lines) {
+    let callId;
     try {
       if (line.length > 65536) throw new Error("Simulator request is too long");
       const req = JSON.parse(line);
+      callId = req.callId;
       if (req.action === "handoff") await openHandoff();
       let output = await host.human(req);
       if (["handoff", "takeBack", "disconnect"].includes(req.action)) {
@@ -91,9 +93,9 @@ try {
         grants.set(req.id, grant);
         output = { ...session, grant, client: join(resources, "agent.mjs") };
       }
-      process.stdout.write(`${JSON.stringify({ ok: output })}\n`);
+      process.stdout.write(`${JSON.stringify({ callId, ok: output })}\n`);
     } catch (e) {
-      process.stdout.write(`${JSON.stringify({ error: e.message })}\n`);
+      process.stdout.write(`${JSON.stringify({ callId, error: e.message })}\n`);
     }
   }
 } finally {

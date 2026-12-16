@@ -9,8 +9,6 @@ pub enum Action {
     Receipts {},
     Link { started: f64, target: String },
     Button { started: f64, label: String },
-    ChooseFile { started: f64 },
-    Publish { started: f64, ticket: Uuid },
     Inspect {},
     Scroll { started: f64, direction: Direction },
     Search { started: f64, text: String },
@@ -45,10 +43,6 @@ pub(crate) fn page_run(
         let db = crate::workspace::model::database(&app.state::<crate::profile::ProfileRoot>().0)?;
         return receipts(&db, org);
     }
-    let ticket = match &action {
-        Action::Publish { ticket, .. } => Some(*ticket),
-        _ => None,
-    };
     let destination = match &action {
         Action::Link { target, .. } => {
             let next = web_url(target)?;
@@ -78,16 +72,12 @@ pub(crate) fn page_run(
         view.navigate(url).map_err(|e| e.to_string())?;
         return Ok(json!({"ok":true}));
     }
-    match ticket {
-        Some(ticket) => publish(
-            &crate::workspace::model::database(&app.state::<crate::profile::ProfileRoot>().0)?,
-            org,
-            ticket,
-            &expected.origin().ascii_serialization(),
-            perform,
-        ),
-        None => perform(),
+    let mut response = perform()?;
+    if let Some(fields) = response.as_object_mut() {
+        fields.remove("upload");
+        fields.remove("publish");
     }
+    Ok(response)
 }
 #[tauri::command]
 pub async fn browser_page(
@@ -110,38 +100,4 @@ pub(crate) fn receipts(db: &rusqlite::Connection, org: &str) -> Result<Value, St
     let mut q=db.prepare("SELECT origin,state,created FROM browser_publications WHERE org=? ORDER BY created DESC,rowid DESC LIMIT 30").map_err(|e|e.to_string())?;
     let list=q.query_map([org],|r|Ok(json!({"origin":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?}))).map_err(|e|e.to_string())?.collect::<rusqlite::Result<Vec<_>>>().map_err(|e|e.to_string())?;
     Ok(json!(list))
-}
-pub(super) fn publish(
-    db: &rusqlite::Connection,
-    org: &str,
-    ticket: Uuid,
-    origin: &str,
-    send: impl FnOnce() -> Result<Value, String>,
-) -> Result<Value, String> {
-    use rusqlite::{params, OptionalExtension};
-    table(db)?;
-    let id = ticket.to_string();
-    db.execute(
-        "DELETE FROM browser_publications WHERE created<unixepoch()-2592000",
-        [],
-    )
-    .map_err(|e| e.to_string())?;
-    let reserved=db.execute("INSERT OR IGNORE INTO browser_publications(ticket,org,origin,state)VALUES(?,?,?,'uncertain')",params![id,org,origin]).map_err(|e|e.to_string())?;
-    if reserved == 1 && send().is_ok_and(|v| v["submitted"] == true) {
-        db.execute(
-            "UPDATE browser_publications SET state='dispatched' WHERE ticket=?",
-            [&id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    let state: String = db
-        .query_row(
-            "SELECT state FROM browser_publications WHERE ticket=? AND org=? AND origin=?",
-            params![id, org, origin],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .ok_or("Receipt is unavailable")?;
-    Ok(json!({"state":state}))
 }

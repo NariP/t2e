@@ -1,1 +1,0 @@
-{"schemaVersion":1,"packageId":"65a68d91-4297-429a-b937-17eae5ab293f","name":"Mac app controls","version":"1.0.0","kind":"addon","panels":[{"id":"native-controls","title":"Mac app controls","entry":"panels/native.json"}],"headers":[],"scripts":[]}

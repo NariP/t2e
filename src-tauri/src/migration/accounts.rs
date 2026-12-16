@@ -55,6 +55,7 @@ pub fn preview(source: &Path) -> Result<(Vec<Metadata>, Vec<String>), String> {
             remaining.push(format!("{} ({kind} connection) — this connection type needs a new account in the destination organization.", text(4)?));
             continue;
         }
+        remaining.push(format!("Account {} ({}, {}) — reconnect in the destination organization. Passwords and keys are not imported.",text(4)?,text(3)?,text(1)?));
         found.push(Metadata {
             id: super::workspace::target_id("account", &text(0)?),
             source_org: text(1)?,

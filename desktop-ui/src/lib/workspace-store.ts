@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { create } from "zustand";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useHide, visibleWorkspace } from "./hide-mode";
 import { onChangeEventsReady, onHostEvent } from "./host-events";
@@ -6,6 +7,17 @@ import { createPollStore } from "./poll-store";
 import { signals } from "./signals";
 import { type Workspace, call, nativeWorkspace, remoteWorkspace } from "./workspace";
 import { type SyncResponse, createWorkspaceSync } from "./workspace-sync";
+const useRunFailures = create<Record<string, string>>(() => ({}));
+export function useRunError(thread?: string) {
+  const reason = useRunFailures((state) => (thread ? state[thread] : undefined));
+  function clear() {
+    if (!thread || !reason) return;
+    const next = { ...useRunFailures.getState() };
+    delete next[thread];
+    useRunFailures.setState(next, true);
+  }
+  return { reason, clear };
+}
 const empty: Workspace = { projects: [], sessions: [] };
 const interests = new Map<string, number>();
 const client = createWorkspaceSync((request) => call<SyncResponse>("workspace_sync", { request }));
@@ -29,7 +41,16 @@ export const workspaceStore = createPollStore(
   () => (document.hidden ? 10000 : 1000),
   true,
   {
-    on: (changed) => onHostEvent("t2e:workspace-changed", changed),
+    on: (changed) => {
+      const stop = onHostEvent("t2e:workspace-changed", changed);
+      const stopFailures = onHostEvent("t2e:run-error", ({ thread, reason }) =>
+        useRunFailures.setState({ [thread]: reason }),
+      );
+      return () => {
+        stopFailures();
+        stop();
+      };
+    },
     ready: onChangeEventsReady,
     slow: () => (document.hidden ? 120000 : 30000),
   },

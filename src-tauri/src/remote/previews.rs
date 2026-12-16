@@ -17,6 +17,23 @@ pub(crate) struct Payload {
     pub bytes: Arc<[u8]>,
     pub mime: &'static str,
 }
+fn media_type(name: &str, bytes: &[u8]) -> Option<&'static str> {
+    let mime = crate::storage::media::mime(name)?;
+    let matches = match mime {
+        "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "video/mp4" | "video/quicktime" | "audio/mp4" => {
+            bytes.get(4..8) == Some(b"ftyp") && bytes.len() >= 12
+        }
+        "video/webm" => bytes.starts_with(b"\x1a\x45\xdf\xa3"),
+        "audio/mpeg" => bytes.starts_with(b"ID3") || matches!(bytes,[0xff,b,..] if *b & 0xe0==0xe0),
+        "audio/wav" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"),
+        "audio/ogg" => bytes.starts_with(b"OggS"),
+        "audio/flac" => bytes.starts_with(b"fLaC"),
+        _ => false,
+    };
+    matches.then_some(mime)
+}
 impl Payload {
     pub fn file(path: &Path) -> Result<Self, String> {
         let name = path
@@ -60,7 +77,7 @@ impl Payload {
             {
                 "text/plain; charset=utf-8"
             }
-            _ => return Err("Choose a text, PDF, PNG, or JPEG document".into()),
+            _ => media_type(name, &bytes).ok_or("Unsupported preview format")?,
         };
         Ok(Self {
             bytes: bytes.into(),
@@ -294,12 +311,10 @@ pub(super) fn create(
     let file = outputs::checked_path(&folder, &item)?;
     let payload = Payload::file(&file)?;
     outputs::checked_path(&folder, &item)?;
-    let kind = if payload.mime.starts_with("text/") {
-        "text"
-    } else if payload.mime.starts_with("image/") {
-        "image"
-    } else {
-        "pdf"
+    let kind = match payload.mime.split_once('/') {
+        Some(("application", "pdf")) => "pdf",
+        Some((kind, _)) => kind,
+        None => return Err("Unsupported preview format".into()),
     };
     let now = super::store::unix_now();
     let mut bank = shared.lock().map_err(|_| "Preview service unavailable")?;
@@ -374,7 +389,7 @@ pub(super) fn remove(shared: &Shared, orgs: &[String], id: Uuid) -> Result<(), S
     let mut bank = shared.lock().map_err(|_| "Preview service unavailable")?;
     let snapshot = bank.0.get(&id).ok_or("Preview unavailable")?;
     if !orgs.contains(&snapshot.org) || snapshot.project.is_none() {
-        return Err("Preview unavailable".into());
+        return Err("Outside device scope".into());
     }
     bank.revoke(&id);
     Ok(())

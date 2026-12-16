@@ -35,7 +35,7 @@ export function createSimulator(drivers) {
     for (const [key, grant] of grants) if (grant.id === id) grants.delete(key);
   }
   return {
-    async human(req) {
+    async human({ callId: _callId, ...req }) {
       if (req.action === "list") return kit.list();
       if (!req.scope || typeof req.scope !== "string") throw new Error("Choose an organization.");
       if (req.action === "sessions") return kit.status(req.scope);

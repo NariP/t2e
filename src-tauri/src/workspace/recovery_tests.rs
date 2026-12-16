@@ -313,7 +313,10 @@ fn restarted_delegation_keeps_its_root_through_retry_and_reports_once() {
     .unwrap();
     db.execute("INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,'reading','',unixepoch())",params![child,task]).unwrap();
     drop(db);
-    assert_eq!(recover_after_restart(root.path()).unwrap(), [child.clone()]);
+    assert_eq!(
+        recover_after_restart(root.path()).unwrap(),
+        std::slice::from_ref(&child)
+    );
     let mut db = database(root.path()).unwrap();
     let resumed = followups::claim(&mut db, &child).unwrap().unwrap();
     assert_ne!(resumed.request, task);
@@ -597,4 +600,162 @@ fn bot_composer_preview_matches_the_next_run_without_changing_saved_returns() {
     );
     assert_eq!(db.total_changes(), before + 1);
     assert!(ask("plain", "claude", false).is_err());
+}
+
+fn p78_bot(db: &Connection) {
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Lead','org'),('p','project','Site','org');INSERT INTO threads(id,space,title) VALUES('chat','b','Chat');").unwrap();
+    db.execute(
+        "INSERT INTO bot_config(bot,definition)VALUES('b',?)",
+        [
+            json!({"name":"Lead","runner":"gemini","duty":"Plan","skills":[],"projects":[]})
+                .to_string(),
+        ],
+    )
+    .unwrap();
+}
+#[test]
+fn p78_a6_bot_default_restores_configured_runner() {
+    let home = tempdir().unwrap();
+    let db = database(home.path()).unwrap();
+    p78_bot(&db);
+    let turn = Turn {
+        id: "chat".into(),
+        request: "turn".into(),
+        text: "work".into(),
+    };
+    let preview = crate::workspace::model::query(
+        &db,
+        crate::workspace::model::Query::LeadRoute {
+            id: "chat".into(),
+            runner: Codex,
+            manual: false,
+        },
+    )
+    .unwrap();
+    let actual = fallback::next_options(&db, &turn, Options::builtin(Codex), false).unwrap();
+    assert_eq!(preview["runner"], "gemini");
+    assert_eq!(actual.runner, Gemini);
+    assert_eq!(preview["model"], actual.model());
+}
+#[test]
+fn p78_a7_followup_preserves_manual_runner() {
+    let home = tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    p78_bot(&db);
+    db.execute(
+        "INSERT INTO thread_run_settings VALUES('chat','previous',?)",
+        [json!({"runner":"claude","model":"old"}).to_string()],
+    )
+    .unwrap();
+    let request = uuid::Uuid::new_v4().to_string();
+    action(&mut db,json!({"kind":"queueSubmission","request":request,"thread":"chat","text":"go","first":false,"attachments":[],"provider":"codex","manualRunner":true})).unwrap();
+    drop(db);
+    let mut db = database(home.path()).unwrap();
+    let mut ran = false;
+    followups::drain(
+        &mut db,
+        "chat",
+        |_, _, opts| {
+            ran = true;
+            assert_eq!(opts.runner, Codex);
+            assert_eq!(opts.tier.as_deref(), Some("lead"));
+            Ok(())
+        },
+        || {},
+    )
+    .unwrap();
+    assert!(ran);
+}
+#[test]
+fn p78_a8_archived_parent_does_not_lose_design() {
+    for deletion in [false, true] {
+        let home = tempdir().unwrap();
+        let mut db = database(home.path()).unwrap();
+        p78_bot(&db);
+        let child = crate::workspace::model::delegation::create(&db, "chat", "p", "plan", "design")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let turn = Turn {
+            id: child.clone(),
+            request: "design".into(),
+            text: "plan".into(),
+        };
+        let mut options = Options::builtin(Codex);
+        options.tier = Some("design".into());
+        turn_with_options(&mut db, &turn, &options, |_| {
+            let other = database(home.path())?;
+            other
+                .execute(
+                    if deletion {
+                        "DELETE FROM threads WHERE id='chat'"
+                    } else {
+                        "UPDATE threads SET archived=1 WHERE id='chat'"
+                    },
+                    [],
+                )
+                .unwrap();
+            Ok("design answer".into())
+        })
+        .unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread=? AND (body='design answer' OR (role='system' AND body LIKE '%검토%'))",[&child],|r|r.get::<_,i64>(0)).unwrap(),2);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM bot_design_reviews", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}
+#[test]
+fn p78_a10_automatic_turns_do_not_count_as_repeat_requests() {
+    let home = tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    p78_bot(&db);
+    let key = || uuid::Uuid::new_v4().to_string();
+    let routine = key();
+    let bot = key();
+    db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES(?,'x','b','chat','p','review','review','plan','check','running')",[&bot]).unwrap();
+    db.execute(
+        "INSERT INTO restart_resume_links VALUES(?,'chat','root')",
+        [&routine],
+    )
+    .unwrap();
+    for request in [routine, bot, key()] {
+        let turn = Turn {
+            id: "chat".into(),
+            request,
+            text: "prepare".into(),
+        };
+        turn_with_options(
+            &mut db,
+            &turn,
+            &Options::builtin(Codex),
+            |_| Ok("ok".into()),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM proposal_activity", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn p78_a9_fallback_does_not_block_concurrent_writes() {
+    let home = tempdir().unwrap();
+    let mut db = database(home.path()).unwrap();
+    let turn = Turn {
+        id: conversation(&mut db),
+        request: "limited".into(),
+        text: "work".into(),
+    };
+    fallback::CHECK_WRITE.set(true);
+    let _ = turn_with_options(&mut db, &turn, &Options::builtin(Claude), |_| {
+        Err(USAGE_LIMIT.into())
+    });
+    assert!(!fallback::CHECK_WRITE.get());
 }

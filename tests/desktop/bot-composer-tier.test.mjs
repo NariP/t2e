@@ -89,3 +89,25 @@ test("the project and bot composer uses the same button gap as Today", async () 
   for (const head of spaced.filter((head) => head.startsWith(".work-compose >")))
     assert.ok(head.includes(":not(.compact-composebar)"), head);
 });
+
+test("an asynchronous run failure appears only in the affected chat", async (t) => {
+  const app = await botApp(t);
+  const h = helpers(app);
+  const s = screen(app);
+  const planner = (await h.act({ kind: "newBot", org: "personal", name: "Planner" })).id;
+  const reviewer = (await h.act({ kind: "newBot", org: "personal", name: "Reviewer" })).id;
+  const { sessionId: thread } = await h.control("personal", { kind: "openChat", bot: planner });
+  const { sessionId: other } = await h.control("personal", { kind: "openChat", bot: reviewer });
+  await s.openBot("Planner");
+  const fail = (id, reason) =>
+    app.view.emit("t2e:run-error", { thread: id, request: crypto.randomUUID(), reason });
+  fail(other, "unrelated failure");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(!s.text().includes("unrelated failure"));
+  fail(thread, "saving the result failed");
+  await until(() => s.text().includes("saving the result failed"), "run failure", 2500);
+  await s.openBot("Reviewer");
+  await until(() => s.text().includes("unrelated failure"), "other failure", 2500);
+  assert.ok(!s.text().includes("saving the result failed"));
+  assert.deepEqual(noErrors(app), []);
+});

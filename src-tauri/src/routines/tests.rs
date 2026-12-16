@@ -441,3 +441,110 @@ fn new_conversation_waits_for_the_other_run_in_its_folder() {
     db.execute_batch("DELETE FROM run_jobs").unwrap();
     assert_ne!(claim(&mut db, 101).unwrap().unwrap().turn.id, "thread");
 }
+
+#[test]
+fn p78_a5_follows_the_last_of_two_switches() {
+    let (_home, mut db) = setup();
+    let parent = save(&mut db, "org", None, spec("Parent", clock(100)), true).unwrap();
+    let then = save(
+        &mut db,
+        "org",
+        None,
+        spec("Then", after(&parent, "success")),
+        true,
+    )
+    .unwrap();
+    let id = claim(&mut db, 100).unwrap().unwrap().turn.request;
+    db.execute("INSERT INTO runner_switches VALUES(?1,'second','thread',?1),('second','final','thread',?1)",[&id]).unwrap();
+    for (request, state) in [
+        (id.as_str(), "failed"),
+        ("second", "failed"),
+        ("final", "succeeded"),
+    ] {
+        db.execute(
+            "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+            params![request, json!({"nextAt":0,"state":state}).to_string()],
+        )
+        .unwrap();
+        if request == "second" {
+            db.execute("INSERT INTO followups(thread,text,options,rank,request) VALUES('thread','resume','{}',0,'final')",[]).unwrap();
+            reconcile(&mut db, 105, false).unwrap();
+            assert_eq!(
+                db.query_row("SELECT status FROM routine_runs WHERE id=?", [&id], |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap(),
+                "waiting"
+            );
+            db.execute("DELETE FROM followups WHERE request='final'", [])
+                .unwrap();
+        }
+    }
+    reconcile(&mut db, 110, false).unwrap();
+    assert_eq!(claim(&mut db, 110).unwrap().map(|v| v.routine), Some(then));
+}
+#[test]
+fn p78_a13_wait_resumed_job_determines_failure() {
+    let (_home, mut db) = setup();
+    let parent = save(&mut db, "org", None, spec("Parent", clock(100)), true).unwrap();
+    let then = save(
+        &mut db,
+        "org",
+        None,
+        spec("Then", after(&parent, "failure")),
+        true,
+    )
+    .unwrap();
+    let id = claim(&mut db, 100).unwrap().unwrap().turn.request;
+    for (request, state) in [(id.as_str(), "succeeded"), ("wait", "waiting")] {
+        db.execute(
+            "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+            params![request, json!({"nextAt":0,"state":state}).to_string()],
+        )
+        .unwrap();
+    }
+    db.execute("INSERT INTO wait_roots VALUES('wait',?)", [&id])
+        .unwrap();
+    reconcile(&mut db, 110, false).unwrap();
+    assert_eq!(
+        db.query_row("SELECT status FROM routine_runs WHERE id=?", [&id], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "waiting"
+    );
+    db.execute(
+        "UPDATE run_jobs SET record=json_set(record,'$.state','succeeded') WHERE id='wait'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO restart_resume_links VALUES('final','thread',?)",
+        [&id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO run_jobs(id,thread,record) VALUES('final','thread',?)",
+        [json!({"nextAt":0,"state":"failed"}).to_string()],
+    )
+    .unwrap();
+    reconcile(&mut db, 120, false).unwrap();
+    assert_eq!(claim(&mut db, 120).unwrap().map(|v| v.routine), Some(then));
+}
+
+#[test]
+fn p78_a10_scheduled_prompt_is_not_a_user_repeat() {
+    let (_home, mut db) = setup();
+    save(&mut db, "org", None, spec("Routine", clock(100)), true).unwrap();
+    let run = claim(&mut db, 100).unwrap().unwrap();
+    crate::workspace::model::turn_with_options(&mut db, &run.turn, &run.spec.options, |_| {
+        Ok("ok".into())
+    })
+    .unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM proposal_activity", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}

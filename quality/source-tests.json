@@ -108,7 +108,7 @@
   {
     "suite": "node",
     "file": "tests/backend/flow-autonomy.test.mjs",
-    "name": "a flow proposed through the flow_propose tool stays a draft behind its card, retry repeats only its failed child, foreign projects and replay are rejected",
+    "name": "a flow proposed through the flow_propose tool stays a draft behind its card, retry continues only its failed child, foreign projects and replay are rejected",
     "ids": [
       "F03-13"
     ]
@@ -124,7 +124,7 @@
   {
     "suite": "node",
     "file": "tests/backend/proposal-scan.test.mjs",
-    "name": "daily review reads actual saved requests, announces suggestions in briefing text and saves only the explicitly chosen card as a draft",
+    "name": "daily review reads actual saved requests, announces suggestions in briefing text and opens only the explicitly chosen card as a filled routine",
     "ids": [
       "F03-15"
     ]
@@ -1212,7 +1212,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/run-activities.test.mjs",
-    "name": "an opened conversation shows the tool activity its runs reported, oldest first, and updates when a new one arrives",
+    "name": "only the latest request is shown and repeated commands stay distinct",
     "ids": [
       "F01-02"
     ]
@@ -1238,7 +1238,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/onboarding-guide.test.mjs",
-    "name": "deferring Chrome finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired",
+    "name": "deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired",
     "ids": [
       "AC-35",
       "N-01"
@@ -2102,7 +2102,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/conversation-fallback.test.mjs",
-    "name": "when the runner that took over is also at its limit the conversation stops there and says so",
+    "name": "Claude, Codex and Gemini each reach their limit once before the conversation stops",
     "ids": [
       "F01-18"
     ]
@@ -2238,7 +2238,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/connections.test.mjs",
-    "name": "F08-11 Google Calendar is connected with the chosen permission: read-only by default, and choosing edit asks the host for the edit scope",
+    "name": "F08-11 Google Calendar defaults to editing and requests the edit scope after switching back from read-only",
     "ids": [
       "F08-11"
     ]
@@ -2757,7 +2757,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/inbox.test.mjs",
-    "name": "inbox notices display timestamp and original link when present, omit link without valid URL, and record manual sync check time",
+    "name": "inbox notices display timestamp and original link when present, open saved URLs before service defaults, and record manual sync check time",
     "ids": [
       "F02-03",
       "F05-12"

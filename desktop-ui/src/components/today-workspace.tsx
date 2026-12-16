@@ -55,7 +55,7 @@ import {
   useWorkspaceProjects,
 } from "@/lib/use-workspace";
 import { type PermissionMode, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
-import { workspaceStore } from "@/lib/workspace-store";
+import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { ArrowRight, ArrowUp, FolderOpen, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
@@ -562,6 +562,7 @@ export function TodayWorkspace({
           .slice(0, 6);
   useAutoGrow(input, queueEdit.value ?? prompt);
   useAppToolEvents(assistant, true, open, pinMedia);
+  const runError = useRunError(assistantId);
   const submission = useSubmittedDraft(`today:${historyId || "all"}`, data.assistantSessions);
   const conversation =
     !!assistant?.messages.length || !!submission.pending.length || !!submission.failedItems.length;
@@ -588,6 +589,7 @@ export function TodayWorkspace({
     const { text } = draft;
     stick.current = true;
     setBusy(true);
+    runError.clear();
     setError("");
     const clientMessageId = submission.begin(draft, assistant);
     if (typeof input === "string") {
@@ -629,6 +631,8 @@ export function TodayWorkspace({
             sessionId: assistant.id,
             clientMessageId,
             prompt: text,
+            provider: engine,
+            manualRunner: !!assistantId && chosenRunnerThread.current === assistantId,
             immediate,
             attachments,
           });
@@ -911,9 +915,9 @@ export function TodayWorkspace({
           >
             <CompactionNotice session={assistant} />
             {route.error && <p role="alert">{route.error}</p>}
-            {error && (
+            {(error || runError.reason) && (
               <p className="attachment-error" role="alert">
-                {error}
+                {error || runError.reason}
               </p>
             )}
             {quote && assistant && !queueEdit.editing && (

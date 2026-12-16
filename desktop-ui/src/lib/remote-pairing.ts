@@ -1,6 +1,8 @@
 import { useLayoutEffect, useState } from "react";
+import { errorMessage } from "./error-text";
 import { normalizeRemoteOrganizations } from "./host-commands";
 import { organizationName } from "./orgs";
+import { writeStored } from "./stored";
 import { RemoteRpcError, remoteCall } from "./workspace";
 
 export function usePairingCode() {
@@ -53,4 +55,26 @@ export async function deviceIdentity(): Promise<Identity> {
     expires: row.expires,
     organizations,
   };
+}
+
+export function updateLocation(project: string, session = "") {
+  const url = new URL(location.href);
+  if (project) url.searchParams.set("project", project);
+  else url.searchParams.delete("project");
+  if (session) url.searchParams.set("session", session);
+  else url.searchParams.delete("session");
+  window.history.replaceState(null, "", url);
+  if (session) writeStored("t2e.remote.lastConversation", url.search);
+}
+
+export function phoneError(error: unknown, fallback: string) {
+  if (error instanceof RemoteRpcError && error.status === 400) {
+    return errorMessage(error, fallback, /[가-힣]/u.test(error.message) ? "ko" : "en");
+  }
+  return errorMessage(error, fallback);
+}
+export function actionError(error: unknown) {
+  return error instanceof TypeError
+    ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
+    : phoneError(error, "Mac에서 요청을 처리하지 못했어요.");
 }

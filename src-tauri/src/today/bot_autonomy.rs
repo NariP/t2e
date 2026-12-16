@@ -38,7 +38,7 @@ pub fn finished(
         FROM threads t JOIN spaces b ON b.id=t.space JOIN threads c ON c.id=?1 JOIN spaces p ON p.id=c.space
         LEFT JOIN thread_run_settings r ON r.thread=c.id LEFT JOIN bot_auto a ON a.id=?2
         LEFT JOIN bot_renderer_settings x ON x.bot=b.id
-        WHERE t.id=?3 AND b.kind='bot' AND b.connected=1 AND p.org=b.org AND p.connected=1 AND coalesce(x.paused,0)=0
+        WHERE t.id=?3 AND t.archived=0 AND b.kind='bot' AND b.connected=1 AND p.org=b.org AND p.connected=1 AND coalesce(x.paused,0)=0
         AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=?2)",params![child,key,parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
     let Some((bot, org, project, tier)) = ctx else {
         return Ok(false);
@@ -146,8 +146,8 @@ pub fn gates(db: &Connection, org: &str, bot: &str) -> Result<Value> {
 pub fn approve(db: &Connection, org: &str, bot: &str, id: &str, yes: bool) -> Result<()> {
     let projects = definition(db, org, bot)?.projects;
     let n=db.execute("UPDATE bot_auto SET state=?1 WHERE id=?2 AND bot=?3 AND state='gated'
-        AND EXISTS(SELECT 1 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot
-            WHERE c.bot=?3 AND c.autonomous=1 AND coalesce(x.paused,0)=0)
+        AND (?1='stopped' OR EXISTS(SELECT 1 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot
+            WHERE c.bot=?3 AND c.autonomous=1 AND coalesce(x.paused,0)=0))
         AND EXISTS(SELECT 1 FROM spaces s WHERE s.id=bot_auto.project AND s.org=?4 AND s.connected=1)
         AND (json_array_length(?5)=0 OR project IN (SELECT value FROM json_each(?5)))",
         params![if yes{"ready"}else{"stopped"},id,bot,org,json!(projects).to_string()]).map_err(err)?;

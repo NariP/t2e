@@ -194,6 +194,15 @@ pub fn respond(
     db: &mut Connection,
     input: &Request,
     hidden: &[String],
+    answer: impl FnMut(&str) -> Result<String>,
+) -> Result<()> {
+    respond_started(db, input, hidden, || {}, answer)
+}
+pub(crate) fn respond_started(
+    db: &mut Connection,
+    input: &Request,
+    hidden: &[String],
+    started: impl FnOnce(),
     mut answer: impl FnMut(&str) -> Result<String>,
 ) -> Result<()> {
     install(db)?;
@@ -209,6 +218,7 @@ pub fn respond(
     let Some(guard) = begin(db, input)? else {
         return Ok(());
     };
+    started();
     let mut outputs: Vec<(String, String)> = vec![];
     let result = (|| {
         if input.kind == Kind::Meeting {
@@ -351,40 +361,48 @@ pub async fn today_dialogue(
     options: Options,
 ) -> Result<()> {
     let path = root.0.clone();
+    tauri::async_runtime::spawn_blocking(move || run_dialogue(path, app, request, options, || {}))
+        .await
+        .map_err(err)?
+}
+
+pub(crate) fn run_dialogue(
+    path: std::path::PathBuf,
+    app: AppHandle,
+    request: Request,
+    options: Options,
+    started: impl FnOnce(),
+) -> Result<()> {
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
     let options = options.with_tier(&path, "light");
-    tauri::async_runtime::spawn_blocking(move || {
-        let hidden = privacy(&path, &request.organization)?;
-        let mut db = database(&path)?;
-        respond(&mut db, &request, &hidden, |prompt| {
-            let sub = Turn {
-                id: request.thread.clone(),
-                request: uuid::Uuid::new_v4().to_string(),
-                text: "Today assistant response".into(),
-            };
-            let mut output = None;
-            crate::jobs::with_slot(&path, &sub, options.runner, false, || {
-                let _guard = crate::storage::local_work(&app);
-                output = Some(workspace::execute(
-                    &path,
-                    RunContext {
-                        prompt: prompt.into(),
-                        cwd: None,
-                        agent: None,
-                    },
-                    options.clone(),
-                    &app,
-                    &sub,
-                )?);
-                Ok(())
-            })?;
-            output.ok_or("No response was recorded.".into())
-        })
+    let hidden = privacy(&path, &request.organization)?;
+    let mut db = database(&path)?;
+    respond_started(&mut db, &request, &hidden, started, |prompt| {
+        let sub = Turn {
+            id: request.thread.clone(),
+            request: uuid::Uuid::new_v4().to_string(),
+            text: "Today assistant response".into(),
+        };
+        let mut output = None;
+        crate::jobs::with_slot(&path, &sub, options.runner, false, || {
+            let _guard = crate::storage::local_work(&app);
+            output = Some(workspace::execute(
+                &path,
+                RunContext {
+                    prompt: prompt.into(),
+                    cwd: None,
+                    agent: None,
+                },
+                options.clone(),
+                &app,
+                &sub,
+            )?);
+            Ok(())
+        })?;
+        output.ok_or("No response was recorded.".into())
     })
-    .await
-    .map_err(err)?
 }
 
 #[derive(Serialize)]

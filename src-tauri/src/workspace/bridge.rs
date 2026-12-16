@@ -840,7 +840,10 @@ pub fn steer(root: &Path, db: &Connection, thread: &str, id: i64) -> Result<bool
     };
     let claimed: Option<(String, String, String)> = db
         .query_row(
-            "UPDATE followups SET state='sending' WHERE thread=?1 AND id=?2 AND state='ready' AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state='sending') RETURNING request,text,options",
+            "UPDATE followups SET state='sending' WHERE thread=?1 AND id=?2 AND state='ready'
+               AND NOT EXISTS(SELECT 1 FROM renderer_queue_submissions q JOIN thread_run_settings s ON s.thread=q.thread
+                  WHERE q.thread=?1 AND q.row_id=?2 AND json_extract(q.body,'$.provider')<>json_extract(s.settings,'$.runner'))
+               AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state='sending') RETURNING request,text,options",
             params![thread, id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -902,6 +905,9 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
                 )
                 .map_err(|e| e.to_string())?;
                 let message = tx.last_insert_rowid();
+                if client != request {
+                    crate::today::proposals::note(&tx, message, chrono::Utc::now().timestamp())?;
+                }
                 if let Ok(options) = serde_json::from_str::<super::Options>(&options) {
                     super::model::link_attachments(
                         &tx,

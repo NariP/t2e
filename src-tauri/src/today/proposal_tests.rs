@@ -379,3 +379,25 @@ fn light_tier_judges_today_evidence_and_names_the_proposal() {
     let proposals = pending(&db, "personal", &[]).unwrap();
     assert_eq!(proposals[0].title, "월별 합계");
 }
+
+#[test]
+fn p78_a10_previous_automatic_entries_are_excluded_from_candidates() {
+    let root = tempfile::tempdir().unwrap();
+    let db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T')").unwrap();
+    for day in 1..=3 {
+        let request = uuid::Uuid::new_v4().to_string();
+        db.execute(
+            "INSERT INTO restart_resume_links VALUES(?,'t','root')",
+            [&request],
+        )
+        .unwrap();
+        db.execute("INSERT INTO messages(thread,role,body,request)VALUES('t','user','Continue the prior request',?)",[&request]).unwrap();
+        db.execute(
+            "INSERT INTO proposal_activity VALUES(?,?)",
+            params![db.last_insert_rowid(), at(day, 9)],
+        )
+        .unwrap();
+    }
+    assert!(candidates(&db, "org", 0).unwrap().is_empty());
+}

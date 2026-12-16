@@ -236,6 +236,13 @@ impl Options {
         }
         Ok(self)
     }
+    pub(crate) fn flow_step(&self, root: &Path, tier: &str) -> Self {
+        if self.tier.is_some() && self.custom_provider_id.is_none() {
+            self.fresh().with_tier(root, tier)
+        } else {
+            self.clone().with_tier(root, tier)
+        }
+    }
     pub(crate) fn with_tier(self, root: &Path, tier: &str) -> Self {
         #[cfg(not(test))]
         let readiness = model::fallback::LocalRunnerReadiness;
@@ -459,7 +466,7 @@ fn execute_agent(
     finished.meter.save(&database(root)?, &turn.id)?;
     Ok(finished.reply.trim().to_owned())
 }
-fn validate_model(model: &str) -> Result<(), String> {
+pub(crate) fn validate_model(model: &str) -> Result<(), String> {
     if model.len() <= 150
         && model
             .bytes()
@@ -653,6 +660,7 @@ pub async fn workspace_run<R: TurnRuntime>(
                 validate_model(&options.model)?;
             }
             let _lock = reserve_thread::<R>(&root, &request.id)?;
+            let _maintenance = crate::storage::maintenance::execution(&root, &request.id)?;
             let db = database(&root)?;
             let delegated = model::delegation::is_task(&db, &request.id, &request.request)?;
             if !delegated {
@@ -701,6 +709,7 @@ pub(crate) fn run_locally<R: TurnRuntime>(
     delegated: bool,
 ) -> Result<(), String> {
     let _lock = reserve_thread::<R>(root, &request.id)?;
+    let _maintenance = crate::storage::maintenance::execution(root, &request.id)?;
     run_reserved(app, root, request, options, delegated, &mut None)
 }
 fn run_reserved<R: TurnRuntime>(
@@ -841,6 +850,7 @@ pub async fn workspace_drain<R: TurnRuntime>(
                 let _ = tx.send(Ok(()));
             }
             lock.lock().map_err(|e| e.to_string())?;
+            let _maintenance = crate::storage::maintenance::execution(&root, &id)?;
             model::followups::recover(&db, &id)?;
             loop {
                 model::followups::drain(

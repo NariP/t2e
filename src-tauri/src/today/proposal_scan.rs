@@ -33,14 +33,7 @@ pub(super) fn judge_with(
         },
         options,
     )?;
-    serde_json::from_str(
-        reply
-            .trim()
-            .trim_start_matches("```json")
-            .trim_end_matches("```")
-            .trim(),
-    )
-    .map_err(err)
+    serde_json::from_str(json_body(&reply)).map_err(err)
 }
 
 fn known(db: &Connection, org: &str, item: &Candidate, key: &str) -> Result<bool> {

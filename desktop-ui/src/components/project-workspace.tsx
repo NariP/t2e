@@ -54,7 +54,7 @@ import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
 import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useWorkspaceError } from "@/lib/use-workspace";
-import { workspaceStore } from "@/lib/workspace-store";
+import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
 import {
@@ -551,6 +551,7 @@ export function ProjectWorkspace({
     (data) => (awaiting ? data.sessions.filter((s) => s.projectId === shownProjectId) : noSessions),
     (a, b) => paused || sameList(a, b),
   );
+  const runError = useRunError(session?.id);
   const submission = useSubmittedDraft(draftKey, landing);
   if (awaiting !== submission.pending.length > 0) setAwaiting(submission.pending.length > 0);
   const follow = useTranscriptFollow(
@@ -640,6 +641,7 @@ export function ProjectWorkspace({
     }
     if (!submission.claim()) return;
     setSending(true);
+    runError.clear();
     setError("");
     const draft = retry ?? {
       text: withQuote(slash.prepare(prompt), quote),
@@ -662,6 +664,9 @@ export function ProjectWorkspace({
             sessionId: session.id,
             clientMessageId,
             prompt: draft.text,
+            provider,
+            manualRunner: chosenRunnerThread.current === session.id,
+            ...bot?.send,
             immediate,
             attachments,
           });
@@ -852,9 +857,9 @@ export function ProjectWorkspace({
         )}
 
         {route.error && <p role="alert">{route.error}</p>}
-        {error && (
+        {(error || runError.reason) && (
           <div role="alert" className="workspace-error">
-            {error}
+            {error || runError.reason}
           </div>
         )}
         <div className="work-layout">

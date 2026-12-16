@@ -115,7 +115,7 @@ fn basic(db: &Connection, org: &str, id: &str) -> Result<(String, String)> {
     )
     .map_err(|_| "Choose a bot in this organization.".into())
 }
-fn definition(db: &Connection, org: &str, id: &str) -> Result<Definition> {
+pub(crate) fn definition(db: &Connection, org: &str, id: &str) -> Result<Definition> {
     let (name, _) = basic(db, org, id)?;
     let raw: Option<String> = db
         .query_row("SELECT definition FROM bot_config WHERE bot=?", [id], |r| {

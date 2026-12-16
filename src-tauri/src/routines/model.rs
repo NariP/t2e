@@ -117,8 +117,8 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     }
     let scoped: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND org=? AND kind IN ('project','today'))",
-            params![spec.project, org],
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND org=? AND (kind IN ('project','today') OR (kind='bot' AND ? IS NOT NULL)))",
+            params![spec.project, org, spec.thread],
             |r| r.get(0),
         )
         .map_err(err)?;
@@ -558,17 +558,27 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
             |r| r.get(0),
         )
         .map_err(err)?;
-    let resumed = if has_resumes {
-        "(SELECT f.state FROM wait_resumes w JOIN followups f ON f.id=w.followup WHERE w.job=q.id)"
+    let sql = if has_jobs && has_resumes {
+        "WITH RECURSIVE paths(root,request,thread) AS (
+            SELECT id,id,thread FROM routine_runs WHERE status IN ('submitted','waiting')
+            UNION SELECT p.root,s.target,p.thread FROM paths p JOIN runner_switches s ON s.source=p.request AND s.thread=p.thread
+            UNION SELECT p.root,w.job,p.thread FROM paths p JOIN wait_roots w ON w.root=p.request
+            UNION SELECT p.root,r.target,p.thread FROM paths p JOIN restart_resume_links r ON r.root=p.request AND r.thread=p.thread
+        ), latest(root,job) AS (
+            SELECT p.root,max(j.rowid) FROM paths p LEFT JOIN run_jobs j ON j.id=p.request AND j.thread=p.thread GROUP BY p.root
+        )
+        SELECT l.root,json_extract(j.record,'$.state'),
+           (SELECT f.state FROM paths p JOIN followups f ON f.thread=p.thread AND
+              (f.request=p.request OR f.id=(SELECT followup FROM wait_resumes WHERE job=p.request))
+             WHERE p.root=l.root AND (f.state<>'failed' OR p.request=j.id OR NOT EXISTS(SELECT 1 FROM run_jobs WHERE id=p.request))
+             ORDER BY f.state='failed',f.id DESC LIMIT 1)
+          FROM latest l LEFT JOIN run_jobs j ON j.rowid=l.job"
+    } else if has_jobs {
+        "SELECT q.id,json_extract(j.record,'$.state'),NULL FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.status IN ('submitted','waiting')"
     } else {
-        "NULL"
+        "SELECT id,NULL,NULL FROM routine_runs WHERE status IN ('submitted','waiting')"
     };
-    let sql = if has_jobs {
-        format!("SELECT q.id,json_extract(j.record,'$.state'),{resumed} FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.status IN ('submitted','waiting')")
-    } else {
-        "SELECT id,NULL,NULL FROM routine_runs WHERE status IN ('submitted','waiting')".to_owned()
-    };
-    let mut stmt = tx.prepare(&sql).map_err(err)?;
+    let mut stmt = tx.prepare(sql).map_err(err)?;
     let rows = stmt
         .query_map([], |r| {
             Ok((
@@ -583,11 +593,11 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
     drop(stmt);
     for (id, state, resumed) in rows {
         match (state.as_deref(), resumed.as_deref()) {
-            (Some("succeeded"), Some("ready" | "running")) | (Some("waiting"), _) => {
+            (_, Some("ready" | "running" | "held" | "sending")) | (Some("waiting"), _) => {
                 tx.execute("UPDATE routine_runs SET status='waiting' WHERE id=?", [id])
                     .map_err(err)?;
             }
-            (Some("succeeded"), Some("failed")) => complete(
+            (_, Some("failed")) => complete(
                 &tx,
                 &id,
                 "failed",

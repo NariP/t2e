@@ -30,7 +30,8 @@ fn a_step_that_asks_the_user_pauses_the_flow_and_continues_from_the_same_task() 
         home.path(),
         "parent",
         act(json!({"op":"approve","id":id,"rev":body(&db, id)["rev"]})),
-        |turn, _| {
+        |turn, options| {
+            assert_eq!(options.tier.as_deref(),Some("build"));
             runs.push((turn.id.clone(), turn.request.clone()));
             model::database(home.path()).unwrap().execute(
                 "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask',?1,?2,?2,'question','Which tone?','[]','{}')",
@@ -41,6 +42,7 @@ fn a_step_that_asks_the_user_pauses_the_flow_and_continues_from_the_same_task() 
         },
     )
     .unwrap();
+    assert!(!advance::due(&db).unwrap().0);
     let paused = body(&db, id);
     assert_eq!(paused["state"], "waiting");
     assert_eq!(paused["steps"][0]["state"], "running");
@@ -92,35 +94,27 @@ fn completed_task_with_an_unsettled_delivery_defers_the_next_step() {
         }
         Ok(())
     };
-    for op in ["approve", "resume"] {
-        handle(
-            home.path(),
-            "parent",
-            act(json!({"op":op,"id":id,"rev":body(&db,id)["rev"]})),
-            &mut run,
-        )
-        .unwrap();
-        assert_eq!(body(&db, id)["state"], "waiting");
-    }
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":body(&db,id)["rev"]})),
+        &mut run,
+    )
+    .unwrap();
+    assert_eq!(body(&db, id)["state"], "running");
+    assert!(advance::due(&db).unwrap().1.is_empty());
     db.execute("UPDATE deliveries SET thread='parent'", [])
         .unwrap();
-    handle(
-        home.path(),
-        "parent",
-        act(json!({"op":"resume","id":id,"rev":body(&db,id)["rev"]})),
-        &mut run,
-    )
-    .unwrap();
-    assert_eq!(body(&db, id)["state"], "waiting");
+    assert!(advance::due(&db).unwrap().1.is_empty());
     db.execute("UPDATE deliveries SET state='done'", [])
         .unwrap();
-    handle(
-        home.path(),
-        "parent",
-        act(json!({"op":"resume","id":id,"rev":body(&db,id)["rev"]})),
-        &mut run,
-    )
-    .unwrap();
+    let reopened = model::database(home.path()).unwrap();
+    let (_, actions) = advance::due(&reopened).unwrap();
+    assert_eq!(actions.len(), 1);
+    for (thread, action) in actions {
+        handle(home.path(), &thread, action, &mut run).unwrap();
+    }
+    assert!(!advance::due(&reopened).unwrap().0);
     assert_eq!(runs, 2);
     assert_eq!(body(&db, id)["state"], "done");
 }
@@ -281,4 +275,53 @@ fn persistent_failure_stops_after_one_retry_without_waking_or_starting_dependent
     assert_eq!(body(&db, id)["state"], "failed");
     assert_eq!(body(&db, id)["steps"][1]["state"], "pending");
     assert_eq!(model::followups::list(&db, "parent").unwrap(), json!([]));
+}
+
+#[test]
+fn p78_a4_inherited_lead_model_yields_to_design_then_review() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    let id = Uuid::new_v4();
+    let act = |v| serde_json::from_value(v).unwrap();
+    handle(home.path(),"parent",act(json!({"op":"propose","id":id,"draft":{"title":"Release","steps":[{"kind":"design","title":"Draft","project":"p"}]},"options":{"runner":"claude","model":"lead-picked","tier":"lead"}})),|_,_|panic!()).unwrap();
+    let mut tiers = Vec::new();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":body(&db,id)["rev"]})),
+        |turn, opts| {
+            assert_ne!(opts.model(), "lead-picked");
+            tiers.push(opts.tier.unwrap());
+            model::delegation::report(&db, &turn.id, &turn.request, "ok", "done")
+        },
+    )
+    .unwrap();
+    assert_eq!(tiers, ["design", "review"]);
+    assert!(!advance::due(&db).unwrap().0);
+}
+
+#[test]
+fn a_flow_waits_quietly_until_its_bot_has_a_free_seat() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    for key in ["one", "two", "three"] {
+        model::delegation::create(&db, "parent", "p", "Other work", key).unwrap();
+    }
+    let id = Uuid::new_v4();
+    let act = |v| serde_json::from_value(v).unwrap();
+    handle(home.path(),"parent",act(json!({"op":"propose","id":id,"draft":{"title":"Release","steps":[{"kind":"work","title":"Draft","project":"p"}]},"options":{"runner":"claude","model":""}})),|_,_|panic!()).unwrap();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":body(&db,id)["rev"]})),
+        |_, _| panic!("no seat is free"),
+    )
+    .unwrap();
+    let (pending, actions) = advance::due(&db).unwrap();
+    assert!(pending && actions.is_empty());
+    db.execute("UPDATE tasks SET state='done' WHERE request='one'", [])
+        .unwrap();
+    assert_eq!(advance::due(&db).unwrap().1.len(), 1);
 }

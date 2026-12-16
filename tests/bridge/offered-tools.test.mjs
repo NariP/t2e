@@ -374,6 +374,10 @@ test("web guidance names the isolated browser and paired Chrome tools only", () 
     assert.match(text, /\bchrome_profile\b/u);
     assert.doesNotMatch(text, /playwright_browser|agent_browser/u);
   }
+  for (const instructions of [web, toolHelp("browser").instructions]) {
+    assert.match(instructions, /connected Chrome/u);
+    assert.doesNotMatch(instructions, /publication[^.]*side panel/u);
+  }
   assert.match(web, /WebView/u);
   assert.match(web, /receipts/u);
   assert.match(web, /grouped/u);

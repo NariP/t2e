@@ -60,6 +60,60 @@ fn save(
     })?;
     Ok(id)
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedLogin {
+    id: Uuid,
+    label: String,
+    identity: String,
+    secret_ref: Uuid,
+}
+
+fn saved_logins(root: &Path, org: &str, origin: &str) -> Result<Vec<SavedLogin>> {
+    let profile = ProfileRoot(root.to_owned());
+    let directory = profile
+        .read("organizations")
+        .map_err(err)?
+        .unwrap_or_default();
+    let preferences = profile
+        .read("preferences")
+        .map_err(err)?
+        .unwrap_or_default();
+    let privacy = &preferences["privacy"];
+    let hidden = |id: &Value| {
+        privacy["enabled"] == true
+            && privacy["organizations"]
+                .as_array()
+                .is_some_and(|ids| ids.contains(id))
+    };
+    Ok(directory["accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| {
+            a["kind"] == "password"
+                && a["service"] == "saved-password"
+                && a["archived"] != true
+                && a["needsReconnect"] != true
+                && !hidden(&a["owner"])
+                && (a["owner"] == org
+                    || a["scope"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|id| id == org)))
+                && a["serviceScope"]
+                    .as_str()
+                    .and_then(|raw| web_url(raw).ok())
+                    .is_some_and(|url| {
+                        url.scheme() == "https" && url.origin().ascii_serialization() == origin
+                    })
+        })
+        .filter_map(|a| serde_json::from_value::<SavedLogin>(a.clone()).ok())
+        .filter(|a| {
+            !a.label.trim().is_empty() && !a.identity.trim().is_empty() && a.identity.len() <= 512
+        })
+        .collect())
+}
+
 fn labels(root: &Path, org: &str, origin: &str) -> Result<Value> {
     let path = root.join("vault.sqlite");
     if !path.is_file() {
@@ -75,9 +129,20 @@ fn labels(root: &Path, org: &str, origin: &str) -> Result<Value> {
             Ok(json!({"id":r.get::<_,String>(0)?,"label":r.get::<_,String>(1)?}))
         })
         .map_err(err)?;
-    Ok(json!(rows
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?))
+    let mut labels = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    for login in saved_logins(root, org, origin)? {
+        let exists: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM secrets WHERE id=?)",
+                [login.secret_ref.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(err)?;
+        if exists {
+            labels.push(json!({"id":login.id,"label":login.label}));
+        }
+    }
+    Ok(Value::Array(labels))
 }
 fn read(
     root: &Path,
@@ -87,6 +152,7 @@ fn read(
     key: &impl vault::WrappingKey,
 ) -> Result<Credential> {
     let db = Connection::open(root.join("vault.sqlite")).map_err(err)?;
+    db.execute_batch(SCHEMA).map_err(err)?;
     let bound: Option<i64> = db
         .query_row(
             "SELECT 1 FROM browser_logins WHERE id=? AND org=? AND origin=?",
@@ -95,10 +161,22 @@ fn read(
         )
         .optional()
         .map_err(err)?;
-    if bound.is_none() {
-        return Err("Select an account saved for this site and organization".into());
+    if bound.is_some() {
+        return serde_json::from_slice(&vault::read_secret(root, key, &id.to_string())?)
+            .map_err(err);
     }
-    serde_json::from_slice(&vault::read_secret(root, key, &id.to_string())?).map_err(err)
+    let login = saved_logins(root, org, origin)?
+        .into_iter()
+        .find(|login| login.id == id)
+        .ok_or("Select an account saved for this site and organization")?;
+    let secret = vault::read_secret(root, key, &login.secret_ref.to_string())?;
+    if secret.is_empty() || secret.len() > 4096 {
+        return Err("The saved password is unavailable".into());
+    }
+    Ok(Credential {
+        username: login.identity,
+        password: std::str::from_utf8(&secret).map_err(err)?.to_owned(),
+    })
 }
 fn forget(root: &Path, org: &str, origin: &str, id: Uuid) -> Result<()> {
     let mut db = Connection::open(root.join("vault.sqlite")).map_err(err)?;
@@ -128,6 +206,8 @@ struct Grant {
     url: String,
     started: f64,
     expires: Instant,
+    username: bool,
+    password: bool,
 }
 fn grants() -> Result<std::sync::MutexGuard<'static, HashMap<Uuid, Grant>>> {
     static BOOK: OnceLock<Mutex<HashMap<Uuid, Grant>>> = OnceLock::new();
@@ -208,6 +288,8 @@ fn control(app: &AppHandle, org: String, tab: Uuid, action: Action) -> Result<Va
                     url: url.to_string(),
                     started,
                     expires: Instant::now() + Duration::from_secs(120),
+                    username: page["username"] == true,
+                    password: page["password"] == true,
                 },
             );
             Ok(json!({"origin":origin,"accounts":labels(&root.0,&org,&origin)?,"ticket":id}))
@@ -228,15 +310,15 @@ fn control(app: &AppHandle, org: String, tab: Uuid, action: Action) -> Result<Va
                 kind: &'static str,
                 url: &'a str,
                 started: f64,
-                username: &'a str,
-                password: &'a str,
+                username: Option<&'a str>,
+                password: Option<&'a str>,
             }
             let args = serde_json::to_string(&Fill {
                 kind: "fill",
                 url: url.as_str(),
                 started: g.started,
-                username: &credential.username,
-                password: &credential.password,
+                username: g.username.then_some(credential.username.as_str()),
+                password: g.password.then_some(credential.password.as_str()),
             })
             .map_err(err)?;
             evaluate(&view, args)?;

@@ -12,9 +12,18 @@ pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS proposal_activity(message INTE
 CREATE TABLE IF NOT EXISTS proposal_details(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,day TEXT NOT NULL,details TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS proposal_day ON proposal_details(day);";
 
+const DIRECT_REQUEST: &str = "m.role='user'
+    AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=m.request)
+    AND NOT EXISTS(SELECT 1 FROM bot_auto WHERE id=m.request)
+    AND NOT EXISTS(SELECT 1 FROM tasks WHERE request=m.request)
+    AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=m.request)
+    AND NOT EXISTS(SELECT 1 FROM restart_resume_links WHERE target=m.request)
+    AND NOT EXISTS(SELECT 1 FROM runner_switches WHERE target=m.request)
+    AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=m.thread AND request=m.request)";
+
 pub fn note(db: &Connection, id: i64, at: i64) -> Result<()> {
     db.execute(
-        "INSERT OR IGNORE INTO proposal_activity VALUES(?,?)",
+        &format!("INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
         params![id, at],
     )
     .map_err(err)?;
@@ -70,7 +79,7 @@ fn tokens(text: &str) -> Vec<String> {
 }
 fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> {
     let mut result = Vec::new();
-    let mut q=db.prepare("SELECT t.space,a.at,substr(m.body,1,1024),m.id FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE (CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END)=? AND s.connected=1 AND a.at>=? AND m.role='user' ORDER BY a.at DESC,a.message DESC LIMIT 300").map_err(err)?;
+    let mut q=db.prepare(&format!("SELECT t.space,a.at,substr(m.body,1,1024),m.id FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE (CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END)=? AND s.connected=1 AND a.at>=? AND {DIRECT_REQUEST} ORDER BY a.at DESC,a.message DESC LIMIT 300")).map_err(err)?;
     let jobs = q
         .query_map(params![org, since], |r| {
             let words = tokens(&r.get::<_, String>(2)?);
@@ -201,3 +210,12 @@ mod cards;
 #[cfg(test)]
 use cards::pending;
 pub use cards::{brief_items, card, choose, decide};
+
+pub(crate) fn json_body(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|body| body.strip_suffix("```"))
+        .unwrap_or(text)
+        .trim()
+}

@@ -467,30 +467,59 @@ pub async fn bot_flow(
 ) -> Result<Value> {
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        drive_flow(
-            &root,
-            &thread,
-            action,
-            |batch| {
-                advance::parallel(batch, |turn, opts| {
-                    workspace::run_locally(&app, &root, turn, opts, true)
-                })
-            },
-            || {
-                use tauri::Manager;
-                let app = app.clone();
-                let thread = thread.clone();
-                tauri::async_runtime::spawn(async move {
-                    let profile = app.state::<crate::profile::ProfileRoot>();
-                    if let Err(reason) =
-                        workspace::workspace_drain(app.clone(), profile, thread).await
-                    {
-                        eprintln!("Flow report delivery failed: {reason}");
-                    }
-                });
-            },
-        )
+        let changed = !matches!(action, Action::List);
+        let result = drive_desktop(&app, &root, thread, action);
+        if changed {
+            crate::routines::start(&app, &root);
+        }
+        result
     })
     .await
     .map_err(err)?
+}
+
+pub(crate) fn resume_due(app: &tauri::AppHandle, root: &Path, db: &Connection) -> Result<bool> {
+    let (pending, actions) = advance::due(db)?;
+    for (thread, action) in actions {
+        let app = app.clone();
+        let root = root.to_owned();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(reason) = drive_desktop(&app, &root, thread, action) {
+                eprintln!("Automatic flow resume skipped: {reason}");
+            }
+            use tauri::Emitter;
+            let _ = app.emit("t2e:jobs", ());
+        });
+    }
+    Ok(pending)
+}
+
+fn drive_desktop(
+    app: &tauri::AppHandle,
+    root: &Path,
+    thread: String,
+    action: Action,
+) -> Result<Value> {
+    drive_flow(
+        root,
+        &thread,
+        action,
+        |batch| {
+            advance::parallel(batch, |turn, opts| {
+                workspace::run_locally(app, root, turn, opts, true)
+            })
+        },
+        || {
+            use tauri::Manager;
+            let app = app.clone();
+            let thread = thread.clone();
+            tauri::async_runtime::spawn(async move {
+                let profile = app.state::<crate::profile::ProfileRoot>();
+                if let Err(reason) = workspace::workspace_drain(app.clone(), profile, thread).await
+                {
+                    eprintln!("Flow report delivery failed: {reason}");
+                }
+            });
+        },
+    )
 }

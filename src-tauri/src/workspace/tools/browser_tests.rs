@@ -77,9 +77,7 @@ impl BrowserHost for FakeBrowser {
             PageAction::Button { .. } => "button",
             PageAction::Scroll { .. } => "scroll",
             PageAction::Search { .. } => "search",
-            PageAction::Publish { .. } => "publish",
             PageAction::Receipts {} => "receipts",
-            PageAction::ChooseFile { .. } => "chooseFile",
         };
         self.pages
             .borrow_mut()
@@ -204,6 +202,14 @@ fn open_list_page_actions_and_receipts_enforce_url_org_and_read_only() {
     let tab_id = opened["tabId"].as_str().unwrap().to_owned();
     assert_eq!(opened["panel"], "browser");
     assert_eq!(opened["visible"], true);
+    assert_eq!(
+        opened["ui"]["browser"],
+        json!({"org":"org-a","id":tab_id,"url":"https://example.invalid/home"})
+    );
+    assert!(!fake.tabs.borrow()[0].3);
+    let shown = call_with(&rw, &scope, &json!({"action":"show","tabId":tab_id}), &fake).unwrap();
+    assert_eq!(shown["ui"]["browser"], opened["ui"]["browser"]);
+    assert!(!fake.tabs.borrow()[0].3);
 
     let tabs = call_with(&ro, &scope, &json!({"action": "list"}), &fake).unwrap();
     assert_eq!(tabs["tabs"].as_array().unwrap().len(), 1);
@@ -252,7 +258,12 @@ fn open_list_page_actions_and_receipts_enforce_url_org_and_read_only() {
     .is_ok());
 
     let pub_err = call_with(&rw, &scope, &json!({"action": "publish"}), &fake).unwrap_err();
-    assert!(pub_err.contains("browser panel"));
+    assert!(pub_err.contains("connected Chrome"));
+    assert!(
+        call_with(&rw, &scope, &json!({"action":"chooseFile"}), &fake)
+            .unwrap_err()
+            .contains("connected Chrome")
+    );
 
     db.execute_batch("CREATE TABLE IF NOT EXISTS browser_publications(ticket TEXT PRIMARY KEY,org TEXT NOT NULL,origin TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch()));INSERT INTO browser_publications(ticket,org,origin,state) VALUES('t1','org-a','https://example.invalid','dispatched'),('t2','org-b','https://other.invalid','dispatched');").unwrap();
     let receipts = call_with(&ro, &scope, &json!({"action": "receipts"}), &fake).unwrap();
@@ -327,6 +338,10 @@ fn autofill_and_login_fill_never_expose_secrets_or_auto_submit() {
     assert_eq!(preview["awaitingUserReview"], true);
     assert_eq!(preview["fieldCount"], 2);
     assert_eq!(preview["panel"], "browser");
+    assert_eq!(
+        preview["ui"]["browser"],
+        json!({"org":scope.org,"id":tab,"url":preview["url"],"autofill":true})
+    );
 
     let fill = call_with(
         &rw,

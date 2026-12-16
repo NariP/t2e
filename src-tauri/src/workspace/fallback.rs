@@ -132,8 +132,17 @@ impl FallbackStrategy for DisabledFallbackStrategy {
 pub(crate) struct TestDefaultReadiness;
 
 #[cfg(test)]
+thread_local! {pub(super) static CHECK_WRITE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+#[cfg(test)]
 impl RunnerReadiness for TestDefaultReadiness {
-    fn is_ready(&self, _: Option<&Path>, _: RunnerId) -> bool {
+    fn is_ready(&self, profile: Option<&Path>, _: RunnerId) -> bool {
+        if CHECK_WRITE.get() {
+            let db = super::database(profile.unwrap()).unwrap();
+            db.busy_timeout(std::time::Duration::ZERO).unwrap();
+            db.execute("UPDATE spaces SET name=name WHERE id='today'", [])
+                .expect("readiness must not hold the profile writer");
+            CHECK_WRITE.set(false);
+        }
         true
     }
 }
@@ -158,6 +167,29 @@ pub fn target(db: &Connection, id: &str, key: &str) -> Result<Option<String>> {
     .map_err(error)
 }
 
+pub(super) struct Prepared {
+    key: String,
+    original: Options,
+    next: Option<(Options, String)>,
+}
+impl Prepared {
+    pub(super) fn record(self, db: &Connection, turn: &Turn) -> Result<Option<String>> {
+        db.execute(
+            "INSERT OR IGNORE INTO runner_switch_attempts(root,runner) VALUES(?,?)",
+            params![self.key, self.original.runner.name()],
+        )
+        .map_err(error)?;
+        let Some((next, notice)) = self.next else {
+            return Ok(None);
+        };
+        if self.original.runner != next.runner {
+            remember_switch(db, turn, &self.key, &self.original, next.runner)?;
+        }
+        enqueue(db, turn, &self.key, next)?;
+        Ok(Some(notice))
+    }
+}
+#[cfg(test)]
 pub fn plan_with_strategy(
     db: &Connection,
     turn: &Turn,
@@ -165,14 +197,23 @@ pub fn plan_with_strategy(
     options: &Options,
     strategy: &dyn FallbackStrategy,
 ) -> Result<Option<String>> {
+    prepare_with_strategy(db, turn, original, options, strategy)?.record(db, turn)
+}
+
+fn prepare_with_strategy(
+    db: &Connection,
+    turn: &Turn,
+    original: &str,
+    options: &Options,
+    strategy: &dyn FallbackStrategy,
+) -> Result<Prepared> {
     let root_key = root(db, &turn.id, &turn.request)?.unwrap_or_else(|| original.to_owned());
-    let first = db
-        .execute(
-            "INSERT OR IGNORE INTO runner_switch_attempts(root,runner) VALUES(?,?)",
-            params![root_key, options.runner.name()],
-        )
-        .map_err(error)?;
-    let tried = db
+    let mut plan = Prepared {
+        key: root_key.clone(),
+        original: options.clone(),
+        next: None,
+    };
+    let mut tried = db
         .prepare("SELECT runner FROM runner_switch_attempts WHERE root=?")
         .map_err(error)?
         .query_map([&root_key], |row| row.get::<_, String>(0))
@@ -187,14 +228,16 @@ pub fn plan_with_strategy(
             p.parent()
         }
     });
-    if first == 1 {
+    if !tried.contains(&options.runner) {
+        tried.push(options.runner);
         if let Some(next) = profile_root.and_then(|p| alternate(p, options)) {
-            let name = next.model.clone();
-            enqueue(db, turn, &root_key, next)?;
-            return Ok(Some(format!(
-                "Subscription limit reached. Continuing this conversation with {} ({name}).",
-                options.runner.adapter().label()
-            )));
+            let notice = format!(
+                "Subscription limit reached. Continuing this conversation with {} ({}).",
+                options.runner.adapter().label(),
+                next.model
+            );
+            plan.next = Some((next, notice));
+            return Ok(plan);
         }
     }
     let Some(runner) = strategy.select_next(&FallbackContext {
@@ -202,10 +245,10 @@ pub fn plan_with_strategy(
         current: options.runner,
         tried: &tried,
     }) else {
-        return Ok(None);
+        return Ok(plan);
     };
     if tried.contains(&runner) {
-        return Ok(None);
+        return Ok(plan);
     }
     let name = runner.adapter().label();
     let mut next = Options {
@@ -217,11 +260,22 @@ pub fn plan_with_strategy(
     } else {
         next.tier = options.tier.clone();
     }
-    remember_switch(db, turn, &root_key, options, runner)?;
-    enqueue(db, turn, &root_key, next)?;
-    Ok(Some(format!(
-        "Subscription limit reached. Continuing this conversation with {name}."
-    )))
+    let original = &mut plan.original;
+    original.attachments.clear();
+    if let (Some(path), Some(tier)) = (
+        db.path().and_then(|s| Path::new(s).parent()),
+        options.tier.as_deref(),
+    ) {
+        let primary = options.fresh().apply_tier_for_current_runner(path, tier);
+        if alternate(path, &primary).is_some_and(|alt| alt.model == options.model) {
+            original.model = primary.model;
+        }
+    }
+    plan.next = Some((
+        next,
+        format!("Subscription limit reached. Continuing this conversation with {name}."),
+    ));
+    Ok(plan)
 }
 
 fn enqueue(db: &Connection, turn: &Turn, root_key: &str, next: Options) -> Result<()> {
@@ -241,17 +295,17 @@ fn enqueue(db: &Connection, turn: &Turn, root_key: &str, next: Options) -> Resul
     Ok(())
 }
 
-pub fn plan(
+pub(super) fn prepare(
     db: &Connection,
     turn: &Turn,
     original: &str,
     options: &Options,
-) -> Result<Option<String>> {
+) -> Result<Prepared> {
     #[cfg(not(test))]
     let strategy = ActiveProfileCrossRunnerStrategy::new(LocalRunnerReadiness);
     #[cfg(test)]
     let strategy = ActiveProfileCrossRunnerStrategy::new(TestDefaultReadiness);
-    plan_with_strategy(db, turn, original, options, &strategy)
+    prepare_with_strategy(db, turn, original, options, &strategy)
 }
 
 pub fn continue_if_needed(
@@ -348,18 +402,7 @@ fn remember_switch(
     let now = chrono::Utc::now().timestamp();
     let active = profile(db, options.runner)?;
     let until = reset(db, options.runner, &active, now)?;
-    let mut original = options.clone();
-    original.attachments.clear();
-    if let (Some(path), Some(tier)) = (
-        db.path().and_then(|s| Path::new(s).parent()),
-        options.tier.as_deref(),
-    ) {
-        let primary = options.fresh().apply_tier_for_current_runner(path, tier);
-        if alternate(path, &primary).is_some_and(|alt| alt.model == options.model) {
-            original.model = primary.model;
-        }
-    }
-    db.execute("INSERT INTO runner_returns(thread,origin,profile,settings,target,reset,since) VALUES(?,?,?,?,?,?,?) ON CONFLICT(thread) DO UPDATE SET target=excluded.target",params![turn.id,key,active,serde_json::to_string(&original).map_err(error)?,target.name(),until,now]).map_err(error)?;
+    db.execute("INSERT INTO runner_returns(thread,origin,profile,settings,target,reset,since) VALUES(?,?,?,?,?,?,?) ON CONFLICT(thread) DO UPDATE SET target=excluded.target",params![turn.id,key,active,serde_json::to_string(options).map_err(error)?,target.name(),until,now]).map_err(error)?;
     Ok(())
 }
 
@@ -457,6 +500,14 @@ fn saved_return(
     Ok(SavedReturn::Waiting(None))
 }
 
+fn bot_default(db: &Connection, thread: &str, mut options: Options) -> Result<Options> {
+    if let Some((id, org)) = crate::today::bots::calls::this_bot(db, thread)? {
+        if let Some(runner) = crate::today::bots::definition(db, &org, &id)?.runner {
+            options.runner = runner;
+        }
+    }
+    Ok(options)
+}
 pub(super) fn lead_route(
     db: &Connection,
     thread: &str,
@@ -483,7 +534,10 @@ pub(super) fn lead_route(
     } else {
         let now = chrono::Utc::now().timestamp();
         match saved_return(db, root, thread, &options, now, &readiness)? {
-            SavedReturn::Missing => (options.with_tier(root, "lead"), "tier"),
+            SavedReturn::Missing => (
+                bot_default(db, thread, options)?.with_tier(root, "lead"),
+                "tier",
+            ),
             SavedReturn::Waiting(_) => {
                 (options.apply_tier_for_current_runner(root, "lead"), "limit")
             }
@@ -526,13 +580,16 @@ pub(crate) fn next_options(
             &readiness,
         )?
     };
-    if preserve
-        && options.tier.is_none()
+    if options.tier.is_none()
         && options.model.is_empty()
         && options.custom_provider_id.is_none()
         && crate::today::bots::calls::this_bot(db, &turn.id)?.is_some()
     {
-        return Ok(options.apply_tier_for_current_runner(root, "lead"));
+        return Ok(if preserve {
+            options.apply_tier_for_current_runner(root, "lead")
+        } else {
+            bot_default(db, &turn.id, options)?.with_tier(root, "lead")
+        });
     }
     Ok(options)
 }

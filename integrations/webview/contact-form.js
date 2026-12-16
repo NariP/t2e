@@ -13,6 +13,30 @@ function reviewContactForm(request) {
     "postal-code",
     "organization-title",
   ]);
+  const names = new Map([
+    ["name", /^(fullname|name|이름|성명)$/],
+    ["organization", /^(organization|company(name)?|회사(명)?|소속)$/],
+    ["organization-title", /^(jobtitle|organizationtitle|직책|직함)$/],
+    ["address-level2", /^(city|addresslevel2|도시)$/],
+    ["country-name", /^(country(name)?|국가(명)?)$/],
+    ["email", /^(email(address)?|이메일(주소)?)$/],
+    ["tel", /^(tel|telephone|phone(number)?|mobile|전화(번호)?|휴대폰(번호)?|연락처)$/],
+    ["street-address", /^(streetaddress|address|주소|도로명주소)$/],
+    ["postal-code", /^(postalcode|zipcode|zip|우편번호)$/],
+  ]);
+  function fieldKey(el) {
+    if (el.autocomplete && el.autocomplete !== "on") return el.autocomplete;
+    const hints = [
+      el.name,
+      el.id,
+      el.getAttribute("aria-label"),
+      ...Array.from(el.labels ?? [], (label) => label.textContent),
+    ]
+      .filter(Boolean)
+      .map((hint) => hint.toLowerCase().replace(/[\s_:\-*]/g, ""));
+    const matches = [...names].filter(([, pattern]) => hints.some((hint) => pattern.test(hint)));
+    return matches.length === 1 ? matches[0][0] : "";
+  }
   const entries = [];
   const forms = [...document.forms].slice(0, 40);
   for (const [formIndex, form] of forms.entries()) {
@@ -28,7 +52,7 @@ function reviewContactForm(request) {
     )
       continue;
     for (const [inputIndex, el] of inputs.entries()) {
-      const key = el.autocomplete;
+      const key = fieldKey(el);
       if (
         !keys.has(key) ||
         el.form !== form ||
@@ -72,7 +96,8 @@ function reviewContactForm(request) {
       return { ok: false };
     changes.push({ el: entry.el, value: item.value });
   }
-  for (const { el, value } of changes) el.value = value;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  for (const { el, value } of changes) setter.call(el, value);
   for (const { el } of changes) {
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));

@@ -987,14 +987,6 @@ fn main() -> Result<(), String> {
                 ),
                 "choose_vault_transfer"=>{let preview=t2e::organizations::vault_transfer::Transfer::review(&root.0,&root.0.join("transfer-source"))?;let value=preview.summary();transfer=Some(preview);Ok(value)},
                 "apply_vault_transfer"=>{let p=transfer.as_ref().ok_or("Missing selected source")?;if p.summary()["ticket"]!=args["ticket"]{return Err("Bad ticket".into())}p.apply(&root.0,&organization_fixture::TestKey,&organization_fixture::TestKey,&serde_json::from_value::<Vec<String>>(args["ids"].clone()).map_err(|e|e.to_string())?)?;Ok(Value::Null)},
-                "native_control"=>t2e::native_controls::handle(&root.0,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|input|{
-                    match input["op"].as_str(){
-                        Some("apps")=>Ok(json!({"trusted":true,"apps":[{"id":"com.apple.calculator","name":"Calculator"}]})),
-                        Some("inspect") if input["bundle"]=="com.apple.calculator"=>Ok(json!({"pid":42,"window":"Synthetic calculator","controls":[{"id":"0.1","role":"AXButton","label":"Clear"}]})),
-                        Some("press") if input["bundle"]=="com.apple.calculator"&&input["pid"]==42&&input["label"]=="Clear"=>Ok(json!({"pressed":true})),
-                        _=>Err("Unknown synthetic control".into())
-                    }
-                }),
                 "project_github_account" | "vault_control" | "choose_env_credentials" | "choose_password_csv"
                 | "import_env_credentials"
                 | "store_key"

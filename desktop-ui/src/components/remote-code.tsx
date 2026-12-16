@@ -1,9 +1,12 @@
+import { useWorkspaceSelect } from "@/lib/bots";
+import { codePlaces, samePlaces } from "@/lib/code-places";
 import { type CodeTarget, type FilePair, codeView, useCodeTarget } from "@/lib/code-view";
 import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Select } from "./ui/select";
 
 type Content = { files?: string[]; text?: string; error?: string };
 type Props = { projectId: string; target: CodeTarget };
@@ -81,6 +84,39 @@ function CodeBody({ projectId, target }: Props) {
   );
 }
 
+function CodePlacePicker({ projectId, target }: Props) {
+  const { direct, places } = useWorkspaceSelect(
+    (data) => codePlaces(data, projectId, target.sessionId),
+    samePlaces,
+  );
+  const [picked, setPicked] = useState("");
+  const place = places.find((p) => p.value === picked) ?? places[0];
+  const scope = direct ?? place;
+  if (!scope) return <p>이 대화에 연결된 프로젝트가 없어요.</p>;
+  return (
+    <>
+      {!direct && place && (
+        <Select
+          required
+          label="코드를 볼 곳"
+          value={place.value}
+          onValueChange={setPicked}
+          options={places.map(({ value, label }) => ({ value, label }))}
+        />
+      )}
+      <CodeBody
+        key={place?.value ?? scope.projectId}
+        projectId={scope.projectId}
+        target={{
+          ...target,
+          sessionId: scope.sessionId,
+          path: picked ? undefined : target.path,
+        }}
+      />
+    </>
+  );
+}
+
 export function RemoteCode({ projectId }: { projectId: string }) {
   const target = useCodeTarget();
   const [closed, setClosed] = useState(target.nonce);
@@ -95,7 +131,7 @@ export function RemoteCode({ projectId }: { projectId: string }) {
         <DialogHeader>
           <DialogTitle>코드 보기</DialogTitle>
         </DialogHeader>
-        <CodeBody key={target.nonce} projectId={projectId} target={target} />
+        <CodePlacePicker key={target.nonce} projectId={projectId} target={target} />
       </DialogContent>
     </Dialog>
   );

@@ -140,7 +140,7 @@ export function RemoteNavigation({
     );
   }
   const projects = data.projects.filter((p) => !p.assistant);
-  const visibleTools = project && !project.assistant ? tools : tools.filter((t) => t.id !== "code");
+  const visibleTools = project || session ? tools : tools.filter((t) => t.id !== "code");
   return (
     <header className="remote-topbar">
       <div className="remote-heading">

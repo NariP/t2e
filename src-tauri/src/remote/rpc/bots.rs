@@ -100,6 +100,7 @@ impl Rpc<'_> {
             let proposal = number.parse::<i64>().map_err(|_| "Invalid request")?;
             let space = field(args, "projectId")?;
             let org = self.space(space)?;
+            let org = if space == "today" { "personal" } else { &org };
             let approve = match op {
                 "get" => None,
                 "activate" => Some(true),
@@ -112,7 +113,7 @@ impl Rpc<'_> {
             if let Some(target) = organization {
                 self.org(target)?;
             }
-            return self.bot_operation(&org,json!({"kind":"creationCard","space":space,"proposal":proposal,"approve":approve,"organization":organization}));
+            return self.bot_operation(org,json!({"kind":"creationCard","space":space,"proposal":proposal,"approve":approve,"organization":organization}));
         }
         let org = self.space(bot)?;
         let project = input["projectId"]

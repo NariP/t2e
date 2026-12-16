@@ -216,7 +216,7 @@ fn dispatch_visible(
         }
     }
 }
-fn proposal_org(db: &Connection, org: String, action: &Action) -> Result<String> {
+pub(crate) fn proposal_org(db: &Connection, org: String, action: &Action) -> Result<String> {
     if let Action::Bot { operation } = action {
         if let bots::Action::CreationCard {
             space, proposal, ..
