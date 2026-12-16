@@ -602,7 +602,7 @@ fn autonomy_rule(db: &Connection, bot: &str) -> Result<&'static str> {
     Ok(match autonomy_mode(db,bot)?.as_deref() {
         Some("auto") => "Proactivity: on its own. Within your responsibility and scope, after a report hand off the next task yourself with bot_run, with no limit on how many. When choices diverge, go with your recommendation and say later what you chose and why. Stop and ask only before risky work (deleting, hard-to-undo changes, spending money, sending things out), and ask once when design is done before moving to implementation.",
         Some("quiet") => "Proactivity: quiet. Do only what the user asked. Summarize reports and do not propose new work.",
-        _ => "Proactivity: suggest. Hand off at once, with bot_run, what the user asked in this message. After a bot report, propose the next task the user did not ask for instead of starting it.",
+        _ => "Proactivity: suggest. Hand off at once, with bot_run, what the user asked in this message. After a bot report, propose the next task the user did not ask for as t2e-next buttons instead of starting it.",
     })
 }
 pub(crate) fn task_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
