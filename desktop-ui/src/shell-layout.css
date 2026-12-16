@@ -26,6 +26,7 @@
   position: relative;
 }
 :root[data-window-chrome="macos-overlay"] .compact-shell .main-shell > .topbar {
+  padding-bottom: 8px;
   user-select: none;
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
@@ -58,14 +59,14 @@
   gap: 2px;
 }
 .workbench:has(> .panel-reopen) .compact-shell .main-shell > .topbar {
-  padding-right: 44px;
+  padding-right: 40px;
 }
 .workbench:has(.compact-shell) > .panel-reopen {
   z-index: 46;
-  top: 4px;
+  top: 6px;
   right: 8px;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -73,17 +74,26 @@
   border: 0;
   background: transparent;
 }
+:root[data-window-chrome="macos-overlay"] .workbench:has(.compact-shell) > .panel-reopen {
+  top: 2px;
+}
 .workbench:has(.compact-shell) > .panel-reopen:hover {
   background: var(--secondary);
 }
 .compact-shell .topbar-right > button,
 .compact-shell .topbar-right .energy-trigger {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   padding: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+.compact-shell .topbar-right > button > svg,
+.compact-shell .topbar-right .energy-trigger > svg,
+.workbench:has(.compact-shell) > .panel-reopen > svg {
+  width: 16px;
+  height: 16px;
 }
 .compact-shell .main-shell > main {
   flex: 1;

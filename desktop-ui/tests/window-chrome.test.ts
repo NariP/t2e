@@ -61,28 +61,41 @@ function style(selector: string, media?: string) {
   return match.style;
 }
 
-test("macOS traffic lights are centered on the 40px overlay header", () => {
+test("the overlay header centers its date and actions on the macOS traffic lights", () => {
   const source = readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8");
   assert.match(source, /\.traffic_light_position\(tauri::LogicalPosition::new\(14\.0, 20\.0\)\)/u);
+  const lightsCenter = 16;
+  const bar = style(topbar);
+  const inset = style(`${overlay} ${topbar}`);
+  assert.equal(
+    (Number.parseFloat(bar.height) - Number.parseFloat(inset.paddingBottom)) / 2,
+    lightsCenter,
+  );
+  const reopen = ".workbench:has(.compact-shell) > .panel-reopen";
+  assert.equal(
+    Number.parseFloat(style(`${overlay} ${reopen}`).top) +
+      Number.parseFloat(style(reopen).height) / 2,
+    lightsCenter,
+  );
 });
 
-test("the compact topbar fits 32px actions and reserves space for reopening the panel", () => {
+test("the compact topbar fits 28px actions and reserves space for reopening the panel", () => {
   const bar = style(topbar);
   assert.equal(bar.height, "40px");
   assert.equal(bar.minHeight, "40px");
   const reopen = style(".workbench:has(.compact-shell) > .panel-reopen");
-  assert.equal(reopen.top, "4px");
+  assert.equal(reopen.top, "6px");
   assert.equal(reopen.right, "8px");
-  assert.equal(reopen.width, "32px");
-  assert.equal(reopen.height, "32px");
-  assert.equal(style(`.workbench:has(> .panel-reopen) ${topbar}`).paddingRight, "44px");
+  assert.equal(reopen.width, "28px");
+  assert.equal(reopen.height, "28px");
+  assert.equal(style(`.workbench:has(> .panel-reopen) ${topbar}`).paddingRight, "40px");
   for (const selector of [
     ".compact-shell .topbar-right > button",
     ".compact-shell .topbar-right .energy-trigger",
   ]) {
     const action = style(selector);
-    assert.equal(action.width, "32px");
-    assert.equal(action.height, "32px");
+    assert.equal(action.width, "28px");
+    assert.equal(action.height, "28px");
     assert.equal(action.padding, "6px");
   }
 });
