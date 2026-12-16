@@ -74,7 +74,8 @@ fn runner_tools(
                 "result": result,
             });
             db.execute(
-                "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
+                "INSERT INTO run_activities(thread,request,text,detail,at)
+                 VALUES(?1,coalesce((SELECT request FROM thread_run_settings WHERE thread=?1),?2),?3,?4,unixepoch())",
                 rusqlite::params![
                     thread,
                     id,
@@ -830,7 +831,7 @@ fn main() -> Result<(), String> {
                         })
                     },
                 ),
-                "fixture_proposal_scan" => t2e::today::scan_proposals(&mut db,args["at"].as_i64().ok_or("Synthetic date required")?).map(|next|json!(next)),
+                "fixture_proposal_scan" => t2e::today::scan_proposals_with(&mut db,args["at"].as_i64().ok_or("Synthetic date required")?,|item|{let sample=item["samples"][0]["text"].as_str().or(item["samples"][0].as_str()).ok_or("Synthetic sample required")?;Ok(json!({"same":true,"title":sample,"summary":"Repeated request","procedure":"Repeat the saved steps."}))}).map(|next|json!(next)),
                 "today_dialogue" => {
                     let data = serde_json::from_value(args["request"].clone())
                         .map_err(|e| e.to_string())?;
@@ -886,7 +887,7 @@ fn main() -> Result<(), String> {
                 "bot_flow"=>t2e::flows::handle(&root.0,args["thread"].as_str().ok_or("Missing thread")?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|turn,opts|{
                     let mut flow=model::database(&root.0)?;
                     model::turn_with_options(&mut flow,turn,&opts,|_|{
-                        if turn.text.starts_with("Ask first"){Ok(format!("```t2e-decision\n{}\n```",json!({"kind":"question","prompt":"Which tone?","choices":["Formal","Casual"]})))}else if turn.text.starts_with("Design report"){Ok("Design result for report".into())}else if turn.text.starts_with("Review design"){Ok("Peer review passed".into())}else if turn.text.starts_with("Fail once") && !root.0.join("flow-attempted").exists(){std::fs::write(root.0.join("flow-attempted"),b"1").unwrap();Err("Synthetic failure".into())}else{Ok("Step result".into())}
+                        if turn.text.starts_with("Ask first"){Ok(format!("```t2e-decision\n{}\n```",json!({"kind":"question","prompt":"Which tone?","choices":["Formal","Casual"]})))}else if turn.text.starts_with("Design report"){Ok("Design result for report".into())}else if turn.text.starts_with("Review design"){Ok("Peer review passed".into())}else if turn.text.starts_with("Fail once") && std::fs::read(root.0.join("flow-attempted")).map_or(0,|b|b.len())<2{let seen=std::fs::read(root.0.join("flow-attempted")).map_or(0,|b|b.len());std::fs::write(root.0.join("flow-attempted"),vec![b'1';seen+1]).unwrap();Err("Synthetic failure".into())}else{Ok("Step result".into())}
                     })
                 }),
                 "artifact_market" =>t2e::artifacts::market::handle_with_recommended(serde_json::from_value(component).map_err(|e|e.to_string())?,|url|{

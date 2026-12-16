@@ -195,7 +195,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
 }
 #[path = "proposal_scan.rs"]
 mod scan;
-pub use scan::tick;
+pub use scan::{tick, tick_with};
 #[path = "proposal_card.rs"]
 mod cards;
 #[cfg(test)]

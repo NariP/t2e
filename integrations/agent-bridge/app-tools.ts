@@ -32,7 +32,7 @@ export function onlyOffered(text: string): string{
  return text.split('\n').map(line=>{
   const owner=vocabulary.find(a=>line.startsWith(a+':')||line.startsWith(a+' :'));
   if(owner&&!offeredList.includes(owner))return '';
-  return line.split(/(?<=[.!?])\s+/).filter(sentence=>named(sentence).every(a=>a===owner||offeredList.includes(a))).join(' ');
+  return line.split(/(?<=[.!?])\s+/).filter((sentence,index)=>(owner&&index===0)||named(sentence).every(a=>a===owner||offeredList.includes(a))).join(' ');
  }).filter(line=>line.trim()!=='').join('\n');
 }
 interface ToolInput { action?: unknown; operation?: unknown; enabled?: unknown; id?: unknown; kind?: unknown; done?: unknown; status?: unknown; projectId?: unknown; changes?: unknown; confirmToken?: unknown }
