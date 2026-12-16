@@ -166,7 +166,7 @@ test("a second reaction on a rated reply asks what to fix, a rating changed in a
   await ui.click("답변 평가");
   await ui.click("👍 좋아");
   await ui.button("좋아 취소");
-  assert.equal(view.doc.querySelector('input[aria-label="답변 수정 의견"]'), null);
+  assert.ok(!view.doc.querySelector('input[aria-label="답변 수정 의견"]'));
   await ui.click("❌ 틀렸어");
   await ui.button("틀렸어 취소");
   ui.type(

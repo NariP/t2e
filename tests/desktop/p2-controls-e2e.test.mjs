@@ -150,7 +150,7 @@ test("settings keep custom providers with their capability limits, and refuse an
     assert.match(cloud.text, /Tools.*Vision.*Code Mode/);
     assert.doesNotMatch(cloud.text, /미지원/);
   };
-  assert.equal(registry().querySelector('[role="alert"]'), null);
+  assert.ok(!registry().querySelector('[role="alert"]'));
   check();
   await openSettingsTab("일반");
   await until(() => !registry(), "another settings tab");

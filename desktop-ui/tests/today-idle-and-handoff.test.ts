@@ -102,7 +102,7 @@ async function today(t: TestContext, status: string) {
 test("an idle Today conversation has no status text or empty metadata row", async (t) => {
   const doc = await today(t, "idle");
   assert.doesNotMatch(doc.body.textContent, /idle/);
-  assert.equal(doc.querySelector(".transcript-meta"), null);
+  assert.ok(!doc.querySelector(".transcript-meta"));
 });
 
 test("Today omits the project handoff even with an available project", async (t) => {

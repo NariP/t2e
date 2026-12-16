@@ -45,11 +45,11 @@ test("every registered work panel opens as a tab with its registered name, rende
       `${id} panel body`,
     );
     await until(() => shown.textContent.trim() || shown.querySelector("*"), `${id} content`);
-    assert.equal(shown.querySelector(".error-screen"), null, `${id} rendered without failure`);
+    assert.ok(!shown.querySelector(".error-screen"), `${id} rendered without failure`);
     assert.equal(tabs().length, ids.length, `${id} kept the workbench mounted`);
     const chooser = () => shown.querySelector('.account-tool-toolbar [aria-label="계정 태그"]');
     if (accountTag === "toolbar") await until(chooser, `${id} account tag chooser`);
-    else assert.equal(chooser(), null, `${id} has no account tag toolbar`);
+    else assert.ok(!chooser(), `${id} has no account tag toolbar`);
   }
   assert.deepEqual(
     problems(app).filter(([command]) => !unavailableInFixture.has(command)),

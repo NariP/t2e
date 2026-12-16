@@ -1,0 +1,472 @@
+use super::super::super::tests::{call_as, call_noting};
+use super::*;
+
+pub(super) fn direct(db: &Connection) {
+    db.execute_batch("INSERT INTO thread_run_settings VALUES('chat','direct','{}'),('today-t','today-direct','{}');
+    UPDATE messages SET request='direct' WHERE id=14;
+    UPDATE messages SET request='today-direct' WHERE id=13;").unwrap();
+}
+
+#[test]
+fn p66_resume_preserves_history_options_and_request_identity_across_reopen() {
+    let f = fixture();
+    direct(&f.db);
+    let child = delegation::create(&f.db, "chat", &f.project, "Draft", "original").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.db.execute(
+        "INSERT INTO thread_run_settings VALUES(?,'original',?)",
+        params![
+            child,
+            json!({"runner":"codex","model":"pinned","request":"original"}).to_string()
+        ],
+    )
+    .unwrap();
+    delegation::report(&f.db, &child, "original", "draft", "done").unwrap();
+    delegation::archive_due(&f.db, i64::from(u32::MAX)).unwrap();
+    let args =
+        json!({"requestId":"edit","sessionId":child,"projectId":f.project,"prompt":"Revise"});
+    let run = |a: &Value| call_noting(&f.db, "chat", "bot_run", a, &|_| {});
+    let result = run(&args);
+    assert_eq!(result["sessionId"], child, "{result}");
+    assert_eq!(result["started"], true);
+    assert_eq!(run(&args)["started"], false);
+    assert_eq!(
+        count(&f.db, "SELECT count(*) FROM tasks WHERE state='ready'"),
+        1
+    );
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM threads JOIN tasks ON child=id WHERE archived=0"
+        ),
+        1
+    );
+    assert_eq!(count(&f.db,"SELECT count(*) FROM followups WHERE text='Revise' AND json_extract(options,'$.model')='pinned'"),1);
+    let delivery: String =
+        f.db.query_row(
+            "SELECT request FROM followups WHERE thread=?",
+            [&child],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(delegation::is_task(&f.db, &child, &delivery).unwrap());
+    assert!(delegation::is_task(&f.db, &child, "original").unwrap());
+    let mut bad = args.clone();
+    bad["prompt"] = json!("different");
+    refused(&run(&bad));
+    bad["requestId"] = json!("second");
+    bad["sessionId"] = json!("work");
+    refused(&run(&bad));
+    bad["sessionId"] = json!(child);
+    bad["projectId"] = json!(f.outside);
+    refused(&run(&bad));
+    assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 1);
+}
+
+#[test]
+fn p66_internal_turns_cannot_start_unsolicited_work() {
+    let f = fixture();
+    direct(&f.db);
+    f.db.execute_batch("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) SELECT 'wake','o','b','chat',id,'review','review','t','','running' FROM spaces WHERE kind='project' LIMIT 1;
+    UPDATE thread_run_settings SET request='wake' WHERE thread='chat';
+    INSERT INTO messages(thread,role,body,request) VALUES('chat','user','Please build','wake');").unwrap();
+    let run = |id: &str| {
+        call(
+            &f.db,
+            "chat",
+            "bot_run",
+            json!({"requestId":id,"projectId":f.project,"prompt":"Build"}),
+        )
+    };
+    for mode in ["suggest", "quiet", "auto"] {
+        f.db.execute(
+            "INSERT OR REPLACE INTO bot_renderer_settings(bot,meta) VALUES('b',?)",
+            [json!({"autonomy":mode}).to_string()],
+        )
+        .unwrap();
+        if mode == "auto" {
+            assert_eq!(run(mode)["started"], true);
+        } else {
+            refused(&run(mode));
+        }
+    }
+    assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 1);
+    f.db.execute_batch("DELETE FROM bot_renderer_settings; UPDATE thread_run_settings SET request='missing' WHERE thread='chat';").unwrap();
+    refused(&run("stale"));
+}
+
+#[test]
+fn p66_today_routes_exact_user_request_once_to_visible_bot() {
+    let f = fixture();
+    direct(&f.db);
+    let args = json!({"id":"b","prompt":"injected"});
+    let drains = std::cell::RefCell::new(Vec::new());
+    let notify = |effect: crate::workspace::tools::Effect| {
+        if let crate::workspace::tools::Effect::Drain(id) = effect {
+            drains.borrow_mut().push(id.to_owned())
+        }
+    };
+    let send = || call_noting(&f.db, "today-t", "bot_handoff", &args, &notify);
+    refused(&call_as(
+        &f.db,
+        "today-t",
+        "bot_handoff",
+        &args,
+        &notify,
+        true,
+    ));
+    refused(&call(&f.db, "work", "bot_handoff", args.clone()));
+    assert!(call(&f.db, "today-t", "bots", json!({}))["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["id"] == "b"));
+    let first = send();
+    assert_eq!(first["handedOff"], true, "{first}");
+    assert_eq!(first["sessionId"], "chat");
+    assert_eq!(first["show"], "```t2e-handoff\n{\"botId\":\"b\"}\n```");
+    assert_eq!(send()["sessionId"], "chat");
+    refused(&call(&f.db, "today-t", "bot_handoff", json!({"id":"x"})));
+    assert_eq!(*drains.borrow(), vec!["chat"]);
+    assert_eq!(count(&f.db,"SELECT count(*) FROM followups WHERE thread='chat' AND text='Make a bot for weekly reports'"),1);
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM messages WHERE thread='today-t' AND role='user'"
+        ),
+        1
+    );
+}
+
+#[test]
+fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_permissions() {
+    let f = fixture();
+    let mut id = String::new();
+    for i in 0..11 {
+        let key = format!("item-{i}");
+        id = delegation::create(&f.db, "chat", &f.project, &format!("task-{i:02}"), &key).unwrap()
+            ["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        delegation::report(&f.db, &id, &key, "done", "done").unwrap();
+    }
+    f.db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','latest reply')",
+        [&id],
+    )
+    .unwrap();
+    let lead = crate::today::bots::prompt(&f.db, "chat").unwrap();
+    let child = crate::today::bots::prompt(&f.db, &id).unwrap();
+    for context in [&lead, &child] {
+        for n in 1..=22 {
+            assert!(context.contains(&format!("\n{n}. ")), "rule {n}");
+        }
+        for rule in [
+            "shared core",
+            "contracts",
+            "schemas",
+            "disjoint files",
+            "unit tests",
+            "static checks",
+            "integration",
+            "E2E",
+            "once after the final merge",
+            "bot_plan",
+            "sessionId",
+            "bot_remember",
+            "bot_allow",
+            "session_inquiry",
+            "flow_propose",
+        ] {
+            assert!(context.contains(rule), "{rule}");
+        }
+    }
+    assert!(
+        lead.contains(&id)
+            && lead.contains("latest reply")
+            && lead.contains("task-01")
+            && !lead.contains("task-00")
+    );
+    assert!(!lead.contains(&f.foreign) && !lead.contains(&f.outside));
+    assert!(!child.contains("latest reply"));
+}
+
+#[test]
+fn p66_responsibility_accepts_six_thousand_characters_and_rejects_one_more() {
+    let mut f = fixture();
+    let save = |n, rev| json!({"kind":"rendererSettings","bot":"b","op":"save","revision":rev,"patch":{"responsibility":"가".repeat(n)}});
+    act(&mut f.db, "one", save(6000, 1)).unwrap();
+    assert!(act(&mut f.db, "one", save(6001, 2)).is_err());
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT length(json_extract(definition,'$.duty')) FROM bot_config WHERE bot='b'"
+        ),
+        6000
+    );
+}
+
+#[test]
+fn p66_existing_database_keeps_the_original_task_and_serializes_pending_revisions() {
+    let f = fixture();
+    direct(&f.db);
+    let id = delegation::create(&f.db, "chat", &f.project, "Draft", "original").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.db.execute(
+        "INSERT INTO thread_run_settings VALUES(?,'original',?)",
+        params![id, json!({"runner":"codex","model":"pinned"}).to_string()],
+    )
+    .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    f.db.execute(
+        "VACUUM INTO ?",
+        [home.path().join("workspace.sqlite3").to_str().unwrap()],
+    )
+    .unwrap();
+    let old = Connection::open(home.path().join("workspace.sqlite3")).unwrap();
+    old.execute_batch("DROP TABLE IF EXISTS task_continuations")
+        .unwrap();
+    drop(old);
+    let mut db = database(home.path()).unwrap();
+    for key in ["first", "second"] {
+        let result = call(
+            &db,
+            "chat",
+            "bot_run",
+            json!({"projectId":f.project,"sessionId":id,"prompt":key,"requestId":key}),
+        );
+        assert_eq!(result["sessionId"], id);
+    }
+    delegation::report(&db, &id, "original", "initial", "done").unwrap();
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM tasks WHERE state='ready'"),
+        1
+    );
+    let mut seen = Vec::new();
+    model::followups::drain(
+        &mut db,
+        &id,
+        |db, turn, opts| {
+            assert!(delegation::is_task(db, &id, &turn.request)?);
+            assert_eq!(opts.model(), "pinned");
+            seen.push(turn.text.clone());
+            model::turn_with_options(db, turn, &opts, |_| Ok("revised".into()))
+        },
+        || {},
+    )
+    .unwrap();
+    assert_eq!(seen, ["first", "second"]);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM tasks WHERE state='done' AND request='original'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM messages WHERE thread='chat' AND body LIKE '%revised'"
+        ),
+        2
+    );
+}
+
+#[test]
+fn p66_handoff_checks_scoped_today_pause_privacy_and_user_origin() {
+    let f = fixture();
+    f.db.execute_batch("UPDATE spaces SET org='one' WHERE id='today';INSERT INTO bot_renderer_settings(bot,paused) VALUES('b',1)").unwrap();
+    let send = |id| call(&f.db, "today-t", "bot_handoff", json!({"id":id}));
+    refused(&send("b"));
+    direct(&f.db);
+    refused(&send("x"));
+    refused(&send("b"));
+    f.db.execute_batch("UPDATE bot_renderer_settings SET paused=0")
+        .unwrap();
+    crate::profile::ProfileRoot(f._profile.path().to_owned())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"bots":["b"]}}),
+        )
+        .unwrap();
+    refused(&send("b"));
+    assert_eq!(count(&f.db, "SELECT count(*) FROM bot_handoffs"), 0);
+}
+
+#[test]
+fn p66_fixed_lead_and_worker_rules_are_cached_separately_from_changing_task_data() {
+    let mut f = fixture();
+    let delivery = |db: &mut Connection, thread: &str, key: &str| {
+        let mut sections = Vec::new();
+        let turn = model::Turn {
+            id: thread.to_owned(),
+            request: key.to_owned(),
+            text: "Check progress".into(),
+        };
+        let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+        model::turn_with_options(db, &turn, &opts, |ctx| {
+            sections = ctx.agent.unwrap().memory;
+            Ok("Current report".into())
+        })
+        .unwrap();
+        let section = |key| {
+            sections
+                .iter()
+                .find(|(name, _)| *name == key)
+                .unwrap()
+                .1
+                .clone()
+        };
+        (section("bot_rules"), section("bot_soul"))
+    };
+    let before = delivery(&mut f.db, "chat", "first");
+    let child = delegation::create(&f.db, "chat", &f.project, "Draft", "draft").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let worker = delivery(&mut f.db, &child, "draft");
+    let after = delivery(&mut f.db, "chat", "second");
+    assert!(before.0.contains("shared core") && before.0.contains("once after the final merge"));
+    assert_eq!(before.0, worker.0);
+    assert_eq!(before.0, after.0);
+    assert!(!before.1.contains(&child) && after.1.contains(&child));
+    assert!(!after.1.contains("shared core"));
+}
+
+#[test]
+fn p66_revision_failure_before_delivery_releases_the_slot_and_retry_still_reports() {
+    let mut f = fixture();
+    direct(&f.db);
+    let id = delegation::create(&f.db, "chat", &f.project, "Draft", "draft").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    let turn = model::Turn {
+        id: id.clone(),
+        request: "draft".into(),
+        text: "Draft".into(),
+    };
+    model::turn_with_options(&mut f.db, &turn, &opts, |_| Ok("finished".into())).unwrap();
+    let result = call(
+        &f.db,
+        "chat",
+        "bot_run",
+        json!({"projectId":f.project,"sessionId":id,"prompt":"Edit","requestId":"edit"}),
+    );
+    assert_eq!(result["started"], true);
+    model::followups::drain(&mut f.db, &id, |_, _, _| Err("unavailable".into()), || {}).unwrap();
+    assert_eq!(
+        count(&f.db, "SELECT count(*) FROM tasks WHERE state='failed'"),
+        1
+    );
+    let queue = count(&f.db, "SELECT id FROM followups WHERE state='failed'");
+    model::followups::control(
+        &f.db,
+        &id,
+        queue,
+        model::followups::Control::Retry,
+        "",
+        None,
+    )
+    .unwrap();
+    model::followups::drain(
+        &mut f.db,
+        &id,
+        |db, turn, opts| {
+            assert!(delegation::is_task(db, &id, &turn.request)?);
+            model::turn_with_options(db, turn, &opts, |_| Ok("retry finished".into()))
+        },
+        || {},
+    )
+    .unwrap();
+    assert_eq!(
+        count(&f.db, "SELECT count(*) FROM tasks WHERE state='done'"),
+        1
+    );
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM messages WHERE thread='chat' AND body LIKE '%retry finished'"
+        ),
+        1
+    );
+}
+
+#[test]
+fn p66_user_handoff_and_restart_retain_authority_but_automatic_followups_do_not() {
+    let mut f = fixture();
+    direct(&f.db);
+    let result = call(&f.db, "today-t", "bot_handoff", json!({"id":"b"}));
+    assert_eq!(result["handedOff"], true);
+    let dispatch = |db: &mut Connection, turn: &model::Turn, options| {
+        let request = turn.request.clone();
+        model::turn_with_options(db, turn, &options, |_| {
+            let db = database(f._profile.path())?;
+            let run = |key: &str| {
+                call(
+                    &db,
+                    "chat",
+                    "bot_run",
+                    json!({"requestId":key,"projectId":f.project,"prompt":"Build"}),
+                )
+            };
+            if turn.text == "Automatic receipt" {
+                refused(&run("auto-receipt"));
+            } else {
+                assert_eq!(turn.text, "Make a bot for weekly reports");
+                assert_eq!(run("user-handoff")["started"], true);
+                db.execute(
+                    "INSERT INTO restart_resume_links VALUES('restarted','chat',?)",
+                    [&request],
+                )
+                .unwrap();
+                db.execute(
+                    "UPDATE thread_run_settings SET request='restarted' WHERE thread='chat'",
+                    [],
+                )
+                .unwrap();
+                assert_eq!(run("user-restarted")["started"], true);
+            }
+            Ok("Done".into())
+        })
+    };
+    let options = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    model::followups::add(&f.db, "chat", "Automatic receipt", options).unwrap();
+    model::followups::drain(&mut f.db, "chat", dispatch, || {}).unwrap();
+    assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 2);
+}
+
+#[test]
+fn p66_unstarted_task_accepts_a_revision_without_creating_a_second_task() {
+    let mut f = fixture();
+    direct(&f.db);
+    let run = |args| call(&f.db, "chat", "bot_run", args);
+    let started = run(json!({"requestId":"new","projectId":f.project,"prompt":"Draft"}));
+    let revision = run(
+        json!({"requestId":"edit","projectId":f.project,"sessionId":started["sessionId"],"prompt":"Edit"}),
+    );
+    assert_eq!(revision["sessionId"], started["sessionId"], "{revision}");
+    assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 1);
+    assert_eq!(
+        count(&f.db, "SELECT count(*) FROM followups WHERE text='Edit'"),
+        1
+    );
+    let child = started["sessionId"].as_str().unwrap();
+    assert!(model::followups::claim(&mut f.db, child).unwrap().is_none());
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"selected"})).unwrap();
+    let turn = model::Turn {
+        id: child.to_owned(),
+        request: "new".into(),
+        text: "Draft".into(),
+    };
+    model::turn_with_options(&mut f.db, &turn, &opts, |_| Ok("finished".into())).unwrap();
+    let resumed = model::followups::claim(&mut f.db, child).unwrap().unwrap();
+    assert_eq!(resumed.options.model(), "selected");
+    assert_eq!(resumed.text, "Edit");
+}

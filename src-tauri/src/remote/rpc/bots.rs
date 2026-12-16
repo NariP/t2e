@@ -88,6 +88,21 @@ impl Rpc<'_> {
             "run" => {
                 let request = field(input, "requestId")?;
                 let text = field(input, "prompt")?;
+                if input.get("sessionId").is_some() {
+                    let child = field(input, "sessionId")?;
+                    self.session(child)?;
+                    let result = self.mutate(model::Mutation::ResumeTask {
+                        bot: bot.into(),
+                        project: project.ok_or("Choose a project")?.into(),
+                        child: child.into(),
+                        text: text.into(),
+                        request: request.into(),
+                    })?;
+                    if result["started"] == true {
+                        (self.host.resume)(child.into());
+                    }
+                    return Ok(result);
+                }
                 let chat = self.bot_operation(&org, json!({"kind":"openChat","bot":bot}))?;
                 let details = self.bot_operation(&org, json!({"kind":"details","bot":bot}))?;
                 let mut id = field(&chat, "sessionId")?.to_string();

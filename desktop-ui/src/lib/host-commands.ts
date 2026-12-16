@@ -480,6 +480,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             patch?: unknown;
             projectId?: string;
             requestId?: string;
+            sessionId?: string;
             prompt?: string;
           }
         | undefined;
@@ -547,6 +548,20 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             },
           });
         if (operation === "run") {
+          if (input.sessionId !== undefined) {
+            const task = await invoke<{ sessionId: string; started: boolean }>("workspace_mutate", {
+              request: {
+                kind: "resumeTask",
+                bot,
+                project: input.projectId || args.projectId,
+                child: input.sessionId,
+                text: input.prompt,
+                request: input.requestId,
+              },
+            });
+            if (task.started) ignoreOptional(invoke("workspace_drain", { id: task.sessionId }));
+            return task;
+          }
           const { sessionId } = await invoke<{ sessionId: string }>("today_control", {
             organization,
             action: { kind: "bot", operation: { kind: "openChat", bot } },

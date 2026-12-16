@@ -109,3 +109,49 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
   assert.equal(index.sessions.find((x) => x.id === first.id).archived, true);
   assert.deepEqual(noErrors(app), []);
 });
+
+test("the next action button continues the original project conversation", async (t) => {
+  const app = await botApp(t);
+  const h = helpers(app);
+  const s = screen(app);
+  const projectId = await h.project("drafts");
+  const botId = (await h.act({ kind: "newBot", org: "personal", name: "Writer" })).id;
+  const { sessionId: from } = await h.control("personal", { kind: "openChat", bot: botId });
+  const { id: sessionId } = await h.act({
+    kind: "delegate",
+    from,
+    project: projectId,
+    text: "Draft",
+    request: "original",
+  });
+  await app.backend.invoke("workspace_run", {
+    request: { id: sessionId, request: "original", text: "Draft" },
+    options,
+  });
+  const choice = {
+    type: "bot_run",
+    label: "초안 수정",
+    botId,
+    projectId,
+    sessionId,
+    prompt: "Revise draft",
+  };
+  await h.replies({ "후속 제안": ["```t2e-next", JSON.stringify([choice]), "```"].join("\n") });
+  const box = await s.openBot("Writer");
+  await s.say(box, "후속 제안");
+  await s.click("초안 수정");
+  await until(
+    async () => (await h.feed(from)).some((m) => m.text.startsWith("done\nRevise draft")),
+    "revision reported",
+  );
+  const tasks = await h.ask({ kind: "botTasks", id: botId, org: "personal", project: projectId });
+  assert.deepEqual(
+    tasks.map((task) => task.id),
+    [sessionId],
+  );
+  assert.deepEqual(
+    (await h.feed(sessionId)).filter((m) => m.role === "user").map((m) => m.text),
+    ["Draft", "Revise draft"],
+  );
+  assert.deepEqual(noErrors(app), []);
+});

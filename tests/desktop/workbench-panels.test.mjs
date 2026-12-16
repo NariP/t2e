@@ -79,7 +79,7 @@ test("panels open as tabs beside each conversation, each conversation keeps its 
     () => account()?.includes("Home writer"),
     "personal account in the Personal conversation",
   );
-  assert.equal(body().querySelector('[aria-label="계정 태그"]'), null);
+  assert.ok(!body().querySelector('[aria-label="계정 태그"]'));
   ui.type(draft(), "Herb notes to tidy");
 
   await ui.openSession("Studio launch");

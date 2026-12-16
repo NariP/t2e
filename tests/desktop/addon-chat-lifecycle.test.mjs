@@ -297,7 +297,7 @@ test("AC-23 an add-on with no screen goes through the same chat draft, save, exp
   await ui.send(request);
   const card = await draft(view, "Quiet sync 1.0.0");
   assert.deepEqual(rows(card), [["동작", "Sync records"]]);
-  assert.equal(card.querySelector("iframe"), null, "there is no screen to preview");
+  assert.ok(!card.querySelector("iframe"), "there is no screen to preview");
   await save(card);
   const exported = await exportFrom(card);
   assert.deepEqual((await json(join(exported, "artifact.json"))).scripts, ["scripts/sync.json"]);
@@ -456,7 +456,7 @@ test("AC-26 a chat-made Muse tab is previewed, exported and installed from the p
     "missing entry error",
   );
   assert.match(alert.textContent, /Missing package entry: panels\/muse\.json/);
-  assert.equal(view.doc.querySelector('[aria-label="설치 전 확인"]'), null, "nothing to install");
+  assert.ok(!view.doc.querySelector('[aria-label="설치 전 확인"]'), "nothing to install");
   assert.deepEqual(await installed(app), updated, "the installed copy is unchanged");
   assert.deepEqual(await json(join(installedCopy, "panels", "muse.json")), {
     type: "list",

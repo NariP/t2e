@@ -31,7 +31,7 @@ pub(super) fn writable(db: &Connection, thread: &str) -> Result<()> {
     }
     Ok(())
 }
-fn current_request(db: &Connection, thread: &str) -> Result<Option<String>> {
+pub(super) fn current_request(db: &Connection, thread: &str) -> Result<Option<String>> {
     let request: Option<String> = db
         .query_row(
             "SELECT request FROM thread_run_settings WHERE thread=?",
@@ -393,6 +393,12 @@ fn next(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
 pub(super) fn run_step(ctx: &Context, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start bot tasks.".into());
+    }
+    if let Some((bot, _)) = calls::this_bot(ctx.db, ctx.thread)? {
+        writable(ctx.db, ctx.thread)?;
+        if !crate::today::bots::automatic(ctx.db, &bot)? {
+            super::bot_handoff::user_message(ctx.db, ctx.thread)?;
+        }
     }
     let step = match (args["planId"].as_str(), args["stepId"].as_str()) {
         (None, None) => None,

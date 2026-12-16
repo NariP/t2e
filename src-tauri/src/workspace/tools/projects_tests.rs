@@ -597,6 +597,12 @@ fn approved_project_extends_only_restricted_bots_and_allows_immediate_bot_run() 
         );
         let options =
             serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+        f.db.execute(
+            "INSERT OR REPLACE INTO thread_run_settings VALUES(?,'create-project','{}')",
+            [&thread],
+        )
+        .unwrap();
+        f.db.execute("INSERT INTO messages(thread,role,body,request) VALUES(?,'user','Create project and research','create-project')",[&thread]).unwrap();
         let started = RefCell::new(String::new());
         let ctx = Context {
             db: &f.db,

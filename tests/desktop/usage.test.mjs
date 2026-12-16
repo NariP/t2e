@@ -247,7 +247,7 @@ test("each subscription card asks the logged-in CLI for its limits and shows the
   ]);
   assert.deepEqual(windows("Gemini"), [["5시간70% 남음", `30% 사용${at(3)}`]]);
   for (const name of ["Claude Code", "Codex", "Gemini"])
-    assert.equal(card(name).querySelector('[role="alert"]'), null);
+    assert.ok(!card(name).querySelector('[role="alert"]'));
 });
 
 const connector = {
@@ -277,8 +277,8 @@ test("a service balance can be recorded by hand, then linked to a read connector
   const page = await usagePage(app);
   await view.find(() => page.textContent.includes("API 서비스 사용량"), "unified usage card title");
   await view.find(() => page.textContent.includes("기록된 잔액이 없어요."), "empty balances");
-  assert.equal(page.querySelector('[role="combobox"][aria-label="잔액을 확인할 조직"]'), null);
-  assert.equal(page.querySelector(".provider-balances form"), null);
+  assert.ok(!page.querySelector('[role="combobox"][aria-label="잔액을 확인할 조직"]'));
+  assert.ok(!page.querySelector(".provider-balances form"));
   await view.click("직접 추가하기");
   type(view, "서비스", "Sample Cloud");
   type(view, "금액", "12.5");
@@ -291,7 +291,7 @@ test("a service balance can be recorded by hand, then linked to a read connector
   await view.find(() => row()?.textContent.includes("12.5 USD"), "manual balance");
   assert.match(row().textContent, /Personal/);
   assert.match(row().textContent, /Sample Cloud · 12\.5 USD · 직접 기록/);
-  assert.equal(page.querySelector(".provider-balances form"), null);
+  assert.ok(!page.querySelector(".provider-balances form"));
   const balances = () => app.backend.calls.filter((c) => c.command === "usage_balances");
   assert.deepEqual(plain(balances().at(-1).args), {
     organization: "personal",
