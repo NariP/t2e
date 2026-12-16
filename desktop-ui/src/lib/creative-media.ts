@@ -7,6 +7,7 @@ export type MediaItem = {
   url?: string;
   path?: string;
   projectId?: string;
+  sessionId?: string;
   attachmentId?: string;
   org?: string;
   source?: string;
@@ -31,25 +32,34 @@ export function mediaKind(value: string): MediaKind | undefined {
   const ext = (value.split(/[?#]/)[0] ?? "").split(".").pop()?.toLowerCase() || "";
   return mediaMime[ext]?.split("/")[0] as MediaKind | undefined;
 }
+function localPath(value: string): string | null {
+  try {
+    if (!/^file:/i.test(value)) return decodeURI(value);
+    const url = new URL(value);
+    if (url.host && url.host !== "localhost") return null;
+    return decodeURIComponent(url.pathname);
+  } catch {
+    return null;
+  }
+}
 export function mediaReference(
   raw: string,
   projectId: string,
   name: string,
   kind?: MediaKind,
+  sessionId?: string,
 ): MediaItem | null {
-  let value = raw.trim();
-  try {
-    value = decodeURI(value);
-  } catch {
-    return null;
-  }
+  const value = localPath(raw.trim());
+  if (value === null) return null;
   if (!value || [...value].some((c) => c.charCodeAt(0) < 0x20)) return null;
-  const type = mediaKind(value) || kind;
+  const local = value.startsWith("/") && !value.startsWith("//");
+  const type = mediaKind(local ? value.replace(/[?#]/g, "_") : value) || kind;
   if (!type) return null;
-  if (value.startsWith("/") && !value.startsWith("//"))
+  if (local)
     return {
       id: `${projectId}:${value}`,
       projectId,
+      ...(sessionId ? { sessionId } : {}),
       path: value,
       name: name || value.split("/").pop() || "결과물",
       kind: type,
@@ -61,6 +71,33 @@ export function mediaReference(
   } catch {
     return null;
   }
+}
+function sharedMedia(text: string, projectId: string, sessionId?: string) {
+  const rows: { item: MediaItem; embedded: boolean }[] = [];
+  const prose = text.replace(/```[\s\S]*?(?:```|$)/g, "").replace(/`[^`\n]*`/g, "");
+  for (const match of prose.matchAll(
+    /(!?)\[([^\]\n]*)\]\((?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\)/g,
+  )) {
+    const embedded = !!match[1];
+    const item = mediaReference(
+      match[3] || match[4] || "",
+      projectId,
+      match[2] ?? "",
+      embedded ? "image" : undefined,
+      sessionId,
+    );
+    if (item) rows.push({ item, embedded });
+  }
+  return rows;
+}
+export function linkedMedia(text: string, projectId: string, sessionId: string): MediaItem[] {
+  const rows = sharedMedia(text, projectId, sessionId);
+  const embedded = new Set(rows.filter((row) => row.embedded).map((row) => row.item.id));
+  return uniqueMedia(
+    rows
+      .map((row) => row.item)
+      .filter((item) => item.path && item.kind !== "audio" && !embedded.has(item.id)),
+  );
 }
 export function conversationMedia(data: Workspace): MediaItem[] {
   const rows = new Map<string, MediaItem>();
@@ -84,23 +121,13 @@ export function conversationMedia(data: Workspace): MediaItem[] {
         });
       }
       if (message.role === "user") continue;
-      const text = message.text.replace(/```[\s\S]*?```/g, "");
-      for (const match of text.matchAll(
-        /(!?)\[([^\]\n]*)\]\((?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\)/g,
-      )) {
-        const item = mediaReference(
-          match[3] || match[4] || "",
-          project.id,
-          match[2] ?? "",
-          match[1] ? "image" : undefined,
-        );
-        if (item)
-          rows.set(`${project.id}:${item.id}`, {
-            ...item,
-            org: project.org,
-            source: "대화에서 공유",
-            sessionTitle: session.title,
-          });
+      for (const { item } of sharedMedia(message.text, project.id, session.id)) {
+        rows.set(`${project.id}:${item.id}`, {
+          ...item,
+          org: project.org,
+          source: "대화에서 공유",
+          sessionTitle: session.title,
+        });
       }
     }
   }

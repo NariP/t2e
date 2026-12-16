@@ -1,0 +1,63 @@
+use super::renderer_files::conversation_media;
+use crate::workspace::model::{database, new_thread};
+use rusqlite::params;
+use std::fs;
+
+#[test]
+fn a_conversation_opens_media_only_from_its_own_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = database(root).unwrap();
+    let project = root.join("project");
+    fs::create_dir(&project).unwrap();
+    for (id, kind, path) in [
+        ("p", "project", Some(project.to_str().unwrap())),
+        ("b", "bot", None),
+    ] {
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org,path) VALUES(?,?,?,'shared',?)",
+            params![id, kind, id, path],
+        )
+        .unwrap();
+    }
+    let mine = new_thread(&db, "b", "video").unwrap();
+    let other = new_thread(&db, "b", "other").unwrap();
+    let work = new_thread(&db, "p", "work").unwrap();
+    let mut files = vec![];
+    for id in [&mine, &other] {
+        let home = root.join("agent-home").join(id).join("cuts");
+        fs::create_dir_all(&home).unwrap();
+        for name in ["clip.mp4", "notes.md"] {
+            fs::write(home.join(name), id).unwrap();
+        }
+        files.push(home);
+    }
+    fs::write(project.join("card.png"), "card").unwrap();
+    fs::write(root.join("private.png"), "private").unwrap();
+    std::os::unix::fs::symlink(root.join("private.png"), files[0].join("link.png")).unwrap();
+    let open = |space: &str, thread: Option<&str>, path: &std::path::Path| {
+        conversation_media(root, space, thread, path.to_str().unwrap())
+    };
+    let (bytes, mime) = open("b", Some(&mine), &files[0].join("clip.mp4")).unwrap();
+    assert_eq!((bytes, mime), (mine.clone().into_bytes(), "video/mp4"));
+    assert!(open("p", Some(&work), &project.join("card.png")).is_ok());
+    assert!(open("p", None, &project.join("card.png")).is_ok());
+    assert!(open("p", None, std::path::Path::new("card.png")).is_ok());
+    for (space, thread, path) in [
+        ("b", Some(mine.as_str()), files[1].join("clip.mp4")),
+        ("b", Some(&mine), files[0].join("link.png")),
+        ("b", Some(&mine), files[0].join("notes.md")),
+        ("b", Some(&mine), files[0].join("../../../private.png")),
+        ("b", Some(&mine), root.join("private.png")),
+        ("p", Some(&mine), files[0].join("clip.mp4")),
+        ("b", None, files[0].join("clip.mp4")),
+        ("b", Some("../agent-home"), files[0].join("clip.mp4")),
+    ] {
+        assert!(open(space, thread, &path).is_err(), "{space} {path:?}");
+    }
+    fs::remove_file(files[0].join("clip.mp4")).unwrap();
+    assert_eq!(
+        open("b", Some(&mine), &files[0].join("clip.mp4")).unwrap_err(),
+        "파일이 지워졌어요."
+    );
+}

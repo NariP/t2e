@@ -11,6 +11,7 @@ use crate::{
     profile::ProfileRoot,
     workspace::model::{self, Query, Result},
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -149,6 +150,7 @@ impl Rpc<'_> {
             | "preview_list"
             | "preview_open"
             | "preview_create"
+            | "artifact_preview"
             | "attachment_media"
             | "attachment_image"
             | "project_memories"
@@ -209,6 +211,20 @@ impl Rpc<'_> {
             "preview_create" => {
                 self.write()?;
                 previews::create(root, self.previews, self.origin, id, field(args, "path")?)
+            }
+            "artifact_preview" => {
+                let session = args["sessionId"].as_str();
+                if let Some(session) = session {
+                    if self.session(session)? != id {
+                        return Err("Wrong project".into());
+                    }
+                }
+                let path = field(args, "path")?;
+                let (bytes, mime) = renderer_files::conversation_media(root, id, session, path)?;
+                Ok(Value::String(format!(
+                    "data:{mime};base64,{}",
+                    STANDARD.encode(bytes)
+                )))
             }
             "attachment_image" | "attachment_media" => {
                 Ok(Value::String(renderer_files::attachment(
