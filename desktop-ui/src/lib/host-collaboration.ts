@@ -1,71 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type Details, type Proposal, botAction } from "../features/bots/controls";
+import { botAction } from "../features/bots/controls";
 import { visibleOrganizations, workspaceSnapshot } from "./host-workspace";
 
 type Args = Record<string, unknown>;
 export async function suggestions(args: Args) {
   const rows = (
     await Promise.all(
-      visibleOrganizations().map(async (org) =>
-        (
-          await botAction<Proposal[]>(org.id, { kind: "proposals", dismissed: false })
-        ).map((p) => ({ org: org.id, p })),
+      visibleOrganizations().map(({ id }) =>
+        botAction<{ id: string; org: string }[]>(id, { kind: "suggestions", operation: "list" }),
       ),
     )
   ).flat();
-  const fields = [
-    ["responsibility", "duty"],
-    ["skills", "skills"],
-    ["scope", "projects"],
-    ["provider", "runner"],
-  ] as const;
-  const change = async ({ org, p }: (typeof rows)[number]) => {
-    if (!p.bot) return {};
-    const { definition } = await botAction<Details>(org, { kind: "details", bot: p.bot });
-    const [field, key] =
-      fields.find(
-        ([, key]) => JSON.stringify(p.definition[key]) !== JSON.stringify(definition[key]),
-      ) ?? [];
-    return {
-      kind: "bot-change",
-      summary: p.reason || p.definition.duty,
-      ...(field && key ? { field, value: p.definition[key] } : {}),
-    };
-  };
-  const card = async (row: (typeof rows)[number]) => ({
-    id: `proposal-${row.p.id}`,
-    org: row.org,
-    kind: "bot",
-    title: row.p.definition.name,
-    summary: row.p.definition.duty,
-    projectIds: row.p.definition.projects,
-    botId: row.p.bot ?? undefined,
-    status: "new",
-    evidence: [],
-    ...(await change(row)),
-  });
-  if (args.operation === "list") return Promise.all(rows.map(card));
-  const row = rows.find((r) => `proposal-${r.p.id}` === args.id || String(r.p.id) === args.id);
+  if (args.operation === "list") return rows;
+  const row = rows.find((r) => r.id === args.id || r.id === `proposal-${args.id}`);
   if (!row) throw Error("처리 가능한 봇 제안을 찾지 못했어요.");
-  const { org, p } = row;
-  if (args.operation === "draft")
-    return { kind: "bot", name: p.definition.name, responsibility: p.definition.duty };
-  if (args.operation !== "accept" && args.operation !== "dismiss")
-    throw Error("지원하지 않는 봇 제안 작업이에요.");
-  const patch = args.patch as { name?: string; responsibility?: string } | undefined;
-  const result = await botAction<{ bot?: string }>(org, {
-    kind: "decide",
-    proposal: p.id,
-    approve: args.operation === "accept",
-    edited: patch
-      ? {
-          ...p.definition,
-          name: patch.name ?? p.definition.name,
-          duty: patch.responsibility ?? p.definition.duty,
-        }
-      : null,
+  return botAction(row.org, {
+    kind: "suggestions",
+    operation: args.operation,
+    id: Number(row.id.slice("proposal-".length)),
+    patch: args.patch,
   });
-  return { result: { bot: result.bot ? { id: result.bot } : undefined } };
 }
 export async function council(args: Args) {
   const text = String(args.prompt);

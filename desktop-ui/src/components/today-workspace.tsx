@@ -595,7 +595,7 @@ export function TodayWorkspace({
       ? setHistoryId("")
       : setError("오늘은 한 대화로 이어져요. 새 세션은 프로젝트에서 열 수 있어요.");
   async function sendDraft(input: string | FailedEntry, immediate = false) {
-    if (voiceActive || route.pending || route.error) return;
+    if (voiceActive || (!active && route.pending) || route.error) return;
     if (!submission.claim()) return;
     const draft =
       typeof input === "string"

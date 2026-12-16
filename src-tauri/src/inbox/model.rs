@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 mod normalize;
 mod telegram;
-mod watches;
+pub(crate) mod watches;
 use normalize::normalize;
 pub type Result<T> = std::result::Result<T, String>;
 pub(super) fn error(e: impl std::fmt::Display) -> String {
@@ -53,7 +53,7 @@ pub fn setup(db: &Connection) -> Result<()> {
             }
         }
     }
-    Ok(())
+    watches::migrate(db)
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -405,7 +405,7 @@ macro_rules! notice_policy {
     () => { "(SELECT r.label FROM inbox_rules r WHERE r.org=s.org AND r.label NOT GLOB 'route_org:*' AND instr(lower(CASE r.field WHEN 'subject' THEN n.title WHEN 'sender' THEN n.sender WHEN 'place' THEN n.place ELSE n.body END),lower(r.term))>0 ORDER BY r.id DESC LIMIT 1)" };
 }
 pub(super) const POLICY: &str = notice_policy!();
-const CLASSIFIED: &str = concat!("WITH feedback AS (
+pub(super) const CLASSIFIED: &str = concat!("WITH feedback AS (
  SELECT n.source,n.place,n.sender,coalesce(n.level,0) level
  FROM notices n JOIN inbox_sources s ON s.id=n.source
  WHERE s.org=?1 AND (

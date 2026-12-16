@@ -257,6 +257,7 @@ pub fn today_control(
 ) -> Result<Value> {
     let changed = match &action {
         Action::SetReport { .. } => true,
+        Action::Bot { operation } if bots::reads_suggestions(operation) => false,
         Action::Bot { operation } => !matches!(
             operation.as_ref(),
             bots::Action::CreationCard { approve: None, .. }

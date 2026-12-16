@@ -463,8 +463,8 @@ pub(super) fn next_options(
 }
 
 #[tauri::command]
-pub async fn workspace_run(
-    app: tauri::AppHandle,
+pub async fn workspace_run<R: crate::workspace::TurnRuntime>(
+    app: tauri::AppHandle<R>,
     profile: tauri::State<'_, crate::profile::ProfileRoot>,
     request: Turn,
     options: Options,

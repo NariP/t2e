@@ -27,6 +27,9 @@ enum Mode {
 }
 impl Mode {
     fn for_thread(db: &rusqlite::Connection, thread: &str) -> Result<Self, String> {
+        if crate::inbox::alerts::requires_confirmation(db, thread)? {
+            return Ok(Self::Ask);
+        }
         let saved: String = db
             .query_row(
                 "SELECT coalesce((SELECT mode FROM permissions WHERE thread=?1),'risky')",

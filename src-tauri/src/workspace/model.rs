@@ -11,7 +11,7 @@ pub mod feed;
 #[path = "followups.rs"]
 pub mod followups;
 #[path = "history.rs"]
-pub(super) mod history;
+pub(crate) mod history;
 #[path = "imported_folders.rs"]
 pub(crate) mod imported_folders;
 #[path = "journal.rs"]
@@ -526,7 +526,7 @@ fn rows(db: &Connection, sql: &str, args: impl Params) -> Result<Value> {
     }
     Ok(Value::Array(values))
 }
-fn required(s: &str, max: usize) -> Result<&str> {
+pub(super) fn required(s: &str, max: usize) -> Result<&str> {
     let text = s.trim();
     if text.is_empty() || text.chars().count() > max {
         return Err(format!("Enter between 1 and {max} characters."));
@@ -1070,7 +1070,11 @@ pub fn turn_with_options(
             preface: run_context::preface(all),
             memory: sections,
             history: history.text.clone(),
-            permission,
+            permission: if crate::inbox::alerts::requires_confirmation(&tx, &request.id)? {
+                "ask".into()
+            } else {
+                permission
+            },
             org,
             bot: kind == "bot",
             allow: crate::today::bots::allowed_actions(&tx, &request.id)?,

@@ -602,46 +602,116 @@ fn execute_stream(
 pub fn stop_work(profile: State<'_, ProfileRoot>, session_id: String) -> Result<(), String> {
     cancel::stop_in(&profile.0, session_id)
 }
-pub async fn workspace_run(
-    app: tauri::AppHandle,
+#[cfg(test)]
+#[path = "workspace/async_tests.rs"]
+mod async_tests;
+pub trait TurnRuntime: tauri::Runtime {
+    fn enabled() -> bool;
+    fn execute_turn(
+        app: &tauri::AppHandle<Self>,
+        root: &Path,
+        ctx: RunContext,
+        options: Options,
+        turn: &Turn,
+    ) -> Result<String, String>;
+    fn wake(app: &tauri::AppHandle<Self>, root: &Path);
+}
+impl TurnRuntime for tauri::Wry {
+    fn enabled() -> bool {
+        !crate::dev::isolated() && std::env::var_os("T2E_PROFILE_ROOT").is_none()
+    }
+    fn execute_turn(
+        app: &tauri::AppHandle<Self>,
+        root: &Path,
+        ctx: RunContext,
+        options: Options,
+        turn: &Turn,
+    ) -> Result<String, String> {
+        let _guard = crate::storage::local_work(app);
+        execute(root, ctx, options, app, turn)
+    }
+    fn wake(app: &tauri::AppHandle<Self>, root: &Path) {
+        crate::jobs::start_wakes(app, root);
+        crate::routines::start(app, root);
+    }
+}
+pub async fn workspace_run<R: TurnRuntime>(
+    app: tauri::AppHandle<R>,
     profile: State<'_, ProfileRoot>,
     request: Turn,
     options: Options,
 ) -> Result<(), String> {
     let root = profile.0.clone();
+    let (ready, started) = tokio::sync::oneshot::channel();
     tauri::async_runtime::spawn_blocking(move || {
-        let db = database(&root)?;
-        let delegated = model::delegation::is_task(&db, &request.id, &request.request)?;
-        if !delegated {
-            let tx =
-                rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
-                    .map_err(|e| e.to_string())?;
-            let replay=tx.query_row("SELECT EXISTS(SELECT 1 FROM run_jobs WHERE id=?1 UNION ALL SELECT 1 FROM deliveries WHERE request=?1)",[&request.request],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?;
-            if !replay {crate::jobs::cancel_waits(&tx, &request.id)?;}
-            tx.commit().map_err(|e| e.to_string())?;
+        use tauri::Emitter;
+        let mut ready = Some(ready);
+        let result = (|| {
+            model::required(&request.text, 64000)?;
+            model::required(&request.request, 128)?;
+            if options.custom_provider_id.is_none() {
+                validate_model(&options.model)?;
+            }
+            let _lock = reserve_thread::<R>(&root, &request.id)?;
+            let db = database(&root)?;
+            let delegated = model::delegation::is_task(&db, &request.id, &request.request)?;
+            if !delegated {
+                let tx = rusqlite::Transaction::new_unchecked(
+                    &db,
+                    rusqlite::TransactionBehavior::Immediate,
+                )
+                .map_err(|e| e.to_string())?;
+                let replay=tx.query_row("SELECT EXISTS(SELECT 1 FROM run_jobs WHERE id=?1 UNION ALL SELECT 1 FROM deliveries WHERE request=?1)",[&request.request],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?;
+                if !replay {
+                    crate::jobs::cancel_waits(&tx, &request.id)?;
+                }
+                tx.commit().map_err(|e| e.to_string())?;
+            }
+            run_reserved(&app, &root, &request, options, delegated, &mut ready)
+        })();
+        if let Some(ready) = ready {
+            let _ = ready.send(result);
+        } else if let Err(reason) = result {
+            let _ = app.emit(
+                "t2e:run-error",
+                serde_json::json!({"thread":request.id,"request":request.request,"reason":reason}),
+            );
         }
-        run_locally(&app, &root, &request, options, delegated)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        let _ = app.emit("t2e:jobs", ());
+    });
+    started
+        .await
+        .map_err(|_| "The conversation worker stopped before starting.".to_owned())?
 }
-pub(crate) fn run_locally(
-    app: &tauri::AppHandle,
+type Started = Option<tokio::sync::oneshot::Sender<Result<(), String>>>;
+fn reserve_thread<R: TurnRuntime>(root: &Path, id: &str) -> Result<std::fs::File, String> {
+    if !R::enabled() {
+        return Err("Personal AI is disabled in isolated profiles.".into());
+    }
+    let lock = thread_lock(root, id)?;
+    lock.try_lock()
+        .map_err(|_| "This conversation is already running.".to_owned())?;
+    Ok(lock)
+}
+pub(crate) fn run_locally<R: TurnRuntime>(
+    app: &tauri::AppHandle<R>,
     root: &Path,
     request: &Turn,
     options: Options,
     delegated: bool,
 ) -> Result<(), String> {
-    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("Personal AI is disabled in isolated profiles.".into());
-    }
-    if request.id.len() != 32 || !request.id.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid conversation.".into());
-    }
-    let lock = thread_lock(root, &request.id)?;
-    lock.try_lock()
-        .map_err(|_| "This conversation is already running.".to_owned())?;
-    let result = run_locked(app, root, request, options, delegated);
+    let _lock = reserve_thread::<R>(root, &request.id)?;
+    run_reserved(app, root, request, options, delegated, &mut None)
+}
+fn run_reserved<R: TurnRuntime>(
+    app: &tauri::AppHandle<R>,
+    root: &Path,
+    request: &Turn,
+    options: Options,
+    delegated: bool,
+    ready: &mut Started,
+) -> Result<(), String> {
+    let result = run_locked(app, root, request, options, delegated, ready);
     if result.as_ref().err().is_none_or(|e| e != USAGE_LIMIT) {
         return result;
     }
@@ -649,7 +719,7 @@ pub(crate) fn run_locally(
         &mut database(root)?,
         request,
         result,
-        |_, turn, options| run_locked(app, root, turn, options, delegated),
+        |_, turn, options| run_locked(app, root, turn, options, delegated, ready),
     )
 }
 pub(crate) fn thread_lock(root: &Path, id: &str) -> Result<std::fs::File, String> {
@@ -667,19 +737,20 @@ pub(crate) fn thread_lock(root: &Path, id: &str) -> Result<std::fs::File, String
         .map_err(|e| e.to_string())?;
     Ok(lock)
 }
-fn schedule_drain(app: &tauri::AppHandle, thread: String) {
+fn schedule_drain<R: TurnRuntime>(app: &tauri::AppHandle<R>, thread: String) {
     use tauri::Manager;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let _ = workspace_drain(app.clone(), app.state::<ProfileRoot>(), thread).await;
     });
 }
-fn run_locked(
-    app: &tauri::AppHandle,
+fn run_locked<R: TurnRuntime>(
+    app: &tauri::AppHandle<R>,
     root: &Path,
     request: &Turn,
     options: Options,
     delegated: bool,
+    ready: &mut Started,
 ) -> Result<(), String> {
     let mut db = database(root)?;
     model::query(
@@ -697,22 +768,33 @@ fn run_locked(
         options
     };
     let options = options.pin_for_run(&db, &request.id)?;
+    if options.custom_provider_id.is_none() {
+        validate_model(&options.model)?;
+    }
     let result = crate::jobs::with_options(root, request, &options.clone(), delegated, || {
-        let _guard = crate::storage::local_work(app);
         model::turn_with_options(&mut db, request, &options.clone(), |ctx| {
-            execute(root, ctx, options, app, request)
+            if let Some(tx) = ready.take() {
+                let _ = tx.send(Ok(()));
+            }
+            R::execute_turn(app, root, ctx, options, request)
         })
     });
-    if delegated && db.query_row("SELECT EXISTS(SELECT 1 FROM followups f JOIN task_continuations k ON k.delivery=f.request WHERE f.thread=? AND f.state='ready')",[&request.id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?{
-        schedule_drain(app,request.id.clone());
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM followups WHERE thread=? AND state='ready')",
+            [&request.id],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(|e| e.to_string())?
+    {
+        schedule_drain(app, request.id.clone());
     }
     if result.is_ok() {
         if let Some(source) = model::relay::answered_source(&db, &request.id, &request.request)? {
             schedule_drain(app, source);
         }
     }
-    crate::jobs::start_wakes(app, root);
-    crate::routines::start(app, root);
+    R::wake(app, root);
     result
 }
 #[cfg(test)]
@@ -722,8 +804,8 @@ mod runner_golden_tests;
 #[path = "workspace/runner_tests.rs"]
 mod runner_tests;
 #[tauri::command]
-pub async fn workspace_drain(
-    app: tauri::AppHandle,
+pub async fn workspace_drain<R: TurnRuntime>(
+    app: tauri::AppHandle<R>,
     profile: State<'_, ProfileRoot>,
     id: String,
 ) -> Result<(), String> {
@@ -735,7 +817,7 @@ pub async fn workspace_drain(
     use tauri::Emitter;
     static ACTIVE: LazyLock<Mutex<HashMap<(PathBuf, String), bool>>> =
         LazyLock::new(Mutex::default);
-    if crate::dev::isolated() {
+    if !R::enabled() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
     let root = profile.0.clone();
@@ -748,11 +830,17 @@ pub async fn workspace_drain(
         }
         workers.insert(key.clone(), false);
     }
+    let (ready, started) = tokio::sync::oneshot::channel();
     tauri::async_runtime::spawn_blocking(move || {
-        let result = (|| {
+        let mut ready = Some(ready);
+        let result: Result<(), String> = (|| {
             let lock = thread_lock(&root, &id)?;
-            lock.lock().map_err(|e| e.to_string())?;
             let mut db = database(&root)?;
+            model::query(&db, Query::Thread { id: id.clone() })?;
+            if let Some(tx) = ready.take() {
+                let _ = tx.send(Ok(()));
+            }
+            lock.lock().map_err(|e| e.to_string())?;
             model::followups::recover(&db, &id)?;
             loop {
                 model::followups::drain(
@@ -761,7 +849,7 @@ pub async fn workspace_drain(
                     |db, turn, options| {
                         let request = model::decisions::root_request(db, &turn.id, &turn.request)?;
                         let delegated = model::delegation::is_task(db, &turn.id, &request)?;
-                        run_locked(&app, &root, turn, options, delegated)
+                        run_locked(&app, &root, turn, options, delegated, &mut None)
                     },
                     || {
                         let _ = app.emit("t2e:jobs", ());
@@ -777,13 +865,19 @@ pub async fn workspace_drain(
                 return Ok(());
             }
         })();
-        if result.is_err() {
+        if let Err(reason) = result {
             if let Ok(mut workers) = ACTIVE.lock() {
                 workers.remove(&key);
             }
+            if let Some(tx) = ready {
+                let _ = tx.send(Err(reason));
+            } else {
+                let _ = model::resume_failed(&root, &id, &reason);
+                let _ = app.emit("t2e:jobs", ());
+            }
         }
-        result
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    });
+    started
+        .await
+        .map_err(|_| "The queue worker stopped before starting.".to_owned())?
 }
