@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calendarAgenda, calendarTiming, seoulDay } from "./calendar-agenda.ts";
+import { calendarAgenda, calendarTiming, localDay } from "./calendar-agenda.ts";
+
+process.env.TZ = "Asia/Seoul";
 
 const source = {
   id: "personal",
@@ -74,7 +76,7 @@ test("failed and old snapshots are not represented as current schedules, and suc
   );
 });
 test("Seoul midnight and overlapping multi-day events use snapshot date rather than event start day", () => {
-  assert.equal(seoulDay("2026-11-15T15:00:00Z"), "2026-11-16");
+  assert.equal(localDay("2026-11-15T15:00:00Z"), "2026-11-16");
   assert.equal(
     calendarAgenda(
       { sources: [source], items: [{ ...event, timestamp: "2026-11-15T23:00:00+09:00" }] },
@@ -102,4 +104,19 @@ test("the same Google event under two account tags appears once globally and rem
   assert.equal(calendarAgenda(state, "all", "2026-11-16").events.length, 1);
   assert.equal(calendarAgenda(state, "hobby", "2026-11-16").events.length, 1);
   assert.equal(calendarAgenda(state, "globex", "2026-11-16").events[0].org, "globex");
+});
+
+test("a day follows the time zone of the Mac, not Korea", (t) => {
+  t.after(() => {
+    process.env.TZ = "Asia/Seoul";
+  });
+  const at = "2026-12-16T16:44:00Z";
+  for (const [zone, day] of [
+    ["Asia/Seoul", "2026-12-17"],
+    ["UTC", "2026-12-16"],
+    ["America/Los_Angeles", "2026-12-16"],
+  ]) {
+    process.env.TZ = zone;
+    assert.equal(localDay(at), day, zone);
+  }
 });

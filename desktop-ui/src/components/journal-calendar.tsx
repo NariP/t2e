@@ -1,4 +1,4 @@
-import { calendarAgenda, calendarTiming, seoulDay } from "@/lib/calendar-agenda";
+import { calendarAgenda, calendarTiming, localDay } from "@/lib/calendar-agenda";
 import { useInbox } from "@/lib/inbox-store";
 import { tagLabel } from "@/lib/orgs";
 import { CalendarDays, CalendarOff, ExternalLink } from "lucide-react";
@@ -11,7 +11,7 @@ export function JournalCalendar({
   range,
 }: { tag: string; range: { start: string; end: string } }) {
   const { state, error } = useInbox("all");
-  const today = seoulDay();
+  const today = localDay();
   const { events, sources, unavailable } = calendarAgenda(state, tag, today);
   if (!sources.length) return null;
   const includesToday = range.start <= today && today <= range.end;

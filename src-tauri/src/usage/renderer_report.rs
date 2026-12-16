@@ -1,5 +1,5 @@
 pub use super::pricing::TokenBreakdown as Tokens;
-use chrono::{DateTime, Duration, FixedOffset, Utc};
+use chrono::{DateTime, Duration, Local, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -102,7 +102,7 @@ struct Event {
 fn date(timestamp: i64) -> Option<String> {
     Some(
         DateTime::from_timestamp(timestamp, 0)?
-            .with_timezone(&FixedOffset::east_opt(9 * 3600)?)
+            .with_timezone(&Local)
             .format("%Y-%m-%d")
             .to_string(),
     )
@@ -129,12 +129,12 @@ pub fn get_usage(root: tauri::State<crate::profile::ProfileRoot>) -> Result<Repo
 }
 pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
     let mut db = super::open(root)?;
-    let now = Utc::now().with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap());
+    let now = Local::now();
     let since = (now - Duration::days(6))
         .date_naive()
         .and_time(chrono::NaiveTime::MIN)
-        .and_local_timezone(*now.offset())
-        .single()
+        .and_local_timezone(Local)
+        .earliest()
         .ok_or("Invalid usage window")?;
     let app = super::logs::scan_profiles(&mut db, root, now.timestamp())?;
     let direct = super::logs::scan(&mut db, home, now.timestamp())?;
