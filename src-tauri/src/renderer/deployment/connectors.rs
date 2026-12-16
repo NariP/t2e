@@ -178,7 +178,7 @@ pub(crate) fn oci_security_session(profile: &str) -> bool {
 }
 
 pub(super) fn run(binary: &str, args: &[&str], token: Option<&str>) -> Result<String, String> {
-    let mut cmd = Command::new(binary);
+    let mut cmd = Command::new(crate::onboarding::find_program(binary, &[])?);
     cmd.args(args)
         .env("CI", "1")
         .env("NO_COLOR", "1")

@@ -179,7 +179,7 @@ test("a screen that cannot be drawn says what failed in place and draws again on
   ui.doc.defaultView.broken = false;
   await ui.click("Try again");
   await ui.find(() => ui.doc.body.textContent.includes("Screen ready"), "the redrawn screen");
-  assert.equal(ui.doc.querySelector('[role="alert"]'), null);
+  assert.ok(!ui.doc.querySelector('[role="alert"]'));
 });
 
 test("appToast renders info, warning, and error toasts with masked details", async (t) => {

@@ -114,7 +114,7 @@ test("the bots sidebar starts a Today draft without creating a bot or sending a 
     () => ui.doc.querySelector("output")?.textContent === "requested-from-today",
     "Today draft navigation",
   );
-  assert.equal(ui.doc.querySelector('[role="dialog"]'), null);
+  assert.ok(!ui.doc.querySelector('[role="dialog"]'));
   assert.equal(
     calls.some(([cmd]) => ["workspace_mutate", "workspace_run", "today_control"].includes(cmd)),
     false,

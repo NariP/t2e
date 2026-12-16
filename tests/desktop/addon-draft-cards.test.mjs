@@ -84,7 +84,7 @@ test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing save
   assert.deepEqual(await ask(app, { kind: "pendingDecisions", thread: thread.id }), []);
   button(first, "닫기").click();
   await until(() => first.textContent.includes("닫았어요"), "closed card");
-  assert.equal(button(first, "저장"), undefined);
+  assert.ok(!button(first, "저장"));
   assert.deepEqual(await originals(app, scope, "addon"), [], "closing saves nothing");
 
   await ui.send("목록 애드온 만들어 줘");
@@ -98,7 +98,7 @@ test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing save
   const saved = await originals(app, scope, "addon");
   assert.equal(saved.length, 1, "exactly one original is made");
   assert.deepEqual(saved[0].bundle, addon());
-  assert.equal(button(second, "애드온 설치 열기"), undefined, "install is offered after export");
+  assert.ok(!button(second, "애드온 설치 열기"), "install is offered after export");
   button(second, "내보내기").click();
   const exported = await until(
     () => second.textContent.match(/내보낸 폴더: (.+?)$/m)?.[1],
@@ -194,7 +194,7 @@ test("AC-44 a workflow and a script made in chat become one original each, and n
   const folder = (
     await until(() => workflow.textContent.match(/내보낸 폴더: (.+?)$/m)?.[1], "exported workflow")
   ).trim();
-  assert.equal(button(workflow, "애드온 설치 열기"), undefined, "only add-ons offer install");
+  assert.ok(!button(workflow, "애드온 설치 열기"), "only add-ons offer install");
   assert.deepEqual(JSON.parse(await readFile(join(folder, "artifact.json"), "utf8")).steps, [
     "Collect",
     "Summarize",
@@ -355,7 +355,7 @@ test("an unknown draft id says it cannot be found and a block with extra fields 
   await ui.send("없는 초안 보여 줘");
   const missing = await card(view, "제작물 초안", 0, '[role="alert"]');
   assert.match(missing.querySelector('[role="alert"]').textContent, /^초안을 불러오지 못했어요\./);
-  assert.equal(button(missing, "저장"), undefined);
+  assert.ok(!button(missing, "저장"));
   await ui.send("이상한 초안 보여 줘");
   await until(
     () => [...view.doc.querySelectorAll("pre")].find((el) => el.textContent.includes('"name":"x"')),

@@ -259,7 +259,7 @@ test("context usage never estimates a breakdown when the runner only reports tot
     assert.match(text, /자동 압축 기준/);
     assert.doesNotMatch(text, retiredCopy);
     assert.doesNotMatch(text, /캐시 재사용|신규 입력|추정/);
-    assert.equal(panel.querySelector(".context-usage-list, .context-usage-bar"), null);
+    assert.ok(!panel.querySelector(".context-usage-list, .context-usage-bar"));
   } finally {
     close();
   }

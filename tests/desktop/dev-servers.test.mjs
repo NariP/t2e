@@ -58,7 +58,7 @@ test("a dev server the conversation started keeps running after the answer and a
   await ui.click("sample-app");
   await ui.openSession("Other work");
   await new Promise((r) => setTimeout(r, 500));
-  assert.equal(view.doc.querySelector(".session-servers"), null);
+  assert.ok(!view.doc.querySelector(".session-servers"));
   await ui.openSession("Preview site");
   await ui.shows("개발 서버 1개 실행 중");
   await ui.shows("HTTP 미리보기");

@@ -147,8 +147,8 @@ test("typing beside 500 messages redraws the composer but not the transcript or 
   for (const name of isolated) assert.equal(view.renders[name], 0, name);
   const after = rows();
   assert.equal(after.length, initial.length);
-  for (const [index, row] of initial.entries()) assert.equal(after[index], row);
-  assert.equal(view.doc.querySelector(".compaction-notice"), null);
+  for (const [index, row] of initial.entries()) assert.ok(after[index] === row);
+  assert.ok(!view.doc.querySelector(".compaction-notice"));
   publish(other, {
     ...current,
     status: "waiting",

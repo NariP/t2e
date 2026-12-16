@@ -96,10 +96,10 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
     [],
     "the preview opens without an approval",
   );
-  assert.equal(view.doc.querySelector(".approval-card"), null);
+  assert.ok(!view.doc.querySelector(".approval-card"));
   button(first, "닫기").click();
   await until(() => first.textContent.includes("닫았어요"), "closed card");
-  assert.equal(button(first, "등록"), undefined);
+  assert.ok(!button(first, "등록"));
   assert.deepEqual(await connectors(app, scope), [], "closing registers nothing");
   assert.deepEqual(await sends(app), [], "closing sends nothing");
 
@@ -145,7 +145,7 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
     () => again[1].textContent.includes("등록했어요"),
     "registered state after reopening",
   );
-  for (const shown of again) assert.equal(button(shown, "등록"), undefined);
+  for (const shown of again) assert.ok(!button(shown, "등록"));
   assert.equal(decisions(app, "register").length, 0, "reopening decides nothing");
   assert.equal(api.seen.connections, 0, "nothing reached the stand-in address by another route");
   assert.deepEqual(problems(app), []);
@@ -331,7 +331,7 @@ test("an unknown connector draft id says it cannot be found and a block with ext
     missing.querySelector('[role="alert"]').textContent,
     "커넥터 미리보기를 불러오지 못했어요. 커넥터 초안을 찾을 수 없어요. 커넥터를 다시 요청해 주세요.",
   );
-  assert.equal(button(missing, "등록"), undefined);
+  assert.ok(!button(missing, "등록"));
   await ui.send("이상한 초안 보여 줘");
   await until(
     () => [...view.doc.querySelectorAll("pre")].find((el) => el.textContent.includes('"name":"x"')),

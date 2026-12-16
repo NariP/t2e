@@ -17,7 +17,7 @@ pub(crate) struct Client {
     seq: u32,
 }
 
-fn ensure_program_path(cmd: &mut Command) {
+pub(crate) fn ensure_program_path(cmd: &mut Command) {
     let explicit = cmd.get_envs().find(|(key, _)| *key == "PATH");
     let base = match explicit {
         Some((_, value)) => value.map(ToOwned::to_owned),

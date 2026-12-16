@@ -34,9 +34,9 @@ test("a new install starts the guide in English, offers language only after the 
   assert.match(dialog.textContent, /Which AI subscription would you like to connect on this Mac\?/);
   for (const label of ["Claude Code", "Codex", "Gemini (Antigravity)", "Close"])
     await view.button(label);
-  assert.equal(dialog.querySelector('[data-slot="card"]'), null);
-  assert.equal(dialog.querySelector("form"), null);
-  assert.notEqual(view.doc.activeElement, dialog.querySelector('[data-slot="dialog-close"]'));
+  assert.ok(!dialog.querySelector('[data-slot="card"]'));
+  assert.ok(!dialog.querySelector("form"));
+  assert.ok(view.doc.activeElement !== dialog.querySelector('[data-slot="dialog-close"]'));
   assert.ok(!dialog.textContent.includes("한국어"), "language waits for the AI connection");
   assert.equal(dialog.querySelectorAll(".guide-progress-segment").length, 4);
   assert.equal(dialog.querySelector(".guide-step-title")?.textContent, "Connect AI");
@@ -50,7 +50,7 @@ test("a new install starts the guide in English, offers language only after the 
   assert.equal(dialog.getAttribute("lang"), "ko");
   for (const label of ["닫기", "건너뛰기"]) await view.button(label);
   assert.match(dialog.textContent, /Codex 연결됨/);
-  assert.equal(dialog.querySelector("form"), null);
+  assert.ok(!dialog.querySelector("form"));
   assert.deepEqual(await app.backend.invoke("read_profile_section", { section: "onboarding" }), {
     runner: "codex",
     language: "ko",
@@ -90,7 +90,7 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   );
   await view.click("Chrome 프로필 연결");
   await view.button("Personal");
-  assert.equal(dialog.querySelector('[data-slot="card"]'), null);
+  assert.ok(!dialog.querySelector('[data-slot="card"]'));
   assert.equal(dialog.querySelectorAll(".guide-chrome-list .guide-chrome-row").length, 2);
   await view.click("Work");
   await view.find(
@@ -109,7 +109,7 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   await view.click("연결 확인");
   await view.button("GitHub로 로그인 (gh)");
   assert.equal(dialog.querySelector(".guide-step-title").textContent, "Git 프로필 (선택)");
-  assert.equal(dialog.querySelector('[data-slot="card"]'), null);
+  assert.ok(!dialog.querySelector('[data-slot="card"]'));
   await view.click("작성자 추가");
   await view.field("작성자 이름", "Team Author");
   await view.field("이메일", "team@example.test");
@@ -290,7 +290,7 @@ test("in-app sign-in shows profile status, waits for Continue when already signe
   await view.click("Codex");
   await view.find(() => dialog.querySelector(".guide-login-progress"), "login progress");
   assert.equal(dialog.querySelector(".guide-actions button").disabled, true);
-  assert.equal(dialog.querySelector("form"), null, "code input hidden before needs_code");
+  assert.ok(!dialog.querySelector("form"), "code input hidden before needs_code");
   view.emit("t2e:onboarding-login", {
     id: "login-browser",
     runner: "codex",
@@ -303,7 +303,7 @@ test("in-app sign-in shows profile status, waits for Continue when already signe
       [...dialog.querySelectorAll("button")].some((b) => b.textContent.trim() === "Open link"),
     "waiting_browser with link",
   );
-  assert.equal(dialog.querySelector("form"), null);
+  assert.ok(!dialog.querySelector("form"));
   await view.click("Cancel");
   await view.find(() => !dialog.querySelector(".guide-login-progress"), "cancelled login clears");
   assert.deepEqual(plain(cancelled), [{ id: "login-browser" }]);
@@ -355,5 +355,5 @@ test("in-app sign-in shows profile status, waits for Continue when already signe
     () => dialog2.textContent.includes("Claude Code connected"),
     "instant connect without progress UI",
   );
-  assert.equal(dialog2.querySelector(".guide-login-progress"), null);
+  assert.ok(!dialog2.querySelector(".guide-login-progress"));
 });
