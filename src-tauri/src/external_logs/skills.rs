@@ -55,11 +55,12 @@ fn resolve_paths(
                 .ok_or_else(|| "Choose a connected project.".to_string())
         })
         .transpose()?;
-    let home = if std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
-        Some(root.0.join("runner-home"))
-    } else {
-        std::env::var_os("HOME").map(PathBuf::from)
-    };
+    let home =
+        if cfg!(test) || std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
+            Some(root.0.join("runner-home"))
+        } else {
+            std::env::var_os("HOME").map(PathBuf::from)
+        };
     Ok((home, proj))
 }
 fn scopes(root: &ProfileRoot, project: Option<String>, runner: String) -> Result<Vec<Folder>> {

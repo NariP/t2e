@@ -27,6 +27,14 @@ const workerRequest = (args: Args) => (workerAction(args).request ?? {}) as Args
 const workerInput = (args: Args) => (workerRequest(args).input ?? {}) as Args;
 
 export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
+  today_control: [
+    {
+      topic: "recordsChange",
+      when: (args) =>
+        ["selectSuggestion", "decideSuggestion"].includes(String(workerAction(args).kind)),
+      detail: (args) => workerAction(args).thread,
+    },
+  ],
   edit_followup: on("workspaceChange"),
   hold_followup: on("workspaceChange"),
   delete_followup: on("workspaceChange"),
