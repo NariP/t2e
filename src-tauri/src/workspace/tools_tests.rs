@@ -8,7 +8,7 @@ fn options() -> crate::workspace::Options {
 fn call(db: &Connection, thread: &str, action: &str, args: &Value) -> Value {
     call_noting(db, thread, action, args, &|_| {})
 }
-fn call_noting(
+pub(super) fn call_noting(
     db: &Connection,
     thread: &str,
     action: &str,
@@ -17,7 +17,7 @@ fn call_noting(
 ) -> Value {
     call_as(db, thread, action, args, notify, false)
 }
-fn call_as(
+pub(super) fn call_as(
     db: &Connection,
     thread: &str,
     action: &str,

@@ -167,6 +167,7 @@ pub struct Request<'a> {
 
 fn label(section: &str) -> &'static str {
     match section {
+        "bot_rules" => "Bot delegation rules",
         "bot_soul" => "Role and work context",
         "workspace_memory" => "Saved memory",
         "pinned_notes" => "Pinned notes",

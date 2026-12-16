@@ -383,6 +383,7 @@ fn flows_are_proposed_listed_and_discarded_as_drafts_through_tools() {
 #[test]
 fn a_plan_is_saved_for_the_card_and_bot_run_links_its_step_to_the_task() {
     let f = fixture();
+    core::direct(&f.db);
     let plan = call(
         &f.db,
         "chat",
@@ -635,6 +636,7 @@ fn a_layer_edit_preserves_legacy_sections_and_cannot_smuggle_a_soul_heading() {
 #[test]
 fn bot_run_isolates_only_build_and_reuses_the_original_delegation() {
     let mut f = fixture();
+    core::direct(&f.db);
     crate::organizations::project_git::tests::repository(f._folders[0].path());
     let starts = std::cell::RefCell::new(Vec::new());
     let options =
@@ -732,6 +734,7 @@ fn bot_run_isolates_only_build_and_reuses_the_original_delegation() {
 #[test]
 fn bot_run_isolates_or_releases_the_slot_without_starting_in_the_source() {
     let f = fixture();
+    core::direct(&f.db);
     crate::organizations::project_git::tests::repository(f._folders[0].path());
     std::fs::write(f._profile.path().join("worktrees"), "unavailable").unwrap();
     let result = call(
@@ -746,3 +749,6 @@ fn bot_run_isolates_or_releases_the_slot_without_starting_in_the_source() {
         0
     );
 }
+
+#[path = "bot_core_tests.rs"]
+mod core;
