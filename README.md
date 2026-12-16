@@ -81,7 +81,7 @@ pnpm dev:profile
 - **macOS layout**\
   The 40px overlay header aligns the window controls with the 32px action buttons. The right panel starts just below the header.
 - **Parallel agents**\
-  Use `/swarm` to coordinate sessions and hand work between agents. Manage routines, inbox items, journal entries, and to-dos in the same workbench.
+  Use `/board` to coordinate sessions and hand work between agents. Manage routines, inbox items, journal entries, and to-dos in the same workbench.
 - **Project memory and usage**\
   Search facts, preferences, and constraints with SQLite FTS5. Send context changes incrementally and inspect token use and cache hit rates with `/insights`.
 - **Approvals and credentials**\

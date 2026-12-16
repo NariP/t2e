@@ -118,8 +118,9 @@ async function fixture(t: TestContext, scope = projectScope) {
   return { ...view, show, calls, args, text, shows, open };
 }
 
-test("/swarm opens the registered agent panel", () => {
-  assert.equal(matchSlash("/swarm")?.panel, "swarm");
+test("/board opens the registered agent panel", () => {
+  assert.equal(matchSlash("/board")?.panel, "swarm");
+  assert.equal(matchSlash("/swarm"), undefined);
   assert.deepEqual(panelCatalog.swarm, { title: "협업 보드", agent: true });
 });
 
