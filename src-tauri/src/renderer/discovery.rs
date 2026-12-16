@@ -13,6 +13,9 @@ fn run(binary: &str, args: &[&str]) -> Result<String, String> {
     ] {
         cmd.env_remove(name);
     }
+    if binary == "gh" {
+        return crate::git_pool::query(&mut cmd);
+    }
     crate::runner_rpc::status_text(&mut cmd, false, std::time::Duration::from_secs(15))
 }
 fn parsed(binary: &str, args: &[&str]) -> Result<Value, String> {

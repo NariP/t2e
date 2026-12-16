@@ -150,6 +150,7 @@ fn private_file(path: &Path, body: &[u8], mode: u32) -> Result<()> {
 
 fn configure(file: &Path, entries: &[(String, String)]) -> Result<()> {
     for (key, value) in entries {
+        let _slot = crate::git_pool::acquire();
         let status = Command::new("/usr/bin/git")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")

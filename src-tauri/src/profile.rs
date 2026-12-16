@@ -81,7 +81,7 @@ impl ProfileRoot {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_profile_section(
     root: State<'_, ProfileRoot>,
     section: String,
@@ -89,7 +89,7 @@ pub fn read_profile_section(
     root.read(&section).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_profile_section(
     root: State<'_, ProfileRoot>,
     section: String,

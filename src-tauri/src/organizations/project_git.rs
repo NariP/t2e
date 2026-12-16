@@ -59,6 +59,7 @@ pub(super) fn command_as(
     limit: usize,
     committer: Option<(&str, &str)>,
 ) -> Result<Vec<u8>> {
+    let _slot = crate::git_pool::acquire();
     let mut cmd = git_process(cwd);
     if let Some((name, email)) = committer {
         cmd.env("GIT_COMMITTER_NAME", name)

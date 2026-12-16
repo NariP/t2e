@@ -112,7 +112,7 @@ pub fn restore(app: &AppHandle, root: &ProfileRoot) {
         let _ = show(app, root);
     }
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn pet_track(app: AppHandle, state: State<Pet>, thread: String, active: bool) -> Result<()> {
     state.track(&thread, active)?;
     if app.get_webview_window(LABEL).is_some() {
@@ -154,7 +154,7 @@ pub fn pet_drag(window: WebviewWindow) -> Result<()> {
     }
     window.start_dragging().map_err(err)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn pet_open(
     app: AppHandle,
     root: State<ProfileRoot>,
@@ -174,7 +174,7 @@ pub fn pet_open(
     }
     Ok(())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn pet_motion(state: State<Pet>, motion: String) -> Result<()> {
     if !matches!(motion.as_str(), "wave" | "talk" | "work" | "idle" | "dance") {
         return Err("Unknown pet motion".into());

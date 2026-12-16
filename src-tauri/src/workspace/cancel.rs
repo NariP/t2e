@@ -47,7 +47,7 @@ pub(crate) fn check() -> Result<(), String> {
     }
     Ok(())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn stop_work(session_id: String) -> Result<(), String> {
     let map = running().lock().map_err(|_| "Runner state unavailable")?;
     for flag in map.get(&session_id).ok_or("실행 중인 작업이 없어요.")? {

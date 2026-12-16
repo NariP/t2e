@@ -180,6 +180,40 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     assert_eq!(data["projects"][0]["org"], "shared");
     assert_eq!(data["bots"][0]["id"], "bot-shared");
     assert_eq!(data["bots"][0]["ask"], json!(["send"]));
+    let sync = json!({"request":{"epoch":data["epoch"],"since":data["revision"],"order":data["orderKey"],"botsRevision":data["botsRevision"],"details":{"shared":data["revision"]}}});
+    let idle = rpc(&router, &token, "workspace_sync", sync.clone(), 200).await;
+    assert!(idle.to_string().len() < 200, "{idle}");
+    assert!(idle.get("order").is_none());
+    assert_eq!(idle["details"], json!([]));
+    db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES('shared','assistant','new reply')",
+        [],
+    )
+    .unwrap();
+    let update = rpc(&router, &token, "workspace_sync", sync, 200).await;
+    assert_eq!(
+        update["details"][0]["messages"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        update["details"][0]["messages"][0]["message"]["text"],
+        "new reply"
+    );
+    assert_eq!(update["details"][0]["messages"][0]["index"], 1);
+    assert_eq!(update["details"][0]["reset"], false);
+    assert!(update.get("order").is_none());
+    db.execute(
+        "UPDATE messages SET body='edited' WHERE thread='shared' AND role='user'",
+        [],
+    )
+    .unwrap();
+    let after=rpc(&router,&token,"workspace_sync",json!({"request":{"epoch":update["epoch"],"since":update["revision"],"details":{"shared":update["revision"]}}}),200).await;
+    assert_eq!(
+        after["details"][0]["messages"][0]["message"]["text"],
+        "edited"
+    );
+    assert_eq!(after["details"][0]["messages"][0]["index"], 0);
+    assert_eq!(after["details"][0]["reset"], false);
     let inbox = rpc(&router, &token, "inbox_state", json!({"org":"all"}), 200).await;
     assert_eq!(inbox["items"][0]["org"], "shared");
     let mem = rpc(

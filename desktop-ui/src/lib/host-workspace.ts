@@ -2,13 +2,17 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BotAskKind, BotRow } from "./bots";
 import { classifiedPrompt } from "./connector-actions";
 import { type DecisionRow, decisionQuestions } from "./decision-format";
-import { optionalRead } from "./error-text";
+
 import { ORGS, currentOrg, subscribeOrganizations } from "./orgs";
 import type { Provider } from "./providers";
 import type { Project, Session } from "./workspace";
 import type { SyncRequest, SyncResponse } from "./workspace-sync";
 
 type Thread = {
+  taskParent?: string | null;
+  taskRequest?: string | null;
+  detailKey?: string;
+  historyKey?: number;
   remoteId?: string;
   reviewOnly?: boolean;
   id: string;
@@ -72,6 +76,8 @@ type Page = {
 };
 type Message = Session["messages"][number];
 type History = {
+  detailKey?: string;
+  historyKey?: number;
   cursor: Page["cursor"];
   messages: Message[];
   positions: Map<string, number>;
@@ -81,6 +87,8 @@ const epoch = crypto.randomUUID();
 const histories = new Map<string, History>();
 let hiddenBots = new Set<string>();
 let index: Index = { projects: [], sessions: [], bots: [] };
+let rawIndex = index;
+let lastBots: string | undefined;
 let summaries = new Map<string, Session>();
 let revision = 0;
 let fingerprint: string | undefined;
@@ -95,41 +103,32 @@ export function setHiddenBots(rows: string[]) {
   fingerprint = undefined;
 }
 
-type Relation = { request: string; parent: string; child: string };
 type Lineage = Map<string, { bot: string; parent?: string; request: string }>;
-const relations = new Map<string, { key: string; rows: Relation[] }>();
-async function relationsOf(row: Thread, roster: string) {
-  const key = JSON.stringify([row.status, row.updatedAt, row.runId, roster]);
-  const known = relations.get(row.id);
-  if (known?.key === key) return known.rows;
-  const rows = await optionalRead(query<Relation[]>({ kind: "relations", id: row.id }));
-  if (rows) relations.set(row.id, { key, rows });
-  return rows ?? known?.rows ?? [];
-}
-async function taskLineage(threads: Thread[]): Promise<Lineage> {
-  const byId = new Map(threads.map((row) => [row.id, row]));
+function taskLineage(threads: Thread[]): Lineage {
+  const children = new Map<string, Thread[]>();
+  for (const row of threads) {
+    if (!row.taskParent) continue;
+    const group = children.get(row.taskParent);
+    if (group) group.push(row);
+    else children.set(row.taskParent, [row]);
+  }
   const lineage: Lineage = new Map();
-  const roster = `${threads.length}:${threads[0]?.id ?? ""}`;
   let frontier = threads.filter((row) => row.botId && row.spaceKind !== "bot" && !row.archived);
-  for (const row of frontier) lineage.set(row.id, { bot: row.botId ?? "", request: "" });
+  for (const row of frontier)
+    lineage.set(row.id, { bot: row.botId ?? "", request: row.taskRequest ?? "" });
   for (let depth = 0; frontier.length && depth < 6; depth++) {
-    const found = await Promise.all(
-      frontier.map(async (row) => ({ row, rows: await relationsOf(row, roster) })),
-    );
+    const parents = frontier;
     frontier = [];
-    for (const { row, rows } of found) {
+    for (const row of parents) {
       const own = lineage.get(row.id);
       if (!own) continue;
-      for (const link of rows) {
-        if (link.child === row.id) own.request = link.request;
-        const child = link.parent === row.id ? byId.get(link.child) : undefined;
-        if (!child || lineage.has(child.id) || child.spaceKind === "bot") continue;
-        lineage.set(child.id, { bot: own.bot, parent: row.id, request: link.request });
+      for (const child of children.get(row.id) ?? []) {
+        if (child.org !== row.org || lineage.has(child.id) || child.spaceKind === "bot") continue;
+        lineage.set(child.id, { bot: own.bot, parent: row.id, request: child.taskRequest ?? "" });
         if (!child.archived) frontier.push(child);
       }
     }
   }
-  for (const id of relations.keys()) if (!lineage.has(id)) relations.delete(id);
   return lineage;
 }
 const taskStatus: Record<string, string> = {
@@ -265,9 +264,22 @@ function feedCursor(history: History, cursor: Page["cursor"]) {
   return { cursor, oldest };
 }
 
-async function readDetail(metadata: Session, reset: boolean, metaChanged: boolean) {
+async function readDetail(
+  metadata: Session,
+  reset: boolean,
+  metaChanged: boolean,
+  thread?: Thread,
+) {
   const id = metadata.id;
-  const prior = reset ? undefined : histories.get(id);
+  const cached = histories.get(id);
+  const prior = reset || cached?.historyKey !== thread?.historyKey ? undefined : cached;
+  if (
+    prior &&
+    !metaChanged &&
+    thread?.detailKey !== undefined &&
+    prior.detailKey === thread.detailKey
+  )
+    return;
   const read = (args: Record<string, unknown>) => query<Page>({ kind: "messageFeed", id, ...args });
   const pageRequest = read(prior ? feedCursor(prior, prior.cursor) : {});
   const [firstPage, queue, decisions, reported] = await Promise.all([
@@ -305,13 +317,7 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
         input_tokens: meter.input,
       }
     : null;
-  const controlVersion = JSON.stringify([
-    usage,
-    followUps,
-    approvals,
-    reported.at(-1)?.id ?? 0,
-    reported.length,
-  ]);
+  const controlVersion = JSON.stringify([usage, followUps, approvals, activities]);
   let cursor = page.cursor;
   const chunks = [page.messages];
   while (page.more && page.messages.length) {
@@ -343,6 +349,8 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
       changes.set(index, message);
     }
   history.cursor = cursor;
+  history.detailKey = thread?.detailKey;
+  history.historyKey = thread?.historyKey;
   histories.set(id, history);
   if (prior && !changes.size && !metaChanged && history.controls === controlVersion) return;
   history.controls = controlVersion;
@@ -354,17 +362,39 @@ async function readDetail(metadata: Session, reset: boolean, metaChanged: boolea
     messages: [...changes].map(([index, message]) => ({ index, message })),
   };
 }
+function mergeRows<T extends { id: string }>(old: T[], changed: T[], order?: string[]) {
+  const items = new Map(old.map((row) => [row.id, row]));
+  for (const row of changed) items.set(row.id, row);
+  return order
+    ? order.map((id) => items.get(id)).filter((row): row is T => !!row)
+    : [...items.values()];
+}
 export async function readWorkspace(request: SyncRequest): Promise<SyncResponse> {
   const reset = request.epoch !== epoch;
-  const list = await invoke<{ revision: string; rows?: Index }>("workspace_query", {
+  const details = Object.keys(request.details);
+  const previous = reset ? undefined : fingerprint;
+  const list = await invoke<{
+    revision: string;
+    rows?: Index;
+    patch?: boolean;
+    order?: SyncResponse["order"];
+  }>("workspace_query", {
     request: { kind: "rendererIndex" },
     summary: true,
-    known: reset ? undefined : fingerprint,
+    known: details.length ? JSON.stringify({ details, revision: previous }) : previous,
   });
   const next: SyncResponse = { epoch, revision, reset, projects: [], sessions: [], details: [] };
   const changed = new Set<string>();
   if (list.rows) {
-    const native = list.rows;
+    const native = list.patch
+      ? {
+          projects: mergeRows(rawIndex.projects, list.rows.projects, list.order?.projects),
+          sessions: mergeRows(rawIndex.sessions, list.rows.sessions, list.order?.sessions),
+          approvals: list.rows.approvals ?? rawIndex.approvals,
+          bots: list.rows.bots ?? rawIndex.bots,
+        }
+      : list.rows;
+    rawIndex = native;
     const orgs = new Set(ORGS.map((row) => row.id));
     const projects = native.projects.filter((row) => orgs.has(row.org));
     const bots = native.bots.filter((row) => orgs.has(row.org) && !hiddenBots.has(row.id));
@@ -374,7 +404,7 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
         !hiddenBots.has(row.projectId) &&
         !hiddenBots.has(row.botId ?? ""),
     );
-    const lineage = await taskLineage(threads);
+    const lineage = taskLineage(threads);
     const approvalsByThread = groupApprovals(native.approvals ?? []);
     const mapped = new Map<string, Session>();
     for (const row of threads) {
@@ -415,10 +445,17 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
       ],
     ];
     next.projects = spaces.filter((p) => reset || oldProjects.get(p.id) !== JSON.stringify(p));
-    next.order = { projects: spaces.map((p) => p.id), sessions: threads.map((t) => t.id) };
-    next.orderKey = list.revision;
-    next.bots = bots.map((b, order) => bot(b, byBot.get(b.id) ?? [], order, lineage));
-    next.botsRevision = revision + 1;
+    if (reset || !list.patch || list.order) {
+      next.order = { projects: spaces.map((p) => p.id), sessions: threads.map((t) => t.id) };
+      next.orderKey = list.revision;
+    }
+    const mappedBots = bots.map((b, order) => bot(b, byBot.get(b.id) ?? [], order, lineage));
+    const botKey = JSON.stringify(mappedBots);
+    if (reset || lastBots !== botKey) {
+      next.bots = mappedBots;
+      next.botsRevision = revision + 1;
+      lastBots = botKey;
+    }
     summaries = mapped;
     index = { projects: spaces, bots, sessions: threads };
   }
@@ -427,7 +464,14 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
   const patches = await Promise.all(
     Object.entries(request.details).map(([id, cursor]) => {
       const metadata = summaries.get(id);
-      return metadata ? readDetail(metadata, reset || cursor === null, changed.has(id)) : undefined;
+      return metadata
+        ? readDetail(
+            metadata,
+            reset || cursor === null,
+            changed.has(id),
+            index.sessions.find((row) => row.id === id),
+          )
+        : undefined;
     }),
   );
   next.details = patches.filter((value) => value !== undefined);

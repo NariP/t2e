@@ -195,5 +195,8 @@ pub(super) fn run(binary: &str, args: &[&str], token: Option<&str>) -> Result<St
     if let Some(token) = token {
         cmd.env("GH_TOKEN", token).env("GH_ENTERPRISE_TOKEN", token);
     }
+    if binary == "gh" {
+        return crate::git_pool::query(&mut cmd);
+    }
     crate::runner_rpc::status_text(&mut cmd, false, std::time::Duration::from_secs(30))
 }

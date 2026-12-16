@@ -129,6 +129,7 @@ fn file(
     adapter: &dyn RunnerAdapter,
     window: (i64, i64),
     from: Cursor,
+    skipped: &mut usize,
 ) -> Result<Cursor> {
     let mut handle = File::open(path).map_err(err)?;
     handle.seek(SeekFrom::Start(from.offset)).map_err(err)?;
@@ -144,6 +145,8 @@ fn file(
         }
         if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
             adapter.read_session_log(db, &v, window, &mut current)?;
+        } else {
+            *skipped += 1;
         }
         if line == Line::Complete {
             current.offset = read;
@@ -151,6 +154,28 @@ fn file(
         }
     }
     Ok(saved)
+}
+fn record_log(db: &Connection, profile: &str, e: Entry) -> Result<()> {
+    let args = (
+        e.provider,
+        e.source,
+        e.event,
+        profile,
+        e.tokens.write_long as i64,
+        e.tokens.long_context,
+        e.tokens.total() as i64,
+    );
+    record(db, e)?;
+    db.execute(
+        "INSERT INTO usage_log_meta
+        SELECT provider,source,event,?4,?5,?6 FROM usage_events
+        WHERE provider=?1 AND source=?2 AND event=?3 AND tokens=?7
+        ON CONFLICT(provider,source,event) DO UPDATE SET
+        hour=excluded.hour,long_context=excluded.long_context,profile=excluded.profile",
+        args,
+    )
+    .map_err(err)?;
+    Ok(())
 }
 pub(crate) fn codex(
     db: &Connection,
@@ -239,8 +264,9 @@ pub(crate) fn codex(
     } else {
         c.source.as_str()
     };
-    record(
+    record_log(
         db,
+        &c.profile_id,
         Entry {
             provider,
             source,
@@ -320,8 +346,9 @@ pub(crate) fn claude(
     } else {
         c.source.as_str()
     };
-    record(
+    record_log(
         db,
+        &c.profile_id,
         Entry {
             provider,
             source,
@@ -338,8 +365,10 @@ pub(crate) fn claude(
 }
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Scanned {
+    pub checked: usize,
     pub files: usize,
     pub bytes: u64,
+    pub skipped: usize,
 }
 fn scan_roots(
     db: &mut Connection,
@@ -370,6 +399,7 @@ fn scan_roots(
             if mtime.as_secs() < since.max(0) as u64 {
                 continue;
             }
+            scanned.checked += 1;
             let key = format!(
                 "{:x}",
                 Sha256::digest(e.path().as_os_str().as_encoded_bytes())
@@ -397,7 +427,14 @@ fn scan_roots(
             let tx = db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(err)?;
-            let cursor = file(&tx, e.path(), adapter, (since, now), from)?;
+            let cursor = file(
+                &tx,
+                e.path(),
+                adapter,
+                (since, now),
+                from,
+                &mut scanned.skipped,
+            )?;
             tx.execute(
                 "INSERT INTO usage_cursors VALUES(?,?,?) ON CONFLICT(digest) DO UPDATE SET stamp=excluded.stamp,cursor=excluded.cursor",
                 params![key, stamp, serde_json::to_string(&cursor).map_err(err)?],
@@ -412,6 +449,10 @@ fn scan_roots(
 }
 
 fn prune(db: &mut Connection, since: i64) -> Result<()> {
+    let expired:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM usage_events WHERE at<?1) OR EXISTS(SELECT 1 FROM usage_signals WHERE at<?1)",[since],|r|r.get(0)).map_err(err)?;
+    if !expired {
+        return Ok(());
+    }
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;

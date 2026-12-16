@@ -1680,3 +1680,164 @@ fn renderer_index_prioritizes_pending_task_decisions_until_resolved() {
 
 #[path = "recovery_tests.rs"]
 mod recovery_tests;
+
+#[test]
+fn parity_storage_legacy_wal_snapshot_and_concurrent_reads() {
+    let profile = tempdir().unwrap();
+    let path = profile.path().join("workspace.sqlite3");
+    let legacy = Connection::open(&path).unwrap();
+    legacy.execute_batch("PRAGMA journal_mode=DELETE; CREATE TABLE legacy_marker(name); INSERT INTO legacy_marker VALUES('kept');").unwrap();
+    drop(legacy);
+    let writer = database(profile.path()).unwrap();
+    assert_eq!(
+        writer
+            .query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "wal"
+    );
+    writer
+        .execute_batch("PRAGMA wal_autocheckpoint=0; INSERT INTO legacy_marker VALUES('committed')")
+        .unwrap();
+    let snapshot = profile.path().join("snapshot.sqlite");
+    writer
+        .execute("VACUUM INTO ?", [snapshot.to_str().unwrap()])
+        .unwrap();
+    let copy = Connection::open(snapshot).unwrap();
+    assert_eq!(
+        copy.query_row("SELECT count(*) FROM legacy_marker", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    let reader = database(profile.path()).unwrap();
+    assert_eq!(
+        reader
+            .query_row("PRAGMA journal_size_limit", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        16777216
+    );
+    assert_eq!(reader.total_changes(), 0);
+    writer
+        .execute_batch("BEGIN IMMEDIATE; INSERT INTO legacy_marker VALUES('pending')")
+        .unwrap();
+    let other = database(profile.path()).unwrap();
+    assert_eq!(
+        other
+            .query_row("SELECT count(*) FROM legacy_marker", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    query(&other, Query::RendererIndex).unwrap();
+    assert_eq!(other.total_changes(), 0);
+    writer.execute_batch("ROLLBACK; VACUUM").unwrap();
+    assert_eq!(
+        other
+            .query_row("SELECT count(*) FROM legacy_marker", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn parity_storage_initializes_once_per_profile_and_retries_failed_setup() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE threads(broken)").unwrap();
+    assert!(database(root.path()).is_err());
+    db.execute_batch("DROP TABLE threads").unwrap();
+    drop(db);
+    let handles: Vec<_> = (0..5)
+        .map(|_| {
+            let path = root.path().to_owned();
+            std::thread::spawn(move || database(&path).unwrap().total_changes())
+        })
+        .collect();
+    assert_eq!(
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .filter(|n| *n > 0)
+            .count(),
+        1
+    );
+    assert!(database(tempdir().unwrap().path()).unwrap().total_changes() > 0);
+    std::fs::remove_file(path).unwrap();
+    assert!(database(root.path()).unwrap().total_changes() > 0);
+}
+
+#[test]
+fn parity_storage_reader_opens_while_another_connection_owns_the_writer_slot() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let _writer = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let reader = database(root.path()).unwrap();
+    query(&reader, Query::RendererIndex).unwrap();
+    for table in [
+        "notices",
+        "run_jobs",
+        "routines",
+        "custom_providers",
+        "swarm_boards",
+        "skill_routes",
+        "renderer_connectors",
+        "background_commands",
+    ] {
+        assert!(table_exists(&reader, table).unwrap(), "{table}");
+    }
+    assert_eq!(crate::jobs::stall_policy(&reader, None).unwrap(), 30);
+    assert_eq!(
+        crate::inbox::database(root.path()).unwrap().total_changes(),
+        0
+    );
+}
+
+#[test]
+fn parity_index_only_sends_changed_threads_and_invalidates_selected_details() {
+    let root = tempdir().unwrap();
+    let db = database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO threads(id,space,title) VALUES('a','today','Open'),('b','today','Unchanged');",
+    )
+    .unwrap();
+    let read =
+        |known: Option<&str>| conditional_query(&db, Query::RendererIndex, true, known).unwrap();
+    let first = read(None);
+    db.execute("UPDATE threads SET title='Updated' WHERE id='a'", [])
+        .unwrap();
+    let delta = read(first["revision"].as_str());
+    assert_eq!(delta["rows"]["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(delta["rows"]["sessions"][0]["title"], "Updated");
+    assert!(delta.get("order").is_none());
+    assert!(delta["patch"] == true);
+    let selected = |revision: &Value| {
+        read(Some(
+            &json!({"revision":revision,"details":["a"]}).to_string(),
+        ))
+    };
+    let opened = selected(&delta["revision"]);
+    assert!(opened["rows"]["sessions"][0]["detailKey"].is_string());
+    let idle = selected(&opened["revision"]);
+    assert!(idle.get("rows").is_none());
+    assert!(idle.to_string().len() < 200);
+    for sql in [
+        "INSERT INTO messages(thread,role,body) VALUES('a','user','private text')",
+        "INSERT INTO conversation_context(thread,used) VALUES('a',25)",
+        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES('a','r','activity','detail',0)",
+    ] {
+        let previous=selected(&Value::Null);
+        db.execute_batch(sql).unwrap();
+        let next=selected(&previous["revision"]);
+        assert_eq!(next["rows"]["sessions"].as_array().unwrap().len(),1);
+        assert!(!next.to_string().contains("private text"));
+    }
+    db.execute("DELETE FROM threads WHERE id='b'", []).unwrap();
+    assert_eq!(
+        selected(&opened["revision"])["order"]["sessions"],
+        json!(["a"])
+    );
+}

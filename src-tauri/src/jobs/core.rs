@@ -87,7 +87,6 @@ pub(super) fn enroll(
     delegated: bool,
     time: i64,
 ) -> Result<Job> {
-    init(db)?;
     if turn.request.is_empty() || turn.request.len() > 128 {
         return Err("Invalid request ID".into());
     }
@@ -205,7 +204,6 @@ fn active(db: &Connection, time: i64) -> Result<Vec<(String, Active)>> {
     Ok(running)
 }
 pub fn close_left_running(db: &Connection) -> Result<()> {
-    init(db)?;
     let mut stmt = db
         .prepare("SELECT id FROM run_jobs WHERE json_extract(record,'$.state')='running'")
         .map_err(err)?;
@@ -529,7 +527,6 @@ pub fn acknowledge_interrupted_work(db: &Connection, items: &[InterruptedWork]) 
     if items.is_empty() {
         return Ok(());
     }
-    init(db)?;
     let at = now();
     for item in items {
         db.execute(
@@ -1282,6 +1279,7 @@ fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> 
          INSERT INTO threads VALUES('owner','project',0),('peer','project',0),('next','project',0);",
     ).map_err(err)?;
     db.execute_batch(followups::SCHEMA).map_err(err)?;
+    init(&db)?;
     let options =
         serde_json::from_value(json!({"runner":Codex,"model":"","effort":null})).map_err(err)?;
     let target = WaitFor::Conversation { id: "peer".into() };

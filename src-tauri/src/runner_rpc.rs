@@ -82,6 +82,14 @@ pub(crate) fn status_text(
     timeout: Duration,
 ) -> Result<String, String> {
     subscription_only(cmd);
+    bounded_text(cmd, include_stderr, timeout)
+}
+
+pub(crate) fn bounded_text(
+    cmd: &mut Command,
+    include_stderr: bool,
+    timeout: Duration,
+) -> Result<String, String> {
     let err = |e: std::io::Error| e.to_string();
     let mut buf = tempfile::tempfile().map_err(err)?;
     let mut child = ChildGuard::new(

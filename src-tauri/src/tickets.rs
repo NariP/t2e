@@ -1,7 +1,7 @@
 use crate::{organizations::process::Processes, profile::ProfileRoot};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
-use std::{path::Path, sync::OnceLock, time::Duration};
+use std::{path::Path, sync::OnceLock};
 use tauri::State;
 mod generate;
 mod sessions;
@@ -74,10 +74,7 @@ pub(crate) fn setup(db: &Connection) -> Result<()> {
 }
 
 fn open(root: &Path) -> Result<Connection> {
-    let db = Connection::open(root.join("workspace.sqlite3")).map_err(error)?;
-    db.busy_timeout(Duration::from_secs(4)).map_err(error)?;
-    setup(&db)?;
-    Ok(db)
+    crate::workspace::model::database(root)
 }
 
 pub(crate) fn prepare(
@@ -298,7 +295,7 @@ pub fn cancel(root: &Path, ticket: &str) -> Result<Value> {
     Ok(json!({"state":"cancelled"}))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ticket_review(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
     review(&root.0, &ticket)
 }
@@ -312,7 +309,7 @@ pub fn ticket_commit(
     commit(&root.0, &processes, &ticket)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ticket_cancel(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
     cancel(&root.0, &ticket)
 }

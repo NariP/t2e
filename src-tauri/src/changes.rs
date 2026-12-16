@@ -16,7 +16,7 @@ pub fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn change_events_active() -> bool {
     is_active()
 }

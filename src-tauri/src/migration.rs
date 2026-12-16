@@ -93,7 +93,7 @@ pub async fn migration_apply(
         .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn migration_cancel(ticket: String) -> Result<(), String> {
     let mut selection = SELECTION
         .lock()

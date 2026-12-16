@@ -128,7 +128,13 @@ fn repeated_usage_scans_parse_no_unchanged_log_and_only_the_bytes_appended_since
     let first = scan(&mut db, home.path(), now).unwrap();
     assert_eq!(first.files, 2);
     let second = scan(&mut db, home.path(), now).unwrap();
-    assert_eq!(second, logs::Scanned::default());
+    assert_eq!(
+        second,
+        logs::Scanned {
+            checked: 2,
+            ..Default::default()
+        }
+    );
     let codex_size = fs::metadata(codex.join("b.jsonl")).unwrap().len();
     let appended = count(130);
     let rest = count(150);
@@ -800,4 +806,84 @@ fn codex_long_prompt_is_charged_even_if_the_recorded_delta_is_small() {
         )
         .unwrap();
     assert_eq!(usd, report.rows[0].estimated_usd);
+    let profile = crate::onboarding::profiles::create_profile(
+        root.path(),
+        RunnerId::Codex,
+        "Fixture",
+        None,
+        true,
+    )
+    .unwrap();
+    let archive = profile.dir.join("archived_sessions");
+    fs::create_dir_all(&archive).unwrap();
+    fs::copy(dir.join("session.jsonl"), archive.join("session.jsonl")).unwrap();
+    let repeated = renderer_report::report(root.path(), home.path()).unwrap();
+    assert_eq!(repeated.rows[0].requests, 1);
+    assert_eq!(repeated.profiles[0].profile_id.as_ref(), Some(&profile.id));
+}
+
+#[test]
+fn parity_report_does_not_reparse_completed_log_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".claude/projects/a");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("usage.jsonl");
+    let line = |id: &str| {
+        format!(
+            "{}\n",
+            json!({"type":"assistant","timestamp":chrono::Utc::now().to_rfc3339(),"sessionId":"s","requestId":id,
+        "message":{"id":id,"model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":60}}}})
+        )
+    };
+    let first = line("one");
+    fs::write(&path, &first).unwrap();
+    let report = || renderer_report::report(root.path(), home.path()).unwrap();
+    let initial = report();
+    assert_eq!(initial.rows[0].tokens.cache_write_hour, 60);
+    let mut writer = open(root.path()).unwrap();
+    let write = writer
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let idle = report();
+    write.rollback().unwrap();
+    assert_eq!(idle.files_scanned, 1);
+    assert_eq!(idle.rows[0].requests, 1);
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    use std::io::Write;
+    file.write_all(&vec![b' '; first.len()]).unwrap();
+    file.write_all(line("two").as_bytes()).unwrap();
+    let appended = report();
+    assert_eq!(appended.rows[0].requests, 2);
+    assert_eq!(appended.rows[0].tokens.cache_write_hour, 120);
+}
+
+#[test]
+fn parity_legacy_report_keeps_profile_and_cost_without_reopening_logs() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let profile = crate::onboarding::profiles::create_profile(
+        root.path(),
+        RunnerId::Claude,
+        "Fixture",
+        None,
+        true,
+    )
+    .unwrap();
+    let db = open(root.path()).unwrap();
+    db.execute("INSERT INTO usage_events VALUES('claude','app','s:m','s','claude-sonnet-4-6',unixepoch(),1000,0.006)",[]).unwrap();
+    db.execute(
+        "INSERT INTO usage_details VALUES('claude','app','s:m',1,1,0,0,0,1000)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO usage_cursors VALUES('fixture','old',?)",
+        [json!({"profile_id":profile.id,"turns":{"s":{"number":1}}}).to_string()],
+    )
+    .unwrap();
+    let report = renderer_report::report(root.path(), home.path()).unwrap();
+    assert_eq!(report.files_scanned, 0);
+    assert_eq!(report.profiles[0].profile_id.as_ref(), Some(&profile.id));
+    assert_eq!(report.profiles[0].estimated_usd, Some(0.006));
 }

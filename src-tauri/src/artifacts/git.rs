@@ -32,6 +32,7 @@ pub fn remote(raw: &str) -> Result<String, String> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let _slot = crate::git_pool::acquire();
     let out = Command::new("/usr/bin/git")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")

@@ -46,11 +46,12 @@ fn one_occurrence_keeps_thread_and_waits_for_real_terminal_receipt() {
     assert_eq!(first.turn.id, "thread");
     assert_eq!(first.turn.text, "make report");
     assert!(claim(&mut db, 101).unwrap().is_none());
-    db.execute_batch("CREATE TABLE run_jobs(id TEXT PRIMARY KEY,record TEXT);")
-        .unwrap();
     db.execute(
-        "INSERT INTO run_jobs VALUES(?,?)",
-        params![first.turn.request, json!({"state":"waiting"}).to_string()],
+        "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+        params![
+            first.turn.request,
+            json!({"state":"waiting","nextAt":0}).to_string()
+        ],
     )
     .unwrap();
     reconcile(&mut db, 101, false).unwrap();
@@ -177,11 +178,12 @@ fn a_following_routine_waits_for_the_run_that_resumes_after_a_wait() {
     )
     .unwrap();
     let first = claim(&mut db, 100).unwrap().unwrap();
-    db.execute_batch("CREATE TABLE run_jobs(id TEXT PRIMARY KEY,record TEXT);CREATE TABLE wait_resumes(job TEXT PRIMARY KEY,options TEXT NOT NULL,followup INTEGER UNIQUE,lease INTEGER NOT NULL DEFAULT 0);")
-        .unwrap();
     db.execute(
-        "INSERT INTO run_jobs VALUES(?,?)",
-        params![first.turn.request, json!({"state":"succeeded"}).to_string()],
+        "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+        params![
+            first.turn.request,
+            json!({"state":"succeeded","nextAt":0}).to_string()
+        ],
     )
     .unwrap();
     db.execute(
@@ -226,8 +228,7 @@ fn listing_an_organization_routines_uses_the_organization_index() {
 fn busy_rejection_is_terminal_and_does_not_starve_an_idle_target() {
     let (_root, mut db) = setup();
     db.execute_batch(
-        "CREATE TABLE run_jobs(id TEXT PRIMARY KEY,thread TEXT,record TEXT);
-        INSERT INTO run_jobs VALUES('user','thread','{\"state\":\"running\"}');",
+        "INSERT INTO run_jobs(id,thread,record) VALUES('user','thread','{\"state\":\"running\",\"nextAt\":0}');",
     )
     .unwrap();
     let mut raw = serde_json::to_value(spec("Busy", clock(10))).unwrap();

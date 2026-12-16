@@ -43,7 +43,7 @@ pub fn policy_change(root: &Path, new: &Value) -> Result<()> {
     let db = Connection::open(path).map_err(err)?;
     db.busy_timeout(std::time::Duration::from_secs(4))
         .map_err(err)?;
-    db.execute_batch("PRAGMA foreign_keys=ON").map_err(err)?;
+    crate::workspace::model::configure_connection(&db)?;
     let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='automatic_run_records')",[],|r|r.get(0)).map_err(err)?;
     if exists {
         prune(&db, days(Some(new)))?
@@ -57,6 +57,9 @@ pub fn record(
     input: &str,
     answer: &str,
 ) -> Result<()> {
+    if let Some(root) = db.path().and_then(|path| Path::new(path).parent()) {
+        prune_due(db, root)?;
+    }
     let space:Option<String>=rusqlite::OptionalExtension::optional(db.query_row("SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND s.kind='project' AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM automatic_run_records WHERE request=?2)",params![thread,request],|r|r.get(0))).map_err(err)?;
     let Some(space) = space else { return Ok(()) };
     let compact = |s: &str, n: usize| {

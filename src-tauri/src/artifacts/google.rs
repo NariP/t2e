@@ -533,7 +533,7 @@ fn begin_receipt(root: &Path, receipt: &Receipt) -> Result<(), String> {
     file.persist_noclobber(path).map_err(|e| e.to_string())?;
     Ok(())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn google_receipts(
     root: tauri::State<'_, ProfileRoot>,
     organization: String,
@@ -640,7 +640,7 @@ pub async fn google_authorize(
         .remove(&session);
     result.map_err(|e| e.to_string())?
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn google_cancel(session: Uuid) -> Result<(), String> {
     if let Some(stop) = active()
         .lock()

@@ -22,6 +22,7 @@ const bundle = build({
       import {createWorkspaceSync} from "./lib/workspace-sync";
       const client = createWorkspaceSync(readWorkspace);
       window.sync = () => client.read([]);
+      window.selected = () => client.read(["t"]);
       window.snapshot = workspaceSnapshot;
       const root = createRoot(document.getElementById("root"));
       function Summary() {
@@ -162,3 +163,71 @@ for (const method of ["sync", "snapshot"] as const) {
     assert.equal(view.doc.querySelector("#summary")?.textContent, "진행 중 1");
   });
 }
+
+test("desktop applies partial lists without polling idle details or task relations", async (t) => {
+  const calls: string[] = [];
+  const thread = {
+    id: "t",
+    org: "personal",
+    spaceKind: "project",
+    projectId: "p",
+    botId: "b",
+    title: "Task",
+    detailKey: "1",
+    historyKey: 0,
+  };
+  const sibling = { ...thread, id: "u", botId: null, taskParent: "t", title: "Child" };
+  const responses = [
+    {
+      revision: "1",
+      rows: {
+        projects: [{ id: "p", org: "personal", name: "p" }],
+        sessions: [thread, sibling],
+        bots: [],
+      },
+    },
+    { revision: "1" },
+    {
+      revision: "2",
+      patch: true,
+      rows: { projects: [], sessions: [{ ...sibling, title: "Edited" }] },
+    },
+    {
+      revision: "3",
+      patch: true,
+      rows: { projects: [], sessions: [{ ...thread, detailKey: "2" }] },
+      order: { projects: ["p"], sessions: ["t"] },
+    },
+  ];
+  const view = mountDesktop((await bundle).outputFiles[0].text, {
+    async invoke(_command: string, args: { request: { kind: string }; known?: string }) {
+      calls.push(args.request.kind);
+      if (args.request.kind === "rendererIndex") {
+        assert.deepEqual(JSON.parse(args.known ?? "{}").details, ["t"]);
+        return responses.shift();
+      }
+      if (args.request.kind === "messageFeed")
+        return {
+          messages: [{ id: 1, role: "user", text: "original" }],
+          more: false,
+          cursor: { message: 1, edit: 0 },
+        };
+      return [];
+    },
+  });
+  const w = view.doc.defaultView;
+  t.after(() => {
+    w.unmount();
+    view.close();
+  });
+  await w.selected();
+  await w.selected();
+  const data: Workspace = await w.selected();
+  assert.equal(data.sessions[0]?.messages[0]?.text, "original");
+  assert.equal(data.sessions[1]?.title, "Edited");
+  assert.equal(data.sessions[1]?.botId, "b");
+  assert.equal(calls.filter((kind) => kind === "messageFeed").length, 1);
+  assert.equal(calls.includes("relations"), false);
+  assert.equal((await w.selected()).sessions.length, 1);
+  assert.equal(calls.filter((kind) => kind === "messageFeed").length, 2);
+});

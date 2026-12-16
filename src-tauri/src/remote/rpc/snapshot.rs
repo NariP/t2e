@@ -1,13 +1,21 @@
 use super::{field, model, Query, Result, Rpc};
+use model::sync;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Mutex,
+};
 
 fn rows(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
-fn ids(values: &[Value]) -> Vec<&Value> {
-    values.iter().map(|v| &v["id"]).collect()
+#[derive(Clone, Default)]
+struct Feed {
+    cursor: Value,
+    ids: Vec<i64>,
+    history: u64,
 }
+static FEEDS: Mutex<VecDeque<(u64, Feed)>> = Mutex::new(VecDeque::new());
 fn summary(t: &Value, approvals: Vec<Value>) -> Value {
     let (kind, bot) = if t["spaceKind"] == "bot" {
         ("bot-chat", &t["projectId"])
@@ -161,47 +169,125 @@ impl Rpc<'_> {
         if !sync {
             return Ok(json!({"projects":projects,"sessions":sessions,"bots":bots}));
         }
-        let by_id: HashMap<_, _> = sessions
-            .iter()
-            .filter_map(|s| Some((s["id"].as_str()?, s)))
-            .collect();
-        let mut details = Vec::new();
-        for id in request["details"]
+        let selected: HashSet<_> = request["details"]
             .as_object()
             .into_iter()
-            .flat_map(|map| map.keys())
-        {
-            let s = by_id.get(id.as_str()).ok_or("Outside device scope")?;
-            details.push(self.detail(id, s)?);
+            .flat_map(|map| map.keys().map(String::as_str))
+            .collect();
+        sync::mark_details(self.db, &mut sessions, &selected)?;
+        let scope = format!("mobile:{}", self.device.id);
+        let prior = request["since"]
+            .as_u64()
+            .filter(|_| request["epoch"] == self.device.id)
+            .and_then(|rev| sync::previous(rev, &scope));
+        let mut details = Vec::new();
+        let mut found = 0;
+        for session in &sessions {
+            let id = field(session, "id")?;
+            if !selected.contains(id) {
+                continue;
+            }
+            found += 1;
+            let previous = prior
+                .as_ref()
+                .filter(|index| request["details"][id].as_u64() == Some(index.revision))
+                .and_then(|index| index.sessions.get(id));
+            let mark = sync::fingerprint(session);
+            if previous == Some(&mark) {
+                continue;
+            }
+            let key = |hash: u64| sync::fingerprint(&json!([scope, id, hash]));
+            let history = session["historyKey"].as_u64().unwrap_or_default();
+            let old = previous.and_then(|hash| {
+                FEEDS
+                    .lock()
+                    .ok()?
+                    .iter()
+                    .find(|(k, f)| *k == key(*hash) && f.history == history)
+                    .map(|(_, f)| f.clone())
+            });
+            let (patch, feed) = self.detail(id, session, old, history)?;
+            details.push(patch);
+            let mut cache = FEEDS.lock().map_err(|_| "Feed unavailable")?;
+            let current = key(mark);
+            cache.retain(|(k, _)| *k != current);
+            cache.push_front((current, feed));
+            cache.truncate(32);
         }
-        let revision = chrono::Utc::now().timestamp_millis();
-        Ok(
-            json!({"epoch":self.device.id,"revision":revision,"reset":true,"memoryRevision":revision,
-            "botsRevision":revision,"projects":projects,"sessions":sessions,"bots":bots,"suggestions":[],
-            "order":{"projects":ids(&projects),"sessions":ids(&sessions)},"details":details}),
-        )
+        if found != selected.len() {
+            return Err("Outside device scope".into());
+        }
+        let mut response = json!({"projects":projects,"sessions":sessions,"bots":bots});
+        let (next, order) = sync::delta(&mut response, prior.as_deref(), &scope)?;
+        response["epoch"] = json!(self.device.id);
+        response["revision"] = json!(next.revision);
+        response["reset"] = json!(prior.is_none());
+        response["details"] = json!(details);
+        if let Some(ids) = order {
+            response["orderKey"] = json!(sync::fingerprint(&ids).to_string());
+            response["order"] = ids;
+        }
+        if prior.is_none() {
+            response["suggestions"] = json!([]);
+        }
+        if response.get("bots").is_some() {
+            response["botsRevision"] = json!(next.bots);
+        }
+        Ok(response)
     }
-    fn detail(&self, id: &str, s: &Value) -> Result<Value> {
+    fn detail(
+        &self,
+        id: &str,
+        s: &Value,
+        old: Option<Feed>,
+        history: u64,
+    ) -> Result<(Value, Feed)> {
         let mut metadata = s.clone();
+        let reset = old.is_none();
+        let mut feed = old.unwrap_or_default();
+        feed.history = history;
         let mut pages = Vec::new();
         let mut before = None;
         loop {
-            let mut page = model::feed::page(self.db, id, None, before, None)?;
-            if before.is_none() && !page["context"].is_null() {
+            let cursor = if reset {
+                None
+            } else {
+                Some(super::parse(feed.cursor.clone())?)
+            };
+            let mut page =
+                model::feed::page(self.db, id, cursor, before, feed.ids.first().copied())?;
+            if pages.is_empty() || !reset {
+                feed.cursor = page["cursor"].take();
+            }
+            if pages.is_empty() && !page["context"].is_null() {
                 let c = &page["context"];
                 metadata["usage"] = json!({"context":{"usedTokens":c["used"],"windowTokens":c["window"]},"cache_read_input_tokens":c["cached"],"input_tokens":c["input"]});
             }
-            before = page["messages"][0]["id"].as_i64();
+            if reset {
+                before = page["messages"][0]["id"].as_i64();
+            }
             let more = page["more"] == true;
             pages.push(page["messages"].take());
-            if !more || before.is_none() {
+            if !more || (reset && before.is_none()) {
                 break;
             }
         }
-        let messages:Vec<_>=pages.iter().rev().flat_map(rows).enumerate().map(|(index,m)|{
-            let message=json!({"id":m["id"].to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"attachments":m["attachments"]});
-            json!({"index":index,"message":message})
-        }).collect();
+        if reset {
+            pages.reverse();
+        }
+        let mut messages = Vec::new();
+        for m in pages.iter().flat_map(rows) {
+            let mid = m["id"].as_i64().ok_or("Invalid message")?;
+            let index = match feed.ids.binary_search(&mid) {
+                Ok(index) => index,
+                Err(index) => {
+                    feed.ids.push(mid);
+                    index
+                }
+            };
+            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"attachments":m["attachments"]});
+            messages.push(json!({"index":index,"message":message}));
+        }
         let queue = model::followups::list(self.db, id)?;
         metadata["followUps"]=Value::Array(rows(&queue).iter().map(|q|{
             let state=match q["state"].as_str().unwrap_or_default(){"ready"=>"pending","held"=>"editing",other=>other};
@@ -214,8 +300,9 @@ impl Rpc<'_> {
                 .map(|a| json!({"text":a["text"],"detail":a["detail"]}))
                 .collect(),
         );
-        Ok(
-            json!({"id":id,"reset":true,"metadata":metadata,"messageCount":messages.len(),"messages":messages}),
-        )
+        Ok((
+            json!({"id":id,"reset":reset,"metadata":metadata,"messageCount":feed.ids.len(),"messages":messages}),
+            feed,
+        ))
     }
 }
