@@ -702,6 +702,82 @@ fn shared_source(
 }
 
 #[test]
+fn notices_store_service_links_without_overriding_supplied_urls() {
+    let (_dir, mut db) = profile();
+    let page = "8288c24c-fb91-44bb-a637-c055110f74b5";
+    for (service, target, field, expected) in [
+        (
+            "figma",
+            "Design_1",
+            "comments",
+            "https://www.figma.com/file/Design_1?comment-id=Ab-1_2",
+        ),
+        (
+            "notion",
+            page,
+            "results",
+            "https://www.notion.so/8288c24cfb9144bba637c055110f74b5",
+        ),
+        (
+            "gmail",
+            "",
+            "messages",
+            "https://mail.google.com/mail/u/0/#inbox/Ab-1_2",
+        ),
+    ] {
+        let id = shared_source(&mut db, service, service, "fixture", target);
+        let data = json!({(field):[
+            {"id":"Ab-1_2"},
+            {"id":"direct","url":"https://example.invalid/original"},
+            {"id":"linked","permalink":"https://example.invalid/permalink"}
+        ]});
+        assert_eq!(ingest(&mut db, service, &id, &data).unwrap(), 3);
+        let rows = notices(&mut db, service);
+        for (title, url) in [
+            ("Ab-1_2", expected),
+            ("direct", "https://example.invalid/original"),
+            ("linked", "https://example.invalid/permalink"),
+        ] {
+            let row = rows.iter().find(|r| r["title"] == title).unwrap();
+            assert_eq!(row["url"], url, "{service} {title}");
+        }
+    }
+}
+
+#[test]
+fn notice_links_encode_figma_comment_ids_and_reject_unsafe_gmail_ids() {
+    let (_dir, mut db) = profile();
+    let gmail = shared_source(&mut db, "mail", "gmail", "fixture", "");
+    let figma = shared_source(&mut db, "design", "figma", "fixture", "Design123");
+    let id = "a/b&next=1#x";
+    ingest(&mut db, "mail", &gmail, &json!({"messages":[{"id":id}]})).unwrap();
+    assert!(notices(&mut db, "mail")[0]["url"].is_null());
+    ingest(
+        &mut db,
+        "design",
+        &figma,
+        &json!({"comments":[{"id":id,"parent_id":"parent"}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        notices(&mut db, "design")[0]["url"],
+        "https://www.figma.com/file/Design123?comment-id=a%2Fb%26next%3D1%23x"
+    );
+}
+
+#[test]
+fn figma_ingest_skips_resolved_comments_even_when_the_connector_returns_them() {
+    let (_dir, mut db) = profile();
+    let id = shared_source(&mut db, "design", "figma", "fixture", "Design123");
+    let data = json!({"comments":[
+        {"id":"resolved","resolved_at":"2026-01-01T12:00:00Z"},
+        {"id":"open","resolved_at":"  "}
+    ]});
+    assert_eq!(ingest(&mut db, "design", &id, &data).unwrap(), 1);
+    assert_eq!(notices(&mut db, "design")[0]["title"], "open");
+}
+
+#[test]
 fn routing_uses_only_the_shared_account_and_keeps_bucket_rules_separate() {
     let (_dir, mut db) = profile();
     let origin = shared_source(&mut db, "a", "gmail", "key", "");

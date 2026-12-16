@@ -751,6 +751,36 @@ fn comment_plan() -> super::execution::HttpAction {
 }
 
 #[test]
+fn figma_collection_excludes_resolved_and_older_than_seven_days() {
+    let now = chrono::Utc::now();
+    let recent = (now - chrono::Duration::days(6)).to_rfc3339();
+    let old = (now - chrono::Duration::days(10)).to_rfc3339();
+    let response = super::comments::run(
+        &super::manifest::Provider::Figma,
+        &comment_plan(),
+        "collect",
+        &json!({"target":"Design123"}),
+        &mut |_| {
+            Ok(json!({"comments":[
+                {"id":"recent","created_at":recent,"resolved_at":null},
+                {"id":"resolved","created_at":recent,"resolved_at":recent},
+                {"id":"old","created_at":old},
+                {"id":"undated","resolved_at":" "},
+                {"id":"invalid","created_at":"unknown"}
+            ]}))
+        },
+    )
+    .unwrap();
+    let ids: Vec<_> = response["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["recent", "undated", "invalid"]);
+}
+
+#[test]
 fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
     use super::manifest::Provider;
     let plan = comment_plan();
