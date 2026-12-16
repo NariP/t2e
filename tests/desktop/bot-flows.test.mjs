@@ -70,7 +70,8 @@ test("a flow proposed through flow_propose is approved once from its chat card, 
   await until(() => card()?.textContent.includes("플로우 완료"), "completed flow");
   const [done] = await flows();
   assert.equal(done.steps[0].child, failed.steps[0].child);
-  assert.notEqual(done.steps.at(-1).child, failed.steps.at(-1).child);
+  assert.equal(failed.steps.at(-1).attempts, 2);
+  assert.equal(done.steps.at(-1).child, failed.steps.at(-1).child);
   assert.match(card().textContent, /reports\/base/);
   await s.click("템플릿으로 저장", card);
   const side = () => s.doc().querySelector(".bot-side-panel");

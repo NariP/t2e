@@ -66,7 +66,19 @@ fn completed_project_turns_create_one_automatic_record_and_expire_only_automatic
     .unwrap();
     db.execute("UPDATE automatic_prune SET day=day-1", [])
         .unwrap();
-    drop(model::database(root.path()).unwrap());
-    assert_eq!(count(&db, "SELECT COUNT(*) FROM automatic_run_records"), 0);
-    assert_eq!(count(&db, "SELECT COUNT(*) FROM memories"), 1);
+    let third = model::Turn {
+        request: "third".into(),
+        ..second
+    };
+    model::turn(&mut db, &third, |_| Ok("Latest result".into())).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT group_concat(request) FROM automatic_run_records",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "third"
+    );
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM memories"), 2);
 }
