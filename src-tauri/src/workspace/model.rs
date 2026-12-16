@@ -478,7 +478,7 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
-pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'runId',r.request,'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
               FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
               LEFT JOIN thread_run_settings r ON r.thread=t.id
               LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
@@ -503,8 +503,9 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
             let mut bots = query(&tx, Query::Bots)?;
             bots.as_array_mut().ok_or("Invalid roster.")?.extend(crate::today::bots::creation::list(&tx,None,"pending")?);
             let sessions = rows(&tx, RENDERER_SESSIONS, [])?;
+            let approvals = decisions::pending(&tx, None, None)?;
             tx.commit().map_err(error)?;
-            Ok(json!({"projects": projects, "bots": bots, "sessions": sessions}))
+            Ok(json!({"projects": projects, "bots": bots, "sessions": sessions, "approvals": approvals}))
         }
         Query::Projects => rows(db,"SELECT json_object('id',id,'name',name,'org',org,'path',path) FROM spaces WHERE kind='project' AND connected=1 ORDER BY name,id",[]),
         Query::Bots=>crate::today::bots::roster_index(db),

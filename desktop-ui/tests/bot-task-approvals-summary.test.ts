@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { build } from "esbuild";
+import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { stateOf } from "../src/lib/task-list.ts";
+import type { Workspace } from "../src/lib/workspace.ts";
+
+const src = resolve(import.meta.dirname, "../src");
+const bundle = build({
+  stdin: {
+    resolveDir: src,
+    loader: "tsx",
+    contents: `
+      import {createRoot} from "react-dom/client";
+      import {flushSync} from "react-dom";
+      import {BotTaskApprovals} from "./components/bot-task-approvals";
+      import {botTaskSummary, useBotTaskRows} from "./components/bot-flows-live";
+      import {botState, useBotViewOfChat} from "./lib/bots";
+      import {workspaceStore} from "./lib/workspace-store";
+      import {readWorkspace, workspaceSnapshot} from "./lib/host-workspace";
+      import {createWorkspaceSync} from "./lib/workspace-sync";
+      const client = createWorkspaceSync(readWorkspace);
+      window.sync = () => client.read([]);
+      window.snapshot = workspaceSnapshot;
+      const root = createRoot(document.getElementById("root"));
+      function Summary() {
+        const view = useBotViewOfChat("chat");
+        const {counts} = useBotTaskRows(view);
+        return <>
+          <span id="summary">{botTaskSummary(counts)}</span>
+          <span id="status">{botState(view.bot, view.sessions).line}</span>
+          <BotTaskApprovals sessionId="chat" canExecute />
+        </>;
+      }
+      window.render = data => flushSync(() => {
+        workspaceStore.setState({data});
+        root.render(<Summary />);
+      });
+      window.unmount = () => root.unmount();
+    `,
+  },
+  plugins: [
+    {
+      name: "isolated-workspace",
+      setup(builder) {
+        builder.onLoad({ filter: /\/workspace-store\.ts$/ }, () => ({
+          resolveDir: src,
+          contents:
+            'import {createStore} from "zustand/vanilla"; export const workspaceStore = createStore(() => ({}));',
+        }));
+        builder.onLoad({ filter: /\/workspace\.ts$/ }, () => ({
+          contents:
+            "export const remoteWorkspace = false, nativeWorkspace = true, call = async () => {};",
+        }));
+        builder.onLoad({ filter: /\/workbench\.tsx$/ }, () => ({
+          contents: "export const useWorkbench = () => ({});",
+        }));
+        builder.onLoad({ filter: /\/bot-task-board\.tsx$/ }, () => ({
+          contents: "export const TaskModelChip = () => null;",
+        }));
+        builder.onLoad({ filter: /\/capture-records\.ts$/ }, () => ({
+          contents: "export const openCaptureSource = () => {};",
+        }));
+      },
+    },
+  ],
+  alias: { "@": src },
+  write: false,
+  bundle: true,
+  jsx: "automatic",
+  loader: { ".css": "empty" },
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+
+for (const method of ["sync", "snapshot"] as const) {
+  test(`${method} shows and clears approval cards for an unopened bot task`, async (t) => {
+    const decisions = [
+      {
+        id: "ask",
+        thread: "child",
+        kind: "approval",
+        prompt: "검토 요청\n작업 상세",
+        choices: [],
+        options: { operation: "update" },
+      },
+      {
+        id: "pick",
+        thread: "child",
+        kind: "question",
+        prompt: "골라 주세요",
+        choices: ["가", "나"],
+      },
+    ];
+    const view = mountDesktop((await bundle).outputFiles[0].text, {
+      async invoke(command: string, args: { request: { kind: string }; summary?: boolean }) {
+        assert.equal(command, "workspace_query");
+        if (args.request.kind === "relations") return [];
+        assert.equal(args.request.kind, "rendererIndex");
+        const rows = {
+          projects: [{ id: "project", name: "Project", org: "personal" }],
+          bots: [{ id: "bot", name: "Planner", org: "personal", memory: "" }],
+          sessions: [
+            {
+              id: "chat",
+              org: "personal",
+              spaceKind: "bot",
+              projectId: "bot",
+              title: "Chat",
+              status: "idle",
+            },
+            {
+              id: "child",
+              org: "personal",
+              spaceKind: "project",
+              projectId: "project",
+              botId: "bot",
+              title: "Task",
+              status: decisions.length ? "waiting" : "running",
+            },
+          ],
+          approvals: [...decisions],
+        };
+        return args.summary ? { revision: String(decisions.length), rows } : rows;
+      },
+    });
+    const w = view.doc.defaultView;
+    t.after(() => {
+      w.unmount();
+      view.close();
+    });
+    const read = async () => {
+      const data: Workspace = await w[method]();
+      const task = data.sessions.find((s) => s.id === "child");
+      assert.ok(task);
+      assert.equal(task.kind, "bot-task");
+      assert.equal(task.summaryOnly, true);
+      assert.equal(data.sessions.find((s) => s.id === "chat")?.approvals.length, 0);
+      w.render(data);
+      return task;
+    };
+    const task = await read();
+    assert.equal(task.status, "waiting");
+    assert.equal(task.approvals.length, 2);
+    assert.equal(task.approvals[0]?.title, "검토 요청");
+    assert.equal(task.approvals[0]?.details, "작업 상세");
+    assert.equal(task.approvals[0]?.operation, "update");
+    assert.equal(task.approvals[1]?.questions?.[0]?.options?.[1]?.label, "나");
+    assert.equal(stateOf(task), "warn");
+    assert.equal(view.doc.querySelector("#summary")?.textContent, "확인 필요 1");
+    assert.match(view.doc.querySelector("#status")?.textContent, /검토 요청 — 확인해 주세요/u);
+    const region = '[aria-label="task가 기다리는 확인"]';
+    assert.equal(view.doc.querySelectorAll(`${region} .approval-card`).length, 2);
+    decisions.shift();
+    assert.equal((await read()).approvals[0]?.id, "pick");
+    assert.equal(view.doc.querySelectorAll(`${region} .approval-card`).length, 1);
+    decisions.pop();
+    const resolved = await read();
+    assert.equal(resolved.approvals.length, 0);
+    assert.equal(resolved.status, "running");
+    assert.equal(view.doc.querySelector(region), null);
+    assert.equal(view.doc.querySelector("#summary")?.textContent, "진행 중 1");
+  });
+}

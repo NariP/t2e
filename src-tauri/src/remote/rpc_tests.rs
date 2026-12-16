@@ -464,3 +464,75 @@ async fn rpc_snapshot_uses_saved_autonomy_before_the_automatic_execution_flag() 
         json!({"manual":"suggest","automatic":"auto","silent":"quiet","confirmed":"auto"})
     );
 }
+
+#[tokio::test]
+async fn remote_summaries_only_include_pending_questions_for_visible_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let token = phone(&mut db, true);
+    crate::profile::ProfileRoot(dir.path().into())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"organizations":["hidden"],"bots":["masked"]}}),
+        )
+        .unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES
+         ('builder','bot','Builder','shared'),('masked','bot','Masked','shared'),
+         ('project','project','Project','shared'),('outside','project','Outside','private');
+         INSERT INTO threads(id,space,title) VALUES
+         ('chat','builder','Chat'),('child','project','Task'),('hidden-chat','masked','Chat'),
+         ('hidden-child','project','Task'),('outside-chat','outside','Outside');
+         INSERT INTO tasks(request,parent,child,prompt) VALUES
+         ('job','chat','child','Task'),('hidden-job','hidden-chat','hidden-child','Task');
+         INSERT INTO deliveries(request,thread,text,state) VALUES('job','child','Task','submitted');
+         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES
+         ('ask','child','job','job','question','Pick','[\"A\"]','{}'),
+         ('masked-ask','hidden-child','hidden-job','hidden-job','approval','Restricted task','[]','{}'),
+         ('private-ask','outside-chat','private','private','approval','Restricted org','[]','{}');",
+    ).unwrap();
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    for command in ["workspace_state", "workspace_sync"] {
+        let result = rpc(
+            &router,
+            &token,
+            command,
+            json!({"request":{"details":{}}}),
+            200,
+        )
+        .await;
+        let sessions = result["sessions"].as_array().unwrap();
+        assert!(!result.to_string().contains("Restricted"));
+        assert!(!sessions
+            .iter()
+            .any(|s| s["id"] == "hidden-child" || s["id"] == "outside-chat"));
+        let chat = sessions.iter().find(|s| s["id"] == "chat").unwrap();
+        assert_eq!(chat["approvals"], json!([]));
+        let task = sessions.iter().find(|s| s["id"] == "child").unwrap();
+        assert_eq!(task["summaryOnly"], true);
+        assert_eq!(task["kind"], "bot-task");
+        assert_eq!(
+            task["approvals"],
+            json!([{"id":"ask","kind":"question","title":"Pick","details":"","questions":[{"id":"ask","question":"Pick","options":[{"label":"A"}]}]}])
+        );
+        assert_eq!(task["status"], "waiting");
+    }
+    let detailed = rpc(
+        &router,
+        &token,
+        "workspace_sync",
+        json!({"request":{"details":{"child":null}}}),
+        200,
+    )
+    .await;
+    let summary = detailed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "child")
+        .unwrap();
+    assert_eq!(
+        detailed["details"][0]["metadata"]["approvals"],
+        summary["approvals"]
+    );
+}
