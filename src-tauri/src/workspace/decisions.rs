@@ -44,15 +44,45 @@ fn card(raw: &str) -> Option<Card> {
     Some(value)
 }
 pub fn root_request(db: &Connection, thread: &str, request: &str) -> Result<String> {
-    Ok(db
-        .query_row(
+    let mut links = Vec::new();
+    for (table, query) in [
+        (
+            "thread_decisions",
             "SELECT root FROM thread_decisions WHERE thread=? AND resume=?",
-            params![thread, request],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(error)?
-        .unwrap_or_else(|| request.into()))
+        ),
+        (
+            "restart_resume_links",
+            "SELECT root FROM restart_resume_links WHERE thread=? AND target=?",
+        ),
+        (
+            "runner_switches",
+            "SELECT root FROM runner_switches WHERE thread=? AND target=?",
+        ),
+    ] {
+        if super::table_exists(db, table)? {
+            links.push(query);
+        }
+    }
+    let mut current = request.to_owned();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..8 {
+        if !seen.insert(current.clone()) {
+            break;
+        }
+        let mut parent = None;
+        for query in &links {
+            parent = db
+                .query_row(query, params![thread, current], |r| r.get::<_, String>(0))
+                .optional()
+                .map_err(error)?;
+            if parent.is_some() {
+                break;
+            }
+        }
+        let Some(next) = parent else { break };
+        current = next;
+    }
+    Ok(current)
 }
 pub fn from_reply(
     db: &Connection,

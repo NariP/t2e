@@ -209,7 +209,8 @@ pub fn start_wakes(app: &AppHandle, root: &Path) {
                 let _ = app.emit("t2e:jobs", ());
             }
             Ok(_) => (),
-            Err(_) => {
+            Err(error) => {
+                eprintln!("jobs wake error: {error}");
                 let _ = receive.recv_timeout(Duration::from_secs(3));
             }
         }

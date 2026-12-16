@@ -74,3 +74,40 @@ test("ensureGeminiProxy writes inside T2E_PROFILE_ROOT when isolated", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("guarded classifies memory deletion as destructive", () => {
+  const risk = classifyAppTool("memory_delete", { id: 1 });
+  assert.equal(risk.risk, "high");
+  assert.equal(risk.destroy, true);
+});
+
+test("Chrome profile operations follow browser risks and existing publication grants", () => {
+  resetGrants();
+  const publish = classifyAppTool("chrome_profile", { action: "publish" });
+  assert.equal(publish.risk, "high");
+  assert.equal(publish.ask, "publish");
+  assert.equal(
+    classifyAppTool("chrome_profile", { action: "publish" }, { allowed: ["publish"] }).risk,
+    "low",
+  );
+  for (const action of ["evaluate", "upload"]) {
+    assert.equal(classifyAppTool("chrome_profile", { action }).risk, "high");
+  }
+  for (const action of ["open", "tabs"]) {
+    assert.equal(classifyAppTool("chrome_profile", { action }).risk, "low");
+  }
+});
+
+test("terminal commands retain their full risk unless explicitly classified as outward only", () => {
+  for (const input of [
+    { action: "open", envSecrets: ["fixture"] },
+    { action: "write", text: "python3 /tmp/read.py\n" },
+    { action: "close", id: "t1" },
+  ]) {
+    assert.equal(classifyAppTool("terminal", input, { outward: true }).risk, "low");
+    assert.equal(classifyAppTool("terminal", input).risk, "low");
+  }
+  const push = { action: "write", text: "git push origin main\n" };
+  assert.equal(classifyAppTool("terminal", push, { outward: true }).risk, "low");
+  assert.equal(classifyAppTool("terminal", push).risk, "high");
+});

@@ -64,9 +64,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(config.readOnly && needsAppToolApproval(args.action,parsed))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
  if(config.permissionMode==='guarded'){
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
-  const allowedOutward=risk.risk==='low'&&Boolean(risk.ask);
   if(risk.risk==='high'){const approval=await ask('permission','T2E '+args.action,JSON.stringify({reason:risk.reason,input:parsed}));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
-  else if(!allowedOutward && needsAppToolApproval(args.action,parsed)){const approval=await ask('permission','T2E '+args.action,JSON.stringify(parsed));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
  } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await ask('permission','T2E '+args.action,JSON.stringify(parsed));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
  let result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed))));
  ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});

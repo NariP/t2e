@@ -263,3 +263,124 @@ fn fallback_preserves_build_cells_until_every_runner_has_hit_its_limit() {
         1
     );
 }
+
+#[test]
+fn restarted_delegation_keeps_its_root_through_retry_and_reports_once() {
+    use crate::workspace::model::{decisions, delegation, recover_after_restart};
+    use rusqlite::params;
+
+    let root = tempdir().unwrap();
+    let folder = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let project = action(
+        &mut db,
+        json!({"kind":"connectProject","path":folder.path(),"org":"one"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','one');
+        INSERT INTO threads(id,space,title) VALUES('parent','bot','Plan');",
+    )
+    .unwrap();
+    let definition =
+        json!({"name":"Planner","duty":"Plan","skills":[],"projects":[project],"runner":null});
+    db.execute(
+        "INSERT INTO bot_config(bot,definition,revision) VALUES('bot',?,1)",
+        [definition.to_string()],
+    )
+    .unwrap();
+    let task = "task-before-restart";
+    let child = delegation::create(&db, "parent", &project, "Analyze Slack", task).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute(
+        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'Analyze Slack','submitted')",
+        params![task, child],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,?)",
+        params![
+            child,
+            task,
+            json!({"runner":"codex","model":"fixture","effort":null}).to_string()
+        ],
+    )
+    .unwrap();
+    db.execute("INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,'reading','',unixepoch())",params![child,task]).unwrap();
+    drop(db);
+    assert_eq!(recover_after_restart(root.path()).unwrap(), [child.clone()]);
+    let mut db = database(root.path()).unwrap();
+    let resumed = followups::claim(&mut db, &child).unwrap().unwrap();
+    assert_ne!(resumed.request, task);
+    let original = decisions::root_request(&db, &child, &resumed.request).unwrap();
+    assert_eq!(original, task);
+    assert!(delegation::is_task(&db, &child, &original).unwrap());
+    assert_eq!(
+        decisions::root_request(&db, "parent", &resumed.request).unwrap(),
+        resumed.request
+    );
+    followups::finish(&db, &resumed, Err("dispatch interrupted")).unwrap();
+    followups::control(&db, &child, resumed.id, followups::Control::Retry, "", None).unwrap();
+    followups::drain(
+        &mut db,
+        &child,
+        |db, turn, opts| {
+            assert_ne!(turn.request, resumed.request);
+            assert_eq!(decisions::root_request(db, &child, &turn.request)?, task);
+            turn_with_options(db, turn, &opts, |_| Ok("Analysis complete".into()))
+        },
+        || {},
+    )
+    .unwrap();
+    assert!(followups::list(&db, &child)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let status: (String, bool) = db
+        .query_row(
+            "SELECT state,finished IS NOT NULL FROM tasks WHERE request=?",
+            [task],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(status, ("done".into(), true));
+    let reports: i64 = db.query_row("SELECT count(*) FROM messages WHERE thread='parent' AND role='assistant' AND body LIKE '%Analysis complete%'",[],|r|r.get(0)).unwrap();
+    assert_eq!(reports, 1);
+}
+
+#[test]
+fn request_roots_follow_mixed_links_and_stop_at_cycles_or_eight_hops() {
+    use crate::workspace::model::decisions::root_request;
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE thread_decisions(thread TEXT,resume TEXT,root TEXT);
+        INSERT INTO thread_decisions VALUES('t','decision','restart');",
+    )
+    .unwrap();
+    assert_eq!(root_request(&db, "t", "decision").unwrap(), "restart");
+    db.execute_batch(
+        "CREATE TABLE restart_resume_links(thread TEXT,target TEXT,root TEXT);
+        CREATE TABLE runner_switches(thread TEXT,target TEXT,root TEXT);
+        INSERT INTO restart_resume_links VALUES('t','restart','switch');
+        INSERT INTO runner_switches VALUES('t','switch','original');",
+    )
+    .unwrap();
+    assert_eq!(root_request(&db, "t", "decision").unwrap(), "original");
+    db.execute_batch("INSERT INTO thread_decisions VALUES('t','original','decision');")
+        .unwrap();
+    assert_eq!(root_request(&db, "t", "decision").unwrap(), "decision");
+    for i in 0..10 {
+        db.execute(
+            "INSERT INTO runner_switches VALUES('t',?,?)",
+            [i.to_string(), (i + 1).to_string()],
+        )
+        .unwrap();
+    }
+    assert_eq!(root_request(&db, "t", "0").unwrap(), "8");
+}

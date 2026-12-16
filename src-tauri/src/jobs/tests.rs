@@ -1148,3 +1148,87 @@ fn interrupted_work_notice_lists_app_restarted_jobs_and_acknowledges_once() {
     acknowledge_interrupted_work(&db, &items).unwrap();
     assert!(interrupted_work_for_thread(&db, &owner).unwrap().is_empty());
 }
+
+fn exercise_reused_followup(legacy: bool) {
+    use crate::workspace::model::{self, followups, Mutation};
+    let root = tempdir().unwrap();
+    let mut db = model::database(root.path()).unwrap();
+    let mut thread = |title: &str| {
+        model::mutate(
+            &mut db,
+            Mutation::NewThread {
+                space: "today".into(),
+                title: title.into(),
+            },
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let owner = thread("Watcher");
+    let target = WaitFor::Conversation {
+        id: thread("Target"),
+    };
+    init(&db).unwrap();
+    if legacy {
+        db.execute_batch("DROP TRIGGER IF EXISTS wait_resumes_clear_deleted_followup")
+            .unwrap();
+    }
+    let mut dispatched = Vec::new();
+    for (time, result) in [(1000, "first"), (1010, "second")] {
+        let options =
+            serde_json::from_value(json!({"runner":Gemini,"model":result,"effort":null})).unwrap();
+        park(&mut db, &owner, &target, Some(5), &options, time).unwrap();
+        if legacy && time == 1010 {
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM wait_resumes WHERE followup=1",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
+            init(&db).unwrap();
+        }
+        signal(&mut db, &target, result, time + 1).unwrap();
+        assert_eq!(wake(&mut db, time + 1).unwrap(), 1);
+        assert_eq!(followups::list(&db, &owner).unwrap()[0]["id"], 1);
+        assert_eq!(
+            resume::dispatchable(&mut db, time + 1).unwrap(),
+            [owner.clone()]
+        );
+        assert!(resume::dispatchable(&mut db, time + 1).unwrap().is_empty());
+        followups::drain(
+            &mut db,
+            &owner,
+            |_, turn, opts| {
+                assert!(turn.text.contains(result));
+                assert_eq!(opts.runner, Gemini);
+                dispatched.push(serde_json::to_value(opts).unwrap()["model"].clone());
+                Ok(())
+            },
+            || {},
+        )
+        .unwrap();
+        assert_eq!(followups::list(&db, &owner).unwrap(), json!([]));
+    }
+    assert_eq!(dispatched, [json!("first"), json!("second")]);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM wait_resumes", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn consecutive_conversation_wakes_can_reuse_a_drained_followup_id() {
+    exercise_reused_followup(false);
+}
+
+#[test]
+fn initializing_a_legacy_queue_prunes_stale_links_and_preserves_parked_waits() {
+    exercise_reused_followup(true);
+}
