@@ -540,7 +540,7 @@ export function CloudReleases({
                 <div>
                   <dt>조직 · 계정</dt>
                   <dd>
-                    {prepared.org} · {prepared.account.label}
+                    <OrganizationName id={prepared.org} /> · {prepared.account.label}
                   </dd>
                 </div>
                 <div>

@@ -1,10 +1,10 @@
 import { attempt } from "@/lib/attempt";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
 import { captureSourceTarget } from "@/lib/capture-records";
+import { showInCodeView } from "@/lib/code-view";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
 import { setOrganizations } from "@/lib/orgs";
-import { useProjectMemories } from "@/lib/project-memories";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { type Identity, deviceIdentity, usePairingCode } from "@/lib/remote-pairing";
 import { linkedSession, remoteTarget } from "@/lib/remote-session-link";
@@ -26,7 +26,6 @@ import {
 import { type SyncResponse, createWorkspaceSync } from "@/lib/workspace-sync";
 import { ArrowUp, Plus, Square } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
 import { AgentMark } from "./agent-mark";
 import { useLeadLabel } from "./bot-chat-model";
 import { BotsPanel } from "./bots-panel";
@@ -38,7 +37,9 @@ import { FollowupControls } from "./followup-controls";
 import { ModelSettings, savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
 import { PermissionControl } from "./permission-control";
+import { ProjectContextPanel } from "./project-context-panel";
 import { RemoteArtifacts } from "./remote-artifacts";
+import { RemoteCode } from "./remote-code";
 import { RemoteNavigation } from "./remote-navigation";
 import { type Outgoing, RemoteOutgoingMessage } from "./remote-outgoing-message";
 import { RemoteTranscript } from "./remote-transcript";
@@ -99,7 +100,6 @@ export default function RemoteApp() {
     {},
   );
   const [resumeOpen, setResumeOpen] = useState(false);
-  const memories = useProjectMemories(projectId, data.memoryRevision, page === "memory");
   const [botPick, setBotPick] = useState({ model: "", effort: "" });
   const theme = useRemoteTheme();
   const home = useHomeScreenInstall();
@@ -1104,7 +1104,6 @@ export default function RemoteApp() {
       </>
     );
   };
-
   const renderPage = () => {
     switch (page) {
       case "deployments":
@@ -1122,7 +1121,6 @@ export default function RemoteApp() {
                   <DeploymentDashboard
                     key={deploymentOrg}
                     org={deploymentOrg}
-                    context={{ project, session }}
                     canExecute={identity.execute}
                   />
                 )}
@@ -1173,24 +1171,26 @@ export default function RemoteApp() {
       case "memory":
         return (
           <section className="remote-memories">
-            <h2>프로젝트 메모리</h2>
-            {memories.map((m) => (
-              <article className="tool-card" key={m.id}>
-                <h3>{m.title}</h3>
-                <ReactMarkdown>{m.content}</ReactMarkdown>
-              </article>
-            ))}
-            {!memories.length && <p>저장된 프로젝트 메모리가 없어요.</p>}
+            {project && !project.assistant ? (
+              <ProjectContextPanel
+                key={projectId}
+                scope={`${project.org}:project:${projectId}`}
+                kind="memory"
+                canEdit={identity.execute}
+              />
+            ) : (
+              <p>프로젝트를 먼저 선택해 주세요.</p>
+            )}
           </section>
         );
       default:
         return renderWorkPage();
     }
   };
-
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <main ref={viewportRef} className="remote-app" data-page={page}>
+        {project && !project.assistant && <RemoteCode key={projectId} projectId={projectId} />}
         <RemoteNavigation
           theme={theme}
           data={data}
@@ -1202,6 +1202,8 @@ export default function RemoteApp() {
           busy={busy}
           onConversation={openConversation}
           onPage={(id) => {
+            if (id === "code")
+              return showInCodeView({ sessionId, tab: "changes", path: undefined });
             if (id === "bots") setBotId("");
             setPage(id);
           }}

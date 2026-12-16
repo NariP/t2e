@@ -2,6 +2,8 @@ mod actions;
 mod bots;
 mod deployment;
 mod inbox;
+mod mobile;
+mod review;
 mod snapshot;
 mod transcript;
 use super::{previews, store::Device, Host};
@@ -135,6 +137,14 @@ impl Rpc<'_> {
             }
             "read_app_data" if args["key"] == "journal" => self.journal(),
             "list_routines" => self.routines(),
+            "chat_routine" => self.routine_card(args),
+            "code_view" | "project_diff" => self.code(cmd, args),
+            "cloud_build_prepare"
+            | "cloud_build_commit"
+            | "cloud_release_prepare"
+            | "cloud_release_commit"
+            | "github_actions_prepare"
+            | "github_actions_commit" => self.change_deployment(cmd, args),
             "project_artifacts"
             | "preview_list"
             | "preview_open"

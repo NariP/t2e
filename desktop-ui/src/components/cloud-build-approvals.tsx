@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
+import { OrganizationName } from "@/lib/orgs";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Check, RefreshCw, ShieldCheck, TriangleAlert, X } from "lucide-react";
@@ -16,7 +17,6 @@ import {
 import { Select } from "./ui/select";
 import { StatusBadge } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
-
 type Build = {
   id: string;
   project: string;
@@ -520,7 +520,7 @@ export function CloudBuildApprovals({
           {prepared && (
             <>
               <p className="build-approval-note">
-                {prepared.org} · {prepared.account.label}
+                <OrganizationName id={prepared.org} /> · {prepared.account.label}
                 <br />
                 {prepared.account.identity}
               </p>

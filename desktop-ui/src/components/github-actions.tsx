@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
+import { OrganizationName } from "@/lib/orgs";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -130,7 +131,6 @@ function Status({ run }: { run: Run }) {
   const status = run.conclusion || run.status;
   return <StatusBadge tone={runTones[status] ?? "neutral"}>{labels[status] || status}</StatusBadge>;
 }
-
 const confirmations: Record<
   "dispatch" | "approved" | "rejected",
   { title: string; confirm: string }
@@ -685,7 +685,7 @@ export function GitHubActions({
           {prepared && (
             <>
               <p className="build-approval-note">
-                {prepared.org} · {prepared.account.label}
+                <OrganizationName id={prepared.org} /> · {prepared.account.label}
                 <br />
                 {prepared.account.identity}
               </p>

@@ -172,6 +172,10 @@ impl Rpc<'_> {
     }
     pub(super) fn action(&mut self, cmd: &str, args: &Value) -> Result<Value> {
         match cmd {
+            "chat_routine_toggle" | "save_routine" => return self.update_routine(cmd, args),
+            "git_op" => return self.git(args),
+            "mutate_app_record" => return self.change_record(args),
+            "save_project_memory" | "delete_project_memory" => return self.memory(cmd, args),
             "preview_remove" => {
                 previews::remove(self.previews, &self.device.orgs, parse(args["id"].clone())?)?;
                 return Ok(Value::Null);

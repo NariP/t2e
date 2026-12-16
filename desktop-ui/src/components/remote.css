@@ -800,3 +800,22 @@ main.remote-app {
   font-size: 12px;
   color: var(--muted-foreground);
 }
+
+.remote-code-body {
+  max-height: 60dvh;
+  min-width: 0;
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+}
+
+.remote-code-body button,
+.remote-code-body strong,
+.remote-code-body pre {
+  text-align: left;
+  justify-content: flex-start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-width: 0;
+}

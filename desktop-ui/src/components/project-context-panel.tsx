@@ -3,8 +3,9 @@ import { useWorkspacePart } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { useProjectMemories } from "@/lib/project-memories";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
-import { type Memory, call } from "@/lib/workspace";
+import { type Memory, call, remoteWorkspace } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import { ProjectArtifacts } from "./project-artifacts";
 import { Button } from "./ui/button";
 import { Input, Textarea } from "./ui/input";
@@ -12,7 +13,8 @@ type Diff = { git: boolean; status: string; diff: string };
 export function ProjectContextPanel({
   scope,
   kind,
-}: { scope: string; kind: "changes" | "memory" | "artifacts" }) {
+  canEdit = true,
+}: { scope: string; canEdit?: boolean; kind: "changes" | "memory" | "artifacts" }) {
   const [org = "", , projectId] = scope.split(":");
   const { allProjects: projects } = useWorkspaceProjects(org);
   const memoryRevision = useWorkspacePart((data) => data.memoryRevision);
@@ -58,6 +60,7 @@ export function ProjectContextPanel({
     };
   }, [loadDiff]);
   async function edit(remove = false) {
+    if (!canEdit) return;
     setBusy(true);
     setError("");
     await attempt(
@@ -117,11 +120,16 @@ export function ProjectContextPanel({
         </>
       ) : (
         <>
-          <p>Claude와 Codex에 같은 고정 메모리와 최근 작업 4건을 전달해요. 최대 16,000자.</p>
-          <Button variant="outline" onClick={() => setDraft({ title: "", content: "" })}>
-            메모리 추가
-          </Button>
-          {draft && (
+          {!remoteWorkspace && (
+            <p>Claude와 Codex에 같은 고정 메모리와 최근 작업 4건을 전달해요. 최대 16,000자.</p>
+          )}
+          {remoteWorkspace && memories.length === 0 && <p>저장된 프로젝트 메모리가 없어요.</p>}
+          {canEdit && (
+            <Button variant="outline" onClick={() => setDraft({ title: "", content: "" })}>
+              메모리 추가
+            </Button>
+          )}
+          {canEdit && draft && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -150,14 +158,22 @@ export function ProjectContextPanel({
             <article className="tool-card" key={m.id}>
               <small>{m.kind === "note" ? "고정 메모리" : "작업 기록"}</small>
               <h3>{m.title}</h3>
-              <pre>{m.content}</pre>
-              <Button variant="ghost" onClick={() => setDraft(m)}>
-                {m.kind === "run" ? "수정 후 고정" : "수정"}
-              </Button>
-              <Button variant="ghost" onClick={() => setDeleting(m.id)}>
-                삭제
-              </Button>
-              {deleting === m.id && (
+              {remoteWorkspace ? (
+                <ReactMarkdown>{m.content}</ReactMarkdown>
+              ) : (
+                <pre>{m.content}</pre>
+              )}
+              {canEdit && (
+                <>
+                  <Button variant="ghost" onClick={() => setDraft(m)}>
+                    {m.kind === "run" ? "수정 후 고정" : "수정"}
+                  </Button>
+                  <Button variant="ghost" onClick={() => setDeleting(m.id)}>
+                    삭제
+                  </Button>
+                </>
+              )}
+              {canEdit && deleting === m.id && (
                 <div role="alert">
                   이 메모리를 삭제할까요?
                   <Button disabled={busy} onClick={() => void edit(true)}>

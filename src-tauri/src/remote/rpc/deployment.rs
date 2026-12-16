@@ -67,3 +67,131 @@ impl Rpc<'_> {
         commands::chat_read(&self.root, org, account, read, None)
     }
 }
+
+fn change(
+    device: &super::Device,
+    cmd: &str,
+    args: &Value,
+    perform: impl FnOnce(&str, &str, &str, &Value, Option<&str>) -> Result<Value>,
+) -> Result<Value> {
+    let org = field(args, "org")?;
+    if !device.writable || !device.orgs.iter().any(|o| o == org) {
+        return Err("Outside device scope".into());
+    }
+    let account = field(args, "accountId")?;
+    let service = match cmd {
+        "cloud_build_prepare" | "cloud_build_commit" => "cloud_builds",
+        "cloud_release_prepare" | "cloud_release_commit" => "cloud_releases",
+        "github_actions_prepare" | "github_actions_commit" => "github_actions",
+        _ => return Err("Unsupported deployment command".into()),
+    };
+    let review = super::review::Review::new(device, org, service, account);
+    if cmd.ends_with("_commit") {
+        let ticket = review.take(field(args, "ticket")?)?;
+        return perform(org, account, service, &Value::Null, Some(&ticket));
+    }
+    let request = if service == "cloud_builds" {
+        args
+    } else {
+        &args["request"]
+    };
+    let prepared = perform(org, account, service, request, None)?;
+    review.issue(prepared, "ticket")
+}
+
+impl Rpc<'_> {
+    pub(super) fn change_deployment(&self, cmd: &str, args: &Value) -> Result<Value> {
+        change(
+            self.device,
+            cmd,
+            args,
+            |org, account, service, request, ticket| match ticket {
+                Some(ticket) => commands::chat_commit(&self.root, org, account, service, ticket),
+                None => commands::chat_prepare(&self.root, org, account, service, request),
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::store::Device;
+    use serde_json::json;
+
+    #[test]
+    fn phone_release_prepares_and_confirms_only_the_issuing_device_and_target() {
+        let org = uuid::Uuid::new_v4().to_string();
+        let other = uuid::Uuid::new_v4().to_string();
+        let device = |id: &str, writable, orgs| Device {
+            id: id.to_owned(),
+            orgs,
+            writable,
+        };
+        let full = device(
+            "full",
+            true,
+            vec![org.clone(), other.clone(), "personal".into()],
+        );
+        let reader = device("reader", false, full.orgs.clone());
+        let partial = device("partial", true, vec![org.clone()]);
+        for (prefix, service) in [
+            ("cloud_build", "cloud_builds"),
+            ("cloud_release", "cloud_releases"),
+            ("github_actions", "github_actions"),
+        ] {
+            let prepare = format!("{prefix}_prepare");
+            let commit = format!("{prefix}_commit");
+            let mut args = json!({"org":org,"accountId":"account","request":{"name":"nested"},"project":"cloud","region":"global","buildId":"id","decision":"APPROVED"});
+            let denied = |d: &Device, cmd: &str, a: &Value| {
+                assert!(change(d, cmd, a, |_, _, _, _, _| panic!(
+                    "provider should not be called"
+                ))
+                .is_err())
+            };
+            denied(&reader, &prepare, &args);
+            denied(&full, &commit, &args);
+            let expired = change(&full, &prepare, &args, |_, _, _, _, _| {
+                Ok(json!({"ticket":"expired","expiresAt":0}))
+            });
+            assert!(expired.is_err());
+            let prepared = change(&full, &prepare, &args, |o, account, s, request, ticket| {
+                assert_eq!((o, account, s), (org.as_str(), "account", service));
+                assert!(ticket.is_none());
+                if prefix == "cloud_build" {
+                    assert_eq!(request["buildId"], "id");
+                } else {
+                    assert_eq!(request["name"], "nested");
+                }
+                let expires = chrono::Utc::now().timestamp_millis() + 60000;
+                Ok(json!({"ticket":"provider-ticket","expiresAt":expires,"summary":"review"}))
+            })
+            .unwrap();
+            assert_eq!(prepared["summary"], "review");
+            args["ticket"] = prepared["ticket"].clone();
+            let wrong_service = if prefix == "cloud_build" {
+                "cloud_release_commit"
+            } else {
+                "cloud_build_commit"
+            };
+            denied(&full, wrong_service, &args);
+            denied(&reader, &commit, &args);
+            denied(&partial, &commit, &args);
+            args["accountId"] = json!("wrong");
+            denied(&full, &commit, &args);
+            args["accountId"] = json!("account");
+            args["org"] = json!(other);
+            denied(&partial, &prepare, &args);
+            denied(&full, &commit, &args);
+            args["org"] = json!(org);
+            let outcome = change(&full, &commit, &args, |o, account, s, _, ticket| {
+                assert_eq!((o, account, s), (org.as_str(), "account", service));
+                assert_eq!(ticket, Some("provider-ticket"));
+                Ok(json!({"done":true}))
+            })
+            .unwrap();
+            assert_eq!(outcome["done"], true);
+            denied(&full, &commit, &args);
+        }
+    }
+}
