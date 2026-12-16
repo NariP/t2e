@@ -71,6 +71,9 @@ pub(crate) fn acquire_until(deadline: Instant) -> Result<Slot<'static>, String> 
 pub(crate) fn query(cmd: &mut Command) -> Result<String, String> {
     let deadline = Instant::now() + QUERY_LIMIT;
     let _slot = acquire_until(deadline)?;
+    if !cmd.get_envs().any(|(key, _)| key == "PATH") {
+        crate::runner_rpc::ensure_program_path(cmd);
+    }
     crate::runner_rpc::bounded_text(
         cmd,
         false,
@@ -81,6 +84,20 @@ pub(crate) fn query(cmd: &mut Command) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn github_queries_find_companion_programs_unless_the_caller_fixed_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().canonicalize().unwrap();
+        let gh = bin.join("gh");
+        std::fs::write(&gh, "#!/bin/sh\nprintf %s \"$PATH\"\n").unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let inherited = query(&mut Command::new(&gh)).unwrap();
+        assert_eq!(std::env::split_paths(&inherited).next(), Some(bin));
+        let fixed = query(Command::new(&gh).env("PATH", "/usr/bin:/bin")).unwrap();
+        assert_eq!(fixed, "/usr/bin:/bin");
+    }
+
     #[test]
     fn parity_git_and_gh_share_eight_slots_and_reap_timed_out_queries() {
         let pool = Pool::new();
