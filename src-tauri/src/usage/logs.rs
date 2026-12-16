@@ -198,7 +198,11 @@ pub(crate) fn codex(
     }
     let turn = c.turns.entry(c.session.clone()).or_default();
     let range = &payload["info"]["total_token_usage"];
-    let tokens = Tokens::codex(range, &c.previous);
+    let mut tokens = Tokens::codex(range, &c.previous);
+    tokens.long_context = pricing::is_long_context(
+        &c.model,
+        n(&payload["info"]["last_token_usage"], "input_tokens"),
+    );
     if range.is_object() {
         c.previous = json!({
             "input_tokens": n(range,"input_tokens"),

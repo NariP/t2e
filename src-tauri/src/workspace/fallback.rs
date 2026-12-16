@@ -29,9 +29,31 @@ pub trait FallbackStrategy: Send + Sync {
 
 pub struct LocalRunnerReadiness;
 
+pub(super) fn fixture_allowed(test: bool, isolated: bool, custom_root: bool) -> bool {
+    test || isolated || custom_root
+}
+
 impl RunnerReadiness for LocalRunnerReadiness {
     fn is_ready(&self, profile_root: Option<&Path>, runner: RunnerId) -> bool {
-        if let Some(root) = profile_root {
+        let allowed = fixture_allowed(
+            cfg!(test),
+            crate::dev::isolated(),
+            std::env::var_os("T2E_PROFILE_ROOT").is_some(),
+        );
+        Self::ready_with_probe(profile_root, runner, allowed, || {
+            Self::probe(profile_root, runner)
+        })
+    }
+}
+
+impl LocalRunnerReadiness {
+    pub(super) fn ready_with_probe(
+        profile_root: Option<&Path>,
+        runner: RunnerId,
+        allowed: bool,
+        probe: impl FnOnce() -> bool,
+    ) -> bool {
+        if let Some(root) = profile_root.filter(|_| allowed) {
             let fixture = root.join("fixture-engines.json");
             if fixture.is_file() {
                 return std::fs::read(fixture)
@@ -43,6 +65,10 @@ impl RunnerReadiness for LocalRunnerReadiness {
                     });
             }
         }
+        probe()
+    }
+
+    fn probe(profile_root: Option<&Path>, runner: RunnerId) -> bool {
         let Ok(executable) = runner.executable() else {
             return false;
         };

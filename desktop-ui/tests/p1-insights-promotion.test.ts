@@ -54,6 +54,7 @@ async function loadPart2() {
             InsightsPanel,
             buildLocalInsights,
           } from "./src/components/insights-panel.tsx";
+          export { UsageOverview } from "./src/components/usage-panel.tsx";
           const roots = [];
           export function renderInto(target, Component, props) {
             const root = createRoot(target);
@@ -189,7 +190,7 @@ test("buildLocalInsights and Continue in Project prompt builder compute hotspots
             cache_read_input_tokens: 72000,
             input_tokens: 8000,
           },
-          followUps: [{ state: "done" }, { state: "done" }],
+          followUps: [{ text: "one" }, { text: "two" }],
           settingsHistory: [],
           messages: [{ id: "m-1", role: "user", text: "Fix timing bug in worker pool" }],
         },
@@ -198,7 +199,19 @@ test("buildLocalInsights and Continue in Project prompt builder compute hotspots
     assert.equal(summary.totalSessions, 1);
     assert.equal(summary.totalTokens, 82000);
     assert.equal(summary.avgCacheHitRate, 90);
-    assert.equal(summary.totalCorrections, 2);
+    assert.equal(summary.totalPendingFollowUps, 2);
+    const active = mod.buildLocalInsights({
+      org: "all",
+      projects: [],
+      sessions: [
+        { usage: { context: { usedTokens: 25 }, input_tokens: 900 } },
+        { usage: { last: { totalTokens: 50 } }, followUps: [{ text: "later" }] },
+        { usage: { input_tokens: 1000, output_tokens: 200 } },
+        { archived: true, usage: { context: { usedTokens: 500 } }, followUps: [{}] },
+      ],
+    });
+    assert.equal(active.totalTokens, 75);
+    assert.equal(active.totalPendingFollowUps, 1);
     assert.equal(summary.hotspots[0]?.title, "Fix flaky test");
 
     const handoff = mod.buildContinueInProjectPrompt({
@@ -219,6 +232,10 @@ test("buildLocalInsights and Continue in Project prompt builder compute hotspots
     });
     const text = rootEl.textContent ?? "";
     assert.match(text, /Fix flaky test/);
+    assert.match(text, /현재 컨텍스트 합계82K/);
+    assert.match(text, /대기 중인 후속 요청2건/);
+    assert.match(text, /대기 2건/);
+    assert.doesNotMatch(text, /반복 수정|수정·재시도|누적 컨텍스트/);
     assert.match(text, /90%/);
 
     const diagEl = dom.window.document.createElement("div");
@@ -275,6 +292,70 @@ test("buildLocalInsights and Continue in Project prompt builder compute hotspots
     assert.match(diagText, /bot-alpha/);
     assert.match(diagText, /캐시 스래싱/);
     assert.match(diagText, /첫 턴의 공통 지침을 줄이고/);
+  } finally {
+    close();
+  }
+});
+
+const usageRow = {
+  date: "2026-12-12",
+  provider: "claude",
+  model: "unpriced",
+  tokens: { input: 2, cacheRead: 0, cacheWrite: 0, cacheWriteHour: 0, output: 0 },
+  requests: 1,
+  sessions: 1,
+  estimatedUsd: null,
+};
+
+const usageReport = {
+  today: usageRow.date,
+  startDate: "2026-12-06",
+  collectedAt: "2026-12-12T12:00:00Z",
+  pricingDate: "2026-12-09",
+  filesScanned: 1,
+  warnings: [],
+  rows: [usageRow, { ...usageRow, model: "priced", estimatedUsd: 0 }],
+  profiles: [
+    { ...usageRow, key: "mixed", label: "Mixed", estimatedUsd: 1.5, hasUnpriced: true },
+    { ...usageRow, key: "unknown", label: "Unknown", hasUnpriced: true },
+    { ...usageRow, key: "known", label: "Known", estimatedUsd: 2, hasUnpriced: false },
+  ],
+};
+
+test("usage profiles distinguish partial estimates and use only the report pricing date", async () => {
+  const { mod, dom, close } = await loadPart2();
+  try {
+    const root = dom.window.document.createElement("div");
+    const props = { loading: false, expanded: true, error: "", refresh: () => {} };
+    mod.renderInto(root, mod.UsageOverview, { ...props, report: usageReport });
+    const profiles = root.querySelectorAll(".usage-profile-stats");
+    assert.match(profiles[0].textContent ?? "", /\$1\.50 · 가격 확인 모델만/);
+    assert.match(profiles[1].textContent ?? "", /단가 미등록/);
+    assert.doesNotMatch(profiles[2].textContent ?? "", /가격 확인 모델만|단가 미등록/);
+    assert.ok(root.textContent?.includes(usageReport.pricingDate));
+    const empty = dom.window.document.createElement("div");
+    mod.renderInto(empty, mod.UsageOverview, { ...props, report: null });
+    assert.match(empty.textContent ?? "", /단가 확인: —/);
+  } finally {
+    close();
+  }
+});
+
+test("insights distinguish partial zero, unpriced and fully priced costs", async () => {
+  const { mod, dom, close } = await loadPart2();
+  try {
+    const priced = { ...usageRow, estimatedUsd: 2 };
+    for (const [rows, expected] of [
+      [usageReport.rows, "$0.00 · 가격 확인 모델만"],
+      [[usageRow], "단가 미등록"],
+      [[priced], "$2.00"],
+      [[{ ...priced, hasUnpriced: true }], "$2.00 · 가격 확인 모델만"],
+    ] as const) {
+      const root = dom.window.document.createElement("div");
+      mod.renderInto(root, mod.InsightsPanel, { org: "all", report: { ...usageReport, rows } });
+      const cost = root.querySelector(".insights-meta-row span:last-child");
+      assert.equal(cost?.textContent, `추정 비용 ${expected}`);
+    }
   } finally {
     close();
   }

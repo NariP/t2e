@@ -2,22 +2,15 @@ use chrono::{DateTime, Duration, FixedOffset, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     fs::File,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
 };
 use walkdir::WalkDir;
 
-#[derive(Clone, Default, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Tokens {
-    pub input: u64,
-    pub cache_read: u64,
-    pub cache_write: u64,
-    pub cache_write_hour: u64,
-    pub output: u64,
-}
+pub use super::pricing::TokenBreakdown as Tokens;
+
 impl Tokens {
     fn add(&mut self, other: &Self) {
         self.input += other.input;
@@ -48,6 +41,7 @@ pub struct Row {
     pub requests: u64,
     pub sessions: usize,
     pub estimated_usd: Option<f64>,
+    pub has_unpriced: bool,
     pub app_tokens: Tokens,
     pub app_requests: u64,
     pub app_usd: Option<f64>,
@@ -67,6 +61,7 @@ pub struct ProfileBreakdown {
     pub requests: u64,
     pub sessions: usize,
     pub estimated_usd: Option<f64>,
+    pub has_unpriced: bool,
     #[serde(skip)]
     session_ids: HashSet<String>,
 }
@@ -158,32 +153,16 @@ fn codex_delta(current: &Value, previous: &Value) -> Tokens {
     }
 }
 fn price(model: &str, t: &Tokens, long_context: bool) -> Option<f64> {
-    let (i, o, r, w, h) = match model {
-        "gpt-6-astra" => (10., 50., 1., 12.5, 12.5),
-        "claude-opus-5-5" => (4., 20., 0.2, 5., 8.),
-        "claude-fable-5-1" | "claude-mythos-5-1" => (10., 50., 0.25, 12.5, 20.),
-        "claude-sonnet-5-5" => (2., 10., 0.1, 2.5, 4.),
-        "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6"
-        | "claude-opus-4-5" => (5., 25., 0.5, 6.25, 10.),
-        "claude-sonnet-4-6" | "claude-sonnet-4-5" => (3., 15., 0.3, 3.75, 6.),
-        "claude-haiku-4-5" | "claude-haiku-4-5-20251001" => (1., 5., 0.1, 1.25, 2.),
-        _ => return None,
-    };
-    let (input_factor, output_factor) = if model == "gpt-6-astra" && long_context {
-        (2., 1.5)
-    } else {
-        (1., 1.)
-    };
-    Some(
-        ((t.input as f64 * i
-            + t.cache_read as f64 * r
-            + t.cache_write as f64 * w
-            + t.cache_write_hour as f64 * h)
-            * input_factor
-            + t.output as f64 * o * output_factor)
-            / 1_000_000.,
-    )
+    super::pricing::calculate(model, t, long_context)
 }
+
+fn add_estimate(sum: &mut Option<f64>, has_unpriced: &mut bool, estimate: Option<f64>) {
+    match estimate {
+        Some(cost) => *sum.get_or_insert(0.) += cost,
+        None => *has_unpriced = true,
+    }
+}
+
 #[tauri::command(async)]
 pub fn get_usage(root: tauri::State<crate::profile::ProfileRoot>) -> Result<Report, String> {
     let home = if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
@@ -204,6 +183,11 @@ pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
         .ok_or("Invalid usage window")?;
     super::logs::scan_profiles(&mut db, root, now.timestamp())?;
     super::logs::scan(&mut db, home, now.timestamp())?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(super::err)?;
+    super::backfill_null_usd(&tx)?;
+    tx.commit().map_err(super::err)?;
     let insights =
         super::insights::analyze(&db, since.timestamp(), now.timestamp(), &Default::default())?;
     let mut stmt = db
@@ -224,7 +208,7 @@ struct ScanParams<'a> {
     files: usize,
     failed_files: usize,
     skipped_lines: usize,
-    events: HashMap<String, Event>,
+    events: BTreeMap<String, Event>,
     seen_codex: HashSet<String>,
 }
 fn scan_claude_dir(
@@ -368,8 +352,10 @@ fn scan_codex_dir(
                     if !scan.seen_codex.insert(fingerprint) {
                         continue;
                     }
-                    let long_context =
-                        num(&p["info"]["last_token_usage"], "input_tokens") > 272_000;
+                    let long_context = super::pricing::is_long_context(
+                        &model,
+                        num(&p["info"]["last_token_usage"], "input_tokens"),
+                    );
                     let (bucket, from_app) = bucket_for(&session);
                     scan.events.insert(
                         format!("{key_prefix}codex:{session}:{index}"),
@@ -408,7 +394,7 @@ fn collect_for(
         files: 0,
         failed_files: 0,
         skipped_lines: 0,
-        events: HashMap::new(),
+        events: BTreeMap::new(),
         seen_codex: HashSet::new(),
     };
 
@@ -480,26 +466,25 @@ fn collect_for(
                 tokens: Tokens::default(),
                 requests: 0,
                 sessions: 0,
-                estimated_usd: estimate.map(|_| 0.),
+                estimated_usd: None,
+                has_unpriced: false,
                 app_tokens: Tokens::default(),
                 app_requests: 0,
-                app_usd: estimate.map(|_| 0.),
+                app_usd: None,
                 session_ids: HashSet::new(),
             });
         if e.from_app {
             row.app_tokens.add(&e.tokens);
             row.app_requests += 1;
-            if let (Some(sum), Some(cost)) = (&mut row.app_usd, estimate) {
-                *sum += cost;
+            if let Some(cost) = estimate {
+                *row.app_usd.get_or_insert(0.) += cost;
             }
         }
         row.tokens.add(&e.tokens);
         row.requests += 1;
         row.session_ids.insert(e.session.clone());
         row.sessions = row.session_ids.len();
-        if let (Some(sum), Some(cost)) = (&mut row.estimated_usd, estimate) {
-            *sum += cost;
-        }
+        add_estimate(&mut row.estimated_usd, &mut row.has_unpriced, estimate);
 
         let (bkey, kind, bprovider, pid, label, org_id) = match e.bucket {
             Bucket::Profile {
@@ -542,16 +527,15 @@ fn collect_for(
             tokens: Tokens::default(),
             requests: 0,
             sessions: 0,
-            estimated_usd: estimate.map(|_| 0.),
+            estimated_usd: None,
+            has_unpriced: false,
             session_ids: HashSet::new(),
         });
         entry.tokens.add(&e.tokens);
         entry.requests += 1;
         entry.session_ids.insert(e.session);
         entry.sessions = entry.session_ids.len();
-        if let (Some(sum), Some(cost)) = (&mut entry.estimated_usd, estimate) {
-            *sum += cost;
-        }
+        add_estimate(&mut entry.estimated_usd, &mut entry.has_unpriced, estimate);
     }
 
     let mut profiles_list: Vec<ProfileBreakdown> = breakdowns.into_values().collect();
@@ -586,7 +570,7 @@ fn collect_for(
         warnings,
         claude_found,
         codex_found,
-        pricing_date: "2026-10-27".into(),
+        pricing_date: super::pricing::checked_date().into(),
         insights,
     })
 }
@@ -646,8 +630,79 @@ mod tests {
             output: 1_000_000,
             ..Default::default()
         };
-        assert_eq!(price("gpt-6-astra", &t, false), Some(61.));
+        assert_eq!(price("gpt-6-astra", &t, false), Some(97.));
         assert_eq!(price("gpt-6-astra", &t, true), Some(97.));
         assert_eq!(date("2026-10-26T15:01:00Z"), Some("2026-10-27".into()));
+    }
+
+    #[test]
+    fn recorded_and_rendered_prices_match_across_models_and_thresholds() {
+        for (model, [input, cache_read, cache_write, cache_write_hour, output], expected) in [
+            (
+                "claude-fable-5-2",
+                [1000, 1000, 1000, 1000, 1000],
+                Some(0.0742),
+            ),
+            ("claude-haiku-5-5", [99997, 1, 1, 1, 1], Some(0.010000535)),
+            ("claude-haiku-5-5", [99998, 1, 1, 1, 1], Some(0.050003175)),
+            ("claude-sonnet-5", [0, 1000, 0, 0, 0], Some(0.0002)),
+            ("claude-sonnet-5-5", [0, 1000, 0, 0, 0], Some(0.0001)),
+            ("gpt-6-astra", [271999, 0, 0, 0, 1], Some(2.72004)),
+            ("gpt-6-astra", [271997, 1, 1, 1, 1], Some(5.440092)),
+            ("gpt-6-astra", [272001, 0, 0, 0, 1], Some(5.440095)),
+            (
+                "gpt-6.3-astra",
+                [1000, 1000, 1000, 1000, 1000],
+                Some(0.0784),
+            ),
+            ("gpt-6-sol", [1000, 1000, 1000, 1000, 1000], Some(0.0197)),
+            ("gpt-6-luna", [1000, 1000, 1000, 1000, 1000], Some(0.000985)),
+            ("gpt-5.4", [272000, 0, 0, 0, 0], Some(0.68)),
+            ("gpt-5.4", [272000, 1, 0, 0, 0], None),
+            ("gpt-5.4", [1, 0, 1, 0, 0], None),
+            ("gpt-5.4", [1, 0, 0, 1, 0], None),
+            ("unlisted", [100, 0, 0, 0, 0], None),
+        ] {
+            let recorded = super::super::Tokens {
+                input,
+                cached: cache_read,
+                write: cache_write,
+                write_long: cache_write_hour,
+                long_context: false,
+                output,
+            }
+            .price(model);
+            let rendered = price(
+                model,
+                &Tokens {
+                    input,
+                    cache_read,
+                    cache_write,
+                    cache_write_hour,
+                    output,
+                },
+                false,
+            );
+            assert_eq!(recorded, rendered, "{model}");
+            match expected {
+                Some(usd) => assert!(
+                    (recorded.unwrap() - usd).abs() < 1e-12,
+                    "{model} {recorded:?}"
+                ),
+                None => assert_eq!(recorded, None, "{model}"),
+            }
+        }
+        assert_eq!(
+            price(
+                "gpt-6-sol",
+                &Tokens {
+                    input: 1000,
+                    output: 1000,
+                    ..Default::default()
+                },
+                true
+            ),
+            Some(0.019)
+        );
     }
 }

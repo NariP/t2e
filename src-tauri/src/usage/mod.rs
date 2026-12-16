@@ -2,6 +2,7 @@ pub mod catalog;
 pub mod context;
 pub mod insights;
 pub(crate) mod logs;
+mod pricing;
 pub mod quota;
 pub mod renderer_report;
 #[cfg(test)]
@@ -50,6 +51,7 @@ struct Tokens {
     cached: u64,
     write: u64,
     write_long: u64,
+    long_context: bool,
     output: u64,
 }
 fn n(v: &Value, k: &str) -> u64 {
@@ -60,35 +62,16 @@ impl Tokens {
         self.input + self.cached + self.write + self.write_long + self.output
     }
     fn price(self, model: &str) -> Option<f64> {
-        let (i, o, r, w, h) = match model {
-            "gpt-5.4" | "gpt-5.4-2026-03-05" if self.input + self.cached <= 272000 => {
-                (2.5, 15., 0.25, 0., 0.)
-            }
-            "claude-sonnet-4-6" | "claude-sonnet-4-5" | "claude-sonnet-4-5-20250929" => {
-                (3., 15., 0.30, 3.75, 6.)
-            }
-            "claude-haiku-4-5" | "claude-haiku-4-5-20251001" => (1., 5., 0.1, 1.25, 2.),
-            "gpt-6.2-astra" if self.input + self.cached < 272000 => (8., 40., 0.4, 10., 20.),
-            "gpt-6.2-sol" | "gpt-6.1-sol" if self.input + self.cached < 272000 => {
-                (2., 10., 0.1, 2.5, 5.)
-            }
-            "gpt-6-astra" if self.input + self.cached < 272000 => (10., 50., 1., 12.5, 25.),
-            "claude-opus-5-5" => (4., 20., 0.2, 5., 8.),
-            "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7" | "claude-opus-4-6"
-            | "claude-opus-4-5" => (5., 25., 0.5, 6.25, 10.),
-            "claude-sonnet-5-5" | "claude-sonnet-5" => (2., 10., 0.1, 2.5, 4.),
-            _ => return None,
-        };
-        if self.write > 0 && w == 0. {
-            return None;
-        }
-        Some(
-            (self.input as f64 * i
-                + self.output as f64 * o
-                + self.cached as f64 * r
-                + self.write as f64 * w
-                + self.write_long as f64 * h)
-                / 1_000_000.,
+        pricing::calculate(
+            model,
+            &pricing::TokenBreakdown {
+                input: self.input,
+                output: self.output,
+                cache_read: self.cached,
+                cache_write: self.write,
+                cache_write_hour: self.write_long,
+            },
+            self.long_context,
         )
     }
     fn claude(v: &Value) -> Self {
@@ -99,6 +82,7 @@ impl Tokens {
             cached: n(v, "cache_read_input_tokens"),
             write: n(v, "cache_creation_input_tokens").saturating_sub(hour),
             write_long: hour,
+            long_context: false,
         }
     }
     fn codex(v: &Value, prev: &Value) -> Self {
@@ -110,10 +94,52 @@ impl Tokens {
             cached,
             write,
             write_long: 0,
+            long_context: false,
             output: diff("output_tokens"),
         }
     }
 }
+pub(super) fn backfill_null_usd(db: &Connection) -> Result<()> {
+    let mut query = db
+        .prepare(
+            "SELECT e.provider, e.source, e.event, e.model, d.input_tokens, d.output_tokens,
+                d.cache_read_tokens, d.cache_write_tokens
+         FROM usage_events e JOIN usage_details d USING(provider,source,event)
+         WHERE e.usd IS NULL AND d.input_tokens >= 0 AND d.output_tokens >= 0
+           AND d.cache_read_tokens >= 0 AND d.cache_write_tokens >= 0",
+        )
+        .map_err(err)?;
+    let mut rows = query.query([]).map_err(err)?;
+    let mut updates = Vec::new();
+    while let Some(row) = rows.next().map_err(err)? {
+        let tokens = pricing::TokenBreakdown {
+            input: row.get::<_, i64>(4).map_err(err)? as u64,
+            output: row.get::<_, i64>(5).map_err(err)? as u64,
+            cache_read: row.get::<_, i64>(6).map_err(err)? as u64,
+            cache_write: row.get::<_, i64>(7).map_err(err)? as u64,
+            cache_write_hour: 0,
+        };
+        let model = row.get::<_, String>(3).map_err(err)?;
+        if let Some(cost) = pricing::calculate(&model, &tokens, false) {
+            updates.push((
+                cost,
+                row.get::<_, String>(0).map_err(err)?,
+                row.get::<_, String>(1).map_err(err)?,
+                row.get::<_, String>(2).map_err(err)?,
+            ));
+        }
+    }
+    let mut update = db.prepare(
+        "UPDATE usage_events SET usd=? WHERE provider=? AND source=? AND event=? AND usd IS NULL"
+    ).map_err(err)?;
+    for (cost, provider, source, event) in updates {
+        update
+            .execute(params![cost, provider, source, event])
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
 struct Entry<'a> {
     provider: &'a str,
     source: &'a str,
@@ -237,6 +263,7 @@ pub(crate) fn claude_receipt(
                 cached: n(u, "cacheReadInputTokens"),
                 write: n(u, "cacheCreationInputTokens"),
                 write_long: 0,
+                long_context: false,
                 output: n(u, "outputTokens"),
             };
             let cost = u["costUSD"].as_f64().or_else(|| {
