@@ -44,6 +44,7 @@ import { withKeys } from "@/lib/keys";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
 import {
+  currentToday,
   orgScope,
   useOrgSessions,
   useWorkspaceError,
@@ -320,33 +321,38 @@ function TodayBriefing({
   );
 }
 export function TodayWorkspace({
+  historyId,
+  setHistoryId,
   org,
   composeBot = false,
   onDraftOpened,
   onProject,
 }: {
   org: string;
+  historyId: string;
+  setHistoryId: (id: string) => void;
   composeBot?: boolean;
   onDraftOpened?: () => void;
   onProject: (seed: WorkSeed) => void;
 }) {
   const notices = useTodayNotices();
   const [voiceActive, setVoiceActive] = useState(false);
-  const attachment = useComposerAttachments("today:all");
+  const draftKey = historyId ? `t2e.today.draft:${historyId}` : "t2e.today.draft";
+  const attachment = useComposerAttachments(`today:${historyId || "all"}`);
   const { assistantProjects } = useWorkspaceProjects("all");
   const assistantSessions = useOrgSessions("all", "assistant");
   const syncError = useWorkspaceError();
   const data = { assistantProjects, assistantSessions, error: syncError };
   const { open, setScope, pinMedia } = useWorkbench();
   const [prompt, setPrompt] = useState(() => {
-    const draft = readDraft("t2e.today.draft") || "";
+    const draft = readDraft(draftKey) || "";
     const prefix = "봇 만들어 줘: ";
     if (!composeBot || draft.split("\n\n").at(-1)?.startsWith(prefix)) return draft;
     return draft.trim() ? `${draft}\n\n${prefix}` : prefix;
   });
   useEffect(() => {
-    saveDraft("t2e.today.draft", prompt);
-  }, [prompt]);
+    saveDraft(draftKey, prompt);
+  }, [draftKey, prompt]);
   const chosenRunnerThread = useRef<string | null>(null);
   const [provider, setProvider] = useState<Provider>("claude");
   const [settings, setSettings] = useState(() => ({
@@ -374,18 +380,9 @@ export function TodayWorkspace({
     writeStoredJson("t2e.interrupted-work-acked", next);
   };
   const globalProject = data.assistantProjects.find((p) => p.org === org);
-  const [historyId, setHistoryId] = useState("");
-  signals.assistantResume.useOn((detail) =>
-    setHistoryId((detail as { sessionId: string }).sessionId),
-  );
-  const history = data.assistantSessions.find(
-    (s) => s.id === historyId && s.projectId !== globalProject?.id,
-  );
-  const assistant =
-    history ??
-    data.assistantSessions
-      .filter((s) => s.projectId === globalProject?.id && !s.archived && !s.kind)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const current = currentToday(data.assistantSessions, globalProject?.id);
+  const history = data.assistantSessions.find((s) => s.id === historyId && s.id !== current?.id);
+  const assistant = history ?? current;
   useUiRequest(assistant?.projectId, assistant?.id, setPrompt);
   const assistantId = assistant?.id || "";
   const assistantProject = history
@@ -479,7 +476,7 @@ export function TodayWorkspace({
       if (assistant) setQuote(assistant.id, null);
       setPrompt("");
       attachment.clear();
-      clearDraft("t2e.today.draft");
+      clearDraft(draftKey);
     }
     return await attempt(
       async () => {
@@ -625,7 +622,7 @@ export function TodayWorkspace({
       </output>
     </div>
   ) : undefined;
-  useEffect(() => () => flushDraft("t2e.today.draft"), []);
+  useEffect(() => () => flushDraft(draftKey), [draftKey]);
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <section className={`today-workspace ${conversation ? "is-conversation" : ""}`}>

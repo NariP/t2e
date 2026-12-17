@@ -1,7 +1,8 @@
 import { IntegrationDialog, SearchDialog, TaskDialog } from "@/app/dialogs";
-import { usePageLinks } from "@/app/navigation";
+import { getInitialPage, usePageLinks } from "@/app/navigation";
 import { TasksPage, UsageHistory, UsageInfo } from "@/app/pages";
 import { NotificationInbox, ProviderBalances, SubscriptionLimits } from "@/app/panels";
+import { historySeed, useAppHistory } from "@/app/use-app-history";
 import { EnergyPopover } from "@/components/energy-control";
 import { JournalPanel } from "@/components/journal-panel";
 import { OrganizationTagSelect } from "@/components/organization-tag-select";
@@ -33,11 +34,13 @@ import {
   useOrganizations,
   visibleIn,
 } from "@/lib/orgs";
+import { ReadingPositions } from "@/lib/reading-positions";
 import { usePersistentPreferences } from "@/lib/settings";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored, writeStoredJson } from "@/lib/stored";
 import { useDocumentEvent, useWindowEvent } from "@/lib/use-event";
 import { usePetOpen } from "@/lib/use-pet-open";
+import { todayHistoryId } from "@/lib/use-workspace";
 import { workspaceStore } from "@/lib/workspace-store";
 import { Timed } from "./components/render-probe";
 import { Pressable } from "./components/ui/rows";
@@ -95,13 +98,15 @@ import {
   VaultPanel,
   WorkerLocations,
 } from "@/app/panels";
-function getInitialPage(target: string): Page {
-  if (target === "today" || target === "browser") return "home";
-  if (target === "connections") return "connections";
-  return nav.find((item) => item.id === target)?.id ?? "home";
-}
-
 export default function App() {
+  const [positions] = useState(() => new Map<string, number>());
+  return (
+    <ReadingPositions.Provider value={positions}>
+      <DesktopApp />
+    </ReadingPositions.Provider>
+  );
+}
+function DesktopApp() {
   const ORGS = useOrganizations();
   usePersistentPreferences();
   const [settingsTab, setSettingsTab] = useState("general");
@@ -145,6 +150,34 @@ export default function App() {
     () => readStored("my-agent.sidebar-collapsed") === "true",
   );
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [todaySession, setTodaySession] = useState("");
+  const tabs: Partial<Record<Page, string>> = { connections: settingsTab, vault: vaultTab };
+  const navigation = useAppHistory(
+    {
+      page,
+      org,
+      tab: tabs[page],
+      botId: page === "bots" ? botId : undefined,
+      sessionId: page === "home" ? todaySession : undefined,
+    },
+    (target) => {
+      setPageTags((tags) => ({ ...tags, [target.page]: target.org }));
+      setPage(target.page);
+      setSidebarOpen(false);
+      setWorkSeed(historySeed(target));
+      if (target.page === "bots") setBotId(target.botId || "");
+      if (target.page === "home") setTodaySession(target.sessionId || "");
+      if (target.page === "connections") setSettingsTab(target.tab || "general");
+      if (target.page === "vault") setVaultTab(target.tab || "accounts");
+    },
+  );
+  const resumeToday = (id: string) => {
+    setTodaySession(todayHistoryId(pageTags.home ?? currentOrg, id));
+    setPage("home");
+  };
+  signals.assistantResume.useOn((detail) =>
+    resumeToday((detail as { sessionId: string }).sessionId),
+  );
   signals.openBot.useOn((detail) => {
     const id =
       typeof detail === "string"
@@ -256,6 +289,7 @@ export default function App() {
   });
   usePageLinks(page, setPage, openPanel);
   const navigate = (next: Page, service?: string) => {
+    if (next === "home") setTodaySession("");
     if (next === "connections") setSettingsTab("general");
     if (next === "bots") setBotId("");
     if (next === "vault" || next === "providers") setConnectorService(service);
@@ -303,8 +337,7 @@ export default function App() {
       setBotId(session.botId);
       setPage("bots");
     } else if (project?.assistant) {
-      setPage("home");
-      setTimeout(() => signals.assistantResume.send({ sessionId: session.id }), 0);
+      resumeToday(session.id);
     } else {
       setWorkSeed({
         prompt: "",
@@ -602,6 +635,7 @@ export default function App() {
         <div className="main-shell">
           <header className="topbar" data-tauri-drag-region>
             <div className="breadcrumb" data-tauri-drag-region>
+              {navigation.controls}
               <Button
                 variant="ghost"
                 size="icon"
@@ -773,12 +807,15 @@ export default function App() {
             )}
             {page === "projects" && (
               <Timed id="projects-page">
-                <ProjectDesk key={org} org={org} seed={workSeed} />
+                <ProjectDesk record={navigation.record} key={org} org={org} seed={workSeed} />
               </Timed>
             )}
             {page === "home" && (
               <Timed id="today">
                 <TodayWorkspace
+                  key={todaySession}
+                  historyId={todaySession}
+                  setHistoryId={setTodaySession}
                   org={org}
                   composeBot={composeBot}
                   onDraftOpened={() => setComposeBot(false)}
@@ -860,7 +897,9 @@ export default function App() {
             {page === "inbox" && (
               <NotificationInbox org={org} onVault={() => navigate("providers")} />
             )}
-            {page === "connections" && <SettingsPanel initialTab={settingsTab} />}
+            {page === "connections" && (
+              <SettingsPanel initialTab={settingsTab} onTabChange={setSettingsTab} />
+            )}
           </main>
         </div>
         <SearchDialog

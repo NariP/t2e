@@ -1,10 +1,5 @@
 import { attemptSync } from "@/lib/attempt";
-import {
-  type RecordSource,
-  captureSourceTarget,
-  clearCaptureSource,
-  useCaptureRecords,
-} from "@/lib/capture-records";
+import { captureSourceTarget, clearCaptureSource, useCaptureRecords } from "@/lib/capture-records";
 import { ignoreOptional } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
 import type { Notice } from "@/lib/inbox-store";
@@ -29,8 +24,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useEffectEvent,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -467,76 +460,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   );
 });
 
-export function useTranscriptFollow(
-  scrollRef: RefObject<HTMLDivElement | null>,
-  stickRef: RefObject<boolean>,
-  identity: string,
-  revision: unknown,
-) {
-  const jumpingTo = (id: string) => {
-    const target = captureSourceTarget();
-    return !!target && id.includes(target.sessionId);
-  };
-  const [mark, setMark] = useState<{ identity: string; away: boolean } | null>(null);
-  const away = mark?.identity === identity ? mark.away : jumpingTo(identity);
-  const setAway = useCallback((value: boolean) => setMark({ identity, away: value }), [identity]);
-  const lastIdentity = useRef(identity);
-  const lastRevision = useRef(revision);
-  const latest = useCallback(() => {
-    stickRef.current = true;
-    setAway(false);
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [scrollRef, stickRef, setAway]);
-  signals.captureSource.useOn((detail) => {
-    const target = detail as RecordSource | undefined;
-    if (target && identity.includes(target.sessionId)) {
-      stickRef.current = false;
-      setAway(true);
-    }
-  });
-  const jumpingNow = useEffectEvent(jumpingTo);
-  useLayoutEffect(() => {
-    if (jumpingNow(identity)) {
-      lastIdentity.current = identity;
-      lastRevision.current = revision;
-      stickRef.current = false;
-      return;
-    }
-    if (lastIdentity.current !== identity) {
-      lastIdentity.current = identity;
-      stickRef.current = true;
-    }
-    lastRevision.current = revision;
-    if (!stickRef.current) return;
-    const frame = requestAnimationFrame(latest);
-    return () => cancelAnimationFrame(frame);
-  }, [identity, revision, latest, stickRef]);
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !identity) return;
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      if (stickRef.current) {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(latest);
-      }
-    });
-    for (const child of el.children) observer.observe(child);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [identity, latest, scrollRef, stickRef]);
-  const onScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    setAway(!stickRef.current);
-  };
-  return { away, latest, onScroll };
-}
-
+export { useTranscriptFollow } from "@/lib/reading-positions";
 export const VirtualMessages = memo(function VirtualMessages(
   props: React.ComponentProps<typeof LoadedVirtualMessages>,
 ) {

@@ -974,3 +974,24 @@ test("Today on a phone uses both drawers and respects read-only devices", async 
     assert.equal(!!tasks.querySelector('[aria-label="Phone reminder 완료"]'), writable);
   }
 });
+
+test("phone keeps browser history and does not handle the desktop navigation shortcuts", async (t) => {
+  const view = await paired(t, true, false);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "phone conversation");
+  const w = view.doc.defaultView;
+  assert.ok(!view.doc.querySelector(".app-history"));
+  for (const key of ["[", "]"]) {
+    const event = new w.KeyboardEvent("keydown", {
+      key,
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    assert.equal(view.doc.body.dispatchEvent(event), true);
+  }
+  const before = w.location.href;
+  w.history.pushState(null, "", "#sample");
+  w.history.back();
+  await view.find(() => w.location.href === before, "browser back");
+  assert.ok(view.doc.body.textContent.includes("From desktop"));
+});

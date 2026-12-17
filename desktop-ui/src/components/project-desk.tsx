@@ -8,15 +8,7 @@ import { usePaneFocus } from "@/lib/use-pane-focus";
 import type { Project } from "@/lib/workspace";
 import { workspaceLoaded, workspaceStore } from "@/lib/workspace-store";
 import { GripVertical, X } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AgentMark } from "./agent-mark";
 import { setAttachmentDraft } from "./composer-attachments";
@@ -25,6 +17,7 @@ import { ProjectNavigator } from "./project-navigator";
 import { ProjectWorkspace, type WorkSeed } from "./project-workspace";
 import { Timed } from "./render-probe";
 import { Button } from "./ui/button";
+import { type ProjectRoute, focusRequest, useProjectRoute } from "./use-project-route";
 const key = "t2e.project-desk.v6";
 function load(org: string) {
   try {
@@ -79,7 +72,8 @@ function WorkspacePane({
     </Timed>
   );
 }
-export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null }) {
+export function ProjectDesk(route: ProjectRoute) {
+  const { org } = route;
   const paneFocus = usePaneFocus();
   const hide = useHide();
   const rawProjects = useStoreWithEqualityFn(workspaceStore, (s) => s.data.projects);
@@ -122,12 +116,10 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
   const unplaced = useRef<WorkSeed | null>(null);
   function add(request?: WorkSeed) {
     const old = deskRef.current;
-    if (request?.sessionId) {
-      const existing = layout.focusSession(old, request.sessionId);
-      if (existing) {
-        setDesk(existing);
-        return;
-      }
+    const existing = focusRequest(old, request);
+    if (existing) {
+      setDesk(existing);
+      return;
     }
     const current = layout.focusedPane(layout.currentTab(shownDeskRef.current));
     const pane = layout.newPane({
@@ -154,15 +146,7 @@ export function ProjectDesk({ org, seed }: { org: string; seed: WorkSeed | null 
     if (request) add({ ...request, projectId: id, sessionId: undefined });
     else setDesk((d) => layout.openProject(d, projectGroups(projects).groupId(id), name));
   }
-  const consumed = useRef(Number(readStored(`t2e.project-desk.v2:${org}:last-seed`)) || 0);
-  const onSeed = useEffectEvent((next: WorkSeed) => {
-    consumed.current = next.nonce;
-    writeStored(`t2e.project-desk.v2:${org}:last-seed`, String(next.nonce));
-    add(next);
-  });
-  useEffect(() => {
-    if (seed && seed.nonce !== consumed.current) onSeed(seed);
-  }, [seed]);
+  useProjectRoute(route, focused, add);
   function mutateVisibleTab(fn: (d: layout.Desk) => layout.Desk) {
     const visibleTabId = layout.currentTab(shownDeskRef.current).id;
     setDesk((d) =>

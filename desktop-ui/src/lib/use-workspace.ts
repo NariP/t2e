@@ -47,6 +47,16 @@ export function orgScope(org: string, data: Workspace): OrgScope {
   return scope(data);
 }
 export const currentOrgScope = (org: string) => orgScope(org, currentWorkspace());
+export function currentToday(sessions: Session[], projectId?: string) {
+  return sessions
+    .filter((s) => s.projectId === projectId && !s.archived && !s.kind)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+}
+export function todayHistoryId(org: string, id: string) {
+  const { assistantProjects, assistantSessions } = currentOrgScope(org);
+  const project = assistantProjects.find((p) => p.org === org);
+  return currentToday(assistantSessions, project?.id)?.id === id ? "" : id;
+}
 export type SessionSource = "projects" | "assistant" | "both";
 function sessionsOf(scope: OrgScope, from: SessionSource) {
   if (from === "projects") return scope.sessions;

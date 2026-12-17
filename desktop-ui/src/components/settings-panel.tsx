@@ -109,7 +109,10 @@ const takeRequestedTab = () => {
   requestedTab = "";
   return t;
 };
-export function SettingsPanel({ initialTab = "general" }: { initialTab?: string }) {
+export function SettingsPanel({
+  initialTab = "general",
+  onTabChange,
+}: { initialTab?: string; onTabChange?: (tab: string) => void }) {
   const [motion, setMotion] = useState(readMotion);
   const [pet, setPet] = useState(false);
   const [petError, setPetError] = useState("");
@@ -168,7 +171,13 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
   }
   return (
     <div className="tool-pane settings-panel">
-      <SettingsTabs tab={tab} setTab={setTab}>
+      <SettingsTabs
+        tab={tab}
+        setTab={(next) => {
+          setTab(next);
+          onTabChange?.(next);
+        }}
+      >
         <AppTabPanel value="general">
           <section className="settings-section">
             <h3>화면</h3>
