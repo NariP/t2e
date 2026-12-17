@@ -1,0 +1,88 @@
+.suggestion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  min-width: 0;
+}
+.suggestion-card header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.suggestion-card header strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.suggestion-kind {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--status-info-fill);
+  color: var(--status-fill-foreground);
+  font-size: 11px;
+}
+.suggestion-card :is(p, output:not([data-inline], [data-block])) {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.suggestion-card > :is(small, [data-inline="small"]) {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.suggestion-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.suggestion-draft label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.suggestion-draft textarea {
+  min-height: 120px;
+  resize: vertical;
+}
+.suggestion-json {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+.mention-menu :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+}
+.suggestion-change {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.suggestion-change pre {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--secondary);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+}
+.suggestions-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 12px;
+  align-items: start;
+}

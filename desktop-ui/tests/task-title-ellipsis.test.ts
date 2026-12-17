@@ -53,7 +53,10 @@ test("rowTitle keeps meaningful English and short titles", () => {
 });
 
 test("the task title can shrink inside its grid cell and ellipsizes on a single line", (t) => {
-  const css = readFileSync(new URL("../src/components/bots.css", import.meta.url), "utf8");
+  const css = readFileSync(
+    new URL("../src/components/bot-flows-live.css", import.meta.url),
+    "utf8",
+  );
   const { window } = new JSDOM(`<style>${css}</style>
     <button class="task-line-row"><span class="task-line-text"><b>${request}</b></span></button>`);
   t.after(() => window.close());

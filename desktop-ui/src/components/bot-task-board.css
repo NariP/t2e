@@ -1,0 +1,163 @@
+.bot-board {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bot-board li {
+  margin: 0;
+  padding: 0;
+}
+.bot-board li + li {
+  border-top: 1px solid var(--border);
+}
+.bot-board .ui-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 4px;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+  font: inherit;
+}
+.bot-board .ui-item:hover {
+  background: var(--secondary);
+}
+.bot-board-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.bot-board-project {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.bot-board-head strong {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-board-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.bot-board-line {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.markdown .chat-block.bot-tasks-block {
+  margin-block: 6px;
+  padding: 0;
+}
+.bot-tasks-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.bot-tasks-summary > strong,
+.bot-tasks-summary > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bot-tasks-summary > span {
+  flex: 1;
+  color: var(--muted-foreground);
+}
+.bot-tasks-summary > strong {
+  max-width: 40%;
+}
+.bot-tasks-summary > [data-slot="button"],
+.bot-tasks-summary > canvas {
+  flex-shrink: 0;
+}
+.bot-tasks-approval {
+  padding: 0 12px 8px;
+}
+.bot-side-panel,
+.bot-side-panel > *,
+.bot-board,
+.bot-board li,
+.bot-board .ui-item,
+.bot-board .ui-item > :is(span, [data-inline="span"]) {
+  min-width: 0;
+  max-width: 100%;
+}
+.bot-side-panel {
+  overflow-x: hidden;
+}
+.bot-board-line {
+  display: block;
+}
+.bot-board-head {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.bot-board-head strong,
+.bot-board-line {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+ul.bot-board,
+.markdown ul.bot-board {
+  list-style: none;
+  padding-left: 0;
+  margin: 0;
+}
+ul.bot-board > li {
+  list-style: none;
+  margin: 0;
+  padding-left: 0;
+}
+.bot-board > li::marker {
+  content: none;
+}
+.bot-task-model {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--status-neutral-fill);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.bot-next-approval {
+  flex: 0 1 auto;
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.bot-board-running {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--status-info-fill, var(--foreground));
+}
+.bot-board li > .approval-card {
+  margin: 6px 0 10px;
+}

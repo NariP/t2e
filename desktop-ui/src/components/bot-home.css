@@ -1,0 +1,161 @@
+.bot-home {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bot-home-content {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.bot-board-empty {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.bot-meta {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  margin: 0;
+}
+.bot-howto {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.bot-howto h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.bot-howto ol {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+.bot-howto :is(p, output:not([data-inline], [data-block])) {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.remote-app[data-page="bots"]:has(.bot-home) {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  padding-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.remote-app[data-page="bots"]:has(.bot-home) > header {
+  flex-shrink: 0;
+}
+.remote-bots-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.remote-bots-page > .bot-home {
+  flex: 1;
+}
+@media (max-width: 520px) {
+  .bot-home-content {
+    padding: 16px;
+  }
+}
+.bots-shell > .bots-shell-content {
+  overflow: hidden;
+}
+.bots-shell-content > .bot-desk {
+  flex: 1;
+  min-width: 0;
+}
+.bots-shell-content > .tool-pane.bots-page {
+  flex: 1;
+  min-height: 0;
+  padding: 24px 28px;
+  overflow: auto;
+}
+.bot-desk .bot-chat-pane {
+  flex: 1 1 0;
+}
+.bot-pane-heading {
+  gap: 8px;
+}
+.bot-pane-heading .bot-pane-name {
+  color: var(--foreground);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.bot-pane-heading > .bot-pane-actions {
+  flex-shrink: 0;
+  overflow: visible;
+}
+.bot-side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.bot-side-panel h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.bot-side-panel h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+  font-weight: 600;
+}
+.bot-side-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bot-side-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.bot-side-alert .notice-chat-card {
+  margin: 0;
+  max-width: none;
+}
+.bot-pane-heading > .bot-pane-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--status-neutral-fill);
+  color: var(--status-fill-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: visible;
+}
+.bot-pane-heading > .bot-pane-badge[data-tone="info"] {
+  background: var(--status-info-fill);
+}
+.bot-pane-heading > .bot-pane-badge[data-tone="warning"] {
+  background: var(--status-warning-fill);
+}
+.bot-pane-heading > .bot-pane-badge[data-tone="error"] {
+  background: var(--status-error-fill);
+}
+.bot-pane-heading > .bot-pane-badge[data-tone="success"] {
+  background: var(--status-success-fill);
+}
+.bot-pane-heading > .bot-pane-badge.is-scope {
+  background: color-mix(in srgb, var(--scope-hue) 24%, var(--card));
+  color: var(--foreground);
+}
