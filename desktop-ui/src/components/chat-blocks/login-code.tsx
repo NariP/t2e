@@ -1,3 +1,4 @@
+import { attempt } from "@/lib/attempt";
 import { useInterval } from "@/lib/use-event";
 import type { Approval } from "@/lib/workspace";
 import { ShieldCheck, X } from "lucide-react";
@@ -74,14 +75,12 @@ export function LoginCodeCard({
     sending.current = true;
     setBusy(true);
     setFailed(false);
-    try {
-      await onAnswer(allow, allow ? { loginCode: value } : {});
-    } catch {
-      setFailed(true);
-    } finally {
-      sending.current = false;
-      setBusy(false);
-    }
+    await attempt(
+      () => onAnswer(allow, allow ? { loginCode: value } : {}),
+      () => setFailed(true),
+    );
+    sending.current = false;
+    setBusy(false);
   }
   if (!approval.code) return null;
   return (

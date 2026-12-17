@@ -32,6 +32,7 @@ impl WrappingKey for TestKey {
 
 #[derive(Default)]
 struct Seen {
+    token: Option<&'static str>,
     requests: usize,
     authorized: Vec<String>,
 }
@@ -78,9 +79,10 @@ fn serve(stream: TcpStream, project_root: &Path, seen: &Mutex<Seen>) -> std::io:
             body.extend_from_slice(&chunk[..size]);
         }
     }
+    let token = seen.lock().unwrap().token.unwrap_or(TOKEN);
     let expected = format!(
         "Basic {}",
-        STANDARD.encode(format!("x-access-token:{TOKEN}"))
+        STANDARD.encode(format!("x-access-token:{token}"))
     );
     let mut out = stream;
     {
@@ -310,6 +312,9 @@ struct Outcome {
 }
 
 fn run(f: &Fixture, script: &str) -> Outcome {
+    run_in(f, &f.repo, script)
+}
+fn run_in(f: &Fixture, cwd: &Path, script: &str) -> Outcome {
     for entry in fs::read_dir(&f.out).unwrap() {
         fs::remove_file(entry.unwrap().path()).unwrap();
     }
@@ -375,7 +380,7 @@ fn run(f: &Fixture, script: &str) -> Outcome {
             runner: RunnerId::Claude,
             model: "",
             effort: None,
-            cwd: &f.repo,
+            cwd,
             agent: &agent,
             attachments: vec![],
             options: &options,
@@ -652,4 +657,129 @@ fn starting_a_profile_removes_run_folders_left_by_a_crash_and_nothing_else() {
         assert_eq!(fs::read_to_string(file).unwrap(), "synthetic");
     }
     ProfileRoot::start(path).unwrap();
+}
+
+#[test]
+fn local_author_and_credentials_win_until_an_explicit_repository_binding() {
+    let f = fixture();
+    git(&f.repo, &["config", "user.name", "Local"]);
+    git(&f.repo, &["config", "user.email", "local@example.invalid"]);
+    git(&f.repo, &["config", "credential.helper", "store"]);
+    let before = fs::read(f.repo.join(".git/config")).unwrap();
+    let outcome = run(&f, COMMIT);
+    assert!(outcome.files["identity"].starts_with("Local|local@example.invalid"));
+    assert!(!outcome.env.iter().any(|v| v.starts_with("GH_CONFIG_DIR=")));
+    settings(
+        &f,
+        json!([{"org":"work","repository":f.repo.canonicalize().unwrap(),"profile":"work-profile"}]),
+    );
+    assert!(run(&f, COMMIT).files["identity"].starts_with("Work Author|"));
+    assert_eq!(before, fs::read(f.repo.join(".git/config")).unwrap());
+}
+
+#[test]
+fn cli_logins_route_two_projects_and_never_fallback_to_the_active_account() {
+    use crate::organizations::gh_accounts::{accounts, FAKE};
+    use crate::workspace::tools::login_code_tests::no_secret;
+    let f = fixture();
+    let gh = f.home.join("gh");
+    fs::write(
+        &gh,
+        format!(
+            r#"#!/bin/sh
+set -eu
+case "$1 $2" in
+ "auth status") echo active; echo chosen;;
+ "auth token")
+ test "$3" = --user
+ test "$5 $6" = "--hostname github.com"
+ case "$4" in
+ chosen) echo {TOKEN};;
+ active) echo {OTHER_TOKEN};;
+ *) echo {OTHER_TOKEN} >&2; exit 1;;
+ esac;;
+ *) exit 1;;
+esac
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    FAKE.set(Some((gh, f.server.origin.clone())));
+    assert_eq!(accounts().unwrap(), ["active", "chosen"]);
+    let profile = ProfileRoot(f.root.clone());
+    let mut doc = profile.read("organizations").unwrap().unwrap();
+    doc["accounts"] = json!([]);
+    doc["git"] = json!({"profiles":[
+ {"id":"a","org":"work","name":"A","email":"a@example.test","cliLogin":"chosen"},
+ {"id":"b","org":"studio","name":"B","email":"b@example.test","cliLogin":"active"}],
+ "bindings":[{"org":"work","repository":null,"profile":"a"},{"org":"studio","repository":null,"profile":"b"}]});
+    profile.write("organizations", &doc).unwrap();
+    let db = model::database(&f.root).unwrap();
+    let push = format!(
+        r#"{COMMIT}
+git push origin HEAD:main > "$OUT/push" 2>&1; printf '%s' "$?" > "$OUT/status""#
+    );
+    let second = f.home.join("project-two");
+    git(
+        &f.home,
+        &["clone", "-q", f.repo.to_str().unwrap(), "project-two"],
+    );
+    git(
+        &second,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            &format!("{}/acme/app.git", f.server.origin),
+        ],
+    );
+    for (org, path, expected) in [("work", &f.repo, TOKEN), ("studio", &second, OTHER_TOKEN)] {
+        db.execute(
+            "UPDATE spaces SET org=?,path=? WHERE id='p'",
+            params![org, path.to_str()],
+        )
+        .unwrap();
+        f.server.seen.lock().unwrap().token = Some(expected);
+        let result = run_in(&f, path, &push.replace("HEAD:main", &format!("HEAD:{org}")));
+        assert_eq!(result.files["status"], "0", "{}", result.files["push"]);
+        let mut seen = f.server.seen.lock().unwrap();
+        let auth = format!(
+            "Basic {}",
+            STANDARD.encode(format!("x-access-token:{expected}"))
+        );
+        assert!(!seen.authorized.is_empty() && seen.authorized.iter().all(|v| v == &auth));
+        seen.authorized.clear();
+        for token in [TOKEN, OTHER_TOKEN] {
+            assert!(!result.files["start"].contains(token));
+            no_secret(&f.root, token);
+        }
+    }
+    git(
+        &second,
+        &[
+            "config",
+            "credential.helper",
+            "!echo username=other; echo password=unselected",
+        ],
+    );
+    git(
+        &second,
+        &["config", "http.extraHeader", "Authorization: Basic invalid"],
+    );
+    let before = fs::read(second.join(".git/config")).unwrap();
+    doc["git"]["bindings"][1]["repository"] = json!(second.canonicalize().unwrap());
+    profile.write("organizations", &doc).unwrap();
+    let explicit = run_in(&f, &second, &push.replace("HEAD:main", "HEAD:override"));
+    assert_eq!(explicit.files["status"], "0", "{}", explicit.files["push"]);
+    assert_eq!(before, fs::read(second.join(".git/config")).unwrap());
+    doc["git"]["profiles"][1]["cliLogin"] = json!("revoked");
+    profile.write("organizations", &doc).unwrap();
+    let requests = f.server.seen.lock().unwrap().requests;
+    let failed = run_in(&f, &second, &push);
+    assert_ne!(failed.files["status"], "0");
+    assert!(failed.files["push"].contains("다시 연결"));
+    assert!(!failed.files["push"].contains(OTHER_TOKEN));
+    assert_eq!(requests, f.server.seen.lock().unwrap().requests);
+    FAKE.set(None);
 }

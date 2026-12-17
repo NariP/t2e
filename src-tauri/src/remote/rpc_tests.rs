@@ -1312,3 +1312,33 @@ async fn login_code_phone_only_a_writable_device_can_answer_and_only_status_is_r
     assert!(!summary.to_string().contains("7Q4X19"));
     assert_eq!(summary["sessions"][0]["approvals"], json!([]));
 }
+
+#[tokio::test]
+async fn github_connection_on_phone_is_status_only_even_for_writable_devices() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let writer = phone(&mut db, true);
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space,title) VALUES('conversation','project','Login');").unwrap();
+    crate::profile::ProfileRoot(root.path().into()).write("organizations",&json!({"organizations":[{"id":"shared","name":"Example"}],"git":{"profiles":[{"id":"a","org":"shared","cliLogin":"chosen"}],"bindings":[{"org":"shared","repository":null,"profile":"a"}]}})).unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    crate::workspace::tools::github_connection::show(
+        &db,
+        "conversation",
+        "request",
+        "GitHub",
+        &opts,
+    )
+    .unwrap();
+    let router = http::router(root.path().into(), ORIGIN.into());
+    let snapshot = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
+    let card = &snapshot["sessions"][0]["approvals"][0];
+    assert_eq!(card["kind"], "gitConnection");
+    assert_eq!(card["details"], "연결됨 · @chosen");
+    assert!(card["code"].is_null());
+    let args = json!({"sessionId":"conversation","approvalId":card["id"],"allow":true,"answers":{"org":"shared"}});
+    rpc(&router, &writer, "answer_work", args, 403).await;
+    assert_eq!(
+        crate::workspace::model::decisions::pending(&db, None, None).unwrap()[0]["state"],
+        "pending"
+    );
+}

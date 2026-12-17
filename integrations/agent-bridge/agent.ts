@@ -61,7 +61,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
  if(config.readOnly && needsAppToolApproval(args.action,parsed))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
- if(args.action==='ask_secret')return appRequest(args.action,parsed);
+ if(args.action==='ask_secret'||args.action==='github_connection')return appRequest(args.action,parsed);
  if(config.permissionMode==='guarded'){
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
   if(risk.risk==='high'){const approval=await ask('permission','T2E '+args.action,JSON.stringify({reason:risk.reason,input:parsed}));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}

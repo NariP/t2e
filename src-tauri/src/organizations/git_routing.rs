@@ -278,8 +278,7 @@ fn route(
         Err(reason) => Err(reason),
     };
     let mut variables: Vec<(String, Option<OsString>)> = vec![];
-    if let Ok(bound) = &bound {
-        let (name, email) = bound.identity();
+    if let Some((name, email)) = bound.as_ref().ok().and_then(BoundProfile::identity) {
         for (key, value) in [
             ("GIT_AUTHOR_NAME", name),
             ("GIT_AUTHOR_EMAIL", email),
@@ -329,6 +328,7 @@ fn route(
     let mut key: Option<Zeroizing<Vec<u8>>> = None;
     let mut hosts: Vec<String> = vec![];
     let mut denied: Vec<String> = vec![];
+    let mut overrides = Vec::new();
     for remote in &checked {
         match &remote.verdict {
             Ok((url, value)) => {
@@ -341,6 +341,12 @@ fn route(
                     shell_quote(cred.to_str().ok_or("Unsupported profile path.")?)
                 );
                 for scope in scopes(url) {
+                    if bound.as_ref().is_ok_and(|b| b.explicit) {
+                        overrides.push((format!("http.{scope}.extraHeader"), String::new()));
+                        overrides.push((format!("credential.{scope}.helper"), String::new()));
+                        overrides.push((format!("credential.{scope}.helper"), helper.clone()));
+                        continue;
+                    }
                     entries.push((format!("credential.{scope}.helper"), String::new()));
                     entries.push((format!("credential.{scope}.helper"), helper.clone()));
                 }
@@ -357,6 +363,16 @@ fn route(
                 ));
                 denied.push(denial(reason));
             }
+        }
+    }
+    if !overrides.is_empty() {
+        variables.push((
+            "GIT_CONFIG_COUNT".into(),
+            Some(overrides.len().to_string().into()),
+        ));
+        for (i, (key, value)) in overrides.into_iter().enumerate() {
+            variables.push((format!("GIT_CONFIG_KEY_{i}"), Some(key.into())));
+            variables.push((format!("GIT_CONFIG_VALUE_{i}"), Some(value.into())));
         }
     }
     configure(&global, &entries)?;

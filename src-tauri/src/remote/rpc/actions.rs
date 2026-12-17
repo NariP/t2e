@@ -13,6 +13,12 @@ use tauri::Manager;
 use uuid::Uuid;
 
 fn decision(args: &Value) -> Result<String> {
+    if args["approvalId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("git-connect:"))
+    {
+        return Err("Unsupported command".into());
+    }
     let allow = args["allow"].as_bool().ok_or("Invalid request")?;
     if args["approvalId"]
         .as_str()

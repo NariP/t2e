@@ -21,6 +21,7 @@ mod deploy_writes;
 mod external;
 mod flow_calls;
 mod git;
+pub(crate) mod github_connection;
 mod inbox;
 mod inbox_manage;
 mod inquiries;
@@ -278,6 +279,7 @@ dispatch! { ctx, scope, action, args;
     "session_inquiry" => inquiries::call(ctx, scope, args),
     "project_reconnect" => reconnect::call(ctx, scope, args),
     "browser" => browser::call(ctx, scope, args),
+    "github_connection" => github_connection::call(ctx,scope,args),
     "ask_secret" => login_code::call(ctx,scope,args),
     "browser_control" => browser_control::call(ctx, scope, args),
     "open_links" => chrome::open_links(ctx,scope,args),

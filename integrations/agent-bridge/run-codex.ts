@@ -25,6 +25,7 @@ export async function runCodex(host: RunHost) {
   });
   host.cleanup = () => child.kill();
   const requests = new Map<number, {resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout}>();
+  const patches = new Map<string, string[]>();
   let seq = 0,
     threadId: string | undefined,
     turnId: string | undefined;
@@ -107,12 +108,13 @@ export async function runCodex(host: RunHost) {
             "item/fileChange/requestApproval",
           ].includes(m.method)
         ) {
+          const paths = patches.get(p.itemId);
           const decision = await executionApproval(
-            config, ask, m.method, p,
+            config, ask, m.method, paths ? { ...p, paths } : p,
             m.method.includes("commandExecution")
               ? "명령 실행 승인"
               : "파일 변경 승인",
-            p.command || p.reason || JSON.stringify(p),
+            p.command || [p.reason, ...(paths ?? [])].filter(Boolean).join("\n") || "바꿀 파일 이름을 받지 못했어요.",
           );
           send({
             id: m.id,
@@ -187,6 +189,9 @@ export async function runCodex(host: RunHost) {
           detail: JSON.stringify(i.changes).slice(0, 16000),
         });
     }
+    if (m.method === "item/started" && p.item?.type === "fileChange")
+      patches.set(p.item.id, (p.item.changes || []).flatMap((c: EngineMessage) => [c.path, c.kind?.move_path]).filter((path: unknown) => typeof path === "string" && path));
+    if (m.method === "item/completed") patches.delete(p.item?.id);
     if (m.method === "item/started" && p.item?.type === "contextCompaction")
       emit({type:"activity",text:"대화 최적화 중",detail:"t2e:compaction:start"});
     if (m.method === "item/started" && p.item?.type === "commandExecution")

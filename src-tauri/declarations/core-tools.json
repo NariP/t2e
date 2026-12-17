@@ -450,6 +450,13 @@
     "description": "open_links:{urls:string[1..10],org?} opens HTTP(S) pages for the user in foreground Chrome. Use for user requests to open or show pages. Omit org for the conversation or unscoped default. Relay notice once. If a choice is needed, show the returned profiles and save the selection with settings chrome.links before retrying. If unpaired, offer open_panel with panel chrome. Use chrome_profile for task tabs."
   },
   {
+    "name": "github_connection",
+    "botChat": true,
+    "mutating": true,
+    "readOnlyActions": ["status"],
+    "description": "github_connection:{action:status|connect|bind|unbind|disconnect,org?}. For GitHub connection requests or missing account on commit/push open the Mac card with connect. Use bind/unbind for repository overrides. Changes require the user's choice. On pending stop and wait for connected/account before continuing. Never ask for or pass credentials, or switch CLI users."
+  },
+  {
     "name": "ask_secret",
     "mutating": true,
     "description": "ask_secret:{service,name,kind:code|secret,ttlSeconds?,org?,length?,useCard?,target:{kind:chrome|browser,tabId,selector?,profileId?}|{kind:terminal,id},fields?:[{name,selector,length?}]}. Use vault login first for a saved same-site account; pass useCard:true when the saved password is wrong or the field is another value such as a PIN. Otherwise get a private one-use value directly in the inspected HTTPS input or a silent terminal prompt owned by this conversation. For several inputs on one page pass ordered fields, one CSS selector per value. A selector may include split digits. Never ask for it in chat, pass it in tool arguments or suggest saving it. Length 1-200, default TTL 300 seconds, max 900. code only for verification strips whitespace and hyphens and presses the confirm button once; if the same page is still there after about 5 seconds, take a snapshot: an emptied field means the code was refused, a filled one means press the button yourself. secret preserves spaces and punctuation and does not submit passwords, PINs, identity or account numbers, payment data, recovery codes or other private values. Check the result, not the value. On changed inspect again. On expired wait for the user. Only resend a code when requested. Payment, transfer and publication need separate approval via publish. For iframe targets ask the user to enter it directly."

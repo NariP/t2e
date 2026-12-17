@@ -5,7 +5,7 @@ import { signals } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { type GitHubIdentity, connectGitHub } from "./git-policy";
+import { type GitHubIdentity, connectCli, connectGitHub } from "./git-policy";
 import { updateDirectory } from "./store";
 
 type Progress = { id: string } & (
@@ -23,7 +23,33 @@ export function GitHubLogin({
   ko,
   busy,
   onBusy,
-}: { org: string; ko: boolean; busy: boolean; onBusy: (busy: boolean) => void }) {
+  repository,
+  onConnected,
+}: {
+  repository?: string | null;
+  onConnected?: () => Promise<void>;
+  org: string;
+  ko: boolean;
+  busy: boolean;
+  onBusy: (busy: boolean) => void;
+}) {
+  const [accounts, setAccounts] = useState<string[] | null>(null);
+  const [manual, setManual] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void attempt(
+      async () => {
+        const names = await invoke<string[]>("gh_accounts");
+        if (live) setAccounts(Array.isArray(names) ? names : []);
+      },
+      () => {
+        if (live) setAccounts([]);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -45,6 +71,18 @@ export function GitHubLogin({
       );
     } else setError(errorMessage(cause, fallback, ko ? "ko" : "en"));
   };
+  async function choose(login: string) {
+    onBusy(true);
+    setError("");
+    await attempt(
+      async () => {
+        await updateDirectory((s) => connectCli(s, org, login, repository));
+        await onConnected?.();
+      },
+      fail,
+      () => onBusy(false),
+    );
+  }
   async function start() {
     if (session.current) return;
     const login: { id?: string; stop?: () => void } = {};
@@ -83,8 +121,9 @@ export function GitHubLogin({
         setProgress(null);
         void attempt(
           async () => {
-            await updateDirectory((s) => connectGitHub(s, org, event));
+            await updateDirectory((s) => connectGitHub(s, org, event, repository));
             signals.vaultChange.send();
+            await onConnected?.();
           },
           fail,
           () => onBusy(false),
@@ -122,11 +161,34 @@ export function GitHubLogin({
   const copyLabel = ko ? "코드 복사" : "Copy code";
   const copiedLabel = ko ? "복사됨" : "Copied";
   const waiting = progress?.state === "waiting_browser" ? progress : null;
+  const shouldList = accounts && !manual && (accounts.length > 0 || onConnected);
+  const canSignIn = !progress && accounts && !shouldList;
+  const signIn = ko ? "GitHub로 로그인" : "Sign in with GitHub";
   return (
     <div className="flex flex-col items-start gap-2">
-      {!progress && (
+      {!accounts && (
+        <output>{ko ? "로그인한 계정을 확인하고 있어요…" : "Looking for accounts…"}</output>
+      )}
+      {!progress && shouldList && (
+        <>
+          {accounts.map((login) => (
+            <Button
+              key={login}
+              variant="outline"
+              disabled={busy}
+              onClick={() => void choose(login)}
+            >
+              {ko ? `@${login} 연결` : `Connect @${login}`}
+            </Button>
+          ))}
+          <Button variant="ghost" disabled={busy} onClick={() => setManual(true)}>
+            {ko ? "다른 계정으로 로그인" : "Sign in with another account"}
+          </Button>
+        </>
+      )}
+      {canSignIn && (
         <Button variant="outline" disabled={busy} onClick={() => void start()}>
-          {ko ? "GitHub로 로그인 (gh)" : "Sign in with GitHub (gh)"}
+          {onConnected ? signIn : `${signIn} (gh)`}
         </Button>
       )}
       {progress?.state === "starting" && (

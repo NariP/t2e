@@ -125,6 +125,22 @@ function codex() {
         notify("thread/tokenUsage/updated", {
           tokenUsage: { total: { inputTokens: 3, outputTokens: 2 } },
         });
+        if (process.env.FAKE_PATCH) {
+          const changes = JSON.parse(process.env.FAKE_PATCH).map((path) => ({
+            path,
+            kind: { type: "update" },
+            diff: "",
+          }));
+          notify("item/started", {
+            item: { type: "fileChange", id: "exec-1", changes, status: "inProgress" },
+          });
+          write({
+            id: "tool-call",
+            method: "item/fileChange/requestApproval",
+            params: { threadId: thread, turnId: turn, itemId: "exec-1", reason: null },
+          });
+          return;
+        }
         if (process.env.FAKE_TOOL_CALL) {
           write({
             id: "tool-call",
