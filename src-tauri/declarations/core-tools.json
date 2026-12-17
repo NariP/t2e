@@ -110,7 +110,7 @@
     "name": "bot_stop",
     "batch": {"safety": "write"},
     "mutating": false,
-    "description": "bot_stop:{id:string,sessionId:string} stops one of this bot's task conversations now and drops its undelivered queued instructions. Use it at once when the user says to stop, cancel or drop a task; never send \"stop\" as a bot_run prompt. Start a new task with bot_run if needed. Report stopped/droppedQueued as returned.",
+    "description": "bot_stop:{id:string,sessionId:string} stops one of this bot's task conversations now and drops its undelivered queued instructions. Use it at once when the user says to stop, cancel or drop a task; never send \"stop\" as a bot_run prompt. Start a new task with bot_run if needed. On a task that already failed or was stopped it puts the task away from the list instead (putAway:true); the conversation stays in the archive. When the user replies to a failed task, use its sessionId: bot_run with that sessionId to continue, a new bot_run with runner for another AI, or bot_stop to put it away. Report stopped/droppedQueued as returned.",
     "botChat": true
   },
   {

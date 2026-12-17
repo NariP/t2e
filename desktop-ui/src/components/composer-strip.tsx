@@ -67,6 +67,9 @@ export function ComposerStrip({
             </Button>
           </PopoverTrigger>
           <PopoverContent
+            onCloseAutoFocus={(event) => {
+              if (document.activeElement?.matches("textarea")) event.preventDefault();
+            }}
             side="top"
             align="start"
             sideOffset={8}

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-export type Quote = { messageId: string; author: string; text: string };
+export type Quote = { messageId: string; author: string; text: string; task?: string };
 const useQuotes = create<Record<string, Quote>>(() => ({}));
 export function setQuote(sessionId: string, quote: Quote | null) {
   useQuotes.setState((old) => {
@@ -19,7 +19,10 @@ export function quoteText(message: string, selected: string) {
 }
 export function withQuote(prompt: string, quote: Quote | undefined) {
   if (!quote) return prompt;
-  return `> ${quote.author}의 메시지에 답글:\n${quote.text
+  const about = quote.task
+    ? `${quote.author} (sessionId: ${quote.task})`
+    : `${quote.author}의 메시지에 답글`;
+  return `> ${about}:\n${quote.text
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n")}\n\n${prompt}`;

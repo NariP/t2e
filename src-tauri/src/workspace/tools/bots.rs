@@ -182,6 +182,9 @@ pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
         return Err("This conversation is read-only; it cannot stop bot tasks.".into());
     }
     let child = args["sessionId"].as_str().unwrap_or("");
+    if delegation::put_away(ctx.db, ctx.thread, child)? {
+        return Ok(json!({"putAway":true,"sessionId":child}));
+    }
     let dropped = delegation::stop(ctx.db, ctx.thread, child)?;
     let _ = crate::workspace::cancel::stop_work(child.to_owned());
     Ok(json!({"droppedQueued":dropped,"sessionId":child,"stopped":true}))

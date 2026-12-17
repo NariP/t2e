@@ -128,7 +128,7 @@ export function BotFlowsLive({
           {!open.length && !failed.length && !done.length && (
             <p className="bot-tasklist-empty">열린 task가 없어요.</p>
           )}
-          <FailedTasks rows={failed} bot={bot} />
+          <FailedTasks rows={failed} bot={bot} onReply={onOpenFull} />
           {warn.map((r) => row(r, true))}
           {busy.map((r) => row(r))}
           {done.length > 0 && (

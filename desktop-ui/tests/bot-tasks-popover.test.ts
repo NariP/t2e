@@ -4,8 +4,9 @@ import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { withQuote } from "../src/lib/reply-quote.ts";
 import { taskRows } from "../src/lib/task-list.ts";
-import { activityText, progressLine } from "../src/lib/task-now.ts";
+import { activityText, failureReason, progressLine } from "../src/lib/task-now.ts";
 import type { Session } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -285,5 +286,25 @@ test("a running task says what it is doing in words, not as a raw command", () =
   assert.equal(
     progressLine({ ...progress, said: "이제 **컷**을 맞춥니다.\n" }),
     "이제 컷을 맞춥니다.",
+  );
+});
+
+test("a failure reason is one plain line", () => {
+  assert.equal(failureReason("Runner returned an empty reply."), "답이 비어 있었어요.");
+  assert.equal(failureReason("database is locked"), "저장이 잠시 막혀 멈췄어요.");
+  assert.equal(failureReason("권한이 없어 **멈췄어요**.\n자세한 기록"), "권한이 없어 멈췄어요.");
+  assert.equal(failureReason(""), "실패했어요.");
+});
+
+test("replying to a failed task tells the bot which task is meant", () => {
+  const quote = {
+    messageId: "t1",
+    author: "실패한 작업",
+    text: "원고 — 답이 비었어요.",
+    task: "t1",
+  };
+  assert.equal(
+    withQuote("다시 해줘", quote),
+    "> 실패한 작업 (sessionId: t1):\n> 원고 — 답이 비었어요.\n\n다시 해줘",
   );
 });

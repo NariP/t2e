@@ -28,12 +28,7 @@ export function BotTasksPopover({
       triggerLabel: `task, ${summary}`,
       panelLabel: `${data.bot.name} · task`,
       panelClass: "bot-tasks-popover",
-      content: (close) => (
-        <>
-          <strong>{summary}</strong>
-          <BotFlowsLive sessionId={sessionId} embedded onOpenFull={close} />
-        </>
-      ),
+      content: (close) => <BotFlowsLive sessionId={sessionId} embedded onOpenFull={close} />,
     });
   }
   if (production) items.push(production);
