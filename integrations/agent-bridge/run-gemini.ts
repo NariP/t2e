@@ -23,11 +23,11 @@ export async function runGemini(host: RunHost) {
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
   const waiting: Inbound[] = [];
   const runningSteps = new Set<unknown>();
-  let conversation = config.resume, current: ChildProcess | undefined, interrupting = false, stopped = false;
+  let conversation = config.resume, current: ChildProcess | undefined, replying = false, interrupting = false, stopped = false;
 
   const interrupt = (child: ChildProcess) => { child.kill('SIGINT'); setTimeout(() => child.kill(), 3000).unref(); };
   const takeOver = () => {
-    if (!current || stopped || interrupting || !conversation || !waiting.length || runningSteps.size) return;
+    if (!current || stopped || interrupting || !replying || !waiting.length || runningSteps.size) return;
     interrupting = true;
     interrupt(current);
   };
@@ -43,6 +43,7 @@ export async function runGemini(host: RunHost) {
     const child = spawn(agyPath, geminiArgs({...config, resume: conversation}, text, {tools: !!tools}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
     current = child;
     interrupting = false;
+    replying = false;
     child.stderr.on('data', (d: Buffer) => {
       const output = String(d); errors = (errors + output).slice(-4000);
       emit({type: 'diagnostic', text: output.slice(-2000)});
@@ -57,7 +58,7 @@ export async function runGemini(host: RunHost) {
         }
         emit(event);
       }
-      trackTools(runningSteps, line);
+      replying = trackTools(runningSteps, line) || replying;
       takeOver();
     });
     child.on('error', e => { waiting.unshift(...(ready ? [] : accepted)); end('failed', e.message); });
@@ -87,12 +88,13 @@ export async function runGemini(host: RunHost) {
   await launch(prompt, []);
 }
 
-function trackTools(running: Set<unknown>, line: string) {
+function trackTools(running: Set<unknown>, line: string): boolean {
   let step: any;
-  try { step = JSON.parse(line).step_update; } catch { return; }
-  if (step?.step_type !== 'tool') return;
+  try { step = JSON.parse(line).step_update; } catch { return false; }
+  if (step?.step_type !== 'tool') return step?.step_type === 'agent_response';
   if (step.state === 'ACTIVE') running.add(step.step_index);
   else running.delete(step.step_index);
+  return true;
 }
 
 const CONTINUE = '끝낸 일은 반복하지 말고, 새 메시지를 반영해 이어서 하세요.';

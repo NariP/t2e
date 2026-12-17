@@ -154,7 +154,7 @@ function codex() {
   lines.on("close", () => process.exit(0));
 }
 
-function gemini() {
+async function gemini() {
   const usage = { input_tokens: 3, output_tokens: 2 };
   const resumed = argv.includes("--conversation");
   const step = (value) => write({ event: "step_update", step_update: value });
@@ -171,7 +171,16 @@ function gemini() {
     process.exitCode = 3;
     return;
   }
+  if (hold && !resumed)
+    process.on("SIGINT", () => {
+      record({ interrupted: true });
+      write({ event: "result", result: { status: "INTERRUPTED" } });
+      process.exit(1);
+    });
   write({ event: "init", conversation_id: "gemini-conversation", init: { model: "fake-model" } });
+  const think = process.env.FAKE_THINK_FILE;
+  while (think && !resumed && !existsSync(think))
+    await new Promise((resolve) => setTimeout(resolve, 20));
   write({
     event: "step_update",
     step_update: {
@@ -195,15 +204,10 @@ function gemini() {
     }, 20);
   }
   if (hold) {
-    process.on("SIGINT", () => {
-      record({ interrupted: true });
-      write({ event: "result", result: { status: "INTERRUPTED" } });
-      process.exit(1);
-    });
     keepAlive();
     return;
   }
   write({ event: "result", result: { status: "SUCCESS", response: "fake reply", usage } });
 }
 
-({ claude, codex, gemini })[kind]();
+await { claude, codex, gemini }[kind]();

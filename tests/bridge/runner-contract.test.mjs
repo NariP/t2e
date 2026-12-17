@@ -346,3 +346,21 @@ test("gemini: a message goes back to waiting when the conversation cannot be con
   assert.deepEqual(acks(run), [{ type: "steer_ack", id, status: "defer" }]);
   assert.ok(run.events.indexOf(acks(run)[0]) < run.events.indexOf(done));
 });
+
+test("gemini: a message sent before the reply starts never cuts off the first request", async (t) => {
+  const file = join(mkdtempSync(join(tmpdir(), "t2e-bridge-think-")), "think");
+  roots.push(join(file, ".."));
+  const run = launch("gemini", { hold: true, env: { FAKE_THINK_FILE: file } });
+  t.after(run.kill);
+  await run.wait((event) => event.type === "session", "session");
+  steer(run, "Make it blue");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.ok(!run.records().some((entry) => entry.interrupted));
+  writeFileSync(file, "");
+  const done = await run.wait((event) => event.type === "done", "done");
+  assert.equal(done.status, "completed");
+  assert.deepEqual(
+    acks(run).map((event) => event.status),
+    ["received"],
+  );
+});
