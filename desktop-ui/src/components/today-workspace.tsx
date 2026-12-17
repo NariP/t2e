@@ -57,7 +57,7 @@ import {
 import { type PermissionMode, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { ArrowRight, ArrowUp, FolderOpen, Square } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { ApprovalCard } from "./approval-card";
 import { useComposerAttachments } from "./composer-attachments";
@@ -74,6 +74,7 @@ import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
 import { Button } from "./ui/button";
+import { useFailureToast } from "./ui/toast";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { LazyDetails } from "./work-activities";
 import { useWorkbench } from "./workbench";
@@ -563,6 +564,7 @@ export function TodayWorkspace({
   useAutoGrow(input, queueEdit.value ?? prompt);
   useAppToolEvents(assistant, true, open, pinMedia);
   const runError = useRunError(assistantId);
+  useFailureToast(`today-${useId()}`, error || runError.reason, "오늘 작업을 마치지 못했어요.");
   const submission = useSubmittedDraft(`today:${historyId || "all"}`, data.assistantSessions);
   const conversation =
     !!assistant?.messages.length || !!submission.pending.length || !!submission.failedItems.length;
@@ -915,11 +917,6 @@ export function TodayWorkspace({
           >
             <CompactionNotice session={assistant} />
             {route.error && <p role="alert">{route.error}</p>}
-            {(error || runError.reason) && (
-              <p className="attachment-error" role="alert">
-                {error || runError.reason}
-              </p>
-            )}
             {quote && assistant && !queueEdit.editing && (
               <ReplyChip sessionId={assistant.id} quote={quote} />
             )}

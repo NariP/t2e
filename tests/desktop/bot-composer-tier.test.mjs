@@ -108,6 +108,10 @@ test("an asynchronous run failure appears only in the affected chat", async (t) 
   await until(() => s.text().includes("saving the result failed"), "run failure", 2500);
   await s.openBot("Reviewer");
   await until(() => s.text().includes("unrelated failure"), "other failure", 2500);
-  assert.ok(!s.text().includes("saving the result failed"));
+  await until(
+    () => !s.text().includes("saving the result failed"),
+    "the first chat's failure leaves with it",
+    2500,
+  );
   assert.deepEqual(noErrors(app), []);
 });

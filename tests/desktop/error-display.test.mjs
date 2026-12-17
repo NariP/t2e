@@ -77,6 +77,32 @@ test("a failed external conversation refresh shows one error toast in plain word
   assert.equal(toasts(view.doc, "success").length, 0);
 });
 
+test("a failed run is told in one closable toast, with no box fixed over the conversation", async (t) => {
+  const app = await openApp(t, { language: "ko" });
+  const thread = await seedConversation(app, {
+    title: "Render chat",
+    text: "Render",
+    answer: "Done",
+    path: join(app.root, "render"),
+  });
+  const view = await app.restart();
+  view.doc.documentElement.lang = "ko";
+  await openConversation(view, "Render chat");
+  view.emit("t2e:run-error", {
+    thread: thread.id,
+    request: "fixture-run",
+    reason: "Runner returned an empty reply.",
+  });
+  const [toast] = await view.find(() => {
+    const found = toasts(view.doc, "error");
+    return found.length ? found : null;
+  }, "the run failure toast");
+  assert.match(toast.querySelector("[data-title]").textContent, /^대화 작업을 마치지 못했어요\./);
+  assert.equal(view.doc.querySelectorAll(".workspace-error").length, 0);
+  toast.querySelector("[data-close-button]").click();
+  await view.find(() => toasts(view.doc, "error").length === 0, "the closed toast leaves");
+});
+
 const fixture = build({
   stdin: {
     contents: `

@@ -1,7 +1,8 @@
 import {spawn} from 'node:child_process';
 import type {ChildProcess} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {createInterface} from 'node:readline';
-import {geminiArgs, geminiEvents, geminiInfo, softDenied} from './gemini.ts';
+import {commandDenied, geminiArgs, geminiEvents, geminiInfo, softDenied} from './gemini.ts';
 import type {GeminiState} from './gemini.ts';
 import {ensureGeminiProxy, startGeminiTools} from './gemini-tools.ts';
 import {contextPrompt} from './context.ts';
@@ -9,7 +10,7 @@ import {attachmentText} from './attachments.ts';
 import type {Inbound, RunHost} from './run-host.ts';
 
 export async function runGemini(host: RunHost) {
-  const {emit, appTool, finish, fullContext, cleanEnv} = host;
+  const {emit, appTool, finish, ask, fullContext, cleanEnv} = host;
   const config = host.config;
   const env = cleanEnv();
   if (config.catalog || config.limits || config.capabilities) return geminiInfo({config, emit, finish, env});
@@ -22,7 +23,8 @@ export async function runGemini(host: RunHost) {
   if (prompt.trim().startsWith('/')) throw new Error('Gemini의 /명령은 여기서 지원하지 않습니다.');
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
   const waiting: Inbound[] = [];
-  const runningSteps = new Set<unknown>();
+  const runningSteps = new Map<unknown, string>();
+  const approved: string[] = [];
   let conversation = config.resume, current: ChildProcess | undefined, replying = false, interrupting = false, stopped = false;
 
   const interrupt = (child: ChildProcess) => { child.kill('SIGINT'); setTimeout(() => child.kill(), 3000).unref(); };
@@ -40,7 +42,7 @@ export async function runGemini(host: RunHost) {
     if (stopped) { tools?.close(); return end('stopped'); }
     const state: GeminiState = {model: config.model, effort: config.effort};
     let errors = '', ready = false;
-    const child = spawn(agyPath, geminiArgs({...config, resume: conversation}, text, {tools: !!tools}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
+    const child = spawn(agyPath, geminiArgs({...config, resume: conversation}, text, {tools: !!tools, commands: approved}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
     current = child;
     interrupting = false;
     replying = false;
@@ -64,6 +66,7 @@ export async function runGemini(host: RunHost) {
     child.on('error', e => { waiting.unshift(...(ready ? [] : accepted)); end('failed', e.message); });
     child.on('close', code => {
       tools?.close();
+      const skipped = !stopped && !interrupting && commandDenied(errors) ? [...runningSteps.values()].at(-1) : undefined;
       runningSteps.clear();
       if (!ready) waiting.unshift(...accepted);
       const r = state.result;
@@ -75,6 +78,10 @@ export async function runGemini(host: RunHost) {
         launch(succeeded ? messages : `${CONTINUE}\n\n${messages}`, next).catch(e => end('failed', String(e)));
         return;
       }
+      if (skipped !== undefined) {
+        askAboutSkipped(skipped).catch(e => end('failed', String(e)));
+        return;
+      }
       if (succeeded) {
         if ((config.conversationHistory || config.contextUpdate) && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
         return end('completed');
@@ -82,19 +89,32 @@ export async function runGemini(host: RunHost) {
       end('failed', r?.error || errors.trim().split('\n').slice(-3).join('\n') || `Gemini 실행이 끝났어요 (코드 ${code}).`);
     });
   };
+  const askAboutSkipped = async (command: string) => {
+    if (config.readOnly) return end('failed', '읽기 전용 대화라 승인이 필요한 명령은 실행할 수 없어요.');
+    if (!command || approved.includes(command)) return end('failed', 'Gemini가 승인이 필요한 동작을 실행하지 못했어요. Claude나 Codex로 바꿔서 다시 시도해 주세요.');
+    const answer = await ask('permission', '명령 실행 승인', command);
+    if (stopped) return end('stopped');
+    if (answer.allow) {
+      approved.push(command);
+      return launch(APPROVED, []);
+    }
+    emit({type: 'message', id: `skipped-${randomUUID()}`, text: `승인하지 않아서 이 명령은 실행하지 않았어요.\n\n\`\`\`\n${command}\n\`\`\``});
+    end('completed');
+  };
   host.acceptInput = message => { waiting.push(message); takeOver(); };
   host.stopAgent = () => { stopped = true; if (current) interrupt(current); };
   host.cleanup = () => { current?.kill(); };
   await launch(prompt, []);
 }
 
-function trackTools(running: Set<unknown>, line: string): boolean {
+function trackTools(running: Map<unknown, string>, line: string): boolean {
   let step: any;
   try { step = JSON.parse(line).step_update; } catch { return false; }
   if (step?.step_type !== 'tool') return step?.step_type === 'agent_response';
-  if (step.state === 'ACTIVE') running.add(step.step_index);
+  if (step.state === 'ACTIVE') running.set(step.step_index, String(step.tool_info?.parameters?.CommandLine ?? ''));
   else running.delete(step.step_index);
   return true;
 }
 
+const APPROVED = '건너뛴 명령을 사용자가 승인했어요. 그 명령을 그대로 실행하고 이어서 하세요.';
 const CONTINUE = '끝낸 일은 반복하지 말고, 새 메시지를 반영해 이어서 하세요.';

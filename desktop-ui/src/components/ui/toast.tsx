@@ -1,5 +1,6 @@
 import { type Copy, displayLanguage, errorText } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
+import { useEffect } from "react";
 import { Toaster as Sonner, toast } from "sonner";
 import { ErrorDetail } from "./error-line";
 import "./toast.css";
@@ -63,4 +64,11 @@ export function notifyFailure(id: string, error: unknown, failed: Copy) {
 }
 export function clearFailure(id: string) {
   if (raised.delete(id)) toast.dismiss(id);
+}
+export function useFailureToast(id: string, error: string | undefined, failed: Copy) {
+  const message = typeof failed === "string" ? failed : failed[displayLanguage()];
+  useEffect(() => {
+    if (error) notifyFailure(id, error, message);
+    return () => clearFailure(id);
+  }, [id, error, message]);
 }

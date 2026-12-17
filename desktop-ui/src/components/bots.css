@@ -154,9 +154,6 @@
   margin: 0;
   font-size: 14px;
 }
-.bot-home-error {
-  white-space: pre-wrap;
-}
 .bot-delegate textarea,
 .bot-settings input:not([type="checkbox"]):not([type="radio"]),
 .bot-settings textarea,

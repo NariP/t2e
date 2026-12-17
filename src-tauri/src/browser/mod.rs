@@ -46,6 +46,22 @@ pub fn shell_navigation(url: &url::Url, development: bool) -> bool {
             && url.port().is_none())
         || (development && url.origin().ascii_serialization() == "http://127.0.0.1:1431")
 }
+fn safari_version() -> Option<String> {
+    plist::Value::from_file("/Applications/Safari.app/Contents/Info.plist")
+        .ok()?
+        .as_dictionary()?
+        .get("CFBundleShortVersionString")?
+        .as_string()
+        .map(str::to_owned)
+}
+fn safari_agent(version: Option<&str>) -> String {
+    let version = version
+        .filter(|v| {
+            !v.is_empty() && v.len() <= 16 && v.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+        })
+        .unwrap_or("26.0");
+    format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{version} Safari/605.1.15")
+}
 pub(crate) fn web_url(raw: &str) -> Result<url::Url, String> {
     let url = url::Url::parse(raw).map_err(|_| "Enter a complete HTTP(S) address")?;
     if raw.len() > 8192
@@ -207,6 +223,7 @@ fn display(
         let main = app.clone();
         let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
             .focused(!hidden)
+            .user_agent(&safari_agent(safari_version().as_deref()))
             .data_store_identifier(store)
             .on_navigation(|url| web_url(url.as_str()).is_ok())
             .on_document_title_changed(move |view, title| {
