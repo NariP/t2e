@@ -132,6 +132,7 @@ fn notion_comment_calls_carry_the_adapter_version_header_and_figma_calls_none() 
     let plan = execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
+        own_server: false,
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://example.invalid").unwrap(),

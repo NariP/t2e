@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { StatusTone } from "../components/ui/status-badge";
 import type { Bundle } from "../features/artifacts/author";
+import type { EngineChoices } from "../features/creative/engine";
 
 export type Operation = "create" | "read" | "update" | "delete";
 export const OPERATIONS: Record<Operation, { label: string; tone: StatusTone }> = {
@@ -34,7 +35,32 @@ export type DraftReview = {
   region?: string;
   authHint?: string;
   artifactId?: string;
+  origin?: string;
+  engine?: EngineChoices & { workflow: boolean };
+  changes?: { name: string; origin: string };
 };
+
+export function draftDetails(review: DraftReview): string[] {
+  const { origin, engine, changes } = review;
+  const lines = [];
+  if (changes && changes.origin !== origin) lines.push(`주소 변경 ${changes.origin} → ${origin}`);
+  else if (origin) lines.push(`주소 ${origin}`);
+  if (changes) lines.push(`등록된 ‘${changes.name}’ 커넥터를 바꿔요.`);
+  if (!engine) return lines;
+  const sent = ["설명"];
+  if (engine.makes.some((make) => make.references > 0)) sent.push("고른 참고 파일");
+  if (engine.workflow) sent.push("저장한 워크플로");
+  if (review.requiresAuth) sent.push("연결한 계정의 키");
+  lines.push(`보내는 것: ${sent.join(", ")}`);
+  const asks = engine.paid || !engine.ownServer;
+  lines.push(
+    asks
+      ? "비용이 들 수 있어 만들 때마다 확인해요."
+      : "내 서버이고 무료로 등록돼 확인 없이 바로 만들어요.",
+  );
+  if (engine.paid && engine.ownServer) lines.push("내 서버로 등록해요.");
+  return lines;
+}
 
 const TAGGED = /^분류: (create|read|update|delete)$/u;
 export function classifiedPrompt(

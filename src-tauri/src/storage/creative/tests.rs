@@ -10,16 +10,20 @@ fn music_manifest() -> Value {
         {"id":"health","title":"Check","operation":"read","path":"/v1/account/billing"}
     ]})
 }
-fn fresh() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection) {
+fn without_studio() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection) {
     let dir = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(dir.path().to_path_buf()).unwrap();
     let db = super::super::media_host::db(&root.0).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Assist','personal'),('b','bot','Secret','work');INSERT INTO threads(id,space,title) VALUES('a1','a','Requests'),('b1','b','Private');").unwrap();
+    (dir, root, db)
+}
+fn fresh() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection) {
+    let (dir, root, db) = without_studio();
     crate::artifacts::handle(
         &root.0,
         json!({"op":"install","context":null,"origin":"local:creative","bundle":spec().unwrap()}),
     )
     .unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Assist','personal'),('b','bot','Secret','work');INSERT INTO threads(id,space,title) VALUES('a1','a','Requests'),('b1','b','Private');").unwrap();
     (dir, root, db)
 }
 #[test]
@@ -70,7 +74,7 @@ fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {
             json!({"state":"done","urls":["https://cdn.example/sound.wav"]})
         })
     };
-    let mut download = |_: &str| {
+    let mut download = |_: &Download| {
         let mut f = tempfile::tempfile().unwrap();
         std::io::Write::write_all(
             &mut f,
@@ -127,6 +131,186 @@ fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {
             .unwrap(),
         "uncertain"
     );
+}
+
+#[test]
+fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_a_shown_file() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+    };
+    let (_dir, root, db) = without_studio();
+    assert!(index(&root, "personal", "", 0).is_err());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let home = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = seen.clone();
+    let task = "0d5c6a0e-4f0f-4a44-9a0c-6a1f3a1f7b10";
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut raw = vec![];
+            let mut part = [0; 4096];
+            let text = loop {
+                let n = stream.read(&mut part).unwrap();
+                raw.extend_from_slice(&part[..n]);
+                let text = String::from_utf8_lossy(&raw).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let length = head
+                    .lines()
+                    .filter_map(|l| l.split_once(": "))
+                    .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                    .map_or(0, |(_, v)| v.parse::<usize>().unwrap());
+                if n == 0 || body.len() >= length {
+                    break text;
+                }
+            };
+            let line = text.lines().next().unwrap().to_owned();
+            record.lock().unwrap().push(text);
+            let reply: Vec<u8> = if line.starts_with("POST /prompt ") {
+                json!({"prompt_id":task}).to_string().into_bytes()
+            } else if line.starts_with(&format!("GET /history/{task} ")) {
+                json!({task:{"status":{"completed":true,"status_str":"success"},"outputs":{"4":{"images":[
+                    {"filename":"draft.png","subfolder":"","type":"temp"},
+                    {"filename":"a b.png","subfolder":"day","type":"output"}]}}}})
+                .to_string()
+                .into_bytes()
+            } else if line.starts_with("GET /view?") {
+                include_bytes!("../../../../tests/creative/fixtures/slide.png").to_vec()
+            } else {
+                b"{}".to_vec()
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                reply.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(&reply).unwrap();
+        }
+    });
+    let examples: Value = serde_json::from_str(include_str!(
+        "../../../declarations/generation-examples.json"
+    ))
+    .unwrap();
+    let mut manifest = examples["workflow"].clone();
+    manifest["baseUrl"] = json!(home);
+    let install = |manifest: &Value| {
+        crate::artifacts::handle(
+            &root.0,
+            json!({"op":"install","origin":"local:engine","context":{"organization":"personal"},"bundle":{"manifest":manifest,"files":{}}}),
+        )
+    };
+    let source = install(&manifest).unwrap();
+    let id = source["id"].as_str().unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let call = |args: Value, read_only: bool| {
+        crate::workspace::tools::call(
+            &crate::workspace::tools::Context {
+                db: &db,
+                root: &root.0,
+                thread: "a1",
+                options: &options,
+                notify: &|_| {},
+                read_only,
+            },
+            "generate",
+            &args,
+        )
+    };
+    let listed = call(json!({}), false);
+    assert_eq!(listed["engines"][0]["connector"], id, "{listed}");
+    assert_eq!(listed["engines"][0]["paid"], false);
+    assert_eq!(listed["engines"][0]["makes"][0]["kind"], "image");
+    let wanted =
+        json!({"connector":id,"kind":"image","prompt":"A lake \"at\" dawn","ratio":"16:9"});
+    assert!(call(wanted.clone(), true)["error"].is_string());
+    db.execute(
+        "INSERT INTO permissions(thread,mode) VALUES('a1','ask')",
+        [],
+    )
+    .unwrap();
+    let asked = call(wanted.clone(), false);
+    assert!(asked["ticket"].is_string(), "{asked}");
+    assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
+    db.execute("DELETE FROM permissions", []).unwrap();
+    let queued = call(wanted, false);
+    assert_eq!(queued["queued"], true, "{queued}");
+    let job = queued["job"].as_str().unwrap();
+    let now = chrono::Utc::now().timestamp() + 5;
+    for step in 0..5 {
+        engine::tick(
+            &root,
+            now + step * 60,
+            &mut |c| crate::artifacts::run_local_action(&root, c),
+            &mut |wanted| download::fetch(&root, wanted),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        job_state(&db, "personal", Some("a1"), job)
+            .unwrap()
+            .as_deref(),
+        Some("done")
+    );
+    let seen = seen.lock().unwrap();
+    let posts: Vec<_> = seen.iter().filter(|r| r.starts_with("POST ")).collect();
+    assert_eq!(posts.len(), 1);
+    let sent: Value = serde_json::from_str(posts[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+    let graph = &sent["prompt"];
+    assert_eq!(graph["1"]["inputs"]["text"], "A lake \"at\" dawn");
+    assert_eq!(graph["2"]["inputs"], json!({"width":1344,"height":768}));
+    assert!(graph["3"]["inputs"]["seed"].as_u64().unwrap() > 0);
+    assert_eq!(graph["3"]["inputs"]["image"], json!(["2", 0]));
+    assert!(seen
+        .iter()
+        .any(|r| r.starts_with("GET /view?type=output&filename=a+b.png&subfolder=day ")));
+    let said: Vec<String> = db
+        .prepare("SELECT body FROM messages WHERE thread='a1' AND role='assistant'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(said.len(), 1);
+    let link = said[0]
+        .split_once("](")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .unwrap()
+        .0;
+    assert!(said[0].contains("!["));
+    let kept = url::Url::parse(link).unwrap().to_file_path().unwrap();
+    assert!(kept.to_string_lossy().contains("agent-home/a1/media/"));
+    assert_eq!(
+        std::fs::read(kept).unwrap(),
+        include_bytes!("../../../../tests/creative/fixtures/slide.png")
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM async_results", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    let elsewhere = Download {
+        url: "http://127.0.0.1:9/view?filename=x.png".into(),
+        server: Some(crate::artifacts::ResultSource {
+            connector: id.to_owned(),
+            organization: "personal".into(),
+            account: None,
+        }),
+    };
+    assert!(download::fetch(&root, &elsewhere).is_err());
+    assert!(download::fetch(
+        &root,
+        &Download {
+            url: format!("{home}/view?filename=x.png"),
+            server: None
+        }
+    )
+    .is_err());
 }
 
 #[test]

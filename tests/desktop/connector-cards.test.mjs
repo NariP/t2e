@@ -314,6 +314,32 @@ test("F08-07 a template draft shows the template's actions, region and account h
   assert.deepEqual(problems(app), []);
 });
 
+test("a generation engine's card says where it sends, what it sends and whether it asks first, and saves one engine for the organization without calling the server", async (t) => {
+  const app = await conversationApp(t);
+  await projectWith(app);
+  const { workflow } = JSON.parse(
+    await readFile("src-tauri/declarations/generation-examples.json", "utf8"),
+  );
+  await plan(app, {
+    "내 생성 서버 연결해 줘": [{ action: "connector_draft", args: { manifest: workflow } }],
+  });
+  const { view, ui } = await openProject(app);
+  await ui.send("내 생성 서버 연결해 줘");
+  const draft = await card(view, 0);
+  assert.match(draft.textContent, /주소 http:\/\/127\.0\.0\.1:8188/);
+  assert.match(draft.textContent, /보내는 것: 설명, 저장한 워크플로/);
+  assert.match(draft.textContent, /확인 없이 바로 만들어요/);
+  button(draft, "등록").click();
+  await until(() => draft.textContent.includes("등록했어요"), "registered engine");
+  const [engine] = await app.backend.invoke("creative_action", {
+    request: { op: "engines", organization: "personal" },
+  });
+  assert.equal(engine.name, workflow.name);
+  assert.equal(engine.paid, false);
+  assert.deepEqual(await sends(app), []);
+  assert.deepEqual(problems(app), []);
+});
+
 test("an unknown connector draft id says it cannot be found and a block with extra fields stays plain code", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);

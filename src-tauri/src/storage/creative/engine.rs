@@ -1,15 +1,34 @@
 use super::{
     download, err, media_host, prepare,
     queue::{self, Request},
-    ProfileRoot, Result,
+    Download, ProfileRoot, Result,
 };
-use crate::storage::media;
+use crate::{artifacts::ResultSource, storage::media};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use uuid::Uuid;
-fn input(db: &Connection, r: &Request) -> Result<Value> {
+fn seed(id: &str) -> u64 {
+    u64::from_str_radix(id.get(..8).unwrap_or(""), 16).unwrap_or(0)
+}
+fn server(root: &ProfileRoot, r: &Request, location: &str) -> Option<ResultSource> {
+    let item = crate::artifacts::handle(
+        &root.0,
+        json!({"op":"get","id":r.connector,"context":{"organization":r.organization}}),
+    )
+    .ok()?;
+    let manifest = &item["bundle"]["manifest"];
+    let home = url::Url::parse(manifest["baseUrl"].as_str()?).ok()?;
+    let engine = crate::artifacts::engine::for_manifest(manifest)?;
+    let same = url::Url::parse(location).ok()?.origin() == home.origin();
+    (engine.own_server && same).then(|| ResultSource {
+        connector: r.connector.to_string(),
+        organization: r.organization.clone(),
+        account: r.account().map(str::to_owned),
+    })
+}
+fn input(db: &Connection, id: &str, r: &Request) -> Result<Value> {
     let mut refs = vec![];
     for item in &r.references {
         let size: usize = db
@@ -26,7 +45,7 @@ fn input(db: &Connection, r: &Request) -> Result<Value> {
         refs.push(json!({"mime":queue::mime(&item.name).ok_or("Unknown media type")?,"data":STANDARD.encode(bytes)}));
     }
     Ok(
-        json!({"prompt":r.prompt,"model":r.model,"duration":r.duration,"resolution":r.resolution,"ratio":r.ratio,"references":refs}),
+        json!({"prompt":r.prompt,"model":r.model,"duration":r.duration,"resolution":r.resolution,"ratio":r.ratio,"references":refs,"seed":seed(id)}),
     )
 }
 fn update(db: &Connection, id: &str, state: &str, why: &str, due: i64) -> Result<()> {
@@ -38,11 +57,12 @@ fn update(db: &Connection, id: &str, state: &str, why: &str, due: i64) -> Result
     Ok(())
 }
 fn save(
+    root: &ProfileRoot,
     db: &mut Connection,
     id: &str,
     r: &Request,
     urls: &Value,
-    fetch: &mut impl FnMut(&str) -> Result<File>,
+    fetch: &mut impl FnMut(&Download) -> Result<File>,
 ) -> Result<()> {
     let urls = urls
         .as_array()
@@ -52,7 +72,10 @@ fn save(
     let mut total = 0;
     for (i, url) in urls.iter().enumerate() {
         let url = url.as_str().ok_or("No download URL")?;
-        let mut file = fetch(url)?;
+        let mut file = fetch(&Download {
+            url: url.to_owned(),
+            server: server(root, r, url),
+        })?;
         let ext = download::extension(&mut file, &r.kind)?;
         total += file.metadata().map_err(err)?.len();
         if total > 512 * 1024 * 1024 {
@@ -61,10 +84,10 @@ fn save(
         let name = format!("{}-{}-{}.{}", r.kind, &id[..8], i + 1, ext);
         staged.push((name, file));
     }
+    let shown = keep(root, r, &mut staged)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
-    let mut names = vec![];
     for (name, file) in staged {
         let m = media::store_in(&tx, &r.thread, &name, file)?;
         tx.execute(
@@ -72,11 +95,10 @@ fn save(
             params![id, r.thread, m.digest, name],
         )
         .map_err(err)?;
-        names.push(name);
     }
     tx.execute(
         "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-        params![r.thread, format!("{} · {}", r.model, names.join(", "))],
+        params![r.thread, format!("{}\n\n{shown}", r.model)],
     )
     .map_err(err)?;
     tx.execute(
@@ -86,11 +108,29 @@ fn save(
     .map_err(err)?;
     tx.commit().map_err(err)
 }
+fn keep(root: &ProfileRoot, r: &Request, staged: &mut [(String, File)]) -> Result<String> {
+    use std::io::Seek;
+    let folder = root.0.join("agent-home").join(&r.thread).join("media");
+    std::fs::create_dir_all(&folder).map_err(err)?;
+    let mut shown = vec![];
+    for (name, file) in staged {
+        let mut draft = tempfile::NamedTempFile::new_in(&folder).map_err(err)?;
+        file.rewind().map_err(err)?;
+        std::io::copy(file, &mut draft).map_err(err)?;
+        file.rewind().map_err(err)?;
+        let path = folder.join(&name);
+        draft.persist(&path).map_err(err)?;
+        let link = url::Url::from_file_path(&path).map_err(|()| "Invalid result path")?;
+        let mark = if r.kind == "image" { "!" } else { "" };
+        shown.push(format!("{mark}[{name}]({link})"));
+    }
+    Ok(shown.join("\n"))
+}
 pub(super) fn tick(
     root: &ProfileRoot,
     now: i64,
     send: &mut impl FnMut(Value) -> Result<Value>,
-    fetch: &mut impl FnMut(&str) -> Result<File>,
+    fetch: &mut impl FnMut(&Download) -> Result<File>,
 ) -> Result<usize> {
     let mut db = media_host::db(&root.0)?;
     prepare(&db)?;
@@ -150,7 +190,7 @@ pub(super) fn tick(
         }
         if state == "saving" {
             let parsed: Value = serde_json::from_str(&outputs).map_err(err)?;
-            if save(&mut db, &id, &r, &parsed, fetch).is_err() {
+            if save(root, &mut db, &id, &r, &parsed, fetch).is_err() {
                 retry(
                     &db,
                     &id,
@@ -174,12 +214,12 @@ pub(super) fn tick(
             Uuid::new_v4().to_string()
         };
         let body = if submitting {
-            input(&db, &r)?
+            input(&db, &id, &r)?
         } else {
             json!({"task":remote})
         };
         if submitting && db.execute("UPDATE creative_jobs SET state='submitting',error='',due=? WHERE id=? AND state='queued'",params![now,id]).map_err(err)? != 1 {continue;}
-        let call = json!({"id":r.connector,"revision":r.revision,"action":if submitting{r.action()}else{"status"},"account":r.account,"requestId":request,"context":{"organization":r.organization},"confirmed":true,"mode":"ask","body":body});
+        let call = json!({"id":r.connector,"revision":r.revision,"action":if submitting{r.action()}else{"status"},"account":r.account(),"requestId":request,"context":{"organization":r.organization},"confirmed":true,"mode":"ask","body":body});
         match send(call) {
             Ok(v) if v["state"] == "done" && v["urls"].is_array() => {
                 db.execute("UPDATE creative_jobs SET state='saving',outputs=?,attempts=0,error='',due=? WHERE id=?",params![v["urls"].to_string(),now,id]).map_err(err)?;

@@ -1,0 +1,76 @@
+{
+  "http": {
+    "schemaVersion": 1,
+    "kind": "connector",
+    "provider": "generation",
+    "packageId": "my-image-service",
+    "name": "My image service",
+    "version": "1.0.0",
+    "baseUrl": "https://api.service.example",
+    "requiresAuth": true,
+    "actions": [
+      { "id": "image", "title": "Make an image", "operation": "create", "path": "/v1/images" },
+      { "id": "status", "title": "Check a job", "operation": "read", "path": "/v1/jobs" },
+      { "id": "health", "title": "Check the connection", "operation": "read", "path": "/v1/models" }
+    ],
+    "engine": {
+      "adapter": "http",
+      "paid": true,
+      "makes": {
+        "image": {
+          "models": ["image-model"],
+          "references": 1,
+          "taskAt": "/id",
+          "body": {
+            "model": "{{model}}",
+            "prompt": "{{prompt}}",
+            "aspect_ratio": "{{ratio}}",
+            "images": [{ "$references": { "url": "{{url}}" } }]
+          }
+        }
+      },
+      "health": { "expect": { "at": "/data", "is": "array" } },
+      "rejects": [{ "at": "/error", "is": "object" }],
+      "statusAt": ["/status"],
+      "resultsAt": ["/output/*/url"]
+    }
+  },
+  "workflow": {
+    "schemaVersion": 1,
+    "kind": "connector",
+    "provider": "generation",
+    "packageId": "my-workflow-server",
+    "name": "My workflow server",
+    "version": "1.0.0",
+    "baseUrl": "http://127.0.0.1:8188",
+    "requiresAuth": false,
+    "actions": [
+      { "id": "image", "title": "Run the workflow", "operation": "create", "path": "/prompt" },
+      { "id": "status", "title": "Check a run", "operation": "read", "path": "/history" },
+      { "id": "health", "title": "Check the server", "operation": "read", "path": "/system_stats" }
+    ],
+    "engine": {
+      "adapter": "workflow",
+      "paid": false,
+      "ownServer": true,
+      "makes": { "image": { "models": ["saved-workflow"] } },
+      "health": { "expect": { "at": "/devices", "is": "array" } },
+      "workflow": {
+        "graph": {
+          "1": { "class_type": "TextInput", "inputs": { "text": "" } },
+          "2": { "class_type": "EmptyImage", "inputs": { "width": 1024, "height": 1024 } },
+          "3": { "class_type": "Sampler", "inputs": { "seed": 0, "text": ["1", 0], "image": ["2", 0] } },
+          "4": { "class_type": "SaveImage", "inputs": { "images": ["3", 0] } }
+        },
+        "inputs": {
+          "prompt": [{ "node": "1", "input": "text" }],
+          "width": [{ "node": "2", "input": "width" }],
+          "height": [{ "node": "2", "input": "height" }],
+          "seed": [{ "node": "3", "input": "seed" }]
+        },
+        "sizes": { "1:1": [1024, 1024], "9:16": [768, 1344], "16:9": [1344, 768] },
+        "resultPath": "/view"
+      }
+    }
+  }
+}

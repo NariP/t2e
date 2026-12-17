@@ -5,6 +5,7 @@ fn plan(base: &str, path: &str, method: &'static str, body: Option<Value>) -> Ht
     HttpAction {
         auth: Default::default(),
         response: Default::default(),
+        own_server: false,
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse(base).unwrap().join(path).unwrap(),
@@ -453,7 +454,7 @@ fn generation_cases() -> Vec<Value> {
         .into_iter()
         .map(|(name, base, path, id, method, body, replies)| {
             record(name, replies, |send| {
-                super::generation::run(plan(base, path, method, body), id, send)
+                super::generation::run(None, plan(base, path, method, body), id, send)
             })
         })
         .collect()
@@ -483,14 +484,14 @@ fn vendor_adapters_do_not_leak_sibling_vendor_response_shapes() {
         "GET",
         Some(json!({"task": "s1"})),
     );
-    let err = super::generation::run(mureka_status, "status", &mut |_: &HttpAction| {
+    let err = super::generation::run(None, mureka_status, "status", &mut |_: &HttpAction| {
         Ok(json!({"status": "succeeded", "data": {"image_urls": ["https://cdn.example/wrong.png"]}}))
     })
     .unwrap_err();
     assert_eq!(err, "The provider returned an invalid number of results");
 
     let mureka_health = plan("https://api.mureka.ai", "/v1/account/billing", "GET", None);
-    let ok = super::generation::run(mureka_health, "health", &mut |_: &HttpAction| {
+    let ok = super::generation::run(None, mureka_health, "health", &mut |_: &HttpAction| {
         Ok(json!({"balance": 5.0, "base_resp": {"status_code": 1}}))
     })
     .unwrap();

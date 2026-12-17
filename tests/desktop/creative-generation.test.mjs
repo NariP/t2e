@@ -306,3 +306,28 @@ test("video options and a music request reach their providers and both results a
   const saved = media.filter((m) => m.digest !== s.reference.digest).map((m) => m.digest);
   assert.deepEqual(saved.sort(), [sha(clip), sha(tune)].sort());
 });
+
+test("an engine registered on the user's own server appears with its own choices and needs no key", async (t) => {
+  const s = await studio(t);
+  const { workflow } = JSON.parse(
+    await readFile("src-tauri/declarations/generation-examples.json", "utf8"),
+  );
+  await s.app.backend.invoke("artifact_library", {
+    request: {
+      op: "install",
+      origin: "local:engine",
+      context: { organization: "personal" },
+      bundle: { manifest: workflow, files: {} },
+    },
+  });
+  s.view.emit("t2e:jobs");
+  await pause(50);
+  await s.choose("생성 서비스", workflow.name);
+  await s.view.find(() => !s.h.byText("button", "커넥터 자격 설정"), "no key is asked");
+  await s.typeInto("생성 프롬프트", "A quiet lake");
+  assert.ok(!s.all("label").some((el) => el.textContent.startsWith("영상 길이")));
+  assert.ok(!s.all("label").some((el) => el.textContent.startsWith("참조")));
+  const review = await approve(s);
+  assert.match(review, /^생성 요청 검토/);
+  assert.match(review, /My workflow server · saved-workflow/);
+});

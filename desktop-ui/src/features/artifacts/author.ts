@@ -28,6 +28,7 @@ export type Manifest = {
   kind: Kind;
   baseUrl?: string;
   requiresAuth?: boolean;
+  engine?: unknown;
   auth?: "basic" | { header: string };
   provider?:
     | "recordLookup"

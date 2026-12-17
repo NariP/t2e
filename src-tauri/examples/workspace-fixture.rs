@@ -519,8 +519,8 @@ fn creative_double(
         _ => return Err("Unexpected generation request".into()),
     })
 }
-fn creative_download(url: &str) -> Result<std::fs::File, String> {
-    let data: &[u8] = match url {
+fn creative_download(wanted: &t2e::storage::creative::Download) -> Result<std::fs::File, String> {
+    let data: &[u8] = match wanted.url.as_str() {
         "https://fixture.example/slide.png" => {
             include_bytes!("../../tests/creative/fixtures/slide.png")
         }

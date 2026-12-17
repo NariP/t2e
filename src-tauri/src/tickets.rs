@@ -4,6 +4,7 @@ use serde_json::{json, Map, Value};
 use std::{path::Path, sync::OnceLock};
 use tauri::State;
 mod generate;
+pub(crate) use generate::review as review_generation;
 mod sessions;
 mod share;
 #[cfg(test)]

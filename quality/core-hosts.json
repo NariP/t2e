@@ -17,12 +17,6 @@
     "compute.googleapis.com",
     "run.googleapis.com"
   ],
-  "src-tauri/src/artifacts/generation.rs": [
-    "api.minimax.io",
-    "api.mureka.ai",
-    "ark.ap-southeast.bytepluses.com",
-    "ark.cn-beijing.volces.com"
-  ],
   "src-tauri/src/artifacts/github.rs": [
     "api.github.com"
   ],
@@ -84,8 +78,5 @@
   ],
   "src-tauri/src/renderer/deployment/vault.rs": [
     "api.vercel.com"
-  ],
-  "src-tauri/src/storage/creative/queue.rs": [
-    "api.minimax.io"
   ]
 }

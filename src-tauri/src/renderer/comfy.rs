@@ -142,29 +142,8 @@ pub fn provider_status(root: State<ProfileRoot>, org: String, job_id: String) ->
     if result["status"]["status_str"] == "error" {
         row["status"] = json!("failed");
     } else if result["status"]["completed"] == true {
-        let mut urls = vec![];
-        for output in result["outputs"]
-            .as_object()
-            .into_iter()
-            .flat_map(|v| v.values())
-        {
-            for image in output["images"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|i| i["type"] == "output")
-            {
-                if let Some(file) = image["filename"].as_str() {
-                    let mut url = url::Url::parse(BASE).map_err(|e| e.to_string())?;
-                    url.set_path("/view");
-                    url.query_pairs_mut()
-                        .append_pair("type", "output")
-                        .append_pair("filename", file)
-                        .append_pair("subfolder", image["subfolder"].as_str().unwrap_or(""));
-                    urls.push(url.to_string());
-                }
-            }
-        }
+        let base = url::Url::parse(BASE).map_err(|e| e.to_string())?;
+        let urls = crate::artifacts::workflow::outputs(result, &base, "/view")?;
         row["urls"] = json!(urls);
         row["status"] = json!("completed");
     } else {

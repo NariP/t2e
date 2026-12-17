@@ -575,7 +575,6 @@ export const LEGACY_TSX_LINE_BUDGET = {
   "components/today-workspace.tsx": 1161,
   "components/vault-panel.tsx": 680,
   "components/virtual-messages.tsx": 580,
-  "features/creative/Generation.tsx": 497,
   "features/inbox/InboxPanel.tsx": 732,
   "features/onboarding/Onboarding.tsx": 721,
   "features/storage/WorkspaceMedia.tsx": 416,
