@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use uuid::Uuid;
 
 pub trait Tools {
-    fn read_only(&self, action: &str, input: &serde_json::Value) -> bool;
+    fn read_only(&self, run: &Run, action: &str, input: &serde_json::Value) -> bool;
     fn execute(&self, run: &Run, action: &str, items: &[Item]) -> Vec<(Uuid, Outcome)>;
     fn observe(&self, run: &Run, kind: &str, id: &str) -> Result<Option<Outcome>>;
 }
@@ -49,7 +49,7 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
         .filter(|r| matches!(r.outcome, Outcome::Pending))
         .take(3usize.saturating_sub(busy))
     {
-        let read = tools.read_only(&action.tool, &row.input);
+        let read = tools.read_only(&snapshot, &action.tool, &row.input);
         if snapshot.test && (!read || row.input.to_string().contains("{{")) {
             row.outcome =
                 Outcome::Planned(serde_json::json!({"tool":action.tool,"input":row.input}));
@@ -73,7 +73,7 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
                         .iter()
                         .find(|(id, _)| *id == row.id)
                         .map(|(_, v)| v.clone())
-                        .unwrap_or(Outcome::Uncertain);
+                        .unwrap_or_else(|| Outcome::Uncertain(String::new()));
                 }
             }
         }

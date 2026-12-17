@@ -1,5 +1,5 @@
 import { attempt } from "@/lib/attempt";
-import { useInterval } from "@/lib/use-event";
+import { useVisibleInterval } from "@/lib/use-event";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
@@ -37,6 +37,7 @@ export type Run = {
       id: string;
       error?: string;
       uncertain?: boolean;
+      reason?: string;
       plan?: { tool: string; input: unknown };
       result?: unknown;
     }[];
@@ -156,6 +157,36 @@ function CheckPanel({
   );
 }
 
+function Approvals({
+  rows,
+  disabled,
+  approve,
+}: { rows: Run["approvals"]; disabled: boolean; approve: (ids: string[]) => void }) {
+  return (
+    <>
+      {rows.map(({ id, review }) => (
+        <div key={id}>
+          <strong>{review.title}</strong>
+          <pre className="my-1 whitespace-pre-wrap font-sans">{lines(review.details)}</pre>
+          <Button size="sm" disabled={disabled} onClick={() => approve([id])}>
+            승인
+          </Button>
+        </div>
+      ))}
+      {rows.length > 1 && (
+        <Button
+          size="sm"
+          className="self-start"
+          disabled={disabled}
+          onClick={() => approve(rows.map(({ id }) => id))}
+        >
+          {rows.length}개 모두 승인
+        </Button>
+      )}
+    </>
+  );
+}
+
 const sameRun = (before: Run | null, after: Run) =>
   JSON.stringify(before) === JSON.stringify(after);
 
@@ -199,7 +230,10 @@ export function WorkflowCard({
       gate.current += 1;
     };
   }, [refresh]);
-  useInterval(() => void refresh(), 1200, !!run && watching.has(run.state));
+  useVisibleInterval(() => void refresh(), run?.state === "running" ? 1200 : 5000, {
+    on: !!run && watching.has(run.state),
+    first: false,
+  });
   if (!run) return <ErrorLine failed="워크플로우를 읽지 못했어요." error={problem} />;
   const update = (args: Record<string, unknown>, patch: Partial<Run>) => {
     if (!canExecute || pending.current) return;
@@ -290,20 +324,11 @@ export function WorkflowCard({
           }
         />
       )}
-      {run.state === "approval" &&
-        run.approvals.map(({ id, review }) => (
-          <div key={id}>
-            <strong>{review.title}</strong>
-            <pre className="my-1 whitespace-pre-wrap font-sans">{lines(review.details)}</pre>
-            <Button
-              size="sm"
-              disabled={disabled}
-              onClick={() => update({ action: "approve", itemId: id }, { state: "running" })}
-            >
-              승인
-            </Button>
-          </div>
-        ))}
+      <Approvals
+        rows={run.approvals}
+        disabled={disabled}
+        approve={(items) => update({ action: "approve", items }, { state: "running" })}
+      />
       {run.state === "done" && !!run.results?.length && (
         <Results rows={run.results} thread={thread} projectId={projectId} />
       )}
@@ -313,6 +338,7 @@ export function WorkflowCard({
             return (
               <div key={item.id} className="flex flex-wrap items-center gap-2">
                 <span>{step.id} · 응답을 받지 못했어요. 됐는지 봐 주세요</span>
+                {item.reason && <small className="text-muted-foreground">{item.reason}</small>}
                 <Button
                   size="sm"
                   variant="outline"

@@ -67,7 +67,7 @@ const legacy = {
   "utility-pages.css": 362,
   "vault.css": 500,
 };
-export function cssProblems(files, budget = { lines: 16087, important: 2, tags: 13 }) {
+export function cssProblems(files, budget = { lines: 16061, important: 2, tags: 13 }) {
   const problems = [];
   const total = { lines: 0, important: 0, tags: 0 };
   for (const [file, code] of files) {

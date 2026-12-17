@@ -40,7 +40,7 @@ fn artifact(root: &Path, scope: &Scope, org: &str, id: Uuid) -> Result<Value> {
     Ok(found)
 }
 
-fn risk_steps(item: &Value) -> Vec<Value> {
+fn risk_steps(root: &Path, context: &Value, item: &Value) -> Vec<Value> {
     item["bundle"]["manifest"]["steps"]
         .as_array()
         .into_iter()
@@ -48,7 +48,7 @@ fn risk_steps(item: &Value) -> Vec<Value> {
         .filter(|s| {
             s["do"]
                 .as_str()
-                .is_some_and(|name| !host::read_only(name, &s["input"]))
+                .is_some_and(|name| !host::read_only(root, context, name, &s["input"]))
         })
         .map(|s| json!({"id":s["id"],"tool":s["do"]}))
         .collect()
@@ -143,7 +143,11 @@ fn view(ctx: &Context, scope: &Scope, run: &Run) -> Value {
     if let Ok(item) = artifact(ctx.root, scope, &run.org, run.artifact) {
         out["auto"] = item["auto"].clone();
         out["canToggle"] = json!(item["owner"] == run.org && item["origin"].is_null());
-        out["risks"] = json!(risk_steps(&item));
+        out["risks"] = json!(risk_steps(
+            ctx.root,
+            &artifact_context(&run.org, scope),
+            &item
+        ));
     }
     out
 }
@@ -168,7 +172,7 @@ pub(super) fn list(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         let recent = recent
             .map(|s| serde_json::from_str::<Run>(&s).map_err(error))
             .transpose()?;
-        list.push(json!({"id":id,"title":manifest["name"],"revision":item["revision"],"auto":item["auto"],"risks":risk_steps(item),"canToggle":item["owner"]==org && item["origin"].is_null(),"run":recent.as_ref().map(|r|view(ctx,scope,r))}));
+        list.push(json!({"id":id,"title":manifest["name"],"revision":item["revision"],"auto":item["auto"],"risks":risk_steps(ctx.root,&artifact_context(&org,scope),item),"canToggle":item["owner"]==org && item["origin"].is_null(),"run":recent.as_ref().map(|r|view(ctx,scope,r))}));
     }
     Ok(json!({"workflows":list}))
 }
@@ -178,7 +182,14 @@ pub(super) fn draft(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value>
         return Err("This conversation is read-only.".into());
     }
     let title = args["title"].as_str().ok_or("A workflow needs a title.")?;
-    let mut request = json!({"manifest":{"schemaVersion":1,"kind":"workflow","packageId":Uuid::new_v4(),"name":title,"version":"1.0.0","steps":args["steps"],"inputs":args.get("inputs").cloned().unwrap_or(json!({}))}});
+    let mut steps = args["steps"].clone();
+    for step in steps.as_array_mut().into_iter().flatten() {
+        if step["do"] == "script_run" && step["input"].is_object() {
+            let script = super::scripts::chosen(ctx.db, scope, &step["input"])?;
+            step["input"]["version"] = script["version"].clone();
+        }
+    }
+    let mut request = json!({"manifest":{"schemaVersion":1,"kind":"workflow","packageId":Uuid::new_v4(),"name":title,"version":"1.0.0","steps":steps,"inputs":args.get("inputs").cloned().unwrap_or(json!({}))}});
     if args.get("id").is_some() {
         request["artifactId"] = json!(uuid(args, "id")?);
     }
@@ -440,21 +451,8 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
             &serde_json::from_value(args["choices"].clone()).map_err(error)?,
         )?,
         "resolve" if trusted => run.resolve(uuid(args, "itemId")?, args["again"] == true)?,
-        "approve" if trusted && run.status == Status::Approval => {
-            let id = uuid(args, "itemId")?;
-            let item = run
-                .current_items()
-                .into_iter()
-                .flatten()
-                .find(|i| i.id == id)
-                .ok_or("Unknown item")?;
-            if !matches!(item.outcome, state::Outcome::Approval(_)) {
-                return Err("Approval is no longer pending".into());
-            }
-            item.approved = true;
-            item.outcome = state::Outcome::Pending;
-            run.status = Status::Running;
-        }
+        "approve" if trusted => run
+            .approve(&serde_json::from_value::<Vec<Uuid>>(args["items"].clone()).map_err(error)?)?,
         _ => return Err("This workflow action is not available.".into()),
     }
     if !state::save(ctx.db, &before, &run)? {

@@ -85,6 +85,14 @@ fn find(db: &Connection, scope: &Scope, key: &str) -> Result<Value> {
     .map_err(error)?
     .ok_or_else(|| "No saved script by that name here. Check script_list.".into())
 }
+pub(super) fn chosen(db: &Connection, scope: &Scope, args: &Value) -> Result<Value> {
+    setup(db)?;
+    let key = args["name"]
+        .as_str()
+        .or(args["id"].as_str())
+        .ok_or("name is required.")?;
+    find(db, scope, key)
+}
 fn placeholders(text: &str) -> Vec<String> {
     let mut out = vec![];
     let mut rest = text;
@@ -261,11 +269,7 @@ pub(super) fn run_with(
         return Err("This conversation is read-only; it cannot run scripts.".into());
     }
     setup(ctx.db)?;
-    let key = args["name"]
-        .as_str()
-        .or(args["id"].as_str())
-        .ok_or("name is required.")?;
-    let script = find(ctx.db, scope, key)?;
+    let script = chosen(ctx.db, scope, args)?;
     let given = args["inputs"].as_object().cloned().unwrap_or_default();
     let mut inputs = Map::new();
     for (name, spec) in script["inputs"].as_object().into_iter().flatten() {

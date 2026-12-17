@@ -45,14 +45,13 @@ export function ModelTierSettings() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const usable = nativeWorkspace && !remoteWorkspace;
-  const show = (next: TierTable) => {
-    setSaved(next);
-    setTable(next);
-  };
   useEffect(() => {
     if (!usable) return;
     void call<TierTable>("model_tiers", { operation: "get" })
-      .then(show)
+      .then((next) => {
+        setSaved(next);
+        setTable(next);
+      })
       .catch((e) => setError(errorMessage(e, "모델 등급표를 불러오지 못했어요.")));
     void call<ModelChoice[]>("model_catalog", { provider: "claude" })
       .then(setClaude)
@@ -86,7 +85,9 @@ export function ModelTierSettings() {
     setError("");
     await attempt(
       async () => {
-        show(await call<TierTable>("model_tiers", { operation, input: table }));
+        const next = await call<TierTable>("model_tiers", { operation, input: table });
+        setSaved(next);
+        setTable(next);
       },
       (e) => {
         setError(errorMessage(e, "모델 등급표를 저장하지 못했어요."));
@@ -122,8 +123,7 @@ export function ModelTierSettings() {
       <h3>모델 등급표</h3>
       <p className="settings-hint">
         등급별 우선 AI를 고르면 역할마다 다른 AI를 섞어 쓸 수 있고, 한도에 걸리면 같은 등급 행의
-        다른 연결된 AI로 자동 전환돼요. 저장하면 새로 맡기는 일부터 적용돼요(봇 대화는 다음
-        답부터).
+        다른 연결된 AI로 자동 전환돼요. 저장하면 새로 맡기는 일부터 적용돼요(봇 대화는 다음 답부터).
       </p>
       <ErrorLine>{error}</ErrorLine>
       {!table ? (

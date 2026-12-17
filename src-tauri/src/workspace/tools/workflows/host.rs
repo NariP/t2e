@@ -16,7 +16,24 @@ use uuid::Uuid;
 
 static EPOCH: LazyLock<Uuid> = LazyLock::new(Uuid::new_v4);
 
-pub(super) fn read_only(action: &str, input: &Value) -> bool {
+fn reads_connector(root: &Path, context: &Value, input: &Value) -> bool {
+    let found = crate::artifacts::handle(
+        root,
+        json!({"op":"get","id":input["connectorId"],"context":context}),
+    );
+    found.is_ok_and(|item| {
+        item["bundle"]["manifest"]["actions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|a| a["id"] == input["action"] && a["operation"] == "read")
+    })
+}
+
+pub(super) fn read_only(root: &Path, context: &Value, action: &str, input: &Value) -> bool {
+    if action == "connector" && !input["action"].is_null() {
+        return reads_connector(root, context, input);
+    }
     action != "background_tasks"
         && codemode_batch::step_safety(action, input, codemode_batch::ToolSafetyClass::ReadOnly)
             == codemode_batch::ToolSafetyClass::ReadOnly
@@ -55,7 +72,10 @@ fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Opt
                 && !result.starts_with("Conversation uncertain")
                 && !result.starts_with("Conversation cancelled");
             return Ok(Some(if okay {
-                Outcome::Done(json!({"sessionId":id,"result":result}))
+                let text = result
+                    .strip_prefix("Conversation completed: ")
+                    .unwrap_or(&result);
+                Outcome::Done(json!({"sessionId":id,"result":text}))
             } else {
                 Outcome::Failed(result)
             }));
@@ -91,10 +111,14 @@ fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Opt
         "workflow" => {
             let child_id: Uuid = id.parse().map_err(crate::err)?;
             let Some((_, child)) = state::load(db, child_id)? else {
-                return Ok(Some(Outcome::Uncertain));
+                return Ok(Some(Outcome::Uncertain(
+                    "The result could not be found.".into(),
+                )));
             };
             if child.parent != Some(run.id) {
-                return Ok(Some(Outcome::Uncertain));
+                return Ok(Some(Outcome::Uncertain(
+                    "The result could not be found.".into(),
+                )));
             }
             if matches!(
                 child.status,
@@ -104,7 +128,7 @@ fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Opt
             }
             (Some(child.status.name().to_owned()), child.view())
         }
-        _ => return Ok(Some(Outcome::Uncertain)),
+        _ => return Ok(Some(Outcome::Uncertain("Unknown result type.".into()))),
     };
     Ok(match status.as_deref() {
         Some("done" | "succeeded" | "completed" | "complete" | "success") => {
@@ -114,7 +138,9 @@ fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Opt
             "{kind}: {}",
             status.unwrap_or_default()
         ))),
-        Some("uncertain") | None => Some(Outcome::Uncertain),
+        Some("uncertain") | None => Some(Outcome::Uncertain(format!(
+            "{kind}: the result is unknown."
+        ))),
         _ => None,
     })
 }
@@ -124,17 +150,29 @@ fn failed(action: &str, read: bool, input: &Value, reason: String) -> Outcome {
     let unknown = if ["connector", "inbox_reply", "generate"].contains(&action) {
         reason.contains(crate::artifacts::UNCONFIRMED)
     } else {
-        action == "script_run"
-            || matches!(
-                codemode_batch::step_safety(action, input, ReadOnly),
-                ExternalSend | ApprovalRequired
-            )
+        matches!(
+            codemode_batch::step_safety(action, input, ReadOnly),
+            ExternalSend | ApprovalRequired
+        )
     };
     if unknown && !read {
-        Outcome::Uncertain
+        Outcome::Uncertain(reason)
     } else {
         Outcome::Failed(reason)
     }
+}
+
+fn script_review(permitted: bool, input: &Value, script: &Value) -> Option<Outcome> {
+    if permitted && input["version"] == script["version"] {
+        return None;
+    }
+    let mut pinned = input.clone();
+    pinned["version"] = script["version"].clone();
+    Some(Outcome::Approval(json!({
+        "title":script["name"],
+        "details":{"inputs":input["inputs"],"steps":script["steps"]},
+        "input":pinned,
+    })))
 }
 
 struct Host<'a> {
@@ -240,7 +278,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
                     id: child_id.to_string(),
                 });
             }
-            return Ok(Outcome::Uncertain);
+            return Ok(Outcome::Uncertain("This step already started.".into()));
         }
         let child = match start_run(&ctx, &scope, &input, child_id, Some(run)) {
             Ok(child) => child,
@@ -251,7 +289,8 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
             id: child.id.to_string(),
         });
     }
-    let read = read_only(action, &input);
+    let context = super::artifact_context(&run.org, &scope);
+    let read = read_only(root, &context, action, &input);
     let asks: Option<String> = db
         .query_row(
             "SELECT mode FROM permissions WHERE thread=?",
@@ -260,7 +299,8 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
         )
         .optional()
         .map_err(crate::err)?;
-    if !read && !run.auto && !item.approved && asks.as_deref() != Some("allow") {
+    let asks_itself = ["connector", "inbox_reply", "script_run"].contains(&action);
+    if !read && !asks_itself && !run.auto && !item.approved && asks.as_deref() != Some("allow") {
         return Ok(Outcome::Approval(json!({"title":action,"details":input})));
     }
     let dispatch = |tool: &str, args: &Value| {
@@ -285,21 +325,50 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
             return Ok(failed(action, read, &input, reason));
         }
         if report["state"] != "done" {
-            return Ok(Outcome::Uncertain);
+            return Ok(Outcome::Uncertain("The action is still open.".into()));
         }
         Ok(Outcome::Done(report["result"].clone()))
     };
-    let result = if action == "script_run" && run.auto {
-        let raw = super::super::scripts::run_with(&ctx, &scope, &input, |tool, args| {
+    let result = if action == "script_run" {
+        let script = match super::super::scripts::chosen(&db, &scope, &input) {
+            Ok(script) => script,
+            Err(reason) => return Ok(Outcome::Failed(reason)),
+        };
+        if let Some(review) = script_review(run.auto || item.approved, &input, &script) {
+            return Ok(review);
+        }
+        let mut wrote = false;
+        let report = super::super::scripts::run_with(&ctx, &scope, &input, |tool, args| {
             if ["workflow_run", "workflow_save", "workflow_control"].contains(&tool) {
                 return Err("This tool needs a separate workflow step.".into());
             }
+            let reads = read_only(root, &context, tool, args);
             match with_permission(true, args, |args| dispatch(tool, args), portable)? {
-                Outcome::Done(value) => Ok(value),
+                Outcome::Done(value) => {
+                    wrote |= !reads && value["error"].is_null();
+                    Ok(value)
+                }
+                Outcome::Failed(reason) => Err(reason),
+                Outcome::Uncertain(reason) => {
+                    wrote = true;
+                    Err(reason)
+                }
                 _ => Err("The script result needs review.".into()),
             }
-        })?;
-        Outcome::Done(raw)
+        });
+        let reason = match &report {
+            Ok(raw) => raw["error"].as_str().map(str::to_owned),
+            Err(reason) => Some(reason.clone()),
+        };
+        if let Some(reason) = reason {
+            wrote |= reason.contains(crate::artifacts::UNCONFIRMED);
+            return Ok(if wrote {
+                Outcome::Uncertain(reason)
+            } else {
+                Outcome::Failed(reason)
+            });
+        }
+        Outcome::Done(report?)
     } else {
         with_permission(
             run.auto || item.approved,
@@ -329,8 +398,11 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
 }
 
 impl Tools for Host<'_> {
-    fn read_only(&self, action: &str, input: &Value) -> bool {
-        read_only(action, input)
+    fn read_only(&self, run: &Run, action: &str, input: &Value) -> bool {
+        scope(self.db, &run.thread).is_ok_and(|scope| {
+            let context = super::artifact_context(&run.org, &scope);
+            read_only(self.root, &context, action, input)
+        })
     }
     fn execute(&self, run: &Run, action: &str, items: &[Item]) -> Vec<(Uuid, Outcome)> {
         let (app, root) = (self.app, self.root);
@@ -349,9 +421,8 @@ impl Tools for Host<'_> {
                 .map(|(id, worker)| {
                     let outcome = worker
                         .join()
-                        .ok()
-                        .and_then(std::result::Result::ok)
-                        .unwrap_or(Outcome::Uncertain);
+                        .unwrap_or_else(|_| Err("The step stopped unexpectedly.".into()))
+                        .unwrap_or_else(Outcome::Uncertain);
                     (id, outcome)
                 })
                 .collect()
@@ -470,6 +541,21 @@ mod tests {
     }
 
     #[test]
+    fn auto_mode_stops_for_a_script_that_changed_after_the_workflow_was_saved() {
+        let script = json!({"name":"tidy","version":2,"steps":[{"action":"sessions"}]});
+        let saved = json!({"name":"tidy","version":2});
+        assert!(script_review(true, &saved, &script).is_none());
+        assert!(script_review(false, &saved, &script).is_some());
+        for old in [json!({"name":"tidy","version":1}), json!({"name":"tidy"})] {
+            let Some(Outcome::Approval(card)) = script_review(true, &old, &script) else {
+                panic!("a changed script must be reviewed");
+            };
+            assert_eq!(card["details"]["steps"], script["steps"]);
+            assert!(script_review(true, &card["input"], &script).is_none());
+        }
+    }
+
+    #[test]
     fn a_refused_send_is_a_failure_and_only_a_lost_answer_needs_a_look() {
         let send = |reason: &str| failed("connector", false, &json!({}), reason.into());
         assert!(matches!(
@@ -481,14 +567,10 @@ mod tests {
             Outcome::Failed(_)
         ));
         let lost = crate::artifacts::unconfirmed("Connector request failed.");
-        assert!(matches!(send(&lost), Outcome::Uncertain));
+        assert!(matches!(send(&lost), Outcome::Uncertain(_)));
         assert!(matches!(
             failed("connector", true, &json!({}), lost),
             Outcome::Failed(_)
-        ));
-        assert!(matches!(
-            failed("script_run", false, &json!({}), "step 2".into()),
-            Outcome::Uncertain
         ));
     }
 

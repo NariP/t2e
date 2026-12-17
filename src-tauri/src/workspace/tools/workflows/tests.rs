@@ -13,7 +13,7 @@ struct Fake {
 }
 
 impl Tools for Fake {
-    fn read_only(&self, action: &str, _: &Value) -> bool {
+    fn read_only(&self, _: &Run, action: &str, _: &Value) -> bool {
         action == "sessions"
     }
     fn execute(&self, _: &Run, _: &str, items: &[Item]) -> Vec<(Uuid, Outcome)> {
@@ -265,7 +265,13 @@ fn turning_auto_mode_on_releases_a_run_that_is_waiting_for_approval() {
 #[test]
 fn an_unknown_send_continues_only_after_every_item_is_answered() {
     let (_, mut run, _) = setup(false);
-    at_work(&mut run, vec![Outcome::Uncertain, Outcome::Uncertain]);
+    at_work(
+        &mut run,
+        vec![
+            Outcome::Uncertain(String::new()),
+            Outcome::Uncertain(String::new()),
+        ],
+    );
     run.status = Status::Uncertain;
     let ids: Vec<_> = run.items["work"].iter().map(|i| i.id).collect();
     assert!(run.resolve(Uuid::new_v4(), true).is_err());
@@ -285,4 +291,55 @@ fn a_finished_run_shows_the_results_of_its_last_step() {
     run.cursor = run.steps.len();
     run.status = Status::Done;
     assert_eq!(run.view()["results"][0]["output"], "film.mp4");
+}
+
+#[test]
+fn approving_items_runs_what_was_reviewed_and_leaves_the_rest() {
+    let (_, mut run, _) = setup(false);
+    let review = || Outcome::Approval(json!({"input":{"name":"tidy","version":2}}));
+    at_work(&mut run, vec![review(), review(), review()]);
+    run.status = Status::Approval;
+    let ids: Vec<_> = run.items["work"].iter().map(|i| i.id).collect();
+    assert!(run.approve(&[Uuid::new_v4()]).is_err());
+    run.approve(&ids[..1]).unwrap();
+    assert_eq!(run.status, Status::Running);
+    run.approve(&ids[1..2]).unwrap();
+    let rows = &run.items["work"];
+    assert!(rows[0].approved && rows[1].approved && !rows[2].approved);
+    assert_eq!(rows[0].input["version"], 2);
+    assert!(matches!(rows[2].outcome, Outcome::Approval(_)));
+    run.set_auto(true);
+    assert!(matches!(run.items["work"][2].outcome, Outcome::Pending));
+}
+
+#[test]
+fn long_results_are_shortened_on_the_card() {
+    let (_, mut run, _) = setup(false);
+    at_work(
+        &mut run,
+        vec![Outcome::Done(json!({"output":"a".repeat(9000)}))],
+    );
+    run.cursor = run.steps.len();
+    run.status = Status::Done;
+    let shown = run.view()["results"][0]["output"].as_str().unwrap().len();
+    assert!(shown < 2100, "{shown}");
+}
+
+#[test]
+fn a_check_directly_follows_the_step_it_repeats() {
+    let steps = |middle: bool| {
+        let mut rows = vec![
+            json!({"id":"make","do":"sessions","each":"{{inputs.items}}","input":{}}),
+            json!({"id":"look","check":"{{steps.make.results}}","redo":"make"}),
+        ];
+        if middle {
+            rows.insert(1, json!({"id":"use","do":"sessions","input":{}}));
+        }
+        serde_json::from_value::<Vec<crate::artifacts::workflow_definition::Step>>(json!(rows))
+            .unwrap()
+    };
+    let inputs = serde_json::from_value(json!({"items":{"type":"list"}})).unwrap();
+    let check = |middle| crate::artifacts::workflow_definition::validate(&steps(middle), &inputs);
+    assert!(check(false).is_ok());
+    assert!(check(true).is_err());
 }

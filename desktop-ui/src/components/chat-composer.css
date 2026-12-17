@@ -97,6 +97,7 @@
   box-shadow: none;
 }
 .project-workspace .work-compose textarea {
+  background: none;
   min-height: 56px;
   max-height: 140px;
   border: 0;
@@ -117,21 +118,8 @@
     min-width: 0;
   }
 }
-.page-projects .work-compose::before {
-  content: "";
-  position: absolute;
-  left: -1px;
-  right: -1px;
-  height: 28px;
-  bottom: calc(100% + 1px);
-  background: linear-gradient(to bottom, transparent, var(--background));
-  pointer-events: none;
-}
 .page-projects .bot-tasks-bar + .work-compose {
   margin-top: 0;
-}
-.page-projects .bot-tasks-bar + .work-compose::before {
-  content: none;
 }
 .work-compose.ui-input-group {
   padding: 14px 16px;

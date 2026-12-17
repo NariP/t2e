@@ -119,13 +119,13 @@ fn available(
     }
 }
 
-pub(super) fn validate(steps: &[Step], inputs: &Map<String, Value>) -> Result<(), String> {
+pub(crate) fn validate(steps: &[Step], inputs: &Map<String, Value>) -> Result<(), String> {
     if !(1..=30).contains(&steps.len()) || inputs.len() > 20 || !inputs.keys().all(|id| key(id)) {
         return Err("Provide 1–30 steps and up to 20 valid input names.".into());
     }
     let mut seen = BTreeSet::new();
     let mut each_steps = BTreeSet::new();
-    for step in steps {
+    for (index, step) in steps.iter().enumerate() {
         let invalid = |error: &str| format!("Workflow step {}: {error}", step.id);
         if !key(&step.id) || seen.contains(step.id.as_str()) {
             return Err(invalid("invalid or duplicate ID"));
@@ -165,9 +165,10 @@ pub(super) fn validate(steps: &[Step], inputs: &Map<String, Value>) -> Result<()
                 let path = reference(&action.check).map_err(|e| invalid(&e))?;
                 if path != format!("steps.{}.results", action.redo)
                     || !each_steps.contains(action.redo.as_str())
+                    || steps[index - 1].id != action.redo
                 {
                     return Err(invalid(
-                        "check and redo must refer to the same earlier each step",
+                        "check must directly follow the each step it checks and redoes",
                     ));
                 }
             }

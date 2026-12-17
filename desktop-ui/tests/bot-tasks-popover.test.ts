@@ -26,7 +26,7 @@ test("the floating task board uses the popover surface and bounded scrolling", (
   const panel = css.match(/\.composer-drawer\s*\{([^}]*)\}/u)?.[1];
   assert.ok(panel);
   assert.match(css, /\.bot-tasks-bar \+ \.work-compose\s*\{[^}]*margin-top:\s*0;/u);
-  assert.match(css, /\.bot-tasks-bar \+ \.work-compose::before\s*\{[^}]*content:\s*none;/u);
+  assert.doesNotMatch(css, /\.work-compose::before/u);
   assert.match(panel, /background:\s*var\(--popover\);/u);
   assert.match(panel, /max-height:\s*min\(60vh, 520px\);/u);
   assert.match(panel, /overflow-y:\s*auto;/u);

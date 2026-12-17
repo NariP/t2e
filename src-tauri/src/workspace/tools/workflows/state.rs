@@ -43,7 +43,7 @@ pub enum Outcome {
     Waiting { kind: String, id: String },
     Approval(Value),
     Failed(String),
-    Uncertain,
+    Uncertain(String),
     Done(Value),
     Accepted(Value),
     Skipped,
@@ -81,6 +81,8 @@ pub struct Run {
     pub items: BTreeMap<String, Vec<Item>>,
     pub checks: BTreeSet<String>,
 }
+
+const CLOSED: &str = "The app closed before an answer arrived.";
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -187,6 +189,20 @@ fn outputs(items: &[Item]) -> Vec<Value> {
         .collect()
 }
 
+fn brief(value: &Value) -> Value {
+    match value {
+        Value::String(text) if text.chars().count() > 2000 => {
+            json!(text.chars().take(2000).chain(['…']).collect::<String>())
+        }
+        Value::Array(items) => items.iter().take(50).map(brief).collect(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| (key.clone(), brief(value)))
+            .collect(),
+        other => other.clone(),
+    }
+}
+
 impl Run {
     pub fn view(&self) -> Value {
         let current = self.steps.get(self.cursor);
@@ -245,8 +261,8 @@ impl Run {
                     json!({"id":step.id,"items":rows.iter().map(|row| match &row.outcome {
                 Outcome::Failed(error) => json!({"id":row.id,"error":error}),
                 Outcome::Planned(value) => json!({"id":row.id,"plan":value}),
-                Outcome::Done(value) if self.test => json!({"id":row.id,"result":value}),
-                Outcome::Uncertain => json!({"id":row.id,"uncertain":true}),
+                Outcome::Done(value) if self.test => json!({"id":row.id,"result":brief(value)}),
+                Outcome::Uncertain(reason) => json!({"id":row.id,"uncertain":true,"reason":reason}),
                 _ => json!({"id":row.id}),
             }).collect::<Vec<_>>()})
                 })
@@ -260,7 +276,8 @@ impl Run {
             .filter_map(|step| self.items.get(&step.id))
             .map(|items| outputs(items))
             .find(|rows| !rows.is_empty())
-            .unwrap_or_default();
+            .map(|rows| brief(&Value::Array(rows)))
+            .unwrap_or_else(|| json!([]));
         json!({
             "results":results,
             "id":self.id,"workflow":self.artifact,"title":self.title,"thread":self.thread,
@@ -288,7 +305,7 @@ impl Run {
                 let mut result = items
                     .first()
                     .and_then(|i| match &i.outcome {
-                        Outcome::Done(v) => v.as_object().cloned(),
+                        Outcome::Done(v) | Outcome::Accepted(v) => v.as_object().cloned(),
                         _ => None,
                     })
                     .unwrap_or_default();
@@ -369,7 +386,7 @@ impl Run {
                     let rows = &self.items[&step.id];
                     if rows
                         .iter()
-                        .any(|row| matches!(row.outcome, Outcome::Uncertain))
+                        .any(|row| matches!(row.outcome, Outcome::Uncertain(_)))
                     {
                         self.status = Status::Uncertain;
                     } else if rows.iter().any(|row| {
@@ -406,7 +423,7 @@ impl Run {
 
     pub fn set_auto(&mut self, enabled: bool) {
         self.auto = enabled;
-        if !enabled || self.status != Status::Approval {
+        if !enabled || !matches!(self.status, Status::Approval | Status::Running) {
             return;
         }
         for item in self.current_items().into_iter().flatten() {
@@ -417,6 +434,32 @@ impl Run {
         self.status = Status::Running;
     }
 
+    pub fn approve(&mut self, ids: &[Uuid]) -> Result<()> {
+        if !matches!(self.status, Status::Approval | Status::Running) {
+            return Err("Approval is no longer pending".into());
+        }
+        let mut found = false;
+        for item in self.current_items().into_iter().flatten() {
+            let Outcome::Approval(review) = &item.outcome else {
+                continue;
+            };
+            if !ids.contains(&item.id) {
+                continue;
+            }
+            if review["input"].is_object() {
+                item.input = review["input"].clone();
+            }
+            item.approved = true;
+            item.outcome = Outcome::Pending;
+            found = true;
+        }
+        if !found {
+            return Err("Approval is no longer pending".into());
+        }
+        self.status = Status::Running;
+        Ok(())
+    }
+
     pub fn resolve(&mut self, id: Uuid, again: bool) -> Result<()> {
         if self.status != Status::Uncertain {
             return Err("Nothing needs review.".into());
@@ -424,7 +467,7 @@ impl Run {
         let items = self.current_items().ok_or("No step to review")?;
         let item = items
             .iter_mut()
-            .find(|i| i.id == id && matches!(i.outcome, Outcome::Uncertain))
+            .find(|i| i.id == id && matches!(i.outcome, Outcome::Uncertain(_)))
             .ok_or("Unknown item")?;
         item.outcome = if again {
             Outcome::Pending
@@ -433,7 +476,7 @@ impl Run {
         };
         if !items
             .iter()
-            .any(|i| matches!(i.outcome, Outcome::Uncertain))
+            .any(|i| matches!(i.outcome, Outcome::Uncertain(_)))
         {
             self.status = Status::Running;
         }
@@ -510,7 +553,7 @@ pub fn recover(item: &mut Item, epoch: Uuid) {
             item.outcome = if read {
                 Outcome::Pending
             } else {
-                Outcome::Uncertain
+                Outcome::Uncertain(CLOSED.into())
             };
         }
     }
