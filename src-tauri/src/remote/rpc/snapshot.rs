@@ -167,7 +167,11 @@ fn approval(d: &Value) -> Value {
         return json!({"id":d["id"],"kind":"question","title":prompt,"details":"","questions":questions});
     }
     let (title, details) = prompt.split_once('\n').unwrap_or((prompt, ""));
-    json!({"id":d["id"],"kind":d["kind"],"title":title,"details":details.trim(),"operation":d["options"]["operation"]})
+    let mut item = json!({"id":d["id"],"kind":d["kind"],"title":title,"details":details.trim(),"operation":d["options"]["operation"]});
+    if let Some(card) = d["options"].get("presentation") {
+        item["presentation"] = card.clone();
+    }
+    item
 }
 
 impl Rpc<'_> {

@@ -152,7 +152,7 @@ pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Res
         }
         crate::workspace::bridge::Answer::NotLive => {}
     }
-    let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json(d.options),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
+    let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json_remove(d.options,'$.presentation'),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
     let card: Stored = serde_json::from_str(&raw).map_err(error)?;
     if card.state != "pending" {
         return if card.answer == result {
