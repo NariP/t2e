@@ -2,6 +2,7 @@
 mod conversation_file_tests;
 pub mod creative;
 mod disk;
+pub(crate) mod made_media;
 pub(crate) mod maintenance;
 pub(crate) mod media;
 pub mod media_host;

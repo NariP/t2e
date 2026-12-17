@@ -1561,7 +1561,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/conversation-send-first.test.mjs",
-    "name": "a waiting message that is being sent after the run reads as being sent, not as being passed to the running agent",
+    "name": "a waiting message leaves the waiting list as soon as it enters the conversation",
     "ids": [
       "F01-06"
     ]
@@ -3240,7 +3240,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
-    "name": "claude: a message sent during the run is acknowledged as received or deferred",
+    "name": "claude: a message sent during the run is taken into that run",
     "ids": [
       "F01-06"
     ]
@@ -3272,7 +3272,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
-    "name": "codex: a message sent during the run is acknowledged as received or deferred",
+    "name": "codex: a message sent during the run is taken into that run",
     "ids": [
       "F01-06"
     ]
@@ -3304,7 +3304,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
-    "name": "gemini: a message sent during the run is acknowledged as received or deferred",
+    "name": "gemini: a message sent during the run is taken into that run",
     "ids": [
       "F01-06"
     ]

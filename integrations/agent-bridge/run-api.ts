@@ -5,7 +5,7 @@ import {toolContent} from './captcha-tools.ts';
 import type {ClaudePart} from './captcha-tools.ts';
 import {CompactionGate} from './context-budget.ts';
 import {contextPrompt} from './context.ts';
-import type {RunHost} from './run-host.ts';
+import type {Inbound, RunHost} from './run-host.ts';
 import type {ApiConfig, ApiProtocol, ApiUsage, BridgeEvent, Emit} from './types.ts';
 
 export interface ApiBlock { type: string; [key: string]: any }
@@ -22,6 +22,7 @@ export interface ApiLoop {
   signal: AbortSignal;
   emit: Emit;
   maxTurns?: number;
+  takeInput?(): ApiBlock[][];
 }
 export interface ApiResult {
   status: 'completed' | 'failed' | 'stopped';
@@ -209,7 +210,12 @@ export async function runApiLoop(loop: ApiLoop): Promise<ApiResult> {
       if (!['end', 'tools', 'pause'].includes(reply.stop)) return end('failed', reply.stop);
       messages = [...messages, {role: 'assistant', content: reply.content}];
       emit(checkpoint(runId, turn, 0, messages));
-      if (reply.stop === 'end') return end('completed');
+      if (reply.stop === 'end') {
+        const added = (loop.takeInput?.() ?? []).flat();
+        if (!added.length) return end('completed');
+        messages = [...messages, {role: 'user', content: added}];
+        continue;
+      }
       if (reply.stop === 'pause') continue;
       const results: ApiBlock[] = [];
       const before = messages;
@@ -220,6 +226,8 @@ export async function runApiLoop(loop: ApiLoop): Promise<ApiResult> {
         emit(checkpoint(runId, turn, results.length, messages));
       }
       if (signal.aborted) return end('stopped');
+      const added = (loop.takeInput?.() ?? []).flat();
+      if (added.length) messages = [...before, {role: 'user', content: [...results, ...added]}];
       if (gate.crossed(usedTokens)) {
         const archived = archiveImagesAtCompaction(messages, messages.length - 2);
         if (archived !== messages) messages = withoutThinking(archived);
@@ -240,7 +248,15 @@ export async function runApi(host: RunHost): Promise<void> {
   if ((config.prompt ?? '').trim().startsWith('/')) throw new Error('API 프로바이더는 여기서 /명령을 지원하지 않아요.');
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
   const {name, description, inputSchema} = dynamicTool();
+  const waiting: Inbound[] = [];
+  host.acceptInput = message => { waiting.push(message); };
+  const takeInput = () => waiting.splice(0).map(message => {
+    const content = claudeContent(message.prompt, message.attachments);
+    host.steerAck(message.id, 'received');
+    return typeof content === 'string' ? [{type: 'text', text: content}] : content as ApiBlock[];
+  });
   const result = await runApiLoop({
+    takeInput,
     api: {...api, effort: api.effort ?? config.effort ?? undefined},
     runId: config.runId ?? config.sessionId ?? '',
     system: fullContext(),
@@ -255,5 +271,6 @@ export async function runApi(host: RunHost): Promise<void> {
     emit,
   });
   if ((config.conversationHistory || config.contextUpdate) && result.status === 'completed' && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
+  for (const message of waiting.splice(0)) host.steerAck(message.id, 'defer');
   finish(result.status, result.error);
 }

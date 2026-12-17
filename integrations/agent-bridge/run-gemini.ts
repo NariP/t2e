@@ -1,11 +1,12 @@
 import {spawn} from 'node:child_process';
+import type {ChildProcess} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {geminiArgs, geminiEvents, geminiInfo, softDenied} from './gemini.ts';
 import type {GeminiState} from './gemini.ts';
 import {ensureGeminiProxy, startGeminiTools} from './gemini-tools.ts';
 import {contextPrompt} from './context.ts';
 import {attachmentText} from './attachments.ts';
-import type {RunHost} from './run-host.ts';
+import type {Inbound, RunHost} from './run-host.ts';
 
 export async function runGemini(host: RunHost) {
   const {emit, appTool, finish, fullContext, cleanEnv} = host;
@@ -13,30 +14,87 @@ export async function runGemini(host: RunHost) {
   const env = cleanEnv();
   if (config.catalog || config.limits || config.capabilities) return geminiInfo({config, emit, finish, env});
   const profileDir = config.runnerProfileDirs?.gemini ?? config.runnerProfileDir;
-  const tools = config.appTools && !config.readOnly && ensureGeminiProxy({profileDir}) ? await startGeminiTools(appTool) : null;
+  const offersTools = config.appTools && !config.readOnly && ensureGeminiProxy({profileDir});
   const context = fullContext();
   const prompt = attachmentText((config.resume || !context ? '' : context + '\n\n') + contextPrompt(config), config.attachments);
-  if (!config.agyPath) throw new Error('Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.');
+  const {agyPath} = config;
+  if (!agyPath) throw new Error('Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.');
   if (prompt.trim().startsWith('/')) throw new Error('Gemini의 /명령은 여기서 지원하지 않습니다.');
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
-  const child = spawn(config.agyPath, geminiArgs(config, prompt, {tools: !!tools}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
-  const state: GeminiState = {model: config.model, effort: config.effort};
-  let stopped = false, errors = '';
-  host.stopAgent = () => { stopped = true; child.kill('SIGINT'); setTimeout(() => child.kill(), 3000).unref(); };
-  host.cleanup = () => child.kill();
-  child.stderr.on('data', (d: Buffer) => {
-    const text = String(d); errors = (errors + text).slice(-4000);
-    emit({type: 'diagnostic', text: text.slice(-2000)});
-    if (softDenied(text)) emit({type: 'activity', text: '승인이 필요한 동작을 건너뜀', detail: text.trim().slice(0, 500)});
-  });
-  createInterface({input: child.stdout}).on('line', line => { for (const event of geminiEvents(line, state)) emit(event); });
-  child.on('error', e => finish('failed', e.message));
-  child.on('close', code => {
-    tools?.close();
-    if ((config.conversationHistory || config.contextUpdate) && !stopped && state.result?.status === 'SUCCESS' && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
-    const r = state.result;
-    if (stopped || ['CANCELED', 'INTERRUPTED'].includes(r?.status ?? '')) return finish('stopped');
-    if (r?.status === 'SUCCESS') return finish('completed');
-    finish('failed', r?.error || errors.trim().split('\n').slice(-3).join('\n') || `Gemini 실행이 끝났어요 (코드 ${code}).`);
-  });
+  const waiting: Inbound[] = [];
+  const runningSteps = new Set<unknown>();
+  let conversation = config.resume, current: ChildProcess | undefined, replying = false, interrupting = false, stopped = false;
+
+  const interrupt = (child: ChildProcess) => { child.kill('SIGINT'); setTimeout(() => child.kill(), 3000).unref(); };
+  const takeOver = () => {
+    if (!current || stopped || interrupting || !replying || !waiting.length || runningSteps.size) return;
+    interrupting = true;
+    interrupt(current);
+  };
+  const end = (status: 'completed' | 'failed' | 'stopped', error?: string) => {
+    for (const message of waiting.splice(0)) host.steerAck(message.id, 'defer');
+    return finish(status, error);
+  };
+  const launch = async (text: string, accepted: Inbound[]) => {
+    const tools = offersTools ? await startGeminiTools(appTool) : null;
+    if (stopped) { tools?.close(); return end('stopped'); }
+    const state: GeminiState = {model: config.model, effort: config.effort};
+    let errors = '', ready = false;
+    const child = spawn(agyPath, geminiArgs({...config, resume: conversation}, text, {tools: !!tools}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
+    current = child;
+    interrupting = false;
+    replying = false;
+    child.stderr.on('data', (d: Buffer) => {
+      const output = String(d); errors = (errors + output).slice(-4000);
+      emit({type: 'diagnostic', text: output.slice(-2000)});
+      if (softDenied(output)) emit({type: 'activity', text: '승인이 필요한 동작을 건너뜀', detail: output.trim().slice(0, 500)});
+    });
+    createInterface({input: child.stdout}).on('line', line => {
+      for (const event of geminiEvents(line, state)) {
+        if (event.type === 'session' && typeof event.id === 'string') {
+          conversation = event.id;
+          if (!ready) for (const message of accepted) host.steerAck(message.id, 'received');
+          ready = true;
+        }
+        emit(event);
+      }
+      replying = trackTools(runningSteps, line) || replying;
+      takeOver();
+    });
+    child.on('error', e => { waiting.unshift(...(ready ? [] : accepted)); end('failed', e.message); });
+    child.on('close', code => {
+      tools?.close();
+      runningSteps.clear();
+      if (!ready) waiting.unshift(...accepted);
+      const r = state.result;
+      if (stopped || (!interrupting && ['CANCELED', 'INTERRUPTED'].includes(r?.status ?? ''))) return end('stopped');
+      const succeeded = r?.status === 'SUCCESS';
+      if (ready && waiting.length && (succeeded || interrupting)) {
+        const next = waiting.splice(0);
+        const messages = next.map(message => attachmentText(message.prompt, message.attachments)).join('\n\n');
+        launch(succeeded ? messages : `${CONTINUE}\n\n${messages}`, next).catch(e => end('failed', String(e)));
+        return;
+      }
+      if (succeeded) {
+        if ((config.conversationHistory || config.contextUpdate) && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
+        return end('completed');
+      }
+      end('failed', r?.error || errors.trim().split('\n').slice(-3).join('\n') || `Gemini 실행이 끝났어요 (코드 ${code}).`);
+    });
+  };
+  host.acceptInput = message => { waiting.push(message); takeOver(); };
+  host.stopAgent = () => { stopped = true; if (current) interrupt(current); };
+  host.cleanup = () => { current?.kill(); };
+  await launch(prompt, []);
 }
+
+function trackTools(running: Set<unknown>, line: string): boolean {
+  let step: any;
+  try { step = JSON.parse(line).step_update; } catch { return false; }
+  if (step?.step_type !== 'tool') return step?.step_type === 'agent_response';
+  if (step.state === 'ACTIVE') running.add(step.step_index);
+  else running.delete(step.step_index);
+  return true;
+}
+
+const CONTINUE = '끝낸 일은 반복하지 말고, 새 메시지를 반영해 이어서 하세요.';

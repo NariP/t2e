@@ -580,6 +580,51 @@ fn a_handed_off_task_runs_on_the_tier_the_bot_chose() {
         .is_string());
 }
 #[test]
+fn a_task_runs_on_the_ai_the_user_named_without_changing_the_model_table() {
+    let f = fixture();
+    let preferences = json!({"tierRunners":{"build":"gemini"},"tiers":{"build":{"codex":{"model":"codex-build","effort":"low"}}}});
+    crate::profile::ProfileRoot(f.profile.path().to_owned())
+        .write("preferences", &preferences)
+        .unwrap();
+    let ready = |id: &str| json!({"installed":true,"subscription":id != "claude"});
+    std::fs::write(
+        f.profile.path().join("fixture-engines.json"),
+        json!({"claude":ready("claude"),"codex":ready("codex"),"gemini":ready("gemini")})
+            .to_string(),
+    )
+    .unwrap();
+    let started = std::cell::RefCell::new(vec![]);
+    let note = |effect: Effect| {
+        if let Effect::Start { options, .. } = effect {
+            let runner = serde_json::to_value(&options).unwrap()["runner"].clone();
+            started
+                .borrow_mut()
+                .push((runner, options.model().to_owned()));
+        }
+    };
+    let run = |request: &str, runner: Value, session: Value| {
+        let mut order = json!({"requestId":request,"projectId":f.other,"prompt":"Draw one image","runner":runner});
+        if !session.is_null() {
+            order["sessionId"] = session;
+        }
+        call_noting(&f.db, &f.thread, "bot_run", &order, &note)
+    };
+    let named = run("named", json!("codex"), Value::Null);
+    run("default", Value::Null, Value::Null);
+    let unavailable = run("missing", json!("claude"), Value::Null);
+    let reason = unavailable["error"].as_str().unwrap();
+    assert!(
+        reason.contains("Claude") && reason.contains("Ready: Codex, Gemini"),
+        "{reason}"
+    );
+    assert!(run("unknown", json!("other"), Value::Null)["error"].is_string());
+    assert!(run("again", json!("codex"), named["sessionId"].clone())["error"].is_string());
+    let started = started.borrow();
+    assert_eq!(started.len(), 2);
+    assert_eq!(started[0], (json!("codex"), "codex-build".to_owned()));
+    assert_eq!(started[1].0, json!("gemini"));
+}
+#[test]
 fn a_background_command_this_conversation_started_can_be_stopped() {
     let f = fixture();
     std::fs::write(

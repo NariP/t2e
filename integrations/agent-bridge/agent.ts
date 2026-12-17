@@ -18,7 +18,8 @@ import {isUsageLimit} from './limit-detect.ts';
 import {grant} from './risk.ts';
 import {PROVIDERS,runners,isProvider} from './runners.ts';
 import type {Provider} from './runners.ts';
-import type {Inbound, RunHost, ToolResult} from './run-host.ts';
+import {steerActiveRun} from './run-host.ts';
+import type {Inbound, RunHost, RunnerAdapter, ToolResult} from './run-host.ts';
 import {runClaude} from './run-claude.ts';
 import {runCodex} from './run-codex.ts';
 import {runGemini} from './run-gemini.ts';
@@ -90,7 +91,7 @@ function withBrowserRules(action: string,result: ToolResult): ToolResult{
  browserRulesSent=true;
  return {...result,browserRules:toolHelp("web").instructions};
 }
-let steer: ((message: Inbound) => Promise<void> | void) | undefined;
+let acceptInput: RunHost["acceptInput"];
 const steerAck=(id: string | undefined,status: string)=>emit({type:"steer_ack",id,status});
 let config!: RunConfig,
   stopped = false,
@@ -134,10 +135,10 @@ input.on("line", async (line) => {
       config.catalog = message.type === "catalog";
       config.capabilities = message.type === "capabilities";
       config.limits = message.type === "limits";
-      await (message.type === "start" && config.api ? runApi : run[config.provider as Provider])(host);
+      await (message.type === "start" ? adapter() : adapters[config.provider as Provider]).start(host);
     } else if (message.type === "steer") {
-      if(!steer||finished||stopped)steerAck(message.id,"defer");
-      else try{outcome=null;await steer(message)}catch{steerAck(message.id,"uncertain")}
+      if(!config||finished||stopped)steerAck(message.id,"defer");
+      else try{outcome=null;await adapter().steer(host,message)}catch{steerAck(message.id,"uncertain")}
     } else if (message.type === "tool_result") {
       const id=message.id ?? '';
       const r=appRequests.get(id);if(r){clearTimeout(r.timer);appRequests.delete(id);r.resolve(message.error?{error:message.error}:message.result);}
@@ -185,15 +186,17 @@ const host: RunHost = {
   set stopAgent(fn) { stopAgent = fn; },
   get cleanup() { return cleanup; },
   set cleanup(fn) { cleanup = fn; },
-  get steer() { return steer; },
-  set steer(fn) { steer = fn; },
+  get acceptInput() { return acceptInput; },
+  set acceptInput(fn) { acceptInput = fn; },
   emit, finish, appTool, ask, steerAck, fullContext, cleanEnv, runAbort,
 };
-const run: {readonly [P in Provider]: (host: RunHost) => Promise<void>} = {
-  claude: runClaude,
-  codex: runCodex,
-  gemini: runGemini,
+const adapters: {readonly [P in Provider | 'api']: RunnerAdapter} = {
+  claude: {start: runClaude, steer: steerActiveRun},
+  codex: {start: runCodex, steer: steerActiveRun},
+  gemini: {start: runGemini, steer: steerActiveRun},
+  api: {start: runApi, steer: steerActiveRun},
 };
+const adapter = () => adapters[config.api ? 'api' : config.provider as Provider];
 function fullContext() {
   return composeFullContext(config);
 }

@@ -78,6 +78,10 @@ async fn p71_commands_acknowledge_start_then_drain_in_order_without_overlapping(
         )
         .unwrap();
     };
+    let unfinished = |db: &rusqlite::Connection| {
+        db.query_row("SELECT count(*) FROM followups", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
     let limit = Duration::from_secs(3);
     assert!(start(" ").await.is_err());
     let bad =
@@ -119,12 +123,7 @@ async fn p71_commands_acknowledge_start_then_drain_in_order_without_overlapping(
     assert_eq!(events.recv_timeout(limit).unwrap(), "third");
     release.send(()).unwrap();
     let until = Instant::now() + limit;
-    while !model::followups::list(&db, &thread)
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .is_empty()
-    {
+    while unfinished(&db) > 0 {
         assert!(Instant::now() < until);
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -136,12 +135,7 @@ async fn p71_commands_acknowledge_start_then_drain_in_order_without_overlapping(
     assert_eq!(events.recv_timeout(limit).unwrap(), "fourth");
     release.send(()).unwrap();
     let until = Instant::now() + limit;
-    while !model::followups::list(&db, &thread)
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .is_empty()
-    {
+    while unfinished(&db) > 0 {
         assert!(Instant::now() < until);
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

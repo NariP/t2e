@@ -1340,3 +1340,51 @@ fn two_requests_show_only_current_activities_pairing_by_command_identity() {
         1
     );
 }
+
+#[test]
+fn an_image_the_runner_made_opens_from_the_reply_after_the_profile_is_gone() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let root = fixture.profile.path();
+    let profile = crate::onboarding::profiles::active_profile(root, RunnerId::Gemini).unwrap();
+    let made = profile
+        .dir
+        .join(".gemini/antigravity-cli/brain/talk/apple 1.png");
+    fs::create_dir_all(made.parent().unwrap()).unwrap();
+    fs::write(&made, "apple").unwrap();
+    let link = tauri::Url::from_file_path(&made).unwrap();
+    let events = [
+        json!({"type":"session","id":"talk"}),
+        json!({"type":"message","id":"a","text":format!("Made [apple]({link})")}),
+        json!({"type":"done","status":"completed"}),
+    ];
+    let lines: String = events.iter().map(|event| format!("{event}\n")).collect();
+    fs::write(out.path().join("events"), lines).unwrap();
+    let cmd = fake(out.path(), "IFS= read -r start\ncat \"$OUT/events\"\n");
+    let agent = agent("ask");
+    let reply = run(cmd, &request(&fixture, &agent, RunnerId::Gemini), |_, _| {})
+        .unwrap()
+        .reply;
+    fs::remove_dir_all(&profile.dir).unwrap();
+    let shown = reply
+        .strip_prefix("Made [apple](")
+        .unwrap()
+        .strip_suffix(')')
+        .unwrap();
+    let path = tauri::Url::parse(shown).unwrap().to_file_path().unwrap();
+    let space: String = database(root)
+        .unwrap()
+        .query_row(
+            "SELECT space FROM threads WHERE id=?",
+            [&fixture.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let opened = crate::storage::renderer_files::conversation_media(
+        root,
+        &space,
+        Some(&fixture.thread),
+        path.to_str().unwrap(),
+    );
+    assert_eq!(opened.unwrap(), (b"apple".to_vec(), "image/png"));
+}

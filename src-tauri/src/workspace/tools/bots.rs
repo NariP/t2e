@@ -1,5 +1,12 @@
 use super::{error, Context, Effect, Result, Scope};
-use crate::{organizations::project_git, workspace::model::delegation};
+use crate::{
+    onboarding::RunnerId,
+    organizations::project_git,
+    workspace::model::{
+        delegation,
+        fallback::{self, RunnerReadiness},
+    },
+};
 use serde_json::{json, Value};
 pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
@@ -46,6 +53,42 @@ pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     tx.commit().map_err(error)?;
     Ok(json!({"bots":rows}))
 }
+fn chosen_runner(ctx: &Context, args: &Value) -> Result<Option<RunnerId>> {
+    if args["runner"].is_null() {
+        return Ok(None);
+    }
+    let wanted: RunnerId = args["runner"]
+        .as_str()
+        .and_then(|name| name.parse().ok())
+        .ok_or("runner must be claude, codex or gemini.")?;
+    if !args["sessionId"].is_null() {
+        return Err(
+            "A task keeps its AI. Start a new task without sessionId to use another one.".into(),
+        );
+    }
+    #[cfg(not(test))]
+    let readiness = fallback::LocalRunnerReadiness;
+    #[cfg(test)]
+    let readiness = fallback::TestDefaultReadiness;
+    let ready = |id: RunnerId| readiness.is_ready(Some(ctx.root), id);
+    if ready(wanted) {
+        return Ok(Some(wanted));
+    }
+    let others: Vec<_> = RunnerId::ALL
+        .into_iter()
+        .filter(|id| *id != wanted && ready(*id))
+        .map(|id| id.adapter().label())
+        .collect();
+    Err(format!(
+        "{} is not installed or signed in here. Ready: {}. Tell the user and offer one of those.",
+        wanted.adapter().label(),
+        if others.is_empty() {
+            "none".into()
+        } else {
+            others.join(", ")
+        },
+    ))
+}
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start bot tasks.".into());
@@ -57,6 +100,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     if !["design", "review", "build"].contains(&tier) {
         return Err("tier must be design, review or build.".into());
     }
+    let chosen = chosen_runner(ctx, args)?;
     if let Some(session) = args.get("sessionId") {
         let child = session.as_str().ok_or("Choose a task sessionId.")?;
         let tx =
@@ -105,7 +149,11 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
             thread: child,
             request,
             text: &text,
-            options: ctx.options.fresh().with_tier(ctx.root, tier),
+            options: match chosen {
+                Some(runner) => crate::workspace::Options::builtin(runner)
+                    .apply_tier_for_current_runner(ctx.root, tier),
+                None => ctx.options.fresh().with_tier(ctx.root, tier),
+            },
         });
     }
     let mut result = json!({

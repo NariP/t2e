@@ -22,7 +22,7 @@ pub fn add(db: &Connection, thread: &str, text: &str, options: Options) -> Resul
     Ok(json!({"id":id}))
 }
 pub fn list(db: &Connection, thread: &str) -> Result<Value> {
-    rows(db,&format!("SELECT json_object('id',f.id,'text',f.text,'state',f.state,'error',f.error,'request',{CLIENT_REQUEST}) FROM followups f WHERE f.thread=? ORDER BY f.rank,f.id"),[thread])
+    rows(db,&format!("SELECT json_object('id',f.id,'text',f.text,'state',f.state,'error',f.error,'request',{CLIENT_REQUEST}) FROM followups f WHERE f.thread=? AND NOT(f.state='running' AND EXISTS(SELECT 1 FROM messages m WHERE m.thread=f.thread AND m.role='user' AND m.request={CLIENT_REQUEST})) ORDER BY f.rank,f.id"),[thread])
 }
 pub fn client_request(db: &Connection, thread: &str, request: &str) -> Result<String> {
     let found: Option<String> = db
@@ -108,7 +108,7 @@ pub fn control(
         Control::Delete => {
             super::delegation::close_revision(db, &original, "cancelled")?;
             db.execute(
-                "UPDATE conversation_mail SET state='cancelled' WHERE queue_request=?",
+                "UPDATE conversation_mail SET state='cancelled',closed=unixepoch() WHERE queue_request=?",
                 [original],
             )
             .map_err(error)?;

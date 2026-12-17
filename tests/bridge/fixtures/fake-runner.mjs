@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -101,6 +101,7 @@ function codex() {
     "account/read": () => ({ account: { type: "chatgpt" } }),
     "thread/start": (params) => {
       record({
+        instructions: [params.baseInstructions, params.developerInstructions].join("\n"),
         threadTools: (params.dynamicTools ?? []).map((tool) => tool.name),
         threadActions: params.dynamicTools?.[0]?.inputSchema?.properties?.action?.enum ?? [],
       });
@@ -113,6 +114,10 @@ function codex() {
         notify("item/completed", {
           item: { type: "agentMessage", id: "codex-message", text: "fake reply" },
         });
+        if (process.env.FAKE_IMAGE)
+          notify("item/completed", {
+            item: { type: "imageGeneration", id: "img", savedPath: process.env.FAKE_IMAGE },
+          });
         notify("thread/tokenUsage/updated", {
           tokenUsage: { total: { inputTokens: 3, outputTokens: 2 } },
         });
@@ -154,13 +159,55 @@ function codex() {
   lines.on("close", () => process.exit(0));
 }
 
-function gemini() {
+async function gemini() {
   const usage = { input_tokens: 3, output_tokens: 2 };
+  const resumed = argv.includes("--conversation");
+  const step = (value) => write({ event: "step_update", step_update: value });
+  const tool = (state) =>
+    step({
+      step_type: "tool",
+      step_index: 1,
+      state,
+      tool_name: "run_command",
+      tool_info: { parameters: { CommandLine: "make film" } },
+    });
+  if (resumed && process.env.FAKE_RESUME === "fail") {
+    write({ event: "result", result: { status: "ERROR", error: "fake quota" } });
+    process.exitCode = 3;
+    return;
+  }
+  if (hold && !resumed)
+    process.on("SIGINT", () => {
+      record({ interrupted: true });
+      write({ event: "result", result: { status: "INTERRUPTED" } });
+      process.exit(1);
+    });
   write({ event: "init", conversation_id: "gemini-conversation", init: { model: "fake-model" } });
+  const think = process.env.FAKE_THINK_FILE;
+  while (think && !resumed && !existsSync(think))
+    await new Promise((resolve) => setTimeout(resolve, 20));
   write({
     event: "step_update",
-    step_update: { step_type: "agent_response", step_index: 0, text_delta: "fake reply", usage },
+    step_update: {
+      step_type: "agent_response",
+      step_index: 0,
+      text_delta: resumed ? "resumed reply" : "fake reply",
+      usage,
+    },
   });
+  if (resumed) {
+    write({ event: "result", result: { status: "SUCCESS", response: "resumed reply", usage } });
+    return;
+  }
+  if (process.env.FAKE_TOOL_FILE) {
+    tool("ACTIVE");
+    const timer = setInterval(() => {
+      if (!existsSync(process.env.FAKE_TOOL_FILE)) return;
+      clearInterval(timer);
+      record({ toolDone: true });
+      tool("DONE");
+    }, 20);
+  }
   if (hold) {
     keepAlive();
     return;
@@ -168,4 +215,4 @@ function gemini() {
   write({ event: "result", result: { status: "SUCCESS", response: "fake reply", usage } });
 }
 
-({ claude, codex, gemini })[kind]();
+await { claude, codex, gemini }[kind]();

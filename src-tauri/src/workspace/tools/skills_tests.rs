@@ -79,6 +79,14 @@ fn skills_are_listed_and_read_directly_and_changes_stay_in_scope() {
         .find(|r| r["name"] == "share-preview")
         .unwrap_or_else(|| panic!("{wide}"));
     assert_eq!(found["runner"], "codex");
+    for query in ["share preview", "preivew share skill"] {
+        let near = call(json!({"action":"list","query":query}), true);
+        assert_eq!(near["otherRunners"].as_array().unwrap().len(), 1, "{near}");
+        assert_eq!(near["otherRunners"][0]["name"], "share-preview");
+        assert_eq!(near["skills"], json!([]));
+    }
+    let none = call(json!({"action":"list","query":"unrelated"}), true);
+    assert_eq!(none["otherRunners"], json!([]));
     assert!(std::path::Path::new(found["path"].as_str().unwrap())
         .join("SKILL.md")
         .is_file());

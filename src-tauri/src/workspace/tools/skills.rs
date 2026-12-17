@@ -22,6 +22,26 @@ fn placed(mut row: Value) -> Value {
     row
 }
 
+fn matching(rows: Vec<Value>, query: &str) -> Vec<Value> {
+    let words: Vec<String> = query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty() && *word != "skill")
+        .map(str::to_owned)
+        .collect();
+    if words.is_empty() {
+        return rows;
+    }
+    let hits = |row: &Value| {
+        let name = row["name"].as_str().unwrap_or("").to_lowercase();
+        words.iter().filter(|word| name.contains(*word)).count()
+    };
+    let best = rows.iter().map(hits).max().unwrap_or(0);
+    rows.into_iter()
+        .filter(|row| best > 0 && hits(row) == best)
+        .collect()
+}
+
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let action = args["action"].as_str().unwrap_or("list");
     if matches!(action, "observe" | "proposals" | "verify" | "rank") {
@@ -49,12 +69,16 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let project = scope.project.then(|| scope.space.clone());
     if action == "list" {
         let rows = skills::list_for(&profile, project.clone(), runner.clone())?;
+        let query = args["query"].as_str().unwrap_or("");
         let mut result = json!({"runner": runner});
         if args["runner"].is_null() {
-            let others = skills::elsewhere(&profile, project, &runner, &rows)?;
+            let others = matching(skills::elsewhere(&profile, project, &runner, &rows)?, query);
             result["otherRunners"] = json!(others.into_iter().map(placed).collect::<Vec<_>>());
         }
-        result["skills"] = json!(rows.into_iter().map(placed).collect::<Vec<_>>());
+        result["skills"] = json!(matching(rows, query)
+            .into_iter()
+            .map(placed)
+            .collect::<Vec<_>>());
         return Ok(result);
     }
     if !matches!(action, "read" | "create" | "save" | "enable" | "disable") {

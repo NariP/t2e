@@ -1029,6 +1029,7 @@ pub(crate) fn run_with_tool(
     if let Some(packet) = &handoff {
         payload["conversationHistory"] = json!(packet);
     }
+    let profile_dir = payload["runnerProfileDir"].as_str().map(str::to_owned);
     crate::runner_rpc::subscription_only(&mut cmd);
     let mut child = Process(
         cmd.current_dir(request.cwd)
@@ -1088,6 +1089,18 @@ pub(crate) fn run_with_tool(
     });
     let mut commands = std::collections::HashMap::new();
     let mut transcript = Transcript::default();
+    let made_media = |remote: &str| {
+        let dir = profile_dir.as_deref().map(Path::new)?;
+        let made = request.runner.adapter().made_media(remote);
+        crate::storage::made_media::MadeMedia::new(request.root, request.thread, dir, made)
+    };
+    let mut media = None;
+    let keep = |media: &Option<crate::storage::made_media::MadeMedia>, event: &Value| {
+        let text = event["text"].as_str().unwrap_or("");
+        media
+            .as_ref()
+            .map_or_else(|| text.to_owned(), |m| m.keep(text))
+    };
     let mut usage = Meter::default();
     let mut stopping: Option<Instant> = None;
     let (effect_tx, effect_rx) = mpsc::channel::<OwnedEffect>();
@@ -1119,18 +1132,19 @@ pub(crate) fn run_with_tool(
         match event["type"].as_str().unwrap_or("") {
             "session" if !custom => {
                 if let Some(remote) = event["id"].as_str().filter(|id| !id.is_empty()) {
+                    media = made_media(remote);
                     db.execute("INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,?,?,?) ON CONFLICT(thread) DO UPDATE SET runner=excluded.runner,remote=excluded.remote,profile_id=excluded.profile_id",params![request.thread,name(request.runner),remote,&profile_id]).map_err(|e| e.to_string())?;
                 }
             }
             "message" => {
                 transcript.set(
                     event["id"].as_str().unwrap_or("reply"),
-                    event["text"].as_str().unwrap_or(""),
+                    &keep(&media, &event),
                 );
                 transcript.publish(&mut emit)?;
             }
             "result" => {
-                transcript.result(event["text"].as_str().unwrap_or(""));
+                transcript.result(&keep(&media, &event));
                 transcript.publish(&mut emit)?;
             }
             "approval" => {

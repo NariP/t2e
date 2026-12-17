@@ -1,3 +1,4 @@
+import {pathToFileURL} from 'node:url';
 
 import {toolContent} from './captcha-tools.ts';
 import {executionApproval} from './execution-approval.ts';
@@ -11,6 +12,8 @@ import {attachmentText, codexImages} from "./attachments.ts";
 import {spawn} from "node:child_process";
 import { createInterface } from "node:readline";
 import type {EngineMessage, RunHost} from './run-host.ts';
+const imageLink = (path: string) => pathToFileURL(path).href.replaceAll("(", "%28").replaceAll(")", "%29");
+
 export async function runCodex(host: RunHost) {
   const {emit,appTool,steerAck,finish,ask,fullContext,cleanEnv}=host;
   const config=host.config;
@@ -65,7 +68,7 @@ export async function runCodex(host: RunHost) {
     if(!skill?.path)throw new Error("이 프로젝트에서 사용할 수 있는 스킬이 아닙니다. 목록을 새로고침해 주세요.");
     return [{type:"skill",name:skill.name,path:skill.path}];
   }
-  host.steer=async packet=>{
+  host.acceptInput=async packet=>{
     if(!threadId||!turnId){steerAck(packet.id,"defer");return}
     try{
       await request("turn/steer",{threadId,expectedTurnId:turnId,input:[
@@ -165,6 +168,8 @@ export async function runCodex(host: RunHost) {
       const i = p.item;
       if (i?.type === "agentMessage")
         emit({ type: "message", id: i.id, text: i.text });
+      else if (i?.type === "imageGeneration" && typeof i.savedPath === "string")
+        emit({ type: "message", id: i.id, text: `![이미지](${imageLink(i.savedPath)})` });
       else if (i?.type === "contextCompaction") {emit({type:"activity",text:"대화 최적화 완료",detail:"t2e:compaction:end"});emit({type:"compaction",data:{provider:"codex"}});emit({type:"activity",text:"대화 압축 완료",detail:"Codex contextCompaction"});}
       else if (i?.type === "commandExecution")
         emit({
