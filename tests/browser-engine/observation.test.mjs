@@ -20,18 +20,21 @@ browserTest("compact scope and global challenge", async (f) => {
   assert.ok(JSON.stringify(compact).length < JSON.stringify(full).length);
   assert.equal(local.page.controls.length, 1);
   assert.equal(local.page.text, "Apply");
-  await assert.rejects(
-    f.service.handle({
-      ...f.req,
-      args: { action: "evaluate", revision: local.revision, script: "window.clicked=true" },
-    }),
-    /detail:full/,
-  );
+  const result = await f.service.handle({
+    ...f.req,
+    args: {
+      action: "evaluate",
+      revision: local.revision,
+      script: "return document.querySelector('#work').innerText",
+    },
+  });
+  assert.equal(result.results, "Apply");
+  const refreshed = await scoped(f, { scope: "#work" });
   await f.page.evaluate(
     `document.body.insertAdjacentHTML('beforeend','<input autocomplete=one-time-code>')`,
   );
   await assert.rejects(
-    f.execute(local, [{ op: "click", selector: "#work button" }]),
+    f.execute(refreshed, [{ op: "click", selector: "#work button" }]),
     /Security challenge/,
   );
   assert.equal(await f.page.evaluate("window.clicked"), undefined);

@@ -12,7 +12,17 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { worldOf } from "./isolated-world.mjs";
-import { ValueError, pageFn, pyDumps, releaseRemote, sha256 } from "./runtime.mjs";
+import { inspectReview } from "./review-list.mjs";
+import {
+  Lock,
+  ValueError,
+  pageFn,
+  pyDumps,
+  releaseRemote,
+  setDefault,
+  sha256,
+  timedLock,
+} from "./runtime.mjs";
 
 const WORDS =
   "publish|post|send|submit order|place order|pay|purchase|buy|게시|게시하기|발행|발행하기|보내기|전송|전송하기|결제|결제하기|구매|구매하기|주문하기";
@@ -20,39 +30,16 @@ const FINAL = new RegExp(
   `^(?:${WORDS})(?: (?:now|all|changes|selected))?(?:\\s*\\(?\\d+\\)?(?:개|건)?)?$`,
   "i",
 );
-const REGION = `const region=(button,scope)=>{
-  if(scope){const found=document.querySelectorAll(scope);if(found.length!==1)throw new Error('scope must match one region');return found[0];}
-  return button?.closest('dialog,[role=dialog],[role=alertdialog],form')??document.body;
-};
-const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
-const clean=t=>String(t??'').replace(/\\s+/g,' ').trim();
-const read=(root)=>{
-  const fields=[...root.querySelectorAll('input,textarea,select')].filter(visible)
-    .filter(e=>!['password','checkbox','radio','file','hidden'].includes(e.type))
-    .map(e=>clean(e.tagName==='SELECT'?e.selectedOptions[0]?.text:e.value)).filter(Boolean);
-  const boxes=[...root.querySelectorAll('input[type=checkbox],[role=checkbox]')].filter(visible)
-    .filter(e=>!e.closest('th,[role=columnheader],[role=switch]'));
-  const on=e=>e.checked===true||e.getAttribute('aria-checked')==='true';
-  const declared=[...root.querySelectorAll('[aria-rowcount]')].map(e=>({want:Number(e.getAttribute('aria-rowcount')),have:e.querySelectorAll('[role=row],tr').length}));
-  return {text:clean(root.innerText),fields,boxes:boxes.length,selected:boxes.filter(on).length,
-    mixed:boxes.some(e=>e.indeterminate||e.getAttribute('aria-checked')==='mixed'),
-    hidden:declared.some(d=>d.want>d.have)};
-};`;
-const REVIEW = `(button,scope)=>{${REGION}return read(region(button,scope))}`;
-const VIEW = `(scope)=>{${REGION}return read(region(null,scope))}`;
-const FENCE = `(button,{scope,baseline})=>{${REGION}
-  const root=region(button,scope);let blocked=false,clicked=false;
-  const listener=event=>{
-    if(root.isConnected&&root.contains(button)&&JSON.stringify(read(root))===baseline)clicked=true;
-    else{blocked=true;event.preventDefault();event.stopImmediatePropagation();}
-  };
-  button.addEventListener('click',listener,true);
-  return {result:()=>({blocked,clicked}),remove:()=>button.removeEventListener('click',listener,true)};
+const REVIEW = `(g,a)=>(${inspectReview})(g,a,${shows})`;
+const VIEW = `scope=>{
+  const nodes=scope?document.querySelectorAll(scope):[document.body];
+  if(nodes.length!==1||!nodes[0].getClientRects().length)throw new Error("Expected one visible result. Call snapshot and choose one result row.");
+  const lines=nodes[0].innerText.split(/\\n/u).map(line=>line.replace(/\\s+/g," ").trim()).filter(Boolean);
+  return {text:lines.join(" "),lines,fields:[]};
 }`;
 const LABELS =
-  "e=>{const target=e.closest('button,[role=button],a,[role=menuitem],input[type=submit],input[type=button]')||e;return [(target.getAttribute('aria-label')||target.innerText||target.value||'').trim()]}";
-const FORM_LABELS =
-  "e=>e.form?[...e.form.querySelectorAll('button:not([type=button]),input[type=submit]')].map(b=>(b.getAttribute('aria-label')||b.innerText||b.value||'').trim()):[]";
+  "e=>{const target=e.closest('button,[role=button],a,[role=menuitem],[role=tab],[role=link],input[type=submit],input[type=button],input[type=image]');if(!target||target.matches('[role=tab],[role=menuitem],[role=link],a:not([role=button])'))return [];return [target.getAttribute('aria-label'),target.innerText,target.value].filter(Boolean).map(s=>s.trim())}";
+const FORM_LABELS = `e=>e.form&&!e.closest('[role=tab],[role=menuitem],[role=link]')?[...e.form.querySelectorAll('button:not([type=button]),input[type=submit]')].flatMap(b=>(${LABELS})(b)):[]`;
 const BY_SELECTOR = (fn) =>
   `(a)=>{let found;try{found=document.querySelectorAll(a.selector)}catch{found=[]}if(found.length!==1)throw new Error("Target missing or ambiguous; read a fresh snapshot before executing");return (${fn})(found[0])}`;
 
@@ -85,7 +72,7 @@ function texts(value, name, required) {
     list.length > 30 ||
     list.some((text) => typeof text !== "string" || !clean(text) || text.length > 500)
   )
-    throw new ValueError(`${name} needs 1–30 short texts that are visible on the page`);
+    throw new ValueError(`${name} needs 1–30 visible texts. Call snapshot to check the review`);
   return [...new Set(list.map(clean))];
 }
 
@@ -93,7 +80,7 @@ function region(args) {
   const { scope } = args;
   if (scope === undefined || scope === null) return null;
   if (typeof scope !== "string" || !scope || scope.length > 2000)
-    throw new ValueError("scope must be one observed region selector");
+    throw new ValueError("scope must identify one region. Call snapshot to choose one");
   return scope;
 }
 
@@ -105,37 +92,8 @@ function shows(state, text) {
   return [state.text, ...state.fields].some((value) => whole.test(value));
 }
 
-export async function review(button, args) {
-  const expected = texts(args.expectedText, "expectedText", true);
-  const scope = region(args);
-  const state = await button.evaluate(pageFn(REVIEW), scope);
-  const missing = expected.filter((text) => !shows(state, text));
-  if (missing.length)
-    throw new ValueError(
-      `Not shown next to this button: ${missing.join(" / ")}. Nothing was clicked. Check the review again, or correct expectedText if it was wrong.`,
-    );
-  if (state.mixed)
-    throw new ValueError("The review has a partly selected item. Nothing was clicked.");
-  if (state.boxes) {
-    if (!Number.isInteger(args.selectedCount))
-      throw new ValueError(
-        `This review has ${state.boxes} checkboxes, ${state.selected} selected. Pass selectedCount with the number you intend. Nothing was clicked.`,
-      );
-    if (state.selected !== args.selectedCount)
-      throw new ValueError(
-        `The review has ${state.selected} selected, not ${args.selectedCount}. Select only the intended items first. Nothing was clicked.`,
-      );
-    if (state.hidden)
-      throw new ValueError(
-        "The list declares more rows than it shows. Filter it to the intended items so that every row can be checked. Nothing was clicked.",
-      );
-  }
-  return { expected, scope, baseline: JSON.stringify(state) };
-}
-
 function locked(path, fn) {
   const lock = `${path}.lock`;
-  const started = Date.now();
   for (;;) {
     try {
       mkdirSync(lock);
@@ -148,9 +106,9 @@ function locked(path, fn) {
           continue;
         }
       } catch {}
-      if (Date.now() - started > 10000)
-        throw new ValueError("The publication record is busy; nothing was clicked");
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      throw new ValueError(
+        "The publication record is busy. Call publication_status to check the last attempt.",
+      );
     }
   }
   try {
@@ -162,13 +120,15 @@ function locked(path, fn) {
   }
 }
 
-function withRecord(root, sid, url, fn) {
-  if (!root) throw new ValueError("The publication record is unavailable; nothing was clicked");
+function withRecord(root, sid, url, fn, readOnly = false) {
+  if (!root)
+    throw new ValueError("Publication storage is unavailable. Call status before publishing.");
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const path = join(root, `${sha256(pyDumps([sid, new URL(url).origin]))}.json`);
   return locked(path, () => {
     const data = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
     const value = fn(data);
+    if (readOnly || !Object.keys(data).length) return value;
     const next = `${path}.next`;
     const file = openSync(next, "w", 0o600);
     try {
@@ -183,60 +143,168 @@ function withRecord(root, sid, url, fn) {
 }
 const keyOf = (expected) => sha256(pyDumps([...expected].sort()));
 
-export async function publishOnce(page, button, args, root, sid) {
-  const { expected, scope, baseline } = await review(button, args);
+const clicks = new Map();
+const failure =
+  /\b(?:not published|publish(?:ing)? failed|not sent|send failed|payment failed)\b|(?:게시|발행|전송|결제)\s*(?:실패|되지 않)/iu;
+const uncertain =
+  /\b(?:pending|unknown|scheduled|processing|in review|draft)\b|대기|확인 중|처리 중|예약|초안/iu;
+
+export async function publishOnce(page, button, args, req, guard) {
+  const { publicationRoot: root, sid } = req;
+  const expected = texts(args.expectedText, "expectedText", true);
   const url = page.url();
   const key = keyOf(expected);
-  const mark = (state) =>
-    withRecord(root, sid, url, (data) => {
-      if (state === "attempted" && data[key] === "attempted")
-        throw new ValueError(
-          "This already had a publication attempt without proof of the result. Check it with publication_status; never press it again while the outcome is unknown.",
-        );
-      data[key] = state;
-    });
-  mark("attempted");
-  const fence = await button.evaluateHandle(pageFn(FENCE), { scope, baseline });
-  let outcome;
-  try {
-    await button.click({ timeout: 10000 });
-    outcome = await fence.evaluate((f) => f.result()).catch(() => ({ clicked: true }));
-  } finally {
-    await releaseRemote(fence.evaluate((f) => f.remove()));
-    await releaseRemote(fence.dispose());
-  }
-  if (outcome.blocked || !outcome.clicked) {
-    mark("blocked");
-    throw new ValueError(
-      "The reviewed content changed at the moment of the click, so it was not published. Read the review again.",
+  const account = pyDumps([
+    req.skillContextId ?? req.endpoint,
+    req.browserContextId,
+    new URL(url).origin,
+  ]);
+  const mark = (state, proof) =>
+    withRecord(
+      root,
+      sid,
+      url,
+      (data) => {
+        if (state !== "blocked" && data[key] === "attempted")
+          throw new ValueError(
+            "This already had a publication attempt without proof of the result. Call publication_status before retrying.",
+          );
+        if (state === "checking") return;
+        if (proof) data[`${key}:review`] = proof;
+        data[key] = state;
+      },
+      state === "checking",
     );
+  mark("checking");
+  const { selector, selectedCount, reviewedToEnd } = args;
+  const fence = await guard.evaluateHandle(pageFn(REVIEW), {
+    selector,
+    scope: region(args),
+    expected,
+    selectedCount,
+    reviewedToEnd,
+  });
+  try {
+    const issue = await fence.evaluate((f) => f.error);
+    if (issue) throw new ValueError(issue);
+    const identities = await fence.evaluate((f) => f.identities);
+    const relevant = identities.length ? identities : expected;
+    await button.scrollIntoViewIfNeeded({ timeout: 3000 });
+    const stale = await guard.evaluate(
+      pageFn(`(_,items)=>{
+       const shows=${shows};
+       return document.body.innerText.split(/\\n/u).some(line=>${failure}.test(line)&&items.some(text=>shows({text:line,fields:[]},text)));
+    }`),
+      relevant,
+    );
+    const proof = { identities: relevant.map((text) => sha256(text)), stale };
+    const lock = setDefault(clicks, account, () => new Lock());
+    try {
+      await timedLock(lock, "publicationQueueMs", async () => {
+        const changed = await fence.evaluate((f) => f.arm());
+        if (changed) throw new ValueError(`Review changed. ${changed}`);
+        mark("attempted", proof);
+        let outcome;
+        try {
+          await button.click({ timeout: 2000, noWaitAfter: true });
+          outcome = await fence.evaluate((f) => f.result()).catch(() => ({ clicked: true }));
+        } catch {
+          throw new ValueError(
+            "The click could not be confirmed. Call publication_status before retrying.",
+          );
+        }
+        if (outcome.blocked) {
+          mark("blocked");
+          throw new ValueError(
+            `Reviewed target or selection changed at click. ${outcome.reason || "Call snapshot to check the button."}`,
+          );
+        }
+        if (!outcome.clicked)
+          throw new ValueError("Click result unknown. Call publication_status before retrying.");
+      });
+    } finally {
+      if (!lock.locked) clicks.delete(account);
+    }
+  } finally {
+    await releaseRemote(fence.evaluate((f) => f.remove?.()));
+    await releaseRemote(fence.dispose());
   }
   return {
     state: "attempted_unverified",
     published: false,
     expectedText: expected,
-    next: "A click or a success toast is not proof. Open the place where the result appears and call publication_status with the same expectedText and the evidence you see there.",
+    next: "A click or toast is not proof. Call publication_status with the same expectedText and visible evidence of success or explicit failureEvidence.",
   };
 }
 
 export async function publicationStatus(page, args, root, sid) {
   const expected = texts(args.expectedText, "expectedText", true);
   const evidence = texts(args.evidence, "evidence", false);
-  const state = await page.evaluate(pageFn(VIEW), region(args));
-  const items = (evidence.length ? evidence : expected).map((text) => ({
-    text,
-    visible: shows(state, text),
-  }));
-  const confirmed = evidence.length > 0 && items.every((item) => item.visible);
-  if (confirmed)
+  const failed = texts(args.failureEvidence, "failureEvidence", false);
+  const scope = region(args);
+  let state;
+  try {
+    state = await worldOf(page).evaluate(pageFn(VIEW), scope);
+  } catch {
+    throw new ValueError(
+      "No unique visible result. Call snapshot and choose one result row for publication_status.",
+    );
+  }
+  let requested = expected;
+  if (evidence.length) requested = evidence;
+  if (failed.length) requested = failed;
+  const items = requested.map((text) => ({ text, visible: shows(state, text) }));
+  const visible = state.lines.some((line) =>
+    requested.every((text) => shows({ text: line, fields: [] }, text)),
+  );
+  const identified = expected.some(
+    (text) =>
+      shows(state, text) && requested.some((value) => shows({ text: value, fields: [] }, text)),
+  );
+  let confirmed =
+    evidence.some((text) => !expected.includes(text)) &&
+    visible &&
+    identified &&
+    evidence.length > 0 &&
+    !failed.length &&
+    !failure.test(state.text) &&
+    !uncertain.test(state.text);
+  const rejected =
+    visible &&
+    identified &&
+    scope &&
+    failed.length > 0 &&
+    !evidence.length &&
+    failure.test(failed.join(" ")) &&
+    state.lines.length === 1 &&
+    !uncertain.test(state.text);
+  let retryAllowed = false;
+  if (confirmed || rejected)
     withRecord(root, sid, page.url(), (data) => {
       const key = keyOf(expected);
-      if (data[key] === "attempted") data[key] = "verified";
+      if (data[key] !== "attempted") return;
+      const review = data[`${key}:review`];
+      const identified = expected.filter((text) => review?.identities.includes(sha256(text)));
+      if (identified.some((text) => !shows(state, text))) {
+        confirmed = false;
+        return;
+      }
+      if (confirmed) data[key] = "verified";
+      else {
+        if (!review || review.stale || !identified.length) return;
+        const proof = `${key}:failure`;
+        const stamp = keyOf(failed);
+        if (data[proof] === stamp) return;
+        data[proof] = stamp;
+        data[key] = "failed";
+        retryAllowed = true;
+      }
     });
   return {
     confirmed,
+    retryAllowed,
     items,
     guidance:
-      "confirmed needs evidence: text that appears only after success, such as the item with its live status in the list. Draft, scheduled, in review or missing is not published.",
+      "Call publication_status on one result row with the item and explicit success evidence or failureEvidence. Never retry an unknown outcome.",
   };
 }
