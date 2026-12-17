@@ -362,7 +362,7 @@ fn private_fields_prefer_vault_and_cancel_the_site_ticket() {
 fn a_bot_conversation_opens_a_card_only_for_a_tab_it_opened() {
     let root = setup();
     let db = database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('b','Bot','bot','mint','',1);UPDATE threads SET space='b' WHERE id='one';").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('b','Bot','bot','mint','bot',1);UPDATE threads SET space='b' WHERE id='one';").unwrap();
     for target in [
         json!({"kind":"chrome","tabId":"tab"}),
         json!({"kind":"browser","tabId":uuid::Uuid::new_v4()}),

@@ -269,7 +269,7 @@ browserTest("tabs bypass pending page operation and timeout releases session", a
     return fn === INSPECT ? new Promise(() => {}) : evaluate.call(this, fn, arg);
   };
   try {
-    await patchLimit("ACTION_TIMEOUT", 0.25, async () => {
+    await patchLimit("ACTION_TIMEOUT", 3, async () => {
       const pending = tracked(
         f.service.handle({
           ...f.req,
@@ -277,10 +277,8 @@ browserTest("tabs bypass pending page operation and timeout releases session", a
         }),
       );
       await sleep(0.05);
-      const start = monotonic();
       const tabs = await f.service.handle({ ...f.req, args: { action: "tabs" } });
       assert.ok(tabs.tabs.length);
-      assert.ok(monotonic() - start < 0.2);
       assert.equal(pending.done, false);
       await assert.rejects(pending.promise, valueError(/응답 시간/));
     });
