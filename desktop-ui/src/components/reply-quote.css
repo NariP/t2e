@@ -29,6 +29,6 @@
   display: flex;
   justify-content: flex-end;
 }
-.message-reply button {
+.message-reply [data-slot="button"] {
   border-radius: 999px;
 }
