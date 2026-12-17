@@ -52,6 +52,7 @@ import { RemoteNavigation } from "./remote-navigation";
 import { type Outgoing, RemoteOutgoingMessage } from "./remote-outgoing-message";
 import { RemoteTranscript } from "./remote-transcript";
 import { ResumeSessionPicker } from "./resume-session-picker";
+import { RemoteTodayDrawers } from "./today-briefing-popover";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -779,6 +780,9 @@ export default function RemoteApp() {
     return (
       <div className="remote-compose-dock">
         <CompactionNotice session={session} />
+        {project?.assistant && !botChat && (
+          <RemoteTodayDrawers readOnly={!identity.execute} sessionId={sessionId} />
+        )}
         {session && project?.org && !project.assistant && (
           <ConversationStrip
             key={session.id}

@@ -95,7 +95,10 @@ async function today(t: TestContext, status: string) {
     view.doc.defaultView.unmount();
     view.close();
   });
-  await view.find(() => view.doc.querySelector(".today-briefing-bar"), "Today conversation");
+  await view.find(
+    () => view.doc.querySelector(".is-conversation .today-briefing-bar"),
+    "Today conversation",
+  );
   return view.doc;
 }
 
