@@ -16,6 +16,46 @@
     ]
   },
   {
+    "suite": "node",
+    "file": "tests/factory/test-batches.test.mjs",
+    "name": "the test runner isolates shared resources and runs timing tests after parallel files",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/staged-check.test.mjs",
+    "name": "the commit check formats the index and preserves partially staged files",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verify-changed.test.mjs",
+    "name": "changed verification follows bundle aliases, text reads and spawned scripts",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verify-changed.test.mjs",
+    "name": "global and unresolved dependencies fall back to every test",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verification.test.mjs",
+    "name": "the release verifier stops before build and tests when a preflight check fails",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
     "suite": "check",
     "file": "integrations/chrome-host/Cargo.toml",
     "name": "cargo clippy --locked --all-targets --manifest-path integrations/chrome-host/Cargo.toml -- -D warnings",

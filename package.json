@@ -23,6 +23,7 @@
     "build": "node scripts/build.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm compiler:report && pnpm test",
     "verify": "node scripts/verification.mjs verify",
+    "verify:changed": "node scripts/verify-changed.mjs",
     "dev:profile": "node scripts/dev-profile.mjs",
     "lint:architecture": "node scripts/architecture.mjs && node scripts/desktop-ui-guards.mjs && node scripts/dom-assertion-guard.mjs && node scripts/spec-gate.mjs",
     "perf:contracts": "node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/browser-engine/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node --import ./tests/fixtures/network-guard.mjs --test tests/performance/*.test.mjs && node scripts/toolchain.mjs cargo test --locked --manifest-path src-tauri/Cargo.toml --lib performance_contract",

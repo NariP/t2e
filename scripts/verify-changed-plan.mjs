@@ -1,0 +1,167 @@
+import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { dirname, extname, posix } from "node:path";
+
+export const manifests = [
+  "src-tauri/Cargo.toml",
+  "integrations/chrome-host/Cargo.toml",
+  "integrations/worker/Cargo.toml",
+  "quality/rust-properties/Cargo.toml",
+];
+
+export const gitPaths = (...args) =>
+  execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 })
+    .split("\0")
+    .filter(Boolean);
+
+export const nodeTestPath =
+  /^(?:tests\/|desktop-ui\/(?:tests|src\/lib)\/|addons\/[^/]+\/tests\/).+\.test\.(?:mjs|ts|js)$/u;
+const sourcePath = /\.(?:[cm]?[jt]sx?|css|html|json|sql|rs|toml|yml|yaml|md|txt|patch)$/u;
+const scriptPath = /\.(?:[cm]?[jt]sx?|css|html)$/u;
+const globalInputs = [
+  /^tests\/(?:fixtures|support)\//u,
+  /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|Cargo\.lock|schema\.sql|core-tools\.json)$/u,
+  /(?:^|\/)(?:vite\.config|tsconfig|biome|build|tauri\.conf)\.[^/]+$/u,
+  /^scripts\/(?:verification|verify-changed[^/]*|test(?:-[^/]*)?|toolchain|source-snapshot|react-compiler|node-reporter)\.mjs$/u,
+  /^tests\/desktop\/(?:app|fixture-host|dom-fixture|wait-scale)\.mjs$/u,
+];
+
+export async function readPlanningSources() {
+  const files = new Set(gitPaths("ls-files", "--cached", "--others", "--exclude-standard", "-z"));
+  const entries = [...files].filter((file) => sourcePath.test(file));
+  return new Map(
+    await Promise.all(
+      entries.map(async (file) => [file, scriptPath.test(file) ? await readSource(file) : ""]),
+    ),
+  );
+}
+
+async function readSource(file) {
+  try {
+    return await readFile(file, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return "";
+  }
+}
+
+function pathIndex(sources) {
+  const names = new Map();
+  for (const file of sources.keys()) {
+    const name = posix.basename(file);
+    const paths = names.get(name) ?? [];
+    paths.push(file);
+    names.set(name, paths);
+  }
+  return names;
+}
+
+function links(file, source, sources, names) {
+  const deps = new Set();
+  const candidates = source.matchAll(/["'`]([@.\w][@\w./-]{1,250})["'`]/gu);
+  for (const [, raw] of candidates) {
+    if (raw === "desktop-ui/src/bootstrap.ts" && file === "tests/desktop/dom-fixture.mjs") continue;
+    const local = raw.startsWith("@/") ? `desktop-ui/src/${raw.slice(2)}` : raw;
+    for (const base of ["", dirname(file), "desktop-ui/src"]) {
+      const path = posix.normalize(posix.join(base, local));
+      for (const end of [
+        "",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".js",
+        "/index.ts",
+        "/index.tsx",
+        "/index.mjs",
+      ]) {
+        if (sources.has(path + end)) deps.add(path + end);
+      }
+    }
+    if (extname(local) && !local.startsWith("../")) {
+      for (const match of names.get(posix.basename(local)) ?? []) {
+        if (match.endsWith(`/${local}`)) deps.add(match);
+      }
+    }
+  }
+  if (/import\s*\{[^}]*\bbuildDesktop\b[^}]*\}\s*from/u.test(source)) {
+    deps.add("desktop-ui/src/bootstrap.ts");
+  }
+  if (file === "tests/desktop/p5-ui-computer-use-smoke.test.mjs")
+    deps.add("desktop-ui/src/bootstrap.ts");
+  if (file === "tests/kit/chrome-control.test.mjs")
+    deps.add("integrations/browser-engine/src/worker.mjs");
+  if (file === "tests/kit/coexistence.test.mjs")
+    deps.add("integrations/chrome-extension/build.mjs");
+  if (source.includes("fixture-host.mjs")) deps.add("src-tauri/Cargo.toml");
+  if (source.includes("mountScreen(") && source.includes("render-harness.mjs"))
+    deps.add("scripts/react-compiler.mjs");
+  return deps;
+}
+
+function impacted(reversed, origin) {
+  const seen = new Set([origin]);
+  const pending = [origin];
+  for (const path of pending) {
+    for (const parent of reversed.get(path) ?? []) {
+      if (seen.has(parent)) continue;
+      seen.add(parent);
+      pending.push(parent);
+    }
+  }
+  return seen;
+}
+
+function crateScope(changes, global) {
+  if (global || changes.some((file) => file.startsWith("vendor/agent-kit-task-queue/"))) {
+    return manifests;
+  }
+  return manifests.filter((manifest) =>
+    changes.some((file) => file.startsWith(`${dirname(manifest)}/`)),
+  );
+}
+
+export function changedTestPlan(sources, files, changes) {
+  const reversed = new Map();
+  const names = pathIndex(sources);
+  for (const [file, source] of sources) {
+    if (!source) continue;
+    for (const dep of links(file, source, sources, names)) {
+      const parents = reversed.get(dep) ?? new Set();
+      parents.add(file);
+      reversed.set(dep, parents);
+    }
+  }
+  const globalFile = changes.find((file) => globalInputs.some((pattern) => pattern.test(file)));
+  const crates = crateScope(changes, globalFile);
+  const related = new Map();
+  let unresolved;
+  for (const change of changes) {
+    const paths = impacted(reversed, change);
+    for (const manifest of crates) {
+      if (change.startsWith(`${dirname(manifest)}/`))
+        for (const file of impacted(reversed, manifest)) paths.add(file);
+    }
+    for (const file of files) {
+      if (paths.has(file)) related.set(file, [...(related.get(file) ?? []), change]);
+    }
+    if (!/\.md$/u.test(change) && !files.some((file) => paths.has(file)) && !reversed.has(change))
+      unresolved ??= change;
+  }
+  const fallback = globalFile
+    ? `shared input ${globalFile}`
+    : unresolved && `unresolved input ${unresolved}`;
+  return {
+    changes,
+    crates:
+      unresolved && /\.(?:rs|toml|sql)$/u.test(unresolved) && !crates.length ? manifests : crates,
+    tests: files.map((file) => {
+      const paths = related.get(file) ?? [];
+      return {
+        file,
+        run: Boolean(fallback || paths.length),
+        paths,
+        reason: fallback || (paths.length ? paths.join(", ") : "no detected changed dependency"),
+      };
+    }),
+  };
+}

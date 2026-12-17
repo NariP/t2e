@@ -8,7 +8,9 @@ import { discoverNodeTests, selectedTests, testBatches } from "./test-batches.mj
 import { testPacing } from "./test-load.mjs";
 import { openRun, saveSuite, summarize } from "./verification.mjs";
 
-const tests = selectedTests(await discoverNodeTests(), process.argv.slice(2));
+const args = process.argv.slice(2);
+const prepare = args[0] === "--prepare";
+const tests = selectedTests(await discoverNodeTests(), args.slice(prepare ? 1 : 0));
 if (!tests.length) throw Error("No tests discovered");
 const run = await openRun();
 const rows = [];
@@ -17,6 +19,25 @@ let problem = null;
 const root = await mkdtemp(join(tmpdir(), "t2e-test-build-"));
 try {
   const env = { ...process.env, T2E_TEST_REPO_ROOT: process.cwd() };
+  if (prepare) {
+    const inputs = new Map([
+      ["tests/desktop/dev-servers.test.mjs", "integrations/agent-bridge/build.mjs"],
+      ["tests/kit/chrome-control.test.mjs", "integrations/browser-engine/build.mjs"],
+      ["tests/kit/coexistence.test.mjs", "integrations/chrome-extension/build.mjs"],
+    ]);
+    const builds = [...new Set(tests.map((file) => inputs.get(file)).filter(Boolean))].map(
+      (file) => [process.execPath, file],
+    );
+    if (tests.includes("tests/desktop/p5-ui-computer-use-smoke.test.mjs")) {
+      env.T2E_TEST_WEB_DIST = join(root, "web");
+      builds.push(["pnpm", "exec", "vite", "build", "--outDir", env.T2E_TEST_WEB_DIST]);
+    }
+    for (const [command, ...argv] of builds) {
+      const result = spawnSync(command, argv, { env, stdio: "inherit" });
+      if (result.status !== 0) throw result.error ?? Error(`${argv.join(" ")} failed`);
+    }
+  }
+
   if (tests.some((file) => /^tests\/(desktop|performance|onboarding|backend)\//u.test(file))) {
     const ui = join(root, "desktop.js");
     await writeFile(ui, await buildDesktop());

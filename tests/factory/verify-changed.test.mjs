@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { changedTestPlan } from "../../scripts/verify-changed-plan.mjs";
+
+const sources = new Map([
+  ["desktop-ui/src/view.tsx", 'import "./theme.css";'],
+  ["desktop-ui/src/theme.css", ""],
+  ["scripts/render.mjs", 'import "@/view";'],
+  ["tests/render.test.mjs", 'spawn("node", ["scripts/render.mjs"]);'],
+  ["tests/style.test.mjs", 'readFile(new URL("../desktop-ui/src/theme.css", import.meta.url));'],
+  ["tests/unrelated.test.mjs", ""],
+  ["tests/rust-fixture.test.mjs", 'import "./desktop/fixture-host.mjs";'],
+  ["tests/desktop/fixture-host.mjs", ""],
+  ["src-tauri/src/lib.rs", ""],
+]);
+const tests = [...sources.keys()].filter((file) => file.endsWith(".test.mjs"));
+
+test("changed verification follows bundle aliases, text reads and spawned scripts", () => {
+  const plan = changedTestPlan(sources, tests, ["desktop-ui/src/theme.css"]);
+  assert.deepEqual(
+    plan.tests.filter(({ run }) => run).map(({ file }) => file),
+    ["tests/render.test.mjs", "tests/style.test.mjs"],
+  );
+  assert.equal(plan.tests[0].paths[0], "desktop-ui/src/theme.css");
+  assert.deepEqual(plan.crates, []);
+});
+
+test("global and unresolved dependencies fall back to every test", () => {
+  for (const change of ["pnpm-lock.yaml", "tests/support/ui.mjs", "desktop-ui/src/unmapped.ts"]) {
+    assert.ok(changedTestPlan(sources, tests, [change]).tests.every(({ run }) => run));
+  }
+  const plan = changedTestPlan(sources, tests, ["src-tauri/src/lib.rs"]);
+  assert.deepEqual(plan.crates, ["src-tauri/Cargo.toml"]);
+  assert.ok(plan.tests.find(({ file }) => file === "tests/rust-fixture.test.mjs").run);
+});
+
+test("edits to test files select the tests themselves", () => {
+  const plan = changedTestPlan(sources, tests, ["tests/unrelated.test.mjs"]);
+  assert.deepEqual(
+    plan.tests.filter(({ run }) => run).map(({ file }) => file),
+    ["tests/unrelated.test.mjs"],
+  );
+});

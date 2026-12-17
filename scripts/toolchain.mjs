@@ -12,11 +12,13 @@ import {
 } from "./verification.mjs";
 
 import { locateRustSources } from "./source-snapshot.mjs";
+import { manifests as crates } from "./verify-changed-plan.mjs";
+
 const [command, ...args] = process.argv.slice(2);
 const env = {
   ...process.env,
   CARGO_TERM_COLOR: "never",
-  ...(command === "verify" || command === "test-records"
+  ...(["verify", "verify-crates", "test-records"].includes(command)
     ? { CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? "0" }
     : {}),
   PATH: [process.env.PATH, join(homedir(), ".cargo", "bin")].join(delimiter),
@@ -51,24 +53,21 @@ if (
   if (process.platform === "darwin") flags.push("-C", "link-arg=-Wl,-S");
   env.CARGO_ENCODED_RUSTFLAGS = flags.join("\x1f");
 }
-const crates = [
-  "src-tauri/Cargo.toml",
-  "integrations/chrome-host/Cargo.toml",
-  "integrations/worker/Cargo.toml",
-  "quality/rust-properties/Cargo.toml",
-];
+const selectedCrates = command === "verify-crates" ? args : crates;
+if (selectedCrates.some((manifest) => !crates.includes(manifest)))
+  throw Error("Unknown Rust crate");
 const cargo = (manifest, ...flags) => ["cargo", ...flags, "--manifest-path", manifest];
 let checks = [];
 if (command === "format") checks = crates.map((m) => cargo(m, "fmt", "--check"));
-if (command === "verify") {
-  checks = crates.map((m) => [
+if (["verify", "verify-crates"].includes(command)) {
+  checks = selectedCrates.map((m) => [
     ...cargo(m, "clippy", "--locked", "--all-targets"),
     "--",
     "-D",
     "warnings",
   ]);
 }
-const record = ["format", "verify", "test-records"].includes(command);
+const record = ["format", "verify", "verify-crates", "test-records"].includes(command);
 function cargoFailure(exit, signal, out) {
   if (signal) return String(signal);
   if (!exit) return null;
@@ -146,8 +145,8 @@ for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
     if (!record || command === "format") break;
   }
 }
-if (command === "verify" || command === "test-records") {
-  for (const manifest of crates) {
+if (["verify", "verify-crates", "test-records"].includes(command)) {
+  for (const manifest of selectedCrates) {
     const code = await rustTests(manifest, run);
     if (code) process.exitCode = code;
   }

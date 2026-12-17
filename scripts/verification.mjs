@@ -327,6 +327,23 @@ if (import.meta.main) {
       sourceSha256: end.sourceSha256,
       changedWhileRunning,
     });
+    try {
+      const changed = await readJson(join(base, "changed", `${end.sourceSha256}.json`));
+      const fullNode = await readJson(join(run.dir, "node.json"));
+      const skipped = [
+        ...new Set(
+          fullNode.rows
+            .filter((row) => row.status === "failed" && !changed.selected.includes(row.file))
+            .map((row) => row.file),
+        ),
+      ];
+      for (const file of skipped)
+        console.error(
+          `verify:changed missed ${file}. Check dependencies from: ${changed.changes.join(", ")}`,
+        );
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
     const invalid = summary.records.filter((r) => r.status !== "passed" && r.status !== "unmapped");
     if (invalid.length) console.error(invalid.map((r) => `${r.id} ${r.status}`).join("\n"));
     console.log(`Source verification: ${join(run.dir, "summary.json")}`);
