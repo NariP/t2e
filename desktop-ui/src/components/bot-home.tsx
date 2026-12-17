@@ -25,6 +25,7 @@ import {
   lazy,
   useEffect,
   useEffectEvent,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -39,6 +40,7 @@ import { CopyIdButton } from "./copy-id-button";
 import { Timed } from "./render-probe";
 import { NoticeChatCard } from "./today-notices";
 import { Button } from "./ui/button";
+import { useFailureToast } from "./ui/toast";
 import { useWorkbench } from "./workbench";
 import "./bots.css";
 const ProjectWorkspace = lazy(() =>
@@ -95,6 +97,7 @@ export function BotHome({
     [bot, data.sessions],
   );
   const [error, setError] = useState("");
+  useFailureToast(`bot-${useId()}`, error, "봇 설정을 저장하지 못했어요.");
   const [chatId, setChatId] = useState("");
   const panel = useWorkbench();
   const panelScope = panel.scope;
@@ -264,11 +267,6 @@ export function BotHome({
                   writeStoredJson("t2e.soul-change-acked", next);
                 }}
               />
-            )}
-            {error && (
-              <p role="alert" className="workspace-error bot-home-error">
-                {error}
-              </p>
             )}
             <BotNextApproval bot={bot} canExecute={canExecute} />
             {sessionId && (chat || remoteWorkspace) ? (

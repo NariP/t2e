@@ -55,7 +55,7 @@ import { useAppToolEvents } from "@/lib/use-app-tool-events";
 import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
 import {
   type DraftAttachment,
@@ -68,6 +68,7 @@ import { ProjectArtifacts } from "./project-artifacts";
 import { Timed } from "./render-probe";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
+import { useFailureToast } from "./ui/toast";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { useWorkbench } from "./workbench";
 
@@ -552,6 +553,7 @@ export function ProjectWorkspace({
     (a, b) => paused || sameList(a, b),
   );
   const runError = useRunError(session?.id);
+  useFailureToast(`workspace-${useId()}`, error || runError.reason, "대화 작업을 마치지 못했어요.");
   const submission = useSubmittedDraft(draftKey, landing);
   if (awaiting !== submission.pending.length > 0) setAwaiting(submission.pending.length > 0);
   const follow = useTranscriptFollow(
@@ -857,11 +859,6 @@ export function ProjectWorkspace({
         )}
 
         {route.error && <p role="alert">{route.error}</p>}
-        {(error || runError.reason) && (
-          <div role="alert" className="workspace-error">
-            {error || runError.reason}
-          </div>
-        )}
         <div className="work-layout">
           <div className="workspace-toolbar" hidden={compact}>
             {projects.length > 0 && (

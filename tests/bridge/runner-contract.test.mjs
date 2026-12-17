@@ -382,3 +382,31 @@ for (const kind of runners)
     await run.wait((event) => event.type === "done", "done");
     assert.ok(JSON.stringify(run.records()).includes("before saying it is missing"));
   });
+
+test("gemini: a command it skipped is asked about, then only that command is allowed and the run continues", async (t) => {
+  const run = launch("gemini", { env: { FAKE_DENY: "1" } });
+  t.after(run.kill);
+  const asked = await run.wait((event) => event.type === "approval", "approval");
+  assert.equal(asked.kind, "permission");
+  assert.match(asked.details, /make film/);
+  run.send({ type: "answer", id: asked.id, allow: true });
+  const done = await run.wait((event) => event.type === "done", "done");
+  assert.equal(done.status, "completed");
+  assert.equal(run.events.findLast((event) => event.type === "message").text, "resumed reply");
+  const [first, second] = run.records().filter((entry) => entry.argv);
+  const allowed = (entry) =>
+    JSON.parse(entry.argv[entry.argv.indexOf("--settings") + 1]).permissions.allow;
+  assert.deepEqual(allowed(first), ["mcp(t2e/*)"]);
+  assert.deepEqual(allowed(second), ["mcp(t2e/*)", "command(make film)"]);
+});
+
+test("gemini: a refused command ends with a plain answer instead of an empty one", async (t) => {
+  const run = launch("gemini", { env: { FAKE_DENY: "1" } });
+  t.after(run.kill);
+  const asked = await run.wait((event) => event.type === "approval", "approval");
+  run.send({ type: "answer", id: asked.id, allow: false });
+  const done = await run.wait((event) => event.type === "done", "done");
+  assert.equal(done.status, "completed");
+  assert.match(run.events.findLast((event) => event.type === "message").text, /실행하지 않았어요/);
+  assert.equal(run.records().filter((entry) => entry.argv).length, 1);
+});
