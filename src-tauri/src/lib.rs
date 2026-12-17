@@ -1,4 +1,5 @@
 pub mod agent_desktop;
+pub mod app_menu;
 pub mod artifacts;
 pub mod browser;
 pub mod changes;

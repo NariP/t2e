@@ -47,6 +47,8 @@ fn main() {
         .manage(t2e::external_logs::Monitor::default())
         .manage(t2e::desktop_pet::Pet::default())
         .manage(remote::Remote::shared().clone())
+        .menu(t2e::app_menu::build)
+        .on_menu_event(|app, event| t2e::app_menu::handle(app, &event))
         .setup(|app| {
             storage::attach_updater(app.handle().clone());
             let path = dev::profile_path(
