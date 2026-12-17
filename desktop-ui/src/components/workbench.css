@@ -184,3 +184,73 @@
 .workbench.panel-expanded > .workbench-panel > .workbench-resizer {
   display: none;
 }
+
+@media (max-width: 800px) {
+  .workbench-panel {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    z-index: 45;
+  }
+  .workbench-resizer {
+    display: none;
+  }
+  .workbench-main {
+    width: 100%;
+  }
+}
+
+.workbench:has(.compact-shell) {
+  background: var(--canvas);
+}
+.workbench-main:has(.compact-shell) {
+  overflow: hidden;
+}
+.workbench-main .compact-shell {
+  height: 100dvh;
+  min-height: 0;
+  background: var(--canvas);
+}
+.workbench:has(> .panel-reopen) .compact-shell .main-shell > .topbar {
+  padding-right: calc(8px + var(--icon-cell) + var(--icon-group));
+}
+.workbench:has(.compact-shell) > .panel-reopen {
+  z-index: 46;
+  top: 6px;
+  right: 8px;
+}
+:root[data-window-chrome="macos-overlay"] .workbench:has(.compact-shell) > .panel-reopen {
+  top: 2px;
+}
+@media (min-width: 701px) {
+  .workbench:has(.compact-shell) {
+    --sidebar-size: 44px;
+  }
+  .workbench:has(.compact-shell) > .workbench-panel {
+    margin: 40px 4px 4px 0;
+    height: calc(100dvh - 44px);
+    border: 1px solid var(--canvas-border);
+    border-radius: 14px;
+    box-shadow: var(--shadow-canvas);
+  }
+  .workbench:has(.compact-shell) > .workbench-panel > .workbench-tabs {
+    height: 38px;
+    border-radius: 14px 14px 0 0;
+    overflow: hidden;
+  }
+  .workbench:has(.compact-shell) > .workbench-panel > .workbench-tab-body {
+    border-radius: 0 0 14px 14px;
+  }
+  .workbench.panel-expanded:has(.compact-shell) > .workbench-panel {
+    margin: 40px 4px 4px 8px;
+    height: calc(100dvh - 44px);
+    width: calc(100% - 12px);
+  }
+}
+@media (max-width: 700px) {
+  .workbench:has(.compact-shell) > .workbench-panel {
+    top: 40px;
+    height: calc(100dvh - 40px);
+  }
+}

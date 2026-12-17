@@ -197,3 +197,22 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+
+@media (min-width: 701px) {
+  .compact-shell.icon-rail .rail-bot-count {
+    top: -1px;
+    right: -1px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 2px;
+    font-size: 9px;
+  }
+  .compact-shell.icon-rail .rail-bot {
+    width: 36px;
+    height: 36px;
+  }
+  .compact-shell.icon-rail .rail-bot-more-chip {
+    width: 26px;
+    height: 26px;
+  }
+}

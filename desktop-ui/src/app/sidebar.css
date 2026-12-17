@@ -95,20 +95,9 @@
   .sidebar-collapsed .main-shell {
     margin-left: 72px;
   }
-  .sidebar-collapsed .brand {
-    padding: 0 0 24px;
-    justify-content: center;
-  }
-  .sidebar-collapsed .brand > :is(div, [data-block="div"]),
   .sidebar-collapsed .nav-item kbd,
-  .sidebar-collapsed .nav-item > :is(span, [data-inline="span"]),
-  .sidebar-collapsed .profile > :is(div, [data-block="div"]) {
+  .sidebar-collapsed .nav-item > :is(span, [data-inline="span"]) {
     display: none;
-  }
-  .sidebar-collapsed .profile {
-    flex-direction: column;
-    margin: 12px -10px 0;
-    padding: 14px 0;
   }
 }
 @media (max-width: 700px) {
@@ -119,16 +108,6 @@
 .sidebar-toggle:focus-visible {
   outline: 2px solid var(--foreground);
   outline-offset: 2px;
-}
-@media (min-width: 701px) {
-  .sidebar-collapsed .sidebar-heading {
-    flex-direction: column;
-    gap: 10px;
-    padding-bottom: 18px;
-  }
-  .sidebar-collapsed .sidebar-heading .brand {
-    padding: 0;
-  }
 }
 .sidebar {
   padding-top: 12px;
@@ -156,10 +135,6 @@
     z-index: 50;
     border: 0;
   }
-  .sidebar.open .sidebar-heading {
-    padding-bottom: 16px;
-    flex-shrink: 0;
-  }
   .mobile-menu-close {
     display: grid;
     place-items: center;
@@ -172,19 +147,12 @@
     display: none;
   }
 }
-@media (min-width: 701px) {
-  .sidebar-collapsed .sidebar-heading {
-    gap: 0;
-    padding-bottom: 16px;
-  }
-}
 .sidebar,
 .main-shell {
   transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), margin-left 220ms
     cubic-bezier(0.22, 1, 0.36, 1), padding 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.sidebar .nav-item,
-.sidebar .brand {
+.sidebar .nav-item {
   white-space: nowrap;
 }
 .sidebar-navigation {
@@ -227,11 +195,22 @@
     animation: none;
   }
 }
-@media (min-width: 701px) {
-  .sidebar-collapsed .brand-lockup {
-    display: none;
-  }
-  .sidebar-collapsed .brand-compact {
-    display: block;
-  }
+
+.compact-shell .sidebar-navigation {
+  margin-top: -7px;
+}
+.compact-shell .sidebar .sidebar-secondary-nav {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: var(--icon-group);
+}
+.compact-shell .sidebar-bottom {
+  gap: 4px;
+}
+.compact-shell .sidebar-bottom .nav-item {
+  margin-inline: auto;
+}
+.compact-shell .sidebar-navigation > .nav-item,
+.compact-shell .sidebar-bottom > .nav-item + .nav-item {
+  margin-top: 4px;
 }
