@@ -104,6 +104,10 @@ const SAMPLES = {
   "t2e-chrome-import": { valid: "{}", invalid: null },
   "t2e-browser-request": { valid: json({ url: "https://example.invalid" }), invalid: null },
   "t2e-storage": { valid: ticket, invalid: [json({ ticket: "ticket-1", extra: 1 }), "code"] },
+  "t2e-workflow": {
+    valid: id("f5035e19-b4f1-4606-b5d0-4cf8d15aa8b1"),
+    invalid: [id(""), "unreadable"],
+  },
   "t2e-confirm": { valid: ticket, invalid: [json({ ticket: "" }), "code"] },
   "t2e-connector-draft": { valid: id("draft-1"), invalid: [json({ id: "draft-1", x: 1 }), "code"] },
   "t2e-addon-draft": {

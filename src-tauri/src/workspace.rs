@@ -434,6 +434,7 @@ fn execute_agent(
             notify: &|effect| match effect {
                 tools::Effect::Drain(thread) => schedule_drain(app, thread.to_owned()),
                 tools::Effect::Routines => crate::routines::start(app, root),
+                tools::Effect::Workflows => tools::workflows::start(app, root),
                 tools::Effect::Start {
                     thread,
                     request,

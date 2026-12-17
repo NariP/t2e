@@ -855,7 +855,7 @@ mod tests {
             ("allSettled", "success", false),
             ("failFast", "success", false),
             ("failFast", "failed", true),
-            ("any", "failed", false),
+            ("any", "failed", true),
             ("any", "success", true),
         ] {
             let receipt = wait(policy, first, until);

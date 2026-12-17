@@ -1,6 +1,6 @@
-import { optionalSync } from "./error-text.ts";
 import { tierLabel } from "./model-tiers.ts";
 import type { Plan } from "./plan-view";
+import { activityText } from "./task-now.ts";
 import { taskTitle } from "./task-title.ts";
 import type { Session } from "./workspace";
 
@@ -91,6 +91,11 @@ const HEAD =
   /^(저장소|범위|근거|배경|주의|참고|목표|맥락|조건|규칙|tier|모델)\s*(\([^)]*\))?\s*[:：]/;
 const LEAD =
   /^(사용자\s*(지시|제보|요구|지적|요청|말|승인)|요청|지시|할 일)\s*(\([^)]*\))?\s*[:：]\s*/;
+const PATH = /(^|[\s("'])((?:~|[\w.-]+)?(?:\/[\w.-]+)*\/[\w.-]*[\w-])\/?/g;
+const lastName = (path: string) => {
+  const name = path.split("/").pop() ?? "";
+  return /[a-z]{2}/i.test(name) ? name : path;
+};
 const BARE = /^(사용자\s*(지시|제보|요구|지적|요청|말|승인)|요청|지시)\s*(\([^)]*\))?$/;
 
 function isProhibitionClause(line: string): boolean {
@@ -113,8 +118,8 @@ export function promptTitle(text: string): string {
     }
     line = line
       .replace(LEAD, "")
-      .replace(/~\/[^\s,.)]+(\([^)]*\))?/g, "")
-      .replace(/(^|\s)[\w.-]+(\/[\w.-]+)+/g, "$1")
+      .replace(/`/g, "")
+      .replace(PATH, (_, before: string, path: string) => before + lastName(path))
       .replace(/\(\s*\)/g, "")
       .replace(/^["'“‘「]+|["'”’」]+$/g, "");
     line = line
@@ -149,7 +154,9 @@ export function rowTitle(s: Session, prompt?: string): string {
   return fromTitleClean || fromTitle;
 }
 
-export function taskRows(bot: BotLike, sessions: Session[]): { open: TaskRow[]; done: TaskRow[] } {
+export type TaskRows = { open: TaskRow[]; failed: TaskRow[]; done: TaskRow[] };
+export const noTasks: TaskRows = { open: [], failed: [], done: [] };
+export function taskRows(bot: BotLike, sessions: Session[]): TaskRows {
   const index = new Map(sessions.map((s) => [s.id, s]));
   const info = bot.taskInfo || {};
   const rows = new Map<string, TaskRow>();
@@ -240,10 +247,16 @@ export function taskRows(bot: BotLike, sessions: Session[]): { open: TaskRow[]; 
     }
   };
   walk("", 0);
-  const done = [...rows.values()]
+  const ended = [...rows.values()]
     .filter((r) => !isOpen(r.state))
     .sort((a, b) => (b.endedAt || "").localeCompare(a.endedAt || ""));
-  return { open: ordered, done };
+  const needsCare = (row: TaskRow) =>
+    row.state === "fail" && !!row.sessionId && !index.get(row.sessionId)?.archived;
+  return {
+    open: ordered,
+    failed: ended.filter(needsCare),
+    done: ended.filter((row) => !needsCare(row)),
+  };
 }
 
 function trailMark(state: TaskState) {
@@ -293,19 +306,6 @@ export function dayBucket(at: string | undefined, now = new Date()): string {
   return "이전";
 }
 
-const verbs: Record<string, string> = {
-  Bash: "명령 실행",
-  Read: "파일 읽기",
-  Edit: "파일 수정",
-  Write: "파일 작성",
-  MultiEdit: "파일 수정",
-  Grep: "코드 찾기",
-  Glob: "파일 찾기",
-  WebFetch: "웹 페이지 읽기",
-  WebSearch: "웹 검색",
-  Task: "하위 작업",
-  TodoWrite: "할 일 정리",
-};
 export function nowLine(s: Session): string {
   const ask = s.approvals?.[0];
   if (ask?.kind === "loginCode") return "입력 기다림";
@@ -316,13 +316,5 @@ export function nowLine(s: Session): string {
   if (s.status === "queued" || s.followUps?.length) return "차례를 기다리는 중";
   const last = s.activities?.at(-1);
   if (!last) return "시작하는 중";
-  const name = last.text.replace(/^T2E · /, "");
-  let detail = "";
-  optionalSync(() => {
-    const d = JSON.parse(last.detail) as Record<string, unknown>;
-    detail = String(d.description ?? d.file_path ?? d.path ?? d.pattern ?? d.query ?? d.url ?? "");
-    if (d.file_path || d.path) detail = detail.split("/").pop() || detail;
-  });
-  const verb = last.text.startsWith("T2E · ") ? `티투이 도구 ${name}` : verbs[name] || name;
-  return (detail ? `${verb} · ${detail}` : verb).slice(0, 120);
+  return activityText(last.text, last.detail);
 }

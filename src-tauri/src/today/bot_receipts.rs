@@ -146,7 +146,15 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
             .as_ref()
             .map(|b| format!("\nWorktree branch: {b} (ready for review and user-approved merge)"))
             .unwrap_or_default();
-        let excerpt: String = body.chars().take(1200).collect();
+        let report: Option<String> = db
+            .query_row(
+                "SELECT body FROM run_outcomes WHERE thread=? AND request=?",
+                params![child, key],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap_or_default();
+        let excerpt = crate::jobs::digest(&body, report.as_deref(), 1800);
         lines.push(format!(
             "{label} · {title} ({space}, {child})\n{excerpt}{handoff}"
         ));

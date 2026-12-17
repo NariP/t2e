@@ -3,6 +3,8 @@ import { captureSourceTarget, clearCaptureSource, useCaptureRecords } from "@/li
 import { ignoreOptional } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
 import type { Notice } from "@/lib/inbox-store";
+import { isLiveId } from "@/lib/live-reply";
+import { modelLabel } from "@/lib/model-tiers";
 import {
   type NoticeAnchors,
   type TranscriptRow,
@@ -265,7 +267,9 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     useLiveReply(session, scrollRef),
     session.status === "running" && !session.summaryOnly,
   );
-  const replyName = (index: number) => {
+  const replyName = (message: Message, index: number) => {
+    const ran = isLiveId(message.id) ? session.runModel : message.model;
+    if (ran && message.role === "assistant") return modelLabel(ran);
     if (name !== "Claude Code" && name !== "Codex") return name;
     const change = session.settingsHistory?.find(
       (h) =>
@@ -393,7 +397,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
           sessionId={session.id}
           message={row.message}
           projectId={projectId}
-          name={replyName(row.index)}
+          name={replyName(row.message, row.index)}
           variant={variant}
           canExecute={canExecute}
         />

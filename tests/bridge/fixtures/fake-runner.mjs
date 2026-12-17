@@ -215,6 +215,13 @@ async function gemini() {
       usage,
     },
   });
+  if (process.env.FAKE_DENY_WRITE) {
+    process.stderr.write(
+      'no output produced — a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied.',
+    );
+    write({ event: "result", result: { status: "SUCCESS", response: "" } });
+    return;
+  }
   if (process.env.FAKE_DENY && !argv.join(" ").includes("command(make film)")) {
     step({
       step_type: "tool",

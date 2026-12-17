@@ -4,11 +4,13 @@ import {
   isAddonPanel,
   useInstalledAddons,
 } from "@/features/addons/model";
+import { closesPanel } from "@/lib/close-target";
 import type { MediaItem } from "@/lib/creative-media";
 import { KeptScope, dropKept } from "@/lib/kept-state";
 import { isScope } from "@/lib/orgs";
 import { type BuiltinPanelId, isBuiltinPanel, panelCatalog } from "@/lib/panel-catalog";
 import { panelMaximum, panelWidth } from "@/lib/panel-width";
+import { signals } from "@/lib/signals";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { Maximize2, Minimize2, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import {
@@ -181,6 +183,9 @@ export function Workbench({
       return { ...w, tabs: next, active, lastActive: active || w.lastActive || id };
     });
   };
+  signals.closeActiveTab.useOn(() => {
+    if (active && closesPanel()) close(active);
+  });
   const reopen = () =>
     change((w) => {
       const id = w.lastActive || w.tabs.at(-1);

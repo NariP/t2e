@@ -68,7 +68,7 @@ test("a finished reply stays on screen and hands its place to the saved message 
       visibleMessages(running, reply).map((m) => m.text),
       ["질문", "답을 쓰는 중"],
     );
-  const answer = msg("2", "답을 다 썼어요");
+  const answer = { ...msg("2", "답을 다 썼어요"), run: "first" };
   const later = { ...msg("3", "다음 질문", "user"), request: "second" };
   const saved = { ...running, status: "completed", messages: [asked, answer] } as Session;
   assert.deepEqual(visibleMessages(saved, ended), [asked, answer]);
@@ -84,4 +84,36 @@ test("a stopped run without a saved reply does not leave its draft behind", () =
   const stopped = { ...session, status: "stopped", messages: [asked] } as Session;
   const ended = { ...update("150", [msg("live:first", "쓰다 만 답")]), ended: true };
   assert.equal(visibleMessages(stopped, ended), stopped.messages);
+});
+
+test("a card that follows a finished reply never shares the reply's row", () => {
+  const asked = { ...msg("10", "질문", "user"), request: "third" };
+  const live = update("300", [msg("live:third", "답")], "third");
+  const answer = { ...msg("11", "답을 다 썼어요"), run: "third" };
+  const card = { ...msg("12", "점검 결과"), request: "review" };
+  const note = msg("13", "뒤이어 온 보고");
+  const saved = { ...session, runId: "third", status: "completed", messages: [asked, answer] };
+  visibleMessages(saved as Session, live);
+  for (const extra of [[card], [card, note]])
+    visibleMessages({ ...saved, messages: [asked, answer, ...extra] } as Session, live);
+  assert.deepEqual([asked, answer, card, note].map(rowKey), ["10", "live:third", "12", "13"]);
+});
+
+test("a card that arrives before the saved reply does not take the reply's row", () => {
+  const asked = { ...msg("20", "질문", "user"), request: "fourth" };
+  const card = { ...msg("21", "점검 결과"), request: "review" };
+  const live = update("400", [msg("live:fourth", "답")], "fourth");
+  const early = { ...session, runId: "fourth", status: "running", messages: [asked, card] };
+  assert.equal(visibleMessages(early as Session, live).at(-1)?.text, "답");
+  const answer = { ...msg("22", "답을 다 썼어요"), run: "fourth" };
+  visibleMessages({ ...early, messages: [asked, card, answer] } as Session, live);
+  assert.deepEqual([card, answer].map(rowKey), ["21", "live:fourth"]);
+});
+
+test("a reply the bot started by itself is not shown twice once it is saved", () => {
+  const live = update("500", [msg("live:wake", "결과를 확인했어요")], "wake");
+  const answer = { ...msg("30", "결과를 확인했어요"), run: "wake" };
+  const chat = { ...session, runId: "wake", status: "completed", messages: [answer] } as Session;
+  assert.deepEqual(visibleMessages(chat, live), [answer]);
+  assert.equal(rowKey(answer), "live:wake");
 });

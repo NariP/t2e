@@ -4,6 +4,9 @@ import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { taskRows } from "../src/lib/task-list.ts";
+import { activityText, progressLine } from "../src/lib/task-now.ts";
+import type { Session } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
 const component = (file: string) => readFileSync(resolve(src, "components", file), "utf8");
@@ -26,7 +29,7 @@ test("the floating task board uses the popover surface and bounded scrolling", (
   const panel = css.match(/\.composer-drawer\s*\{([^}]*)\}/u)?.[1];
   assert.ok(panel);
   assert.match(css, /\.bot-tasks-bar \+ \.work-compose\s*\{[^}]*margin-top:\s*0;/u);
-  assert.match(css, /\.bot-tasks-bar \+ \.work-compose::before\s*\{[^}]*content:\s*none;/u);
+  assert.doesNotMatch(css, /\.work-compose::before/u);
   assert.match(panel, /background:\s*var\(--popover\);/u);
   assert.match(panel, /max-height:\s*min\(60vh, 520px\);/u);
   assert.match(panel, /overflow-y:\s*auto;/u);
@@ -236,4 +239,51 @@ test("embedded task rows ignore the saved collapse preference", async (t) => {
   await view.button("크게 보기");
   assert.equal(view.doc.querySelectorAll(".task-line").length, 1);
   assert.doesNotMatch(view.doc.body.textContent, /펼치기|접기/u);
+});
+
+test("a failed task waits for a decision until it is put away", () => {
+  const session = (id: string, status: string, archived = false) =>
+    ({
+      id,
+      projectId: "p",
+      title: id,
+      status,
+      archived,
+      updatedAt: "2026-01-01T00:00:00Z",
+    }) as Session;
+  const sessions = [
+    session("broken", "failed"),
+    session("put away", "failed", true),
+    session("finished", "completed"),
+  ];
+  const info = { createdAt: "2025-01-01T00:00:00Z" };
+  const rows = taskRows(
+    {
+      sessionIds: sessions.map((s) => s.id),
+      taskInfo: Object.fromEntries(sessions.map((s) => [s.id, info])),
+    },
+    sessions,
+  );
+  assert.deepEqual(
+    rows.failed.map((row) => row.id),
+    ["broken"],
+  );
+  assert.deepEqual(rows.done.map((row) => row.id).sort(), ["finished", "put away"]);
+});
+
+test("a running task says what it is doing in words, not as a raw command", () => {
+  const shown: [string, string, string][] = [
+    ["/bin/zsh -lc 'ffmpeg -i a.mp4 b.mp4'", "실행 중", "영상·이미지 처리"],
+    ['/bin/zsh -lc "rg -n scene src"', "", "파일 살펴보기"],
+    ["Read", '{"file_path":"/work/docs/PLAN.md"}', "파일 읽기 · PLAN.md"],
+    ["run_command", '{"command":"pnpm test"}', "테스트 실행"],
+    ["파일 변경", "[]", "파일 변경"],
+  ];
+  for (const [text, detail, expected] of shown) assert.equal(activityText(text, detail), expected);
+  const progress = { text: "Read", detail: "{}", steps: 3 };
+  assert.equal(progressLine(progress), "파일 읽기");
+  assert.equal(
+    progressLine({ ...progress, said: "이제 **컷**을 맞춥니다.\n" }),
+    "이제 컷을 맞춥니다.",
+  );
 });

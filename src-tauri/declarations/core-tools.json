@@ -42,7 +42,7 @@
     "name": "wait_for",
     "batch": {"safety": "wait"},
     "mutating": false,
-    "description": "wait_for:{kind:\"session\"|\"background\"|\"generation\"|\"time\",target?:string,reason:string(1-200),timeoutMinutes?:1..720} parks this conversation until something finishes; after it returns, END your turn. The run ends (no run seat, no tokens while waiting) and T2E starts this conversation again with an internal message with your reason and the result. session: target = another conversation's id (from sessions, bot_run or send_session); woken immediately if already finished, otherwise after outstanding instructions drain, with status and the start of its last reply. background: target = jobId from background_run; woken with exit code and log tail. generation: target = jobId from generate; woken with the job result. time: no target, timeoutMinutes is the delay, for things T2E cannot observe (a deploy, a server that must stay up, an external page). timeoutMinutes otherwise caps the wait (default 60): you are woken anyway with a timeout status. Instead of one kind and target, pass targets (1-16 items) and policy allSettled, any or failFast. An absolute until (RFC3339 or Unix seconds, up to 90 days) replaces timeoutMinutes. One registration per conversation (a new one replaces it); it survives an app restart; a user message or Stop cancels it. Do not report the task completed before the wake, and do not poll with wait meanwhile.",
+    "description": "wait_for:{kind:\"session\"|\"background\"|\"generation\"|\"time\",target?:string,reason:string(1-200),timeoutMinutes?:1..720} parks this conversation until something finishes; after it returns, END your turn. The run ends (no run seat, no tokens while waiting) and T2E starts this conversation again with an internal message with your reason and the result. session: target = another conversation's id (from sessions, bot_run or send_session); woken immediately if already finished, otherwise after outstanding instructions drain, with status and the start of its last reply. background: target = jobId from background_run; woken with exit code and log tail. generation: target = jobId from generate; woken with the job result. time: no target, timeoutMinutes is the delay, for things T2E cannot observe (a deploy, a server that must stay up, an external page). timeoutMinutes otherwise caps the wait (default 60): you are woken anyway with a timeout status. Instead of one kind and target, pass targets (1-16 items) and policy allSettled, any (the first one to finish, failed or not) or failFast. An absolute until (RFC3339 or Unix seconds, up to 90 days) replaces timeoutMinutes. One registration per conversation (a new one replaces it); it survives an app restart; a user message or Stop cancels it. Do not report the task completed before the wake, and do not poll with wait meanwhile.",
     "botChat": true
   },
   {
@@ -61,7 +61,7 @@
   {
     "name": "routine_save",
     "mutating": true,
-    "description": "routine_save:{purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
+    "description": "routine_save:{workflowId?:UUID,purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
   },
   {
     "name": "journal_list",
@@ -103,7 +103,7 @@
     "name": "bot_run",
     "batch": {"safety": "write"},
     "mutating": false,
-    "description": "bot_run:{requestId:UUID,projectId:string,prompt:string,sessionId?:string,tier?:\"design\"|\"review\"|\"build\",runner?:\"claude\"|\"codex\"|\"gemini\",planId?:string,stepId?:string} continues the same deliverable with sessionId in this bot's project task conversation, preserving its settings. Omit sessionId for a different deliverable. This hands one task to a new task conversation in projectId and starts it with the model tier chosen (default build). Pass runner only when the user names the AI for this work, such as an image made with Codex; otherwise the model table decides. runner needs a new task. If that AI is not ready the call says which ones are. Sending the same requestId again returns the same task without starting it twice. planId and stepId (bot conversation only, always together) link the task to a step of a bot plan. Returns sessionId; to continue when it finishes, call wait_for with kind session and that sessionId, then end your turn.",
+    "description": "bot_run:{requestId:UUID,projectId:string,brief:{title:string,goal:string,steps:string[],background?:string[],files?:string[],avoid?:string[],doneWhen?:string[],report?:string[]}|prompt:string,sessionId?:string,tier?:\"design\"|\"review\"|\"build\",runner?:\"claude\"|\"codex\"|\"gemini\",planId?:string,stepId?:string} continues the same deliverable with sessionId in this bot's project task conversation, preserving its settings. Omit sessionId for a different deliverable. brief is how you describe the work: title is a short name for the task list (up to 60 characters, what is being done, no file paths), goal is one plain sentence, steps has one action per item, and the optional lists are background, files, avoid, doneWhen and report. Write them in the user's language; T2E lays them out for the worker and the user. prompt is only for a short follow-up of up to 400 characters. This hands one task to a new task conversation in projectId and starts it with the model tier chosen (default build). Pass runner only when the user names the AI for this work, such as an image made with Codex; otherwise the model table decides. runner needs a new task. If that AI is not ready the call says which ones are. Sending the same requestId again returns the same task without starting it twice. planId and stepId (bot conversation only, always together) link the task to a step of a bot plan. Returns sessionId; to continue when it finishes, call wait_for with kind session and that sessionId, then end your turn.",
     "botChat": true
   },
   {
@@ -209,6 +209,28 @@
     "description": "script_run:{name:string,inputs:object} runs a saved script: T2E executes its tool steps directly without model turns. On approvalRequired it stops before the write. Present the approval request and wait for user confirmation. On failure it stops at the failed step and returns completed steps; do not repeat completed writes, continue from the failed step manually."
   },
   {
+    "name": "workflows",
+    "batch": {"safety":"read_only"},
+    "description": "workflows:{org?} lists saved workflows by ID, auto mode and the latest run in this conversation.",
+    "botChat": true
+  },
+  {
+    "name": "workflow_save",
+    "mutating": true,
+    "description": "workflow_save:{id?,org?,title,inputs?,steps} prepares the existing artifact Save card. Each step has an id and either do (tool name), input, optional each and when, or check and redo. when has left, op (eq|gt|contains|empty), and right except for empty. Only add check when the user asks for it. Reuse the workflow ID when revising. Put the returned show block in the reply.",
+    "botChat": true
+  },
+  {
+    "name": "workflow_run",
+    "description": "workflow_run:{id,org?,inputs?,test?} starts a workflow in the background. test:true runs only reads, with no synthesized results. The conversation shows the card automatically. End the turn when it starts.",
+    "botChat": true
+  },
+  {
+    "name": "workflow_control",
+    "description": "workflow_control:{runId,action:status|stop|retry} or {runId|id,action:auto,enabled}. auto changes auto mode and works only when the latest message typed by the user asks for it and names the workflow, or it is the workflow just run here; use id for a workflow that has not run yet. The user answers checks and reviews on the card.",
+    "botChat": true
+  },
+  {
     "name": "storage",
     "batch": {"actions": ["report"]},
     "mutating": false,
@@ -291,7 +313,7 @@
     "name": "open_panel",
     "batch": {"safety": "write"},
     "mutating": false,
-    "description": "open_panel:{panel,org?,ui?} opens a side panel next to this conversation for the user. panel is one of deployments, terminal, chrome, gmail, google-calendar, vault-add, vault-import, vault-transfer, figma-login, browser, usage, agents, media, polish, skills, review, weather, changes, memory, artifacts, settings, todo, journal, create, simulator, mcp, remote-control, status, tasks, bot, or addon:<addonId>:<panelId> for a panel an installed addon declares. vault-add opens the secure local vault entry and import/transfer form; vault-import opens .env and password CSV import directly; vault-transfer opens importing accounts from another T2E profile directly (all stay in T2E's encrypted local vault, never through this conversation). Never ask the user to paste a key, token or password into chat, and say only that the form was opened, not that a key was saved. figma-login opens Figma MCP connection login; for Gmail or Google Calendar open gmail or google-calendar to connect through Google sign-in. media needs ui:{media:{path}} (a file inside this project) or ui:{media:{url}}; terminal takes ui:{projectId,id} to focus one terminal; other panels take no ui. org picks the account tag only in Today, where the conversation has none. Open create to show generation progress and finished results when requested. Open agents (execution status) only when the user asks to see it. The panel appears only while this conversation is on screen.",
+    "description": "open_panel:{panel,org?,ui?} opens a side panel next to this conversation for the user. panel is one of deployments, terminal, chrome, gmail, google-calendar, vault-add, vault-import, vault-transfer, figma-login, browser, usage, agents, media, polish, skills, review, weather, changes, memory, artifacts, settings, todo, journal, create, simulator, mcp, remote-control, status, tasks, bot, workflow, or addon:<addonId>:<panelId> for a panel an installed addon declares. vault-add opens the secure local vault entry and import/transfer form; vault-import opens .env and password CSV import directly; vault-transfer opens importing accounts from another T2E profile directly (all stay in T2E's encrypted local vault, never through this conversation). Never ask the user to paste a key, token or password into chat, and say only that the form was opened, not that a key was saved. figma-login opens Figma MCP connection login; for Gmail or Google Calendar open gmail or google-calendar to connect through Google sign-in. media needs ui:{media:{path}} (a file inside this project) or ui:{media:{url}}; terminal takes ui:{projectId,id} to focus one terminal; other panels take no ui. org picks the account tag only in Today, where the conversation has none. Open create to show generation progress and finished results when requested. Open agents (execution status) only when the user asks to see it. The panel appears only while this conversation is on screen.",
     "botChat": true
   },
   {

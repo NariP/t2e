@@ -84,3 +84,13 @@ test("TaskLine exposes the same full title on hover", () => {
   assert.ok(taskLine);
   assert.match(taskLine, /<b title=\{row\.title\}>\{row\.title\}<\/b>/);
 });
+
+test("a title that starts with a path keeps the file name its particle belongs to", () => {
+  const titles: [string, string][] = [
+    ["docs/episodes/PLAN_V2.md를 직접 수정해 주세요.", "PLAN_V2.md를 직접 수정해 주세요"],
+    ["`demo/light-poc`에서 5초 영상을 제작해 주세요.", "light-poc에서 5초 영상을 제작해 주세요"],
+    ["~/work/app/ 폴더의 테스트 고치기", "app 폴더의 테스트 고치기"],
+    ["4/5 비율로 다시 렌더하기", "4/5 비율로 다시 렌더하기"],
+  ];
+  for (const [prompt, title] of titles) assert.equal(promptTitle(prompt), title);
+});

@@ -372,7 +372,6 @@ export function BotSettings({
   onApproveSoul,
   onRejectSoul,
   onAcknowledgeSoulChange,
-  onDone,
 }: {
   bot: BotRow;
   projects: Project[];
@@ -383,7 +382,6 @@ export function BotSettings({
   onApproveSoul?: (proposal: SoulDiffProposal) => void;
   onRejectSoul?: (proposal: SoulDiffProposal) => void;
   onAcknowledgeSoulChange?: (notice: SoulChangeNotice) => void;
-  onDone: () => void;
 }) {
   const own = projects.filter((p) => {
     const isInScope = !p.assistant && (!bot.org || p.org === bot.org);
@@ -435,7 +433,6 @@ export function BotSettings({
           input: { id: bot.id, revision: bot.revision, patch },
         });
         refreshBots();
-        if (operation === "save") onDone();
       },
       (e) => errorMessage(e, "봇 설정을 저장하지 못했어요."),
     );
@@ -728,9 +725,6 @@ export function BotSettings({
       <ErrorLine>{error}</ErrorLine>
       <div className="bot-actions">
         <Button disabled={!canSave}>저장</Button>
-        <Button type="button" variant="outline" onClick={onDone}>
-          닫기
-        </Button>
         {["active", "paused"].includes(bot.status) && (
           <Button
             type="button"

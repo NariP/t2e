@@ -66,7 +66,7 @@ test("the saved copy of a streamed reply is not typed out again", () => {
   const live = message("live:run-9", text);
   const reveal = createMessageRevealer([asked, live]);
   const session = { id: "s", runId: "run-9", status: "running", updatedAt: "1" };
-  const messages = [asked, message("a9", text)];
+  const messages = [asked, { ...message("a9", text), run: "run-9" }];
   const shown = visibleMessages({ ...session, messages } as Session, {
     sessionId: "s",
     runId: "run-9",

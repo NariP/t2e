@@ -1,3 +1,5 @@
+#[path = "task_brief.rs"]
+mod task_brief;
 use super::{error, Context, Effect, Result, Scope};
 use crate::{
     onboarding::RunnerId,
@@ -94,7 +96,8 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     }
     let request = args["requestId"].as_str().unwrap_or("");
     let project = args["projectId"].as_str().unwrap_or("");
-    let prompt = args["prompt"].as_str().unwrap_or("");
+    let brief = task_brief::read(args)?;
+    let prompt = brief.text.as_str();
     super::write_paths::check(ctx.db, project, prompt)?;
     let tier = args["tier"].as_str().unwrap_or("build");
     if !["design", "review", "build"].contains(&tier) {
@@ -141,9 +144,17 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         None
     };
     if !known {
+        if let Some(title) = &brief.title {
+            ctx.db
+                .execute(
+                    "UPDATE threads SET title=? WHERE id=?",
+                    rusqlite::params![title, child],
+                )
+                .map_err(error)?;
+        }
         let text = match &isolation {
             Some(info) => format!("{prompt}\n\n{}", project_git::worktree_instruction(info)),
-            None => prompt.to_owned(),
+            None => brief.text.clone(),
         };
         (ctx.notify)(Effect::Start {
             thread: child,

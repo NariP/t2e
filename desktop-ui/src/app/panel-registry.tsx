@@ -26,6 +26,7 @@ import {
   WeatherPanel,
 } from "@/app/panels";
 import type { BrowserSeed } from "@/components/browser-workspace";
+import { WorkflowList } from "@/components/chat-blocks/workflow-list";
 import { JournalPanel } from "@/components/journal-panel";
 import type { WorkSeed } from "@/components/project-workspace";
 import { SettingsPanel } from "@/components/settings-panel";
@@ -114,6 +115,18 @@ const usagePane: PanelRender = (p) => (
 );
 
 const panelRenderers: Record<RenderedPanelId, PanelRender> = {
+  workflow: (p) => {
+    const [, , projectId = "", thread = ""] = p.scope.split(":");
+    return (
+      <WorkflowList
+        key={thread}
+        thread={thread}
+        org={p.org}
+        projectId={projectId}
+        canExecute={!p.suspended}
+      />
+    );
+  },
   swarm: (p) => <SwarmBoardPanel scope={p.scope} />,
   tasks: () => <TaskPanel />,
   changes: (p) => <CodeViewPanel projectId={p.scope.split(":")[2] || ""} />,

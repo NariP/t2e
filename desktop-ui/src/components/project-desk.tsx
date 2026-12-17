@@ -1,3 +1,4 @@
+import { closesPanel } from "@/lib/close-target";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import * as layout from "@/lib/project-layout";
 import { projectGroups } from "@/lib/project-navigation";
@@ -153,6 +154,9 @@ export function ProjectDesk(route: ProjectRoute) {
       d.tabs.some((t) => t.id === visibleTabId) ? fn(layout.select(d, visibleTabId)) : d,
     );
   }
+  function closeActive() {
+    if (!closesPanel()) mutateVisibleTab(layout.closePane);
+  }
   useWindowEvent("keydown", (e) => {
     if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.isComposing || e.repeat) return;
     if (e.key.toLowerCase() === "d") {
@@ -160,10 +164,10 @@ export function ProjectDesk(route: ProjectRoute) {
       mutateVisibleTab(layout.split);
     } else if (e.key.toLowerCase() === "w") {
       e.preventDefault();
-      mutateVisibleTab(layout.closePane);
+      closeActive();
     }
   });
-  signals.closeActiveTab.useOn(() => mutateVisibleTab(layout.closePane));
+  signals.closeActiveTab.useOn(closeActive);
   function identity(id: string, change: Partial<layout.Pane>) {
     const value = change.projectId
       ? { ...change, groupId: projectGroups(projects).groupId(change.projectId) }

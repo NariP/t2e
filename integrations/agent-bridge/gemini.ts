@@ -18,6 +18,7 @@ export function geminiArgs(config: RunConfig, prompt: string, {tools = false, co
   const args = ['-p', prompt, '--output-format', 'stream-json'];
   const allow = [...(tools ? ['mcp(t2e/*)'] : []), ...commands.map(command => `command(${command})`)];
   if (allow.length) args.push('--settings', JSON.stringify({permissions: {allow}}));
+  for (const dir of config.workDirs ?? []) args.push('--add-dir', dir);
   if (config.resume) args.push('--conversation', config.resume);
   const effort = config.effort && !['default', 'auto'].includes(config.effort) ? config.effort : '';
   if (config.model) args.push('--model', effort && !/-(low|medium|high|xhigh|max)$/.test(config.model) ? `${config.model}-${effort}` : config.model);
@@ -66,6 +67,7 @@ const usage = (u: AgyUsage) => ({context: {usedTokens: (u.input_tokens || 0) + (
   inputTokens: (u.input_tokens || 0) + (u.cache_read_tokens || 0), outputTokens: u.output_tokens || 0, cachedInputTokens: u.cache_read_tokens || 0, reasoningOutputTokens: u.thinking_tokens || 0});
 
 export const commandDenied = (text: string): boolean => /"command" permission[\s\S]*auto-denied/i.test(text);
+export const deniedTool = (text: string): string | undefined => /"(\w+)" permission[\s\S]*auto-denied/i.exec(text)?.[1];
 export const softDenied = (text: string): boolean => /denied|requires approval|permission|not allowed/i.test(text);
 
 export function parseModels(text: string): GeminiModel[] {

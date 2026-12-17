@@ -34,6 +34,7 @@ export async function executionApproval(
     const risk = classifyCodexRequest(method || "", params || {}, config.cwd, {
       outward: true,
       allowed: config.allowActions,
+      workDirs: config.workDirs,
     });
     if (risk.risk === "low") return "accept";
     const answer = await ask("permission", title, preview(risk.reason));

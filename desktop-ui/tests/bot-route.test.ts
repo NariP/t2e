@@ -82,7 +82,7 @@ test("a bot composer shows the AI that will really run, keeps a choice for that 
 
   runner = "codex";
   w.signals.modelTiersChange.send();
-  await shows("codex|지휘 · gpt-6-sol high|false");
+  await shows("codex|지휘 · GPT-6 Sol high|false");
 
   w.route.choose("claude");
   await shows("claude|지휘 · Opus medium|true");
@@ -91,10 +91,16 @@ test("a bot composer shows the AI that will really run, keeps a choice for that 
     { provider: "claude", manualRunner: true, model: "", effort: "" },
   );
   w.show({ ...chat, id: "other", permissionMode: "ask" });
-  await shows("codex|지휘 · gpt-6-sol high|false");
+  await shows("codex|지휘 · GPT-6 Sol high|false");
   assert.equal(w.route.permission, "ask");
   w.show(chat);
   await shows("claude|지휘 · Opus medium|true");
   w.route.reset();
-  await shows("codex|지휘 · gpt-6-sol high|false");
+  await shows("codex|지휘 · GPT-6 Sol high|false");
+  w.show({ ...chat, status: "running", runModel: "claude-opus-5-5" });
+  await shows("codex|지금 Opus 5.5 → 다음부터 GPT-6 Sol|false");
+  w.show({ ...chat, status: "running", runModel: "gpt-6-sol" });
+  await shows("codex|지휘 · GPT-6 Sol high|false");
+  w.show({ ...chat, runModel: "claude-opus-5-5" });
+  await shows("codex|지휘 · GPT-6 Sol high|false");
 });

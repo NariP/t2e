@@ -182,11 +182,11 @@ pub(super) fn review_pending(db: &Connection, thread: &str) -> Result<bool> {
         [thread], |r|r.get(0),
     ).map_err(err)
 }
-pub(super) fn conversation_result(db: &Connection, thread: &str) -> Result<Option<String>> {
+pub(crate) fn conversation_result(db: &Connection, thread: &str) -> Result<Option<String>> {
     if review_pending(db, thread)? {
         return Ok(None);
     }
-    let latest:Option<(String,String)>=db.query_row("SELECT role,substr(body,1,3500) FROM messages WHERE thread=? AND role IN ('assistant','error') ORDER BY rowid DESC LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
+    let latest:Option<(String,String)>=db.query_row("SELECT role,body FROM messages WHERE thread=? AND role IN ('assistant','error') ORDER BY rowid DESC LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
     let Some((role, body)) = latest else {
         let terminal:Option<String>=db.query_row("SELECT json_extract(record,'$.state') FROM run_jobs WHERE thread=? AND json_extract(record,'$.state') IN ('succeeded','failed','cancelled','uncertain') ORDER BY rowid DESC LIMIT 1",[thread],|r|r.get(0)).optional().map_err(err)?;
         if let Some(status) = terminal {
@@ -204,7 +204,55 @@ pub(super) fn conversation_result(db: &Connection, thread: &str) -> Result<Optio
     } else {
         "completed"
     };
+    let report: Option<String> = db
+        .query_row(
+            "SELECT o.body FROM run_outcomes o WHERE o.thread=?1 AND o.request=(
+             SELECT id FROM run_jobs WHERE thread=?1 ORDER BY rowid DESC LIMIT 1)",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or_default();
+    let body = digest(&body, report.as_deref(), 3500);
     Ok(Some(format!("Conversation {status}: {body}")))
+}
+
+pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
+    let report: serde_json::Value = report
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_default();
+    let mut head = String::new();
+    if let Some(summary) = report["summary"].as_str() {
+        head = format!("Summary: {}\n", clip(summary, limit / 3));
+        for (name, key) in [("Remaining", "remaining"), ("Evidence", "evidence")] {
+            let items: Vec<&str> = report[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.as_str())
+                .collect();
+            if !items.is_empty() {
+                head.push_str(&format!("{name}: {}\n", clip(&items.join("; "), limit / 5)));
+            }
+        }
+        head.push_str("Full answer:\n");
+    }
+    let room = limit.saturating_sub(head.chars().count());
+    head.push_str(&clip(body, room));
+    head
+}
+
+pub(super) fn clip(text: &str, limit: usize) -> String {
+    const CUT: &str = "\n… (middle omitted; read it all with conversation_history) …\n";
+    let count = text.chars().count();
+    if count <= limit {
+        return text.to_owned();
+    }
+    let room = limit.saturating_sub(CUT.chars().count());
+    let start = room / 4;
+    let first: String = text.chars().take(start).collect();
+    let last: String = text.chars().skip(count - (room - start)).collect();
+    format!("{first}{CUT}{last}")
 }
 
 fn settled(db: &Connection) -> Result<Vec<(String, String)>> {
@@ -445,7 +493,7 @@ pub(super) fn dispatchable(db: &mut Connection, now: i64) -> Result<Vec<String>>
     Ok(threads)
 }
 
-pub(super) fn reserve(db: &Connection, thread: &str, kind: &str, target: &str) -> Result<()> {
+pub(crate) fn reserve(db: &Connection, thread: &str, kind: &str, target: &str) -> Result<()> {
     db.execute("DELETE FROM followups WHERE state='ready' AND id=(SELECT followup FROM async_results WHERE thread=? AND kind=? AND target=?)",params![thread,kind,target]).map_err(err)?;
     db.execute("INSERT INTO async_results(thread,kind,target,handled) VALUES(?,?,?,1) ON CONFLICT(thread,kind,target) DO UPDATE SET handled=1",params![thread,kind,target]).map_err(err)?;
     Ok(())
@@ -491,4 +539,25 @@ fn deliver(db: &Connection) -> Result<usize> {
         .map_err(err)?;
     }
     Ok(rows.len())
+}
+
+#[cfg(test)]
+mod digest_tests {
+    use super::digest;
+
+    #[test]
+    fn a_long_answer_keeps_its_summary_and_its_conclusion() {
+        let body = format!("I will look first.{}Nothing was pushed.", "x".repeat(9000));
+        let report = r#"{"summary":"Build passes","remaining":["push"],"evidence":["1296 tests"]}"#;
+        let text = digest(&body, Some(report), 3500);
+        assert!(text.chars().count() <= 3500);
+        assert!(text.starts_with("Summary: Build passes\nRemaining: push\n"));
+        assert!(text.contains("1296 tests") && text.contains("I will look first."));
+        assert!(text.ends_with("Nothing was pushed."));
+        assert_eq!(digest("short", None, 3500), "short");
+        assert_eq!(
+            digest("short", Some(r#"{"status":"unverified"}"#), 3500),
+            "short"
+        );
+    }
 }

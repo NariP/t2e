@@ -29,6 +29,8 @@ export function modelLabel(id?: string | null) {
   }
   const g = /^gemini-(.+?)(?:-(?:low|medium|high|xhigh|max))?$/.exec(id);
   if (g) return `Gemini ${(g[1] ?? "").split("-").map(cap).join(" ")}`;
+  const gpt = /^gpt-([\d.]+)-([a-z]+)$/.exec(id);
+  if (gpt) return `GPT-${gpt[1]} ${cap(gpt[2] ?? "")}`;
   if (/^[a-z]+$/.test(id)) return cap(id);
   return id;
 }

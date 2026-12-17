@@ -1,7 +1,6 @@
 .composer-strip {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
   gap: 4px;
   width: 100%;
   margin: 0 auto;
@@ -52,9 +51,18 @@
   padding: 0 18px;
 }
 .bot-tasks-bar {
+  position: relative;
+  z-index: 1;
   max-width: 780px;
+  margin-top: -26px;
   padding: 0 16px;
   flex-shrink: 0;
+  pointer-events: none;
+}
+:has(> .bot-tasks-bar) > .work-transcript::after {
+  content: "";
+  display: block;
+  height: 26px;
 }
 .today-briefing-popover {
   padding: 14px;

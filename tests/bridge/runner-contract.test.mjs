@@ -83,6 +83,7 @@ function launch(
     tools = [],
     env = {},
     permissionMode = "ask",
+    workDirs,
   } = {},
 ) {
   const dirs = profile();
@@ -118,6 +119,7 @@ function launch(
     provider: kind,
     sessionId: "contract",
     cwd: dirs.work,
+    workDirs,
     prompt: "hello",
     context: "contract context",
     actions,
@@ -405,6 +407,16 @@ test("gemini: a command it skipped is asked about, then only that command is all
     JSON.parse(entry.argv[entry.argv.indexOf("--settings") + 1]).permissions.allow;
   assert.deepEqual(allowed(first), ["mcp(t2e/*)"]);
   assert.deepEqual(allowed(second), ["mcp(t2e/*)", "command(make film)"]);
+});
+
+test("gemini: a blocked file write says why instead of ending with an empty reply", async (t) => {
+  const run = launch("gemini", { env: { FAKE_DENY_WRITE: "1" }, workDirs: ["/tmp/bot-folder"] });
+  t.after(run.kill);
+  const done = await run.wait((event) => event.type === "done", "done");
+  assert.equal(done.status, "failed");
+  assert.match(done.error, /파일을 쓸 권한이 없어/);
+  const { argv } = run.records().find((entry) => entry.argv?.includes("--add-dir"));
+  assert.equal(argv[argv.indexOf("--add-dir") + 1], "/tmp/bot-folder");
 });
 
 test("gemini: a refused command ends with a plain answer instead of an empty one", async (t) => {

@@ -140,6 +140,14 @@ fn parity_notification_once_then_resume_asking_thread() {
     }
     let first = capture(&f, RunnerId::Claude, "next", "next", RECEIVED);
     assert_eq!(first["resume"], "remote");
+    let runs: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE thread=? AND role<>'user' AND run='next'",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(runs, 1);
     let data = first["contextUpdate"].as_str().unwrap();
     assert!(
         !data.contains("news-0") && data.contains("news-3") && data.matches("news-").count() == 3
@@ -521,4 +529,29 @@ fn project_folder_scratch_retains_linked_files_and_waits_seven_days() {
     sweep(now + 604805);
     assert!(!discard.exists());
     assert!(keep.is_file());
+}
+
+#[test]
+fn a_saved_reply_names_the_model_that_really_wrote_it() {
+    let f = fixture();
+    let events = format!(
+        "{}\n{}\n{RECEIVED}",
+        r#"{"type":"configuration","model":"default"}"#,
+        r#"{"type":"configuration","model":"claude-opus-5-5","effort":"high"}"#
+    );
+    capture(&f, RunnerId::Claude, "named", "hello", &events);
+    let db = database(f.profile.path()).unwrap();
+    let saved: String = db
+        .query_row(
+            &format!(
+                "SELECT {} FROM messages m WHERE thread=? AND role='assistant'",
+                model::MESSAGE_JSON
+            ),
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["run"], "named");
+    assert_eq!(saved["model"], "claude-opus-5-5");
 }

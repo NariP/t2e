@@ -131,7 +131,6 @@ export function BotsPanel({
         projects={projects}
         canExecute={canExecute}
         minimal={!!remoteWorkspace}
-        onDone={() => {}}
       />
     </div>
   );

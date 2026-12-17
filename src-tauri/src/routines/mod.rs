@@ -98,6 +98,16 @@ fn execute(
     }
     if let Some(reference) = task.spec.artifact_ref.as_ref() {
         let steps = artifact::resolve(root, &task.org, Some(&task.spec.project), reference)?;
+        let bundle: Value = serde_json::from_str(&steps).map_err(crate::err)?;
+        if bundle["kind"] == "workflow" && bundle["steps"][0].get("do").is_some() {
+            return workspace::tools::workflows::begin_scheduled(
+                root,
+                db,
+                &task.turn,
+                &task.spec.options,
+                reference.id,
+            );
+        }
         task.turn.text.push_str("\n\n");
         task.turn.text.push_str(&steps);
     }
@@ -246,6 +256,7 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
         },
     )? {
         let _ = app.emit("t2e:jobs", ());
+        workspace::tools::workflows::start(app, root);
     }
     Ok(model::next(&db, now())?
         .into_iter()

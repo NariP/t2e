@@ -38,6 +38,7 @@ import { AgentMark } from "./agent-mark";
 import { BotNextApproval } from "./bot-next-approval";
 import { BotsPanel } from "./bots-panel";
 import { LoginCodeCard, LoginCodeStatus } from "./chat-blocks/login-code";
+import { WorkflowList } from "./chat-blocks/workflow-list";
 import { ChatComposer } from "./chat-composer";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
 import { CompactionNotice } from "./context-indicator";
@@ -76,6 +77,7 @@ export default function RemoteApp() {
   const [projectId, setProjectId] = useState(
     () => new URLSearchParams(location.search).get("project") || "",
   );
+  const [workflowOpen, setWorkflowOpen] = useState(false);
   const [generationOpen, showGeneration] = useState(false);
   const [sessionId, setSessionId] = useState("");
   const [provider, setProvider] = useState<Provider>("claude");
@@ -528,6 +530,7 @@ export default function RemoteApp() {
   const command = text.split(/\s+/)[0]?.toLowerCase();
   const commands: [string, string][] = [
     ["/create", "생성 현황"],
+    ["/workflow", "워크플로우"],
     ["/resume", "대화 이어하기"],
     ["/rename", "대화 이름 변경"],
     ["/archive", "대화 보관"],
@@ -545,6 +548,11 @@ export default function RemoteApp() {
   }
   function submit() {
     if (busy || !identity?.execute || !projectId || attachment.loading || session?.archived) return;
+    if (command === "/workflow") {
+      setWorkflowOpen(true);
+      setPrompt("");
+      return;
+    }
     if (command === "/create" || /^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text)) {
       showGeneration(true);
       setPrompt("");
@@ -714,6 +722,9 @@ export default function RemoteApp() {
               onClick={() => {
                 if (id === "/create") {
                   showGeneration(true);
+                  setPrompt("");
+                } else if (id === "/workflow") {
+                  setWorkflowOpen(true);
                   setPrompt("");
                 } else if (id === "/resume") {
                   setResumeOpen(true);
@@ -971,6 +982,21 @@ export default function RemoteApp() {
             );
           })}
         </RemoteTranscript>
+        <Dialog open={workflowOpen} onOpenChange={setWorkflowOpen}>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>워크플로우</DialogTitle>
+            </DialogHeader>
+            {workflowOpen && (
+              <WorkflowList
+                thread={sessionId}
+                org={org}
+                projectId={projectId}
+                canExecute={identity.execute}
+              />
+            )}
+          </DialogContent>
+        </Dialog>
         <Dialog open={generationOpen} onOpenChange={showGeneration}>
           <DialogContent className="max-h-[90dvh] overflow-y-auto">
             <DialogHeader>

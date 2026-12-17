@@ -23,7 +23,7 @@ const bundle = build({
         const {bots, projects} = await readWorkspace({details:{}});
         window.loaded = bots[0];
         root.render(<BotSettings bot={{...bots[0],scope}} projects={projects}
-          minimal={minimal} canExecute={canExecute} onDone={() => {}}/>);
+          minimal={minimal} canExecute={canExecute}/>);
       };
     `,
   },

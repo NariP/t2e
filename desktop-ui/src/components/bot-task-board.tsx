@@ -11,6 +11,7 @@ import { contextUsage } from "@/lib/context-usage";
 import { errorMessage } from "@/lib/error-text";
 import { modelLabel, taskModel, tierLabel } from "@/lib/model-tiers";
 import { OrganizationName } from "@/lib/orgs";
+import { providerName } from "@/lib/providers";
 import { useSessionGit } from "@/lib/session-git";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import type { Project, Session } from "@/lib/workspace";
@@ -246,13 +247,11 @@ export function BotTaskBoard({
   );
 }
 
-export function TaskModelChip({ session }: { session: Session }) {
+export function TaskModelChip({ session, stage = "" }: { session: Session; stage?: string }) {
   const m = taskModel(session);
-  if (!m.tier && !m.model) return null;
   const effort = m.effort ? ` · ${m.effort}` : "";
-  const text = [tierLabel(m.tier), m.model ? `${modelLabel(m.model)}${effort}` : ""]
-    .filter(Boolean)
-    .join(" · ");
+  const ran = m.model ? modelLabel(m.model) : providerName(session.provider, true);
+  const text = [stage || tierLabel(m.tier), `${ran}${effort}`].filter(Boolean).join(" · ");
   return (
     <span
       className="bot-task-model"

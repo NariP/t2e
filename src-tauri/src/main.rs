@@ -47,6 +47,8 @@ fn main() {
         .manage(t2e::external_logs::Monitor::default())
         .manage(t2e::desktop_pet::Pet::default())
         .manage(remote::Remote::shared().clone())
+        .menu(t2e::app_menu::build)
+        .on_menu_event(|app, event| t2e::app_menu::handle(app, &event))
         .setup(|app| {
             storage::attach_updater(app.handle().clone());
             let path = dev::profile_path(
@@ -86,6 +88,7 @@ fn main() {
             storage::creative::start(app.handle(), &root.0);
             t2e::jobs::start_wakes(app.handle(), &root.0);
             t2e::routines::start(app.handle(), &root.0);
+            t2e::workspace::tools::workflows::start(app.handle(), &root.0);
             t2e::changes::start(app.handle(), &root.0);
             {
                 use tauri::Listener;
@@ -156,6 +159,7 @@ fn main() {
                 t2e::external_logs::external_stop,
                 t2e::simulator::simulator_control,
                 t2e::jobs::jobs_control,
+                t2e::workspace::tools::workflows::workflow_card,
                 t2e::p2_commands::custom_providers_list,
                 t2e::p2_commands::custom_provider_register,
                 t2e::p2_commands::custom_provider_delete,
@@ -257,6 +261,7 @@ fn main() {
                 t2e::renderer::terminals::terminal_list,
                 t2e::renderer::terminals::mcp_login,
                 t2e::renderer::replies::reply_snapshot,
+                t2e::renderer::replies::task_progress,
                 t2e::renderer::feedback::message_feedback,
                 t2e::renderer::read_app_data,
                 t2e::renderer::save_app_data,

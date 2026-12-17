@@ -15,6 +15,7 @@ export interface RiskOptions {
   outward?: boolean;
   destroyOnly?: boolean;
   allowed?: string[];
+  workDirs?: string[];
 }
 interface ToolInput {
   action?: unknown; operation?: unknown; op?: unknown;
@@ -185,7 +186,7 @@ function inside(path: string,root: string): boolean{const r=relative(root,path);
 export function classifyFileWrite(path: string | undefined,cwd: string | undefined,options: RiskOptions={}): Risk{
  if(!path)return low;
  const abs=resolve(isAbsolute(path)?path:resolve(cwd||process.cwd(),path));
- if(cwd&&(abs===cwd||inside(abs,cwd)))return low;
+ if([cwd,...options.workDirs??[]].some(root=>!!root&&(abs===root||inside(abs,root))))return low;
  if(abs.startsWith('/tmp/')||abs.startsWith('/private/tmp/')||abs.startsWith(tmpdir()+'/'))return low;
  return judged(high('작업 폴더 밖의 파일을 바꿔요'),options);
 }

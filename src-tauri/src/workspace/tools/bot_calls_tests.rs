@@ -769,6 +769,32 @@ fn bot_run_isolates_or_releases_the_slot_without_starting_in_the_source() {
     );
 }
 
+#[test]
+fn a_brief_names_the_task_and_is_handed_over_as_sections() {
+    let f = fixture();
+    core::direct(&f.db);
+    let brief = json!({"title":"Tidy the plan","goal":"Make the plan scannable.","steps":["Split the table"],"doneWhen":["Saved"]});
+    let started = call(
+        &f.db,
+        "chat",
+        "bot_run",
+        json!({"requestId":"brief","projectId":f.project,"brief":brief,"tier":"review"}),
+    );
+    let child = started["sessionId"].as_str().expect("started task");
+    let (title, prompt): (String, String) =
+        f.db.query_row(
+            "SELECT t.title,k.prompt FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=?",
+            [child],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(title, "Tidy the plan");
+    assert_eq!(
+        prompt,
+        "Make the plan scannable.\n\n## Steps\n1. Split the table\n\n## Done when\n- Saved"
+    );
+}
+
 #[path = "bot_core_tests.rs"]
 mod core;
 

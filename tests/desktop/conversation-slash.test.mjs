@@ -41,6 +41,7 @@ const panels = {
   create: "생성 현황",
   insights: "인사이트",
   board: "협업 보드",
+  workflow: "워크플로우",
 };
 const pages = {
   connectors: "connectors",
@@ -77,7 +78,7 @@ test("typing / lists every built-in command and each one opens its panel, page o
     return names.length >= expected.length ? names : null;
   }, "slash menu");
   assert.deepEqual([...listed].sort(), [...expected].sort());
-  assert.equal(builtIn.length, 39);
+  assert.equal(builtIn.length, 40);
   ui.type(box, "");
 
   const tab = () =>
@@ -194,7 +195,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
     ["/release-notes", "스킬"],
     ["/security-review", "실행기 명령"],
   ]);
-  assert.equal(options().length, 48, "39 T2E commands, 2 skills, and 7 runner commands");
+  assert.equal(options().length, 49, "40 T2E commands, 2 skills, and 7 runner commands");
 
   ui.type(box, "/check-api");
   const customOption = await until(() => {
