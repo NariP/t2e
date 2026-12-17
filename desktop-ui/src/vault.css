@@ -152,7 +152,6 @@
     padding: 16px;
   }
 }
-
 .figma-connection {
   padding: 20px;
   border: 1px solid var(--border);
@@ -188,7 +187,6 @@
     flex-wrap: wrap;
   }
 }
-
 .account-overview {
   padding: 0;
 }
@@ -230,7 +228,6 @@
   border-radius: 0;
   padding: 18px 0;
 }
-
 .account-management-dialog[data-slot="dialog-content"] {
   display: flex;
   flex-direction: column;
@@ -270,13 +267,6 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-}
-.vault-management-tabs > .app-tabbar {
-  flex-shrink: 0;
-  padding: 0 24px;
-  width: 100%;
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
 }
 .vault-dialog-body {
   padding: 24px;
@@ -388,12 +378,6 @@
 }
 .secret-entry-tabs {
   gap: 0;
-}
-.secret-entry-tabs > .app-tabbar {
-  padding: 0;
-  width: 100%;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 24px;
 }
 .secret-entry form {
   display: flex;
@@ -549,9 +533,6 @@
   .account-management-dialog > [data-slot="dialog-header"] {
     padding: 20px 48px 16px 20px;
   }
-  .vault-management-tabs > .app-tabbar {
-    padding: 0 16px;
-  }
   .vault-dialog-body,
   .secret-entry {
     padding: 20px;
@@ -563,41 +544,10 @@
     flex-wrap: wrap;
   }
 }
-.vault-management-tabs > .app-tabbar,
-.secret-entry-tabs > .app-tabbar {
-  border-bottom: 0;
-  justify-content: flex-start;
-  border-radius: 0;
-}
-.vault-management-tabs > .app-tabbar > [role="tab"],
-.secret-entry-tabs > .app-tabbar > [role="tab"] {
-  flex: 0 0 auto;
-  height: 32px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  box-shadow: none !important;
-  font-size: 13px;
-  font-weight: 400;
-}
-.vault-management-tabs > .app-tabbar > [role="tab"][data-state="active"],
-.secret-entry-tabs > .app-tabbar > [role="tab"][data-state="active"] {
-  border-color: var(--border);
-  background: var(--card);
-}
-.vault-management-tabs > .app-tabbar > [role="tab"]:focus,
-.vault-management-tabs > .app-tabbar > [role="tab"]:focus-visible,
-.secret-entry-tabs > .app-tabbar > [role="tab"]:focus,
-.secret-entry-tabs > .app-tabbar > [role="tab"]:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-
 .connector-results li:last-child,
 .account-details .vault-accounts article:last-child {
   border-bottom: 0;
 }
-
 .vault-storage {
   margin-bottom: 20px;
   padding: 16px 18px;

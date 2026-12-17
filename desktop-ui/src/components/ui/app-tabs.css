@@ -116,16 +116,13 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 13px;
   font-weight: 400;
   line-height: 18px;
   white-space: nowrap;
-}
-.app-tabbar .app-tab [role="tab"] {
   flex: 1;
   overflow: hidden;
-  color: var(--foreground);
 }
 .app-tabbar .app-tab [role="tab"]:hover {
   background: var(--secondary);
@@ -139,4 +136,67 @@
 .app-tabbar .app-tab .lucide,
 .app-tabbar .app-tab img {
   flex-shrink: 0;
+}
+
+.deployment-toolbar .app-tabbar {
+  flex: 1 0 auto;
+  border: 0;
+}
+.deployment-toolbar .app-tablist {
+  flex-wrap: wrap;
+}
+.remote-app .deployment-toolbar .app-tabbar {
+  overflow: visible;
+}
+.utility-page .app-tabbar {
+  padding-left: 0;
+}
+.vault-management-tabs > .app-tabbar {
+  flex-shrink: 0;
+  padding: 0 24px;
+  width: 100%;
+  overflow-x: auto;
+}
+.secret-entry-tabs > .app-tabbar {
+  padding: 0;
+  width: 100%;
+  margin-bottom: 24px;
+}
+@media (max-width: 600px) {
+  .vault-management-tabs > .app-tabbar {
+    padding: 0 16px;
+  }
+}
+.vault-management-tabs > .app-tabbar,
+.secret-entry-tabs > .app-tabbar {
+  border-bottom: 0;
+  justify-content: flex-start;
+  border-radius: 0;
+}
+.vault-management-tabs > .app-tabbar > [role="tab"],
+.secret-entry-tabs > .app-tabbar > [role="tab"] {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 400;
+}
+.vault-management-tabs > .app-tabbar > [role="tab"][data-state="active"],
+.secret-entry-tabs > .app-tabbar > [role="tab"][data-state="active"] {
+  border-color: var(--border);
+  background: var(--card);
+}
+.vault-management-tabs > .app-tabbar > [role="tab"]:focus,
+.vault-management-tabs > .app-tabbar > [role="tab"]:focus-visible,
+.secret-entry-tabs > .app-tabbar > [role="tab"]:focus,
+.secret-entry-tabs > .app-tabbar > [role="tab"]:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.account-vault-page > .app-tabbar {
+  margin-bottom: 20px;
+  padding-left: 0;
 }

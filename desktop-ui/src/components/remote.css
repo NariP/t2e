@@ -22,7 +22,6 @@
   padding: 20px 0;
   border-block: 1px solid var(--border);
 }
-
 .remote-permission {
   display: flex;
   gap: 10px;
@@ -88,7 +87,6 @@
   flex: 1;
   font-size: 13px;
 }
-
 .remote-session-tools {
   margin: 0 20px;
   padding: 12px;
@@ -132,7 +130,6 @@
   .remote-app > header {
     padding: 12px;
   }
-
   .remote-messages {
     padding-block: 18px;
   }
@@ -140,7 +137,6 @@
     font-size: 12px;
   }
 }
-
 .remote-artifacts {
   padding: 20px;
   display: grid;
@@ -227,7 +223,6 @@
   color: var(--primary);
   text-decoration: underline;
 }
-
 .remote-settings .remote-pair {
   display: grid;
   gap: 24px;
@@ -354,7 +349,6 @@
     font-size: 28px;
   }
 }
-
 .remote-deployments {
   padding: 16px 20px;
   min-width: 0;
@@ -378,12 +372,6 @@
 .remote-app .deployment-toolbar,
 .remote-app .deployment-heading {
   flex-wrap: wrap;
-}
-.remote-app .deployment-toolbar .app-tablist {
-  flex-wrap: wrap;
-}
-.remote-app .deployment-toolbar .app-tabbar {
-  overflow: visible;
 }
 .remote-app .build-region input,
 .remote-app .github-action-form input,
@@ -415,7 +403,6 @@
     overflow-wrap: anywhere;
   }
 }
-
 .remote-app[data-page="work"] {
   position: fixed;
   inset: var(--chat-viewport-top, 0px) 0 auto;
@@ -513,7 +500,6 @@ body:has(.remote-login) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-
 main.remote-app:not([data-page="work"]) {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -687,7 +673,6 @@ main.remote-app {
 .remote-app[data-keyboard-open="true"] .remote-compose-dock {
   padding-bottom: 12px;
 }
-
 .remote-outgoing > :is(small, [data-inline="small"]),
 .remote-outgoing > :is(div, [data-block="div"]):last-child {
   display: block;
@@ -696,7 +681,6 @@ main.remote-app {
   font-size: 12px;
   color: var(--muted-foreground);
 }
-
 .remote-code-body {
   max-height: 60dvh;
   min-width: 0;
@@ -704,7 +688,6 @@ main.remote-app {
   display: grid;
   gap: 8px;
 }
-
 .remote-code-body [data-slot="button"],
 .remote-code-body strong,
 .remote-code-body pre {

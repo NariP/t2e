@@ -16,9 +16,6 @@
 .utility-page .tool-controls {
   gap: 10px;
 }
-.utility-page .app-tabbar {
-  padding-left: 0;
-}
 .utility-page .utility-note {
   font-size: 14px;
   color: var(--muted-foreground);
@@ -164,7 +161,6 @@
 .utility-page .connector-filters > .select-trigger {
   width: 160px;
 }
-
 .settings-panel .settings-section {
   display: flex;
   flex-direction: column;
@@ -357,7 +353,6 @@
 .generation-inputs li + li {
   border-top: 1px solid var(--border);
 }
-
 .settings-hint {
   margin: 0;
   font-size: 13px;
@@ -455,7 +450,6 @@
     grid-template-columns: 1fr;
   }
 }
-
 .settings-row > :is(label, .settings-label) > :is(small, [data-inline="small"]),
 .hide-pick > :is(span, [data-inline="span"]) > :is(small, [data-inline="small"]) {
   display: block;
