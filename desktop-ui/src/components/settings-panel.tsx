@@ -19,11 +19,12 @@ import { OrganizationManager } from "./organization-manager";
 import { RemoteSettings } from "./remote-settings";
 import { RunnerProfilesSection } from "./runner-profiles-section";
 import { ServerSettings } from "./server-settings";
+import { SettingsTabs } from "./settings-tabs";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Select } from "./ui/select";
 import { Switch } from "./ui/switch";
-import { AppTabPanel, AppTabs } from "./ui/tabs";
+import { AppTabPanel } from "./ui/tabs";
 import { notifyFailure } from "./ui/toast";
 const readMotion = () => (readStored("t2e.bot-motion") === "off" ? "off" : "on");
 let requestedTab = "";
@@ -167,20 +168,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
   }
   return (
     <div className="tool-pane settings-panel">
-      <h2>설정</h2>
-      <AppTabs
-        value={tab}
-        onValueChange={setTab}
-        label="설정 종류"
-        items={[
-          { id: "general", label: "일반" },
-          ...(!remoteWorkspace ? [{ id: "organizations", label: "조직" }] : []),
-          { id: "agents", label: "AI · 프로필" },
-          { id: "remote", label: "원격 연결" },
-          ...(!remoteWorkspace ? [{ id: "servers", label: "클라우드 서버" }] : []),
-          ...(!remoteWorkspace ? [{ id: "addons", label: "애드온" }] : []),
-        ]}
-      >
+      <SettingsTabs tab={tab} setTab={setTab}>
         <AppTabPanel value="general">
           <section className="settings-section">
             <h3>화면</h3>
@@ -365,7 +353,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
             <AddonsManager />
           </AppTabPanel>
         )}
-      </AppTabs>
+      </SettingsTabs>
     </div>
   );
 }
