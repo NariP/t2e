@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 
 const UNAVAILABLE: &str = "입력 요청이 만료되었거나 입력칸이 바뀌었어요. 새로 요청해 주세요.";
 const INVALID: &str = "입력칸과 값의 길이를 확인해 주세요.";
+const FOREIGN: &str = "봇 대화에서는 이 대화가 연 내장 브라우저 탭에만 입력 카드를 열 수 있어요. 다른 화면은 bot_run으로 프로젝트에 맡기세요.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -36,6 +37,8 @@ struct Field {
     name: String,
     selector: String,
     length: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frame: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(
@@ -306,6 +309,9 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             !safe_label(&f.name)
                 || !names.insert(&f.name)
                 || f.selector.trim().is_empty()
+                || f.frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.trim().is_empty())
                 || invalid_length(f.length)
         });
     if invalid_fields
@@ -317,6 +323,11 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         return Err(INVALID.into());
     }
     let org = super::organization(ctx.root, scope, &json!({"org":request.org}))?;
+    let bot = crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?.is_some();
+    let own = matches!(&request.target, Target::Browser { tab_id, .. } if super::browser::opened_by(*tab_id, ctx.thread));
+    if bot && !own {
+        return Err(FOREIGN.into());
+    }
     let ttl = request.ttl_seconds.unwrap_or(300).clamp(1, 900);
     let ticket = format!("login-code:{}", Uuid::new_v4());
     let title = format!("{} · {}", request.service.trim(), request.name.trim());
@@ -407,6 +418,17 @@ pub(super) fn browser(
         .as_str()
         .filter(|url| url.starts_with("https://"))
         .ok_or(UNAVAILABLE)?;
+    let frames = match ready["frames"].as_array() {
+        Some(list) => list
+            .iter()
+            .map(|url| url.as_str().filter(|url| url.starts_with("https://")))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(UNAVAILABLE)?,
+        None => Vec::new(),
+    };
+    if frames.is_empty() && request.fields.iter().any(|f| f.frame.is_some()) {
+        return Err(UNAVAILABLE.into());
+    }
     let fields = ready["fields"]
         .as_array()
         .filter(|f| f.len() == request.fields.len().max(1))
@@ -429,10 +451,17 @@ pub(super) fn browser(
                 .fields
                 .get(i)
                 .map_or(&request.name, |spec| &spec.name);
-            json!({"name":name,"label":f["label"],"length":f["length"]})
+            let mut shown = json!({"name":name,"label":f["label"],"length":f["length"]});
+            if f["origin"].is_string() {
+                shown["origin"] = f["origin"].clone();
+            }
+            shown
         })
         .collect();
-    let card = json!({"address":address,"kind":request.kind,"fields":fields});
+    let mut card = json!({"address":address,"kind":request.kind,"fields":fields});
+    if !frames.is_empty() {
+        card["frames"] = json!(frames);
+    }
     wait_fields(ctx, ticket, title, card, ttl, |values| {
         let mut args = json!({"ticket":ticket,"action":"code_cancel"});
         if let Some(values) = values {
@@ -446,4 +475,61 @@ pub(super) fn browser(
         }
         send(args).is_ok_and(|v| v["status"] == "filled")
     })
+}
+
+pub(super) fn advise(ctx: &Context, org: &str, target: Value, found: &Value) -> Option<Value> {
+    let fields = found["fields"].as_array().filter(|rows| !rows.is_empty())?;
+    let address = url::Url::parse(found["address"].as_str()?).ok()?;
+    let code = fields.iter().all(|field| field["kind"] == "code");
+    let mut names = std::collections::HashSet::new();
+    let asked: Vec<_> = fields
+        .iter()
+        .take(20)
+        .enumerate()
+        .map(|(i, field)| {
+            let mut name: String = field["label"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(80)
+                .collect();
+            if name.trim().is_empty() {
+                name = format!("입력 {}", i + 1);
+            }
+            if !names.insert(name.clone()) {
+                name = format!("{name} {}", i + 1);
+                names.insert(name.clone());
+            }
+            let mut row = json!({"name":name,"selector":field["selector"]});
+            for key in ["length", "frame"] {
+                if !field[key].is_null() {
+                    row[key] = field[key].clone();
+                }
+            }
+            row
+        })
+        .collect();
+    let saved = fields.iter().any(|field| field["kind"] == "password")
+        && crate::browser::login::labels(ctx.root, org, &address.origin().ascii_serialization())
+            .ok()
+            .and_then(|labels| labels.as_array().map(|rows| !rows.is_empty()))
+            .unwrap_or(false);
+    let next = if saved {
+        "A login for this site is saved: use browser login_accounts and login_fill first. If that fails or another value is needed, call ask_secret with askSecret and useCard:true."
+    } else {
+        "Only the user knows these values. Call ask_secret with askSecret as it is, keeping only the fields this step needs. Never ask in chat."
+    };
+    Some(json!({
+        "fields": fields,
+        "next": next,
+        "askSecret": {
+            "service": address.host_str()?,
+            "name": if code { "인증번호" } else { "비공개 입력" },
+            "kind": if code { "code" } else { "secret" },
+            "org": org,
+            "target": target,
+            "fields": asked,
+        },
+    }))
 }

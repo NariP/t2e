@@ -1,6 +1,10 @@
 use super::{panels, Context, Result, Scope};
 use crate::browser::{self, page::Action as PageAction, page::Direction, Request};
 use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+};
 use uuid::Uuid;
 
 pub(super) trait BrowserHost {
@@ -16,6 +20,26 @@ pub(super) trait BrowserHost {
         account_id: Uuid,
         expected_url: &str,
     ) -> Result<Value>;
+}
+
+static OPENED: LazyLock<Mutex<HashMap<Uuid, String>>> = LazyLock::new(Mutex::default);
+
+fn remember(tab: Uuid, thread: &str) {
+    if let Ok(mut tabs) = OPENED.lock() {
+        tabs.insert(tab, thread.to_owned());
+    }
+}
+
+fn forget(tab: Uuid) {
+    if let Ok(mut tabs) = OPENED.lock() {
+        tabs.remove(&tab);
+    }
+}
+
+pub(super) fn opened_by(tab: Uuid, thread: &str) -> bool {
+    OPENED
+        .lock()
+        .is_ok_and(|tabs| tabs.get(&tab).is_some_and(|owner| owner == thread))
 }
 
 struct LiveBrowser;
@@ -138,6 +162,7 @@ pub(super) fn call_with(
                 bounds: browser::default_bounds(),
                 hidden: true,
             })?;
+            remember(tab, ctx.thread);
             let mut out = if show {
                 panels::opened(scope, args, "browser", json!({"browser":{"org":org,"id":tab,"url":parsed.as_str()}}))
             } else {
@@ -194,12 +219,22 @@ pub(super) fn call_with(
         "close" => {
             let tab = parse_uuid(args, "tabId", "Provide tabId.")?;
             host.apply(Request::Close { org, tab })?;
+            forget(tab);
             Ok(json!({"ok": true, "tabId": tab.to_string(), "closed": true}))
         }
         "inspect" | "snapshot" => {
             let tab = parse_uuid(args, "tabId", "Provide tabId.")?;
             let url = tab_url_or_arg(args, host, &org, tab)?;
-            host.page(&org, tab, &url, PageAction::Inspect {})
+            let mut seen = host.page(&org, tab, &url, PageAction::Inspect {})?;
+            if let Some(page) = seen.as_object_mut() {
+                if let Some(found) = page.remove("privateFields") {
+                    let target = json!({"kind":"browser","tabId":tab});
+                    if let Some(advice) = super::login_code::advise(ctx, &org, target, &found) {
+                        page.insert("privateFields".into(), advice);
+                    }
+                }
+            }
+            Ok(seen)
         }
         "link" => {
             let tab = parse_uuid(args, "tabId", "Provide tabId.")?;

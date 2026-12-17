@@ -357,3 +357,84 @@ fn private_fields_prefer_vault_and_cancel_the_site_ticket() {
     });
     assert_eq!(shown.unwrap()["status"], "expired");
 }
+
+#[test]
+fn a_bot_conversation_opens_a_card_only_for_a_tab_it_opened() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('b','Bot','bot','mint','',1);UPDATE threads SET space='b' WHERE id='one';").unwrap();
+    for target in [
+        json!({"kind":"chrome","tabId":"tab"}),
+        json!({"kind":"browser","tabId":uuid::Uuid::new_v4()}),
+        json!({"kind":"terminal","id":"shell"}),
+    ] {
+        let result = request(
+            &db,
+            root.path(),
+            json!({"service":"Example","kind":"secret","name":"PIN","target":target}),
+        );
+        assert!(
+            result["error"].as_str().unwrap().contains("bot_run"),
+            "{result}"
+        );
+    }
+    assert_eq!(decisions::pending(&db, None, None).unwrap(), json!([]));
+}
+
+#[test]
+fn a_page_read_hands_over_arguments_that_open_the_card_as_they_are() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &db,
+        root: root.path(),
+        thread: "one",
+        options: &opts,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let found = json!({"address":"https://shop.fixture.test","fields":[
+        {"kind":"card","label":"Number","selector":"#a","frame":"#pay"},
+        {"kind":"card","label":"Number","selector":"#b","frame":"#pay"},
+        {"kind":"other","label":"","selector":"#c","length":4}]});
+    let target = json!({"kind":"chrome","tabId":"tab","profileId":"p"});
+    let advice = login_code::advise(&ctx, "mint", target, &found).unwrap();
+    let asked: login_code::Request = serde_json::from_value(advice["askSecret"].clone()).unwrap();
+    let mut sent = Vec::new();
+    let mut answer = |address: &str, frames: Value| {
+        sent.clear();
+        login_code::browser(
+            &ctx,
+            "mint",
+            &asked,
+            "login-code:framed",
+            "Card",
+            1,
+            |args| {
+                sent.push(args);
+                Ok(
+                    json!({"status":"ready","address":address,"frames":frames,"fields":[
+                {"label":"Number","origin":"https://card.fixture.test"},
+                {"label":"Number","origin":"https://card.fixture.test"},{"label":"PIN"}]}),
+                )
+            },
+        )
+    };
+    let outer = "https://shop.fixture.test";
+    assert!(answer(outer, json!(["http://card.fixture.test"])).is_err());
+    assert!(answer(outer, json!([])).is_err());
+    let shown = answer(outer, json!(["https://card.fixture.test"])).unwrap();
+    assert_eq!(shown["status"], "expired");
+    assert_eq!(sent[0]["fields"][0]["frame"], "#pay");
+    assert_eq!(
+        sent[0]["fields"][2],
+        json!({"name":"입력 3","selector":"#c","length":4})
+    );
+    let card: String = db
+        .query_row("SELECT options FROM thread_decisions", [], |r| r.get(0))
+        .unwrap();
+    assert!(card.contains("https://card.fixture.test") && card.contains(outer));
+    let empty = json!({"address":outer,"fields":[]});
+    assert!(login_code::advise(&ctx, "mint", json!({}), &empty).is_none());
+}

@@ -1,6 +1,6 @@
 import {pathToFileURL} from 'node:url';
 
-import {toolContent} from './captcha-tools.ts';
+import {toolContent} from './tool-content.ts';
 import {executionApproval} from './execution-approval.ts';
 import {rateLimited, RATE_WAIT_MS} from './limit-detect.ts';
 import {runners} from './runners.ts';
