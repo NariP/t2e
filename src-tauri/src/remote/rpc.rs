@@ -213,7 +213,16 @@ impl Rpc<'_> {
                 )
             }
             "bot_suggestions" => self.suggestions(args),
-            "bot_control" => self.bot(args),
+            "bot_control" => match self.bot(args) {
+                Err(error)
+                    if args["operation"] == "run"
+                        && args["input"]["waitForSlot"] == true
+                        && error == model::delegation::BOT_AT_CAPACITY =>
+                {
+                    Ok(json!({"waitingForSlot":true}))
+                }
+                result => result,
+            },
             "reply_snapshot" => {
                 let id = field(args, "sessionId")?;
                 self.session(id)?;

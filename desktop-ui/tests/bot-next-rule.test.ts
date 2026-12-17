@@ -25,3 +25,16 @@ test("bots are shown the exact suggestion button format and the suggest mode ask
   const suggest = /"Proactivity: suggest\.[^"]*"/u.exec(read("../../src-tauri/src/today/bots.rs"));
   assert.match(suggest?.[0] ?? "", /t2e-next/);
 });
+
+test("next steps are multi-select unless the whole question asks for a single choice", () => {
+  for (const file of [
+    "../../src-tauri/src/today/bot_context.rs",
+    "../../integrations/agent-bridge/app-tools.ts",
+  ]) {
+    const guidance = read(file)
+      .split("\n")
+      .find((line) => line.includes("t2e-next"));
+    assert.match(guidance ?? "", /"exclusive":\s*true/);
+    assert.match(guidance ?? "", /yes\/no|A\/B/i);
+  }
+});

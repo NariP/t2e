@@ -1,43 +1,16 @@
-import { attempt } from "@/lib/attempt";
-import { refreshBots, scopeProjects, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
+import { scopeProjects, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
-import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
-import { readStored, writeStored } from "@/lib/stored";
-import { call, remoteWorkspace } from "@/lib/workspace";
+import { useStored } from "@/lib/stored";
+import { remoteWorkspace } from "@/lib/workspace";
 import { Check } from "lucide-react";
-import { useMemo, useState } from "react";
-import { z } from "zod";
+import { useId, useState } from "react";
+import { type Option, readChoice, sendChoices, useSending } from "./next-actions";
+export { nextSchema } from "./next-actions";
 import { BotTaskBoard } from "../bot-task-board";
 import { Button } from "../ui/button";
 import { type PanelId, useWorkbench } from "../workbench";
 import "../bots.css";
-const label = z.string().trim().min(1).max(80);
-const prompt = z.string().trim().min(1).max(20000);
-const option = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("reply"), label, prompt }),
-  z.object({
-    type: z.literal("bot_run"),
-    label,
-    botId: z.string().min(1).max(100),
-    projectId: z.string().min(1).max(200),
-    prompt,
-    sessionId: z.string().min(1).max(100).optional(),
-    parentId: z.string().min(1).max(100).optional(),
-    tier: z.enum(["design", "build", "review"]).optional(),
-  }),
-  z.object({
-    type: z.literal("open"),
-    label,
-    panel: z.string().max(40).optional(),
-    target: z.string().max(40).optional(),
-  }),
-]);
-export const nextSchema = z.preprocess(
-  (value) => (Array.isArray(value) ? { options: value } : value),
-  z.object({ options: z.array(option).min(1).max(3) }),
-);
-type Option = z.infer<typeof option>;
 const panels: PanelId[] = [
   "journal",
   "todo",
@@ -52,131 +25,146 @@ const panels: PanelId[] = [
   "review",
   "changes",
 ];
-const key = (sessionId: string, messageId: string) => `t2e.next-choice:${sessionId}:${messageId}`;
-function readTask(k: string) {
-  return readStored(`${k}:task`) || "";
+
+function isRemotePanel(panel: string) {
+  return panel === "deployments" || panel === "memory" || panel === "artifacts";
 }
-function readChoice(k: string) {
-  const v = readStored(k);
-  return v === null ? null : Number(v);
+
+function Tasks({ botId, ids }: { botId: string; ids: string[] }) {
+  const work = useBotView(botId);
+  const projects = useSyncedProjects();
+  if (!work.bot) return null;
+  return (
+    <div className="chat-next-task">
+      <BotTaskBoard
+        bot={work.bot}
+        sessions={work.sessions}
+        projects={projects}
+        only={ids}
+        empty="맡겼어요. 작업 대화를 여는 중…"
+        onOpen={(s) => openCaptureSource({ sessionId: s.id, messageId: "" })}
+      />
+    </div>
+  );
 }
-export function ChatNext({
+
+type Props = {
+  options: Option[];
+  sessionId: string;
+  messageId: string;
+  canExecute: boolean;
+  exclusive?: boolean;
+};
+export function ChatNext(props: Props) {
+  const id = useId();
+  const storage = `t2e.next-choice:${props.sessionId}:${props.messageId || id}`;
+  return <Choices key={storage} {...props} storage={storage} />;
+}
+
+function Choices({
   options,
   sessionId,
-  messageId,
   canExecute,
-}: { options: Option[]; sessionId: string; messageId: string; canExecute: boolean }) {
+  exclusive,
+  storage,
+}: Props & { storage: string }) {
   const bots = useBots();
   const projects = useSyncedProjects();
   const { open } = useWorkbench();
-  const storage = key(sessionId, messageId);
-  const [chosen, setChosen] = useState(() => (messageId ? readChoice(storage) : null));
-  const [busy, setBusy] = useState(false);
+  const [raw] = useStored(storage);
+  const choice = readChoice(storage, raw);
+  const progress = useSending((state) => state[storage]);
+  const [selected, setSelected] = useState<number[]>([]);
   const [error, setError] = useState("");
-  const [task, setTask] = useState(() => (messageId ? readTask(storage) : ""));
-  const picked = options[chosen ?? -1];
-  const work = useBotView(task && picked?.type === "bot_run" ? picked.botId : "");
-  const valid = useMemo(
-    () =>
-      options
-        .map((o, index) => ({ o, index }))
-        .filter(({ o }) => {
-          if (o.type === "reply") return !!sessionId;
-          if (o.type === "open") {
-            const panel = o.panel || o.target;
-            return !remoteWorkspace && (panel === "routines" || panels.includes(panel as PanelId));
-          }
-          const bot = bots.find((b) => b.id === o.botId);
-          return (
-            !!bot &&
-            bot.status === "active" &&
-            scopeProjects(bot, projects).some((p) => p.id === o.projectId)
-          );
-        }),
-    [options, bots, projects, sessionId],
-  );
+  const valid = options
+    .map((o, index) => ({ o, index }))
+    .filter(({ o, index }) => {
+      if (choice.done.includes(index)) return true;
+      if (o.type === "reply") return !!sessionId;
+      if (o.type === "open") {
+        const panel = o.panel || o.target || "";
+        if (remoteWorkspace) return isRemotePanel(panel);
+        return panel === "routines" || panels.includes(panel as PanelId);
+      }
+      const bot = bots.find((b) => b.id === o.botId);
+      return (
+        bot?.status === "active" && scopeProjects(bot, projects).some((p) => p.id === o.projectId)
+      );
+    });
   if (!valid.length) return null;
-  async function pick(o: Option, index: number) {
-    if (busy || chosen !== null || !canExecute) return;
-    setBusy(true);
+  const tasks = new Map<string, string[]>();
+  for (const [index, id] of Object.entries(choice.tasks)) {
+    const option = options[Number(index)];
+    if (option?.type === "bot_run")
+      tasks.set(option.botId, [...(tasks.get(option.botId) ?? []), id]);
+  }
+  function locked(index: number) {
+    if (!canExecute) return true;
+    if (options[index]?.type === "open") return false;
+    if (progress) return true;
+    return choice.done.length > 0 && !choice.retry.includes(index);
+  }
+  const pending = selected.filter(
+    (index) => !locked(index) && valid.some((item) => item.index === index),
+  );
+  async function send(indexes: number[]) {
     setError("");
-    await attempt(
-      async () => {
-        if (o.type === "reply")
-          await call("submit_followup", {
-            sessionId,
-            clientMessageId: crypto.randomUUID(),
-            prompt: o.prompt,
-            attachments: [],
-            immediate: false,
-          });
-        else if (o.type === "bot_run") {
-          const r = await call<{ sessionId?: string }>("bot_control", {
-            projectId: "",
-            operation: "run",
-            input: {
-              id: o.botId,
-              projectId: o.projectId,
-              prompt: o.prompt,
-              requestId: crypto.randomUUID(),
-              ...(o.sessionId ? { sessionId: o.sessionId } : {}),
-              ...(o.parentId ? { parentId: o.parentId } : {}),
-              ...(o.tier ? { tier: o.tier } : {}),
-            },
-          });
-          if (r?.sessionId) {
-            setTask(r.sessionId);
-            writeStored(`${storage}:task`, r.sessionId);
-          }
-        } else {
-          const panel = o.panel || o.target || "";
-          if (panel === "routines") signals.openRoutine.send({});
-          else open(panel as PanelId);
-        }
-        setChosen(index);
-        writeStored(storage, String(index));
-        refreshBots();
-      },
-      (e) => {
-        setError(errorMessage(e, "다음 행동을 실행하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
-    );
+    setSelected([]);
+    const message = await sendChoices(storage, sessionId, options, indexes, choice);
+    setError(message);
+  }
+  function pick(o: Option, index: number) {
+    if (o.type === "open") {
+      const panel = o.panel || o.target || "";
+      if (remoteWorkspace && isRemotePanel(panel)) signals.openRemotePage.send(panel);
+      else if (panel === "routines") signals.openRoutine.send({});
+      else open(panel as PanelId);
+      return;
+    }
+    if (exclusive) return void send([index]);
+    setSelected(pending.includes(index) ? pending.filter((i) => i !== index) : [...pending, index]);
+  }
+  const count = pending.length;
+  const showSend = !exclusive && count > 0;
+  const sendLabel = count > 1 ? `${count}개 보내기` : "보내기";
+  function status() {
+    if (progress?.waiting) return "봇 작업 대기 중";
+    if (progress) return "보내는 중…";
+    if (choice.retry.length) return "완료되지 않은 항목만 다시 선택해 주세요.";
+    if (choice.done.length) return `${choice.done.length}개 완료`;
+    return "";
   }
   return (
     <fieldset data-block="div" className="chat-next" aria-label="이어서 할 일">
-      {valid.map(({ o, index }) => (
-        <Button
-          key={index}
-          type="button"
-          size="sm"
-          variant={chosen === index ? "default" : "outline"}
-          disabled={!canExecute || busy || chosen !== null}
-          onClick={() => void pick(o, index)}
-        >
-          {chosen === index && <Check size={14} />}
-          {o.label}
+      {valid.map(({ o, index }) => {
+        const completed = choice.done.includes(index);
+        const pressed = completed || (progress?.selected ?? pending).includes(index);
+        const toggle = !exclusive && o.type !== "open";
+        return (
+          <Button
+            key={index}
+            type="button"
+            size="sm"
+            variant={pressed ? "default" : "outline"}
+            aria-pressed={toggle ? pressed : undefined}
+            aria-label={completed ? `${o.label} 완료` : undefined}
+            disabled={locked(index)}
+            onClick={() => pick(o, index)}
+          >
+            {pressed && <Check size={14} aria-hidden="true" />}
+            {o.label}
+          </Button>
+        );
+      })}
+      {showSend && (
+        <Button type="button" size="sm" onClick={() => void send(pending)}>
+          {sendLabel}
         </Button>
+      )}
+      <small aria-live="polite">{status()}</small>
+      {[...tasks].map(([botId, ids]) => (
+        <Tasks key={botId} botId={botId} ids={ids} />
       ))}
-      {chosen !== null && !task && <small>선택함</small>}
-      {task &&
-        (() => {
-          const bot = work.bot;
-          return bot ? (
-            <div className="chat-next-task">
-              <BotTaskBoard
-                bot={bot}
-                sessions={work.sessions}
-                projects={projects}
-                only={[task]}
-                empty="맡겼어요. 작업 대화를 여는 중…"
-                onOpen={(s) => openCaptureSource({ sessionId: s.id, messageId: "" })}
-              />
-            </div>
-          ) : null;
-        })()}
       {error && (
         <p role="alert" className="chat-block-error">
           {error}

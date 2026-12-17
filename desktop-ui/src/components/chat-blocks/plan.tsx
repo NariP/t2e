@@ -141,6 +141,7 @@ export function ChatPlan({
       )}
       {options.length > 0 && (
         <ChatNext
+          exclusive
           options={options}
           sessionId={sessionId}
           messageId={messageId ? `${messageId}:plan:${planId}` : ""}

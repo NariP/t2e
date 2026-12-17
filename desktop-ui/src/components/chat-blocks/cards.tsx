@@ -123,9 +123,10 @@ export const CHAT_CARDS: readonly ChatCard[] = [
   )),
   card(
     "t2e-next",
-    (source) => parseBlock(nextSchema, source).options,
-    (options, { sessionId, messageId, canExecute }) => (
+    (source) => parseBlock(nextSchema, source),
+    ({ options, exclusive }, { sessionId, messageId, canExecute }) => (
       <ChatNext
+        exclusive={exclusive}
         options={options}
         sessionId={sessionId}
         messageId={messageId}

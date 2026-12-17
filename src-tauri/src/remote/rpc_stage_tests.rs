@@ -373,3 +373,27 @@ async fn c7_scoped_draft_reviews_and_storage() {
     assert!(!root.join("managed/cache/old.bin").exists());
     rpc(&f.router, &f.writer, "storage_clean_reviewed", args, 400).await;
 }
+
+#[tokio::test]
+async fn next_actions_wait_only_for_a_full_bot() {
+    let f = Phone::new();
+    use crate::workspace::model::delegation;
+    let prior = delegation::create(&f.db, "bot", "p", "previous", "old").unwrap();
+    delegation::cancel(&f.db, "bot", "old").unwrap();
+    for i in 0..3 {
+        delegation::create(&f.db, "bot", "p", "task", &format!("task{i}")).unwrap();
+    }
+    let args = json!({"operation":"run","input":{"id":"b","projectId":"p","prompt":"next","requestId":"four","waitForSlot":true}});
+    rpc(&f.router, &f.reader, "bot_control", args.clone(), 403).await;
+    rpc(&f.router, &f.other, "bot_control", args.clone(), 403).await;
+    let waiting = json!({"waitingForSlot":true});
+    assert_eq!(f.send("bot_control", args.clone()).await, waiting);
+    let mut resume = args;
+    resume["input"]["sessionId"] = prior["id"].clone();
+    assert_eq!(f.send("bot_control", resume.clone()).await, waiting);
+    delegation::cancel(&f.db, "bot", "task0").unwrap();
+    let accepted = f.send("bot_control", resume.clone()).await;
+    assert_eq!(accepted["sessionId"], prior["id"]);
+    assert_eq!(accepted["started"], true);
+    assert_eq!(f.send("bot_control", resume).await["started"], false);
+}

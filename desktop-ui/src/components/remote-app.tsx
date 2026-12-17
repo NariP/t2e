@@ -394,6 +394,7 @@ export default function RemoteApp() {
       },
     );
   }
+  signals.openRemotePage.useOn(setPage);
   signals.openBot.useOn((id) => void openBotChat(id));
   const arrived = pendingBotChat ? data.sessions.find((x) => x.id === pendingBotChat) : undefined;
   if (arrived) {

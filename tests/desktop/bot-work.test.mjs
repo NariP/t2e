@@ -140,6 +140,9 @@ test("the next action button continues the original project conversation", async
   const box = await s.openBot("Writer");
   await s.say(box, "후속 제안");
   await s.click("초안 수정");
+  const next = s.doc().querySelector(".chat-next");
+  assert.equal(next.querySelector("button").getAttribute("aria-pressed"), "true");
+  await s.click("보내기", () => next);
   await until(
     async () => (await h.feed(from)).some((m) => m.text.startsWith("done\nRevise draft")),
     "revision reported",
@@ -154,4 +157,39 @@ test("the next action button continues the original project conversation", async
     ["Draft", "Revise draft"],
   );
   assert.deepEqual(noErrors(app), []);
+});
+
+test("F01-20 a selected assignment waits until a slot opens and starts just once", async (t) => {
+  const app = await botApp(t);
+  const h = helpers(app);
+  const s = screen(app);
+  const projectId = await h.project("desk");
+  const botId = (await h.act({ kind: "newBot", org: "personal", name: "Writer" })).id;
+  const { sessionId: from } = await h.control("personal", { kind: "openChat", bot: botId });
+  for (const request of ["first", "second", "third"]) {
+    await h.act({ kind: "delegate", from, project: projectId, text: request, request });
+  }
+  const choice = { type: "bot_run", label: "새 작업", prompt: "fourth", botId, projectId };
+  await h.replies({
+    "작업 제안": ["```t2e-next", JSON.stringify({ options: [choice] }), "```"].join("\n"),
+  });
+  await s.say(await s.openBot("Writer"), "작업 제안");
+  await s.click("새 작업");
+  await s.click("보내기", () => s.doc().querySelector(".chat-next"));
+  await s.shows("봇 작업 대기 중");
+  const tasks = () => h.ask({ kind: "botTasks", id: botId, org: "personal", project: projectId });
+  assert.equal((await tasks()).length, 3);
+  await h.act({ kind: "cancelAssignment", parent: from, request: "first" });
+  await until(
+    async () => (await h.feed(from)).some((m) => m.text.startsWith("done\nfourth")),
+    "deferred assignment",
+  );
+  assert.equal((await tasks()).filter((task) => task.name === "fourth").length, 1);
+  assert.ok(
+    noErrors(app).every(
+      ([command, message]) =>
+        command === "workspace_mutate" &&
+        message === "This bot already has three active assignments.",
+    ),
+  );
 });
