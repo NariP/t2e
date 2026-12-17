@@ -82,27 +82,6 @@
 .panel-reopen {
   position: fixed;
 }
-.workbench-panel .browser-workspace {
-  border: 0;
-  border-radius: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-.workbench-panel .browser-host {
-  flex: 1;
-  height: auto;
-  min-height: 150px;
-}
-.workbench-panel .browser-toolbar {
-  flex-wrap: wrap;
-}
-.workbench-panel .browser-toolbar form {
-  flex-basis: 190px;
-}
-.workbench-panel .browser-profile {
-  display: none;
-}
 .workbench-panel table {
   font-size: 12px;
 }
@@ -125,7 +104,6 @@
     max-width: none;
   }
 }
-
 .main-shell > .topbar {
   position: sticky;
   top: 0;
