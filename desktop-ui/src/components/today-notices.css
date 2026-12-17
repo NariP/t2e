@@ -85,7 +85,7 @@
   margin-top: 18px;
 }
 .notice-chat-card footer a,
-.notice-chat-card footer button {
+.notice-chat-card footer [data-slot="button"] {
   gap: 6px;
   min-height: 36px;
   font-size: 13px;
