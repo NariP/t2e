@@ -1,10 +1,8 @@
 import { attempt } from "@/lib/attempt";
-import { openCapture } from "@/lib/capture-records";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
-import { errorMessage, ignoreOptional } from "@/lib/error-text";
-import { type JournalEntry, setTodoStatus } from "@/lib/journal-view";
+import { errorMessage } from "@/lib/error-text";
 import {
   OPEN_THREAD_DUE_META,
   OPEN_THREAD_SOURCE_LABEL,
@@ -13,7 +11,6 @@ import {
 } from "@/lib/open-threads";
 import { tagLabel } from "@/lib/orgs";
 import type { Provider } from "@/lib/providers";
-import { mutateRecord, readRecords } from "@/lib/records";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel, shouldShowTodayStatus } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
@@ -29,6 +26,7 @@ import { InterruptedWorkBanner, extractInterruptedWorkForThread } from "./sessio
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { Item, inputGroup } from "./ui/rows";
 import { StatusBadge } from "./ui/status-badge";
+import { useThreadActions } from "./use-thread-actions";
 const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
@@ -63,12 +61,12 @@ import { savedModelSelection, useChatRoute } from "./model-settings";
 import type { WorkSeed } from "./project-workspace";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
-import { TodayBriefList } from "./today-brief-list";
 import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
 import { Button } from "./ui/button";
 import { useFailureToast } from "./ui/toast";
+import { type Overview, useTodayOverview } from "./use-today-overview";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { LazyDetails } from "./work-activities";
 import { useWorkbench } from "./workbench";
@@ -180,14 +178,6 @@ export function OpenThreadsCard({
   );
 }
 
-type Overview = {
-  projects: number;
-  waiting: number;
-  running: number;
-  cards: { thread: string; state: string }[];
-  openThreads?: OpenThreadItem[];
-  suggestions?: string[];
-};
 const activityKey = perWorkspace((data) =>
   data.sessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.archived}`).join("|"),
 );
@@ -202,25 +192,7 @@ const useBriefing = () => {
       sameRows(a.cards, b.cards),
   );
   const key = useWorkspaceSelect(activityKey, Object.is);
-  const [refreshNonce, setRefreshNonce] = useState(0);
-  signals.recordsChange.useOn(() => setRefreshNonce((n) => n + 1));
-  signals.noticeChange.useOn(() => setRefreshNonce((n) => n + 1));
-  const [overviewState, setOverviewState] = useState<{ key: string; value: Overview } | null>(null);
-  useEffect(() => {
-    if (!nativeWorkspace || remoteWorkspace) return;
-    let live = true;
-    const marker = `${key}:${refreshNonce}`;
-    ignoreOptional(
-      call<Overview>("today_overview", { organization: null }).then((value) => {
-        if (live) setOverviewState({ key: marker, value });
-      }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [key, refreshNonce]);
-  const refresh = () => setRefreshNonce((n) => n + 1);
-  const overview = overviewState?.value ?? null;
+  const { overview, refresh, overviewError } = useTodayOverview<Overview>(key);
   if (!overview)
     return {
       ...local,
@@ -228,6 +200,7 @@ const useBriefing = () => {
       suggestions: [] as string[],
       openThreads: [] as OpenThreadItem[],
       refresh,
+      overviewError,
     };
   const state = new Map(overview.cards.map((c) => [c.thread, c.state]));
   const rank = (id: string) => ["waiting", "running"].indexOf(state.get(id) ?? "") + 1 || 3;
@@ -238,6 +211,7 @@ const useBriefing = () => {
     suggestions: overview.suggestions ?? [],
     openThreads: overview.openThreads ?? [],
     refresh,
+    overviewError,
     cards: local.cards
       .map((c) => {
         const known = state.get(c.id) ?? "";
@@ -288,102 +262,15 @@ function TodayWelcome({ projects, waiting, running }: Briefing) {
 }
 function TodayBriefing({
   summary,
-  close,
   onOpen,
   onAgents,
-  onRoutines,
 }: {
   summary: ReturnType<typeof useBriefing>;
-  close?: () => void;
   onOpen: Launch;
   onAgents: () => void;
-  onRoutines: () => void;
 }) {
   const { projects, waiting, running, cards, openThreads, refresh } = summary;
-  const [threadBusy, setThreadBusy] = useState("");
-  const [threadError, setThreadError] = useState("");
-
-  function openSource(item: OpenThreadItem) {
-    if (item.routineId) {
-      onRoutines();
-      return;
-    }
-    if (/^https?:\/\//i.test(item.sourceRef)) {
-      close?.();
-      signals.openChatLink.send({ url: item.sourceRef, org: item.org });
-      return;
-    }
-    if (item.sourceKind === "notice") {
-      setThreadError("");
-      void attempt(
-        async () => {
-          await call("inbox_open", { org: item.org, id: item.sourceId });
-          close?.();
-        },
-        (e) => setThreadError(errorMessage(e, "원문 알림을 열지 못했어요.")),
-      );
-      return;
-    }
-    close?.();
-    openCapture({ view: "todo", id: item.sourceId });
-  }
-
-  async function updateThread(item: OpenThreadItem, action: "complete" | "archive") {
-    const archive = action === "archive";
-    setThreadBusy(item.id);
-    setThreadError("");
-    await attempt(
-      async () => {
-        if (item.sourceKind === "journal") {
-          const rows = await readRecords<JournalEntry[]>("journal", []);
-          const row = rows.find((r) => r.id === item.sourceId);
-          if (row) {
-            const next = archive ? null : setTodoStatus(row, "done", undefined, "오늘에서 완료");
-            await mutateRecord("journal", row.id, next, row);
-          }
-        } else if (item.sourceKind === "notice") {
-          const change = archive ? { archived: true } : { read: true };
-          await call("inbox_mark", { org: item.org, id: item.sourceId, ...change });
-        } else if (item.sourceKind === "routine") {
-          await call("chat_routine_toggle", {
-            id: item.routineId ?? item.sourceId,
-            enabled: false,
-            expected: true,
-          });
-        }
-        refresh();
-      },
-      (e) => {
-        const message = archive
-          ? "미결 과제를 보관하지 못했어요."
-          : "미결 과제를 완료하지 못했어요.";
-        setThreadError(errorMessage(e, message));
-      },
-      () => setThreadBusy(""),
-    );
-  }
-
-  if (close)
-    return (
-      <TodayBriefList
-        waiting={waiting}
-        running={running}
-        chats={cards}
-        openThreads={openThreads}
-        suggestions={summary.suggestions}
-        threadBusy={threadBusy}
-        threadError={threadError}
-        close={close}
-        onAgents={onAgents}
-        onOpenChat={(id) => {
-          const chat = cards.find((card) => card.id === id);
-          if (chat) onOpen("", chat.projectId, chat.id, chat.provider);
-        }}
-        onOpenSource={openSource}
-        onComplete={(item) => void updateThread(item, "complete")}
-        onArchive={(item) => void updateThread(item, "archive")}
-      />
-    );
+  const { threadBusy, threadError, openSource, updateThread } = useThreadActions(refresh);
   return (
     <>
       <div className="briefing-cards">
@@ -725,25 +612,6 @@ export function TodayWorkspace({
     });
   };
   const summary = useBriefing();
-  const renderBriefing = (close?: () => void) => (
-    <TodayBriefing
-      summary={summary}
-      close={close}
-      onOpen={(...args) => {
-        if (!close) return launch(...args);
-        close();
-        openProject(...args);
-      }}
-      onAgents={() => {
-        close?.();
-        open("agents");
-      }}
-      onRoutines={() => {
-        close?.();
-        signals.navigate.send("routines");
-      }}
-    />
-  );
   const shouldShowStatus =
     assistant && shouldShowTodayStatus(assistant) && !submission.isPreviousFailure(assistant);
   const transcriptMeta = shouldShowStatus ? (
@@ -852,22 +720,16 @@ export function TodayWorkspace({
                 <p role="alert">{errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}</p>
               )}
             </div>
-            {!conversation && renderBriefing()}
+            {!conversation && (
+              <TodayBriefing summary={summary} onOpen={launch} onAgents={() => open("agents")} />
+            )}
           </div>
         </div>
         <div className="today-composer-dock">
           {conversation && follow.away && (
             <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
           )}
-          {conversation && (
-            <TodayBriefingPopover
-              waiting={summary.waiting}
-              running={summary.running}
-              openCount={summary.openThreads.length}
-            >
-              {renderBriefing}
-            </TodayBriefingPopover>
-          )}
+          <TodayBriefingPopover {...summary} />
           <ChatComposer
             formRef={editForm}
             inputRef={input}

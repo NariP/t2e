@@ -397,3 +397,22 @@ async fn next_actions_wait_only_for_a_full_bot() {
     assert_eq!(accepted["started"], true);
     assert_eq!(f.send("bot_control", resume).await["started"], false);
 }
+
+#[tokio::test]
+async fn today_drawer_only_returns_visible_work_to_devices_with_today_access() {
+    let f = Phone::new();
+    f.db.execute_batch(
+        "INSERT INTO journal(kind,org,day,tag,title,body) VALUES
+        ('todo','personal','2026-12-17','','Visible',''),
+        ('todo','outside','2026-12-17','','Private','');
+        INSERT INTO today_proposals VALUES(5,'personal','Plan','pending');",
+    )
+    .unwrap();
+    rpc(&f.router, &f.other, "today_overview", json!({}), 403).await;
+    let result = rpc(&f.router, &f.reader, "today_overview", json!({}), 200).await;
+    assert_eq!(result["openThreads"].as_array().unwrap().len(), 1);
+    assert_eq!(result["openThreads"][0]["title"], "Visible");
+    assert!(!result.to_string().contains("Private"));
+    assert_eq!(result["suggestions"].as_array().unwrap().len(), 1);
+    assert_eq!(result.as_object().unwrap().len(), 2);
+}

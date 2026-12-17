@@ -1,284 +1,197 @@
-import { attempt } from "@/lib/attempt";
-import { openCapture } from "@/lib/capture-records";
-import { errorMessage } from "@/lib/error-text";
-import {
-  type JournalEntry,
-  type TodoStatus,
-  dateKey,
-  inPeriod,
-  periodRange,
-  setTodoStatus,
-  todoStatus,
-} from "@/lib/journal-view";
-import {
-  OPEN_THREAD_DUE_META,
-  OPEN_THREAD_SOURCE_LABEL,
-  type OpenThreadItem,
-  classifyOpenThreadDue,
-} from "@/lib/open-threads";
-import { mutateRecord, readRecords, watchRecords } from "@/lib/records";
-import { ChevronRight, Plus } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { openCapture, useCaptureRecords } from "@/lib/capture-records";
+import { hidesOrg, useHide } from "@/lib/hide-mode";
+import { noticeLink } from "@/lib/inbox-notice-map";
+import { dateKey, inPeriod, periodRange } from "@/lib/journal-view";
+import type { OpenThreadItem } from "@/lib/open-threads";
+import { useNow } from "@/lib/use-now";
+import { remoteWorkspace } from "@/lib/workspace";
+import { Plus } from "lucide-react";
+import { useMemo } from "react";
+import { CountBadge } from "./count-badge";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/rows";
-import { StatusBadge } from "./ui/status-badge";
+import { useThreadActions } from "./use-thread-actions";
 import "./today-brief-list.css";
 
-const SHORT = 6;
-const TODO_LABEL: Record<TodoStatus, string> = {
-  todo: "할 일",
-  "in-progress": "진행 중",
-  waiting: "대기",
-  done: "완료",
-};
-export type BriefChat = {
-  id: string;
-  title: string;
-  project?: string;
-  status: string;
-  label: string;
+const sources: Record<string, string> = {
+  journal: "일지",
+  notice: "알림 답장",
+  routine: "리마인더",
+  job: "위임 작업",
 };
 
-function Section({
-  title,
-  count,
-  action,
-  children,
-}: { title: string; count?: number; action?: ReactNode; children: ReactNode[] }) {
-  const [all, setAll] = useState(false);
-  const rest = children.length - SHORT;
-  return (
-    <section className="brief-section" aria-label={title}>
-      <header>
-        <h3>{title}</h3>
-        {!!count && <span>{count}</span>}
-        {action}
-      </header>
-      <ul>{all ? children : children.slice(0, SHORT)}</ul>
-      {rest > 0 && !all && (
-        <Button type="button" variant="ghost" size="xs" onClick={() => setAll(true)}>
-          {rest}개 더 보기
-        </Button>
-      )}
-    </section>
-  );
+function deadline(raw: string | null | undefined, now: number) {
+  const value = raw?.trim() || "";
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const time = Date.parse(dateOnly ? `${value}T23:59:59.999` : value);
+  if (!Number.isFinite(time)) return { time: Number.POSITIVE_INFINITY, label: "기한 없음" };
+  const day = dateKey(new Date(time));
+  const short = day.slice(5).replace("-", "/");
+  if (time < now) return { time, label: `${short} 지남` };
+  if (day === dateKey(new Date(now))) return { time, label: "오늘" };
+  return { time, label: short };
 }
 
-function Row({
-  label,
-  title,
-  meta,
-  actions,
-  onOpen,
-}: {
-  label: string;
-  title: string;
-  meta?: ReactNode;
-  actions?: ReactNode;
-  onOpen: () => void;
-}) {
-  return (
-    <li className="brief-row">
-      <span className="brief-label">{label}</span>
-      <Pressable type="button" className="brief-title" title={title} onClick={onOpen}>
-        {title}
-      </Pressable>
-      {meta && <span className="brief-meta">{meta}</span>}
-      {actions && <span className="brief-actions">{actions}</span>}
-    </li>
-  );
+export function useTodayTasks(openThreads: OpenThreadItem[]) {
+  const { entries, error } = useCaptureRecords();
+  const hide = useHide();
+  const now = useNow(60000);
+  const tasks = useMemo(() => {
+    const range = periodRange(dateKey(new Date(now)), "day");
+    const merged = new Map<string, OpenThreadItem>();
+    for (const item of openThreads) {
+      if (!hidesOrg(hide, item.org)) merged.set(`${item.sourceKind}:${item.sourceId}`, item);
+    }
+    for (const entry of entries) {
+      if (entry.kind !== "todo" || hidesOrg(hide, entry.org)) continue;
+      const id = `journal:${entry.id}`;
+      if (entry.done) {
+        merged.delete(id);
+        continue;
+      }
+      if (!inPeriod(entry, range)) continue;
+      const thread = merged.get(id);
+      merged.set(id, {
+        id,
+        org: entry.org,
+        sourceKind: "journal",
+        sourceId: entry.id,
+        sourceRef: "",
+        title: entry.title,
+        ...thread,
+        dueAt: thread?.dueAt ?? entry.date,
+      });
+    }
+    return Array.from(merged.values(), (item) => ({ item, due: deadline(item.dueAt, now) })).sort(
+      (a, b) => a.due.time - b.due.time,
+    );
+  }, [openThreads, entries, hide, now]);
+  return { tasks, error };
 }
 
-function dueLabel(dueAt?: string | null) {
-  const state = classifyOpenThreadDue(dueAt);
-  if (state === "none" || !dueAt) return null;
-  if (state === "scheduled") return dueAt.slice(5, 10).replace("-", "/");
-  const { label, tone } = OPEN_THREAD_DUE_META[state];
-  return <StatusBadge tone={tone}>{label}</StatusBadge>;
-}
+type TaskListProps = {
+  tasks: ReturnType<typeof useTodayTasks>["tasks"];
+  suggestions: string[];
+  error: string;
+  readOnly: boolean;
+  refresh: () => void;
+  close: () => void;
+};
 
-function useTodayTodos(skip: Set<string>) {
-  const [entries, setEntries] = useState<JournalEntry[]>([]);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState("");
-  useEffect(() => {
-    let live = true;
-    const refresh = () =>
-      void readRecords<JournalEntry[]>("journal", [])
-        .then((rows) => {
-          if (live) setEntries(rows);
-        })
-        .catch((e) => {
-          if (live) setError(errorMessage(e, "할 일을 불러오지 못했어요."));
-        });
-    refresh();
-    const unwatch = watchRecords("journal", refresh);
-    return () => {
-      live = false;
-      unwatch();
-    };
-  }, []);
-  const range = periodRange(dateKey(), "day");
-  const todos = entries
-    .filter((e) => e.kind === "todo" && !e.done && inPeriod(e, range) && !skip.has(e.id))
-    .sort((a, b) => a.date.localeCompare(b.date));
-  async function complete(entry: JournalEntry) {
-    setBusy(entry.id);
-    setError("");
-    await attempt(
-      async () => {
-        const next = setTodoStatus(entry, "done", undefined, "오늘에서 완료");
-        setEntries(await mutateRecord("journal", entry.id, next, entry));
-      },
-      (e) => setError(errorMessage(e, "할 일을 완료하지 못했어요.")),
-      () => setBusy(""),
+function TaskTitle({ item, open }: { item: OpenThreadItem; open: () => void }) {
+  if (item.sourceKind === "job")
+    return (
+      <span className="brief-title" title={item.title}>
+        {item.title}
+      </span>
+    );
+  if (remoteWorkspace && item.sourceKind === "notice") {
+    const url = noticeLink("", item.sourceRef);
+    if (!url) return <span className="brief-title">{item.title}</span>;
+    return (
+      <a className="brief-title" href={url} target="_blank" rel="noopener noreferrer">
+        {item.title}
+      </a>
     );
   }
-  return { todos, error, busy, complete };
+  return (
+    <Pressable type="button" className="brief-title" title={item.title} onClick={open}>
+      {item.title}
+    </Pressable>
+  );
 }
 
 export function TodayBriefList({
-  waiting,
-  running,
-  chats,
-  openThreads,
+  tasks,
   suggestions,
-  threadBusy,
-  threadError,
+  error,
+  readOnly,
+  refresh,
   close,
-  onAgents,
-  onOpenChat,
-  onOpenSource,
-  onComplete,
-  onArchive,
-}: {
-  waiting: number;
-  running: number;
-  chats: BriefChat[];
-  openThreads: OpenThreadItem[];
-  suggestions: string[];
-  threadBusy: string;
-  threadError: string;
-  close: () => void;
-  onAgents: () => void;
-  onOpenChat: (id: string) => void;
-  onOpenSource: (item: OpenThreadItem) => void;
-  onComplete: (item: OpenThreadItem) => void;
-  onArchive: (item: OpenThreadItem) => void;
-}) {
-  const { todos, error, busy, complete } = useTodayTodos(
-    new Set(openThreads.filter((i) => i.sourceKind === "journal").map((i) => i.sourceId)),
+}: TaskListProps) {
+  const { threadBusy, threadError, openSource, updateThread } = useThreadActions(
+    refresh,
+    close,
+    readOnly,
   );
-  const openTodo = (id?: string) => {
-    close();
-    openCapture({ view: "todo", id });
-  };
-  const isEmpty = !openThreads.length && !todos.length && !chats.length;
+  const message = threadError || error;
   return (
     <div className="brief-list">
-      <Pressable type="button" className="brief-summary" onClick={onAgents}>
-        <span>
-          확인 필요 {waiting} · 실행 중 {running}
-        </span>
-        <span>
-          실행 현황
-          <ChevronRight size={14} aria-hidden="true" />
-        </span>
-      </Pressable>
-      {(threadError || error) && <p role="alert">{threadError || error}</p>}
-      {openThreads.length > 0 && (
-        <Section title="미결" count={openThreads.length}>
-          {openThreads.map((item) => (
-            <Row
-              key={item.id}
-              label={OPEN_THREAD_SOURCE_LABEL[item.sourceKind] || item.sourceKind}
-              title={item.title}
-              meta={dueLabel(item.dueAt)}
-              onOpen={() => onOpenSource(item)}
-              actions={
-                <>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="brief-extra"
-                    disabled={threadBusy === item.id}
-                    aria-label={`${item.title} 보관`}
-                    onClick={() => onArchive(item)}
-                  >
-                    보관
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    disabled={threadBusy === item.id}
-                    aria-label={`${item.title} 완료`}
-                    onClick={() => onComplete(item)}
-                  >
-                    완료
-                  </Button>
-                </>
-              }
-            />
-          ))}
-        </Section>
-      )}
-      <Section
-        title="오늘 할 일"
-        count={todos.length}
-        action={
-          <Button type="button" variant="ghost" size="xs" onClick={() => openTodo()}>
-            <Plus size={13} aria-hidden="true" />
-            추가
-          </Button>
-        }
-      >
-        {todos.map((entry) => (
-          <Row
-            key={entry.id}
-            label={TODO_LABEL[todoStatus(entry)]}
-            title={entry.title}
-            onOpen={() => openTodo(entry.id)}
-            actions={
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={busy === entry.id}
-                aria-label={`${entry.title} 완료`}
-                onClick={() => void complete(entry)}
-              >
-                완료
-              </Button>
-            }
-          />
-        ))}
-      </Section>
-      {chats.length > 0 && (
-        <Section title="최근 대화">
-          {chats.map((chat) => (
-            <Row
-              key={chat.id}
-              label={chat.project ?? ""}
-              title={chat.title}
-              meta={["waiting", "running"].includes(chat.status) ? chat.label : null}
-              onOpen={() => onOpenChat(chat.id)}
-            />
-          ))}
-        </Section>
-      )}
+      <section className="brief-section" aria-label="할 일">
+        <header>
+          <h3>할 일</h3>
+          <CountBadge count={tasks.length} />
+          {!readOnly && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                close();
+                openCapture({ view: "todo" });
+              }}
+            >
+              <Plus size={13} aria-hidden="true" />
+              추가
+            </Button>
+          )}
+        </header>
+        {message && <p role="alert">{message}</p>}
+        {!tasks.length && !message && <p className="muted">지금 챙길 일이 없어요.</p>}
+        <ul>
+          {tasks.map(({ item, due }) => {
+            const canUpdate =
+              !readOnly && ["journal", "routine", "notice"].includes(item.sourceKind);
+            return (
+              <li className="brief-row" key={`${item.sourceKind}:${item.sourceId}`}>
+                <span className="brief-label">{sources[item.sourceKind] ?? item.sourceKind}</span>
+                <TaskTitle item={item} open={() => openSource(item)} />
+                <span className="brief-meta" title={item.dueAt ?? undefined}>
+                  {due.label}
+                </span>
+                {canUpdate && (
+                  <span className="brief-actions">
+                    {item.sourceRef && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="brief-extra"
+                        disabled={!!threadBusy}
+                        aria-label={`${item.title} 보관`}
+                        onClick={() => void updateThread(item, "archive")}
+                      >
+                        보관
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      disabled={!!threadBusy}
+                      aria-label={`${item.title} 완료`}
+                      onClick={() => void updateThread(item, "complete")}
+                    >
+                      완료
+                    </Button>
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
       {suggestions.length > 0 && (
         <section className="brief-section" aria-label="제안">
           <header>
             <h3>제안</h3>
+            <CountBadge count={suggestions.length} />
           </header>
           {suggestions.map((line) => (
             <p key={line}>{line}</p>
           ))}
         </section>
       )}
-      {isEmpty && <p className="muted">지금 챙길 일이 없어요.</p>}
     </div>
   );
 }

@@ -165,6 +165,7 @@ impl Rpc<'_> {
                 )
             }
             "organizations" => self.organizations(),
+            "today_overview" => self.today_drawer(),
             "bots" => Ok(self.snapshot(false, &Value::Null)?["bots"].take()),
             "model_tiers" if args["operation"] == "get" => self.tiers(),
             "model_catalog" => self.models(args),

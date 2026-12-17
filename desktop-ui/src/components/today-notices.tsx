@@ -26,7 +26,7 @@ const services: Record<string, string> = {
 };
 export function ImportantNoticeBadge() {
   const { error } = useInbox("all");
-  const count = useTodayNotices().filter((n) => !n.read).length;
+  const count = useUnreadTodayNotices().length;
   return (
     <CountBadge
       count={count}
@@ -49,6 +49,10 @@ export function useTodayNotices() {
       ].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
     [state],
   );
+}
+export function useUnreadTodayNotices() {
+  const notices = useTodayNotices();
+  return useMemo(() => notices.filter((notice) => !notice.read), [notices]);
 }
 export function noticeAge(timestamp: string, now = Date.now()) {
   const elapsed = Math.floor((now - Date.parse(timestamp)) / 1000);

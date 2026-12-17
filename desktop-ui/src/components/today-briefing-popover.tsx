@@ -1,40 +1,127 @@
-import { Layers2 } from "lucide-react";
-import type { ReactNode } from "react";
-import { ComposerStrip, stripLabel } from "./composer-strip";
+import { attempt } from "@/lib/attempt";
+import { errorMessage } from "@/lib/error-text";
+import { type Notice, useInbox } from "@/lib/inbox-store";
+import type { OpenThreadItem } from "@/lib/open-threads";
+import { call } from "@/lib/workspace";
+import { Bell, ListChecks } from "lucide-react";
+import { useState } from "react";
+import { ComposerStrip } from "./composer-strip";
+import { CountBadge } from "./count-badge";
+import { TodayBriefList, useTodayTasks } from "./today-brief-list";
+import { NoticeChatCard, useUnreadTodayNotices } from "./today-notices";
+import { Button } from "./ui/button";
+import { useTodayOverview } from "./use-today-overview";
 
-type BriefingCounts = { waiting: number; running: number; openCount: number };
-
-function briefing({ waiting, running, openCount }: BriefingCounts) {
-  return {
-    name: "오늘 브리핑",
-    counts: [
-      { label: "확인", count: waiting },
-      { label: "진행", count: running },
-      { label: "미결", count: openCount },
-    ],
-  };
+function NoticeDrawer({ notices, readOnly }: { notices: Notice[]; readOnly: boolean }) {
+  const { refresh, error } = useInbox("all");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  async function markAll() {
+    setBusy(true);
+    setFailure("");
+    await attempt(
+      async () => {
+        for (const { org, id } of notices) await call("inbox_mark", { org, id, read: true });
+      },
+      (e) => setFailure(errorMessage(e, "모두 읽음으로 표시하지 못했어요.")),
+    );
+    await refresh();
+    setBusy(false);
+  }
+  const message = failure || error;
+  return (
+    <>
+      <section className="brief-section" aria-label="알림">
+        <header>
+          <h3>알림</h3>
+          <CountBadge count={notices.length} tone="warning" />
+          {!readOnly && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={busy || !notices.length}
+              onClick={() => void markAll()}
+            >
+              모두 읽음
+            </Button>
+          )}
+        </header>
+        {message && <p role="alert">{message}</p>}
+        {!notices.length && !message && <p className="muted">읽지 않은 알림이 없어요.</p>}
+      </section>
+      {notices.map((n) => (
+        <NoticeChatCard key={n.id} notice={n} readOnly={readOnly || busy} showOriginalLabel />
+      ))}
+    </>
+  );
 }
 
-export function briefingTriggerLabel(counts: BriefingCounts) {
-  return stripLabel(briefing(counts));
-}
+type Props = {
+  openThreads: OpenThreadItem[];
+  suggestions: string[];
+  refresh: () => void;
+  overviewError?: string;
+  readOnly?: boolean;
+};
 
 export function TodayBriefingPopover({
-  children,
-  ...counts
-}: BriefingCounts & { children: (close: () => void) => ReactNode }) {
+  openThreads,
+  suggestions,
+  refresh,
+  overviewError,
+  readOnly = false,
+}: Props) {
+  const notices = useUnreadTodayNotices();
+  const { tasks, error } = useTodayTasks(openThreads);
   return (
     <ComposerStrip
       className="today-briefing-bar"
       items={[
         {
-          ...briefing(counts),
-          triggerLabel: "오늘 브리핑 열기",
+          name: "알림",
+          triggerLabel: "알림 열기",
+          counts: [],
+          badge: { count: notices.length, warning: true },
+          icon: <Bell size={14} aria-hidden="true" />,
           panelClass: "today-briefing-popover",
-          icon: <Layers2 size={14} aria-hidden="true" />,
-          content: children,
+          content: () => <NoticeDrawer notices={notices} readOnly={readOnly} />,
+        },
+        {
+          name: "할 일",
+          triggerLabel: "할 일 열기",
+          counts: [],
+          badge: { count: tasks.length, warning: false },
+          icon: <ListChecks size={14} aria-hidden="true" />,
+          panelClass: "today-briefing-popover",
+          content: (close) => (
+            <TodayBriefList
+              tasks={tasks}
+              error={overviewError || error}
+              suggestions={suggestions}
+              readOnly={readOnly}
+              refresh={refresh}
+              close={close}
+            />
+          ),
         },
       ]}
+    />
+  );
+}
+
+export function RemoteTodayDrawers({
+  readOnly,
+  sessionId,
+}: { readOnly: boolean; sessionId: string }) {
+  const { overview, overviewError, refresh } = useTodayOverview(sessionId);
+  return (
+    <TodayBriefingPopover
+      readOnly={readOnly}
+      openThreads={overview?.openThreads ?? []}
+      suggestions={overview?.suggestions ?? []}
+      overviewError={overviewError}
+      refresh={refresh}
     />
   );
 }

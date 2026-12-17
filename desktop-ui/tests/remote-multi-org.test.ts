@@ -191,6 +191,7 @@ async function paired(
   writable: boolean,
   withBot = false,
   generation = false,
+  withDrawers = false,
 ) {
   const view = mountDesktop(
     (await bundle).outputFiles[0].text,
@@ -419,7 +420,40 @@ async function paired(
       if (isApproved) session.approvals = [];
       return result({});
     }
-    if (command === "inbox_state") return result({ items: [], sources: [] });
+    if (command === "today_overview" && !withDrawers)
+      return result({ openThreads: [], suggestions: [] });
+    if (command === "inbox_state" && !withDrawers) return result({ items: [], sources: [] });
+    if (command === "today_overview")
+      return result({
+        openThreads: [
+          {
+            id: "routine:a",
+            org: first,
+            sourceKind: "routine",
+            sourceId: "a",
+            routineId: "a",
+            sourceRef: "routine:#a",
+            title: "Phone reminder",
+          },
+        ],
+        suggestions: [],
+      });
+    if (command === "inbox_state")
+      return result({
+        items: [
+          {
+            id: "12",
+            org: first,
+            title: "Phone notice",
+            body: "Details",
+            timestamp: new Date().toISOString(),
+            service: "fixture",
+            important: true,
+            read: false,
+          },
+        ],
+        sources: [],
+      });
     return result([]);
   };
   w.phone();
@@ -850,4 +884,43 @@ test("read-only phone shows the warning badge, progress and full panel without a
   );
   assert.ok(!view.doc.querySelector(".generation-progress article > div button"));
   checkPhoneCommands(view.calls);
+});
+
+test("Today on a phone uses both drawers and respects read-only devices", async (t) => {
+  for (const writable of [false, true]) {
+    const view = await paired(t, true, writable, false, false, true);
+    await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+    const bar = view.doc.querySelector(".remote-compose-dock .today-briefing-bar");
+    assert.ok(bar);
+    await view.find(() => bar.textContent === "알림1할 일1", "phone counts");
+    await view.click("메뉴 열기");
+    const badge = await view.find(
+      () => view.doc.querySelector(".remote-drawer .important-notice-badge"),
+      "phone Today badge",
+    );
+    assert.equal(badge.textContent, "1");
+    badge.closest("button").click();
+    await view.find(
+      () =>
+        !view.doc.querySelector(".remote-drawer") &&
+        view.doc.activeElement?.getAttribute("aria-label") === "메뉴 열기",
+      "closed menu and restored focus",
+    );
+    assert.ok(!view.doc.querySelector(".composer-drawer"));
+    await view.click("알림 열기");
+    const notices = await view.find(
+      () => view.doc.querySelector('.composer-drawer[aria-label="알림"]'),
+      "notices",
+    );
+    assert.match(notices.textContent, /Phone notice/);
+    assert.equal(!!notices.querySelector('[aria-label="읽음으로 표시"]'), writable);
+    assert.equal(notices.textContent.includes("모두 읽음"), writable);
+    await view.click("할 일 열기");
+    const tasks = await view.find(
+      () => view.doc.querySelector('.composer-drawer[aria-label="할 일"]'),
+      "tasks",
+    );
+    assert.match(tasks.textContent, /Phone reminder/);
+    assert.equal(!!tasks.querySelector('[aria-label="Phone reminder 완료"]'), writable);
+  }
 });
