@@ -57,6 +57,15 @@ impl Desk {
             })
             .unwrap()
     }
+    fn pending_reports(&self) -> i64 {
+        self.db
+            .query_row(
+                "SELECT count(*) FROM bot_receipts WHERE parent='parent'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
     fn reports(&self) -> i64 {
         self.db
             .query_row(
@@ -130,9 +139,11 @@ fn a_task_that_waits_reports_only_its_final_result() {
     assert_eq!(desk.state("job"), "done");
     let body: String = desk
         .db
-        .query_row("SELECT body FROM messages WHERE thread='parent'", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT body FROM bot_receipts WHERE parent='parent'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert!(body.contains("Build passed"), "{body}");
 }
@@ -152,7 +163,7 @@ fn ending_a_wait_early_closes_the_task_and_tells_the_bot() {
             assert!(core::cancel_waits(&desk.db, &child).unwrap());
         }
         assert_eq!(desk.state("job"), "failed", "archive {archive}");
-        assert_eq!(desk.reports(), 1);
+        assert_eq!(desk.pending_reports(), 1);
     }
 }
 
@@ -199,7 +210,7 @@ fn a_task_still_waiting_for_a_seat_starts_after_the_app_reopens() {
     );
     assert_eq!(desk.state("fresh"), "ready");
     assert_eq!(desk.state("old"), "failed");
-    assert_eq!(desk.reports(), 1);
+    assert_eq!(desk.pending_reports(), 1);
     let queued: i64 = desk
         .db
         .query_row(
@@ -250,9 +261,9 @@ fn a_task_interrupted_long_ago_frees_its_bot_and_reports_once() {
         .unwrap();
     assert!(desk.reopen().is_empty());
     assert_eq!(desk.state("job"), "failed");
-    assert_eq!(desk.reports(), 1);
+    assert_eq!(desk.pending_reports(), 1);
     assert!(desk.reopen().is_empty());
-    assert_eq!(desk.reports(), 1);
+    assert_eq!(desk.pending_reports(), 1);
 }
 
 #[test]
@@ -290,7 +301,8 @@ fn abandoned_tasks_report_once_and_wake_the_waiting_bot() {
     model::recover_interrupted(&mut desk.db, &child).unwrap();
     model::recover_interrupted(&mut desk.db, &child).unwrap();
     assert_eq!(desk.state(&turn.request), "failed");
-    assert_eq!(desk.reports(), 1);
+    assert_eq!(desk.pending_reports(), 0);
+    assert_eq!(desk.reports(), 0);
     let result: String = desk
         .db
         .query_row(
@@ -301,6 +313,7 @@ fn abandoned_tasks_report_once_and_wake_the_waiting_bot() {
         .unwrap();
     assert!(result.contains("중단"), "{result}");
     assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 1);
+    assert_eq!(desk.reports(), 1);
     assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 0);
 }
 

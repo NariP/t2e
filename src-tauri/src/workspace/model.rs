@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 pub type Result<T> = std::result::Result<T, String>;
-pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
+pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'reports',json((SELECT items FROM bot_report_batches WHERE message=m.id AND m.role='assistant')),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
 pub(crate) fn with_file_types(list: &mut Value) {
     for message in list.as_array_mut().into_iter().flatten() {
         for file in message["attachments"].as_array_mut().into_iter().flatten() {
@@ -651,7 +651,7 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
         Query::RelayTargets{id}=>relay::targets(db,&id),
         Query::RelayReceipts{id}=>relay::receipts(db,&id),
         Query::MessageFeed{id,cursor,before,oldest}=>feed::page(db,&id,cursor,before,oldest),
-        Query::Followups{id}=>followups::list(db,&id),
+        Query::Followups{id}=>followups::visible(db,&id),
         Query::Relations{id}=>delegation::relations(db,&id),
         Query::BotTasks{id,org,project}=>delegation::bot_tasks(db,&id,&org,project.as_deref()),
         Query::Entries(filter)=>journal::list(db,filter),
@@ -1048,7 +1048,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
     let mut stmt = db
         .prepare(&format!(
             "SELECT d.thread,d.request,
- t.archived=0 AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.id=d.request AND json_extract(j.record,'$.result.reason')='execution_interrupted') AND NOT {review} AND NOT EXISTS(SELECT 1 FROM restart_resumes x WHERE x.request=d.request),
+ t.archived=0 AND NOT EXISTS(SELECT 1 FROM bot_report_batches b WHERE b.request=d.request) AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.id=d.request AND json_extract(j.record,'$.result.reason')='execution_interrupted') AND NOT {review} AND NOT EXISTS(SELECT 1 FROM restart_resumes x WHERE x.request=d.request),
  max(coalesce((SELECT started FROM run_jobs j WHERE j.id=d.request),0),coalesce((SELECT max(at) FROM run_activities a WHERE a.request=d.request),0)),
  (SELECT settings FROM thread_run_settings s WHERE s.thread=d.thread)
  FROM deliveries d JOIN threads t ON t.id=d.thread WHERE d.state='submitted'"
@@ -1133,6 +1133,19 @@ pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     crate::jobs::interruption::recover_thread(&tx, thread)?;
+    tx.execute(
+        "UPDATE bot_auto SET state='uncertain' WHERE parent=?1 AND state='running' AND id IN (
+        SELECT d.request FROM deliveries d JOIN bot_report_batches b ON b.request=d.request
+        WHERE d.thread=?1 AND d.state='submitted')",
+        [thread],
+    )
+    .map_err(error)?;
+    tx.execute(
+        "UPDATE deliveries SET state='uncertain' WHERE thread=? AND state='submitted'
+        AND EXISTS(SELECT 1 FROM bot_report_batches b WHERE b.request=deliveries.request)",
+        [thread],
+    )
+    .map_err(error)?;
     let n = tx
         .execute(
             "UPDATE deliveries SET state='uncertain' WHERE thread=? AND state='submitted'",
@@ -1340,9 +1353,10 @@ pub fn turn_with_options(
     let mut sent = None;
     if switched.is_none() && !compact {
         let client = followups::client_request(&tx, &request.id, &request.request)?;
+        let internal = followups::is_internal(&tx, &request.id, &request.request)?;
         tx.execute(
-            "INSERT INTO messages(thread,role,body,request)VALUES(?,'user',?,?)",
-            params![request.id, text, client],
+            "INSERT INTO messages(thread,role,body,request,internal)VALUES(?,'user',?,?,?)",
+            params![request.id, text, client, internal],
         )
         .map_err(error)?;
         sent = Some(tx.last_insert_rowid());
@@ -1391,7 +1405,9 @@ pub fn turn_with_options(
         Err(e) => ("error", e, "failed"),
     };
     let root = switched.unwrap_or(decisions::root_request(db, &request.id, &request.request)?);
-    let prepared = if options.custom_provider_id.is_none()
+    let report = crate::today::bots::autonomy::results::is_report(db, &root)?;
+    let prepared = if !report
+        && options.custom_provider_id.is_none()
         && result
             .as_ref()
             .err()
@@ -1410,7 +1426,7 @@ pub fn turn_with_options(
         Ok(tx) => tx,
         Err(reason) => {
             let tx = interrupted_transaction(db).map_err(|_| reason.clone())?;
-            if let Ok(partial) = &result {
+            if let Some(partial) = result.as_ref().ok().filter(|_| !report) {
                 tx.execute(
                     "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
                     params![request.id, partial],
@@ -1454,7 +1470,7 @@ pub fn turn_with_options(
         None
     };
     tx.execute(
-        "INSERT INTO messages(thread,role,body)VALUES(?,?,?)",
+        "INSERT INTO messages(thread,role,body,internal)VALUES(?,?,?,?)",
         params![
             request.id,
             if fallback.is_some() || (compact && role == "assistant") {
@@ -1462,10 +1478,12 @@ pub fn turn_with_options(
             } else {
                 role
             },
-            fallback.as_deref().or(pending.as_deref()).unwrap_or(body)
+            fallback.as_deref().or(pending.as_deref()).unwrap_or(body),
+            report && role == "error" && fallback.is_none()
         ],
     )
     .map_err(error)?;
+    let reply_id = tx.last_insert_rowid();
     tx.execute(
         "UPDATE deliveries SET state=? WHERE request=?",
         params![status, request.request],
@@ -1476,11 +1494,19 @@ pub fn turn_with_options(
         && pending.is_none()
         && fallback.is_none()
         && memory_reply.is_none()
+        && !followups::is_internal(&tx, &request.id, &request.request)?
     {
         crate::organizations::run_records::record(&tx, &request.id, &root, text, body, retention)?;
     }
     let parked = status == "done" && crate::jobs::parked(&tx, &request.id, &root)?;
     let unfinished = pending.is_some() || fallback.is_some() || parked;
+    if report && !unfinished && status == "done" {
+        tx.execute(
+            "UPDATE bot_report_batches SET message=? WHERE request=? AND message IS NULL",
+            params![reply_id, root],
+        )
+        .map_err(error)?;
+    }
     crate::today::bots::autonomy::settle(&tx, &root, status, unfinished)?;
     if !unfinished {
         relay::report(&tx, &request.id, &root, body, status)?;

@@ -65,9 +65,22 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
     request: { id: first.id, request: "copy-pass", text: "Copy pass work" },
     options,
   });
-  await until(
-    async () => (await replies()).some((m) => m.text.startsWith("done\nCopy pass work")),
-    "result report in the bot chat",
+  assert.equal((await replies()).length, 3);
+  assert.ok(await app.backend.invoke("fixture_bot_tick", { reply: "Copy summary", tools: [] }));
+  app.view.emit("t2e:jobs");
+  await until(async () => (await replies()).some((m) => m.text === "Copy summary"), "one summary");
+  assert.equal((await replies()).length, 4);
+  assert.ok(!(await h.feed(chat.id)).some((m) => m.text.startsWith("[봇 보고]")));
+  const details = await until(
+    () => s.doc().querySelector(".bot-chat-pane details.task-result"),
+    "task result",
+  );
+  assert.equal(details.open, false);
+  details.querySelector("summary").click();
+  assert.equal(details.open, true);
+  assert.equal(
+    details.querySelector("pre").textContent,
+    (await h.feed(first.id)).find((m) => m.role === "assistant").text,
   );
   await until(
     () =>
@@ -97,7 +110,18 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
   assert.equal(await app.backend.invoke("fixture_archive_tick", { at: now + 1700 }), 0);
   assert.equal(await app.backend.invoke("fixture_archive_tick", { at: now + 1900 }), 1);
   assert.equal((await tasks()).find((x) => x.id === first.id).detail, "archived");
+  app.view.emit("t2e:jobs");
+  await until(
+    () =>
+      board()?.textContent.includes("Extra one") && !board().textContent.includes("Copy pass work"),
+    "board refreshed before restart",
+  );
   await app.restart();
+  assert.equal(
+    await app.backend.invoke("fixture_bot_tick", { reply: "No duplicate", tools: [] }),
+    null,
+  );
+  assert.equal((await replies()).filter((m) => m.text === "Copy summary").length, 1);
   const again = await s.openBot("Builder");
   assert.ok(again);
   await until(
@@ -144,9 +168,11 @@ test("the next action button continues the original project conversation", async
   assert.equal(next.querySelector("button").getAttribute("aria-pressed"), "true");
   await s.click("보내기", () => next);
   await until(
-    async () => (await h.feed(from)).some((m) => m.text.startsWith("done\nRevise draft")),
+    async () => (await h.feed(sessionId)).filter((m) => m.role === "assistant").length === 2,
     "revision reported",
   );
+  assert.ok(await app.backend.invoke("fixture_bot_tick", { reply: "Updated draft", tools: [] }));
+  assert.equal((await h.feed(from)).filter((m) => m.text === "Updated draft").length, 1);
   const tasks = await h.ask({ kind: "botTasks", id: botId, org: "personal", project: projectId });
   assert.deepEqual(
     tasks.map((task) => task.id),
@@ -181,9 +207,11 @@ test("F01-20 a selected assignment waits until a slot opens and starts just once
   assert.equal((await tasks()).length, 3);
   await h.act({ kind: "cancelAssignment", parent: from, request: "first" });
   await until(
-    async () => (await h.feed(from)).some((m) => m.text.startsWith("done\nfourth")),
+    async () => (await tasks()).some((task) => task.name === "fourth" && task.detail === "done"),
     "deferred assignment",
   );
+  assert.ok(await app.backend.invoke("fixture_bot_tick", { reply: "Fourth complete", tools: [] }));
+  assert.equal((await h.feed(from)).filter((m) => m.text === "Fourth complete").length, 1);
   assert.equal((await tasks()).filter((task) => task.name === "fourth").length, 1);
   assert.ok(
     noErrors(app).every(

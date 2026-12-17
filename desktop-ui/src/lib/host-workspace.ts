@@ -63,6 +63,7 @@ type Index = {
   approvals?: PendingDecision[];
 };
 type Page = {
+  reporting?: boolean;
   cursor: { message: number; edit: number };
   more: boolean;
   messages: {
@@ -71,6 +72,7 @@ type Page = {
     text: string;
     request?: string | null;
     internal?: boolean;
+    reports?: Message["reports"];
     attachments?: Session["messages"][number]["attachments"];
   }[];
   context?: {
@@ -326,7 +328,8 @@ async function readDetail(
         input_tokens: meter.input,
       }
     : null;
-  const controlVersion = JSON.stringify([usage, followUps, approvals, activities]);
+  const reporting = firstPage.reporting;
+  const controlVersion = JSON.stringify([reporting, usage, followUps, approvals, activities]);
   let cursor = page.cursor;
   const chunks = [page.messages];
   while (page.more && page.messages.length) {
@@ -350,6 +353,7 @@ async function readDetail(
         old.role === row.role &&
         old.request === request &&
         old.internal === row.internal &&
+        JSON.stringify(old.reports) === JSON.stringify(row.reports ?? undefined) &&
         JSON.stringify(old.attachments) === JSON.stringify(attachments)
       )
         continue;
@@ -358,6 +362,7 @@ async function readDetail(
         role: row.role,
         text: row.text,
         internal: row.internal,
+        reports: row.reports ?? undefined,
         request,
         attachments,
       };
@@ -373,7 +378,7 @@ async function readDetail(
   history.controls = controlVersion;
   return {
     id,
-    metadata: { ...metadata, followUps, approvals, activities, usage },
+    metadata: { ...metadata, reporting, followUps, approvals, activities, usage },
     reset: !prior,
     messageCount: history.messages.length,
     messages: [...changes].map(([index, message]) => ({ index, message })),

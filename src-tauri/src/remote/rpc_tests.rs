@@ -159,6 +159,7 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
         let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap();
         db.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,'same','sender',?2,'','','',0,0)",rusqlite::params![source["id"].as_str(),org]).unwrap();
     }
+    db.execute_batch("INSERT INTO messages(thread,role,body,internal) VALUES('shared','user','private resume data',1);").unwrap();
     db.execute(
         "INSERT INTO bot_ask(bot,kind) VALUES('bot-shared','send'),('bot-private','merge')",
         [],
@@ -177,6 +178,8 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     )
     .await;
     assert_eq!(data["order"]["sessions"], json!(["shared"]));
+    assert_eq!(data["details"][0]["messageCount"], 1);
+    assert!(!data.to_string().contains("private resume data"));
     assert_eq!(
         data["details"][0]["metadata"]["activities"],
         json!([{"text":"check","detail":"first"},{"text":"check","detail":"second"}])

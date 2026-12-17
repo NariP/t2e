@@ -186,7 +186,7 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
     }
     assert!(
         lead.contains(&id)
-            && lead.contains("latest reply")
+            && !lead.contains("latest reply")
             && lead.contains("task-01")
             && !lead.contains("task-00")
     );
@@ -271,7 +271,7 @@ fn p66_existing_database_keeps_the_original_task_and_serializes_pending_revision
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) FROM messages WHERE thread='chat' AND body LIKE '%revised'"
+            "SELECT count(*) FROM bot_receipts WHERE parent='chat' AND body='revised'"
         ),
         2
     );
@@ -392,7 +392,7 @@ fn p66_revision_failure_before_delivery_releases_the_slot_and_retry_still_report
     assert_eq!(
         count(
             &f.db,
-            "SELECT count(*) FROM messages WHERE thread='chat' AND body LIKE '%retry finished'"
+            "SELECT count(*) FROM bot_receipts WHERE parent='chat' AND body='retry finished'"
         ),
         1
     );

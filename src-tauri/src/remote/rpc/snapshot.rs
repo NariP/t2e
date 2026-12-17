@@ -320,6 +320,9 @@ impl Rpc<'_> {
             if pages.is_empty() || !reset {
                 feed.cursor = page["cursor"].take();
             }
+            if pages.is_empty() {
+                metadata["reporting"] = page["reporting"].take();
+            }
             if pages.is_empty() && !page["context"].is_null() {
                 let c = &page["context"];
                 metadata["usage"] = json!({"context":{"usedTokens":c["used"],"windowTokens":c["window"]},"cache_read_input_tokens":c["cached"],"input_tokens":c["input"]});
@@ -346,10 +349,10 @@ impl Rpc<'_> {
                     index
                 }
             };
-            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"internal":m["internal"],"attachments":m["attachments"]});
+            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"internal":m["internal"],"attachments":m["attachments"],"reports":m["reports"]});
             messages.push(json!({"index":index,"message":message}));
         }
-        let queue = model::followups::list(self.db, id)?;
+        let queue = model::followups::visible(self.db, id)?;
         metadata["followUps"]=Value::Array(rows(&queue).iter().map(|q|{
             let state=match q["state"].as_str().unwrap_or_default(){"ready"=>"pending","held"=>"editing",other=>other};
             json!({"message":{"id":q["id"].to_string(),"role":"user","text":q["text"],"request":q["request"]},"state":state,"immediate":false,"error":q["error"]})

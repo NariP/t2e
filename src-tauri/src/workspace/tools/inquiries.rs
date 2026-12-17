@@ -13,7 +13,7 @@ fn message_body(db: &Connection, thread: &str, value: &Value) -> Result<Option<S
         .ok_or("Provide a real user message ID from this conversation.")?;
     let body: Option<String> = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND id=? AND role='user'",
+            "SELECT body FROM messages WHERE thread=? AND id=? AND internal=0 AND role='user'",
             params![thread, id],
             |r| r.get(0),
         )
