@@ -5,6 +5,7 @@ import {
   ERROR_BUDGET,
   LEGACY_TSX_LINE_BUDGET,
   MAX_TSX_LINES,
+  SHARED_UI_BUDGET,
   THEME_FILE,
   classScope,
   errorBudgetProblems,
@@ -15,6 +16,7 @@ import {
   inspectFileSize,
   inspectLayout,
   inspectSource,
+  sharedUiBudgetProblems,
   stylesheetClasses,
   tailwindClasses,
   tallyErrors,
@@ -404,4 +406,30 @@ test("notice tooltips and action menus are drawn on the popover surface and high
 test("the cloud release stage box sits on the muted surface token rather than a text color", async () => {
   const rule = await declarations("components/cloud-releases.css", ".release-stage");
   assert.equal(rule.background, "var(--muted)");
+});
+
+test("direct alerts, locale calls and clipboard use share limits across core and add-on screens", () => {
+  const totals = { alert: 0, locale: 0, clipboard: 0 };
+  inspectSource(
+    "components/example.tsx",
+    `const text = 'role="alert"';
+   const warning = <span role={"alert"}/>;
+   const day = when.toLocaleDateString();
+   const count = size?.toLocaleString();
+   navigator.clipboard.writeText(text);`,
+    totals,
+  );
+  inspectSource(
+    "../../addons/example/ui/view.tsx",
+    `const warning = <div role="alert"/>;
+   navigator["clipboard"]?.writeText(when.toLocaleTimeString());`,
+    totals,
+  );
+  assert.deepEqual(totals, { alert: 2, locale: 3, clipboard: 2 });
+  assert.deepEqual(sharedUiBudgetProblems(SHARED_UI_BUDGET), []);
+  for (const [name, limit] of Object.entries(SHARED_UI_BUDGET)) {
+    const over = sharedUiBudgetProblems({ ...SHARED_UI_BUDGET, [name]: limit + 1 });
+    assert.equal(over.length, 1);
+    assert.ok(over[0].message.includes(name));
+  }
 });

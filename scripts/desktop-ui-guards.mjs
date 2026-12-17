@@ -181,7 +181,33 @@ function owner(path) {
   return p?.isVariableDeclarator() && p.node.id.type === "Identifier" ? p.node.id.name : null;
 }
 
-export function inspectSource(file, code) {
+export const SHARED_UI_BUDGET = { alert: 13, locale: 4, clipboard: 1 };
+const sharedUi = { alert: "ErrorLine", locale: "lib/format.ts", clipboard: "CopyButton" };
+export function sharedUiBudgetProblems(totals) {
+  return Object.entries(SHARED_UI_BUDGET).flatMap(([name, limit]) =>
+    totals[name] > limit
+      ? [
+          {
+            file: "(shared UI budget)",
+            line: 0,
+            message: `direct ${name} usage rose to ${totals[name]} (budget ${limit}): use ${sharedUi[name]}`,
+          },
+        ]
+      : [],
+  );
+}
+
+function propertyName(node) {
+  return node.computed ? node.property.value : node.property.name;
+}
+
+function countLocale(node, totals) {
+  const member = bare(node.callee);
+  if (member.property && /^toLocale(?:Date|Time)?String$/u.test(propertyName(member)))
+    totals.locale++;
+}
+
+export function inspectSource(file, code, totals = { alert: 0, locale: 0, clipboard: 0 }) {
   const problems = [];
   const ui = file.startsWith("components/ui/");
   const report = (node, message) => problems.push({ file, line: node.loc.start.line, message });
@@ -191,6 +217,20 @@ export function inspectSource(file, code) {
     parserOpts: { plugins: ["typescript", "jsx"] },
   });
   traverse(ast, {
+    JSXAttribute({ node }) {
+      if (node.name.name !== "role") return;
+      const value =
+        node.value?.type === "JSXExpressionContainer" ? bare(node.value.expression) : node.value;
+      if (value?.value === "alert") totals.alert++;
+    },
+    "MemberExpression|OptionalMemberExpression"({ node }) {
+      if (propertyName(node) !== "clipboard") return;
+      const target = bare(node.object);
+      if (target.name === "navigator" || target.property?.name === "navigator") totals.clipboard++;
+    },
+    OptionalCallExpression({ node }) {
+      countLocale(node, totals);
+    },
     TryStatement(p) {
       const name = owner(p);
       if (name && COMPONENT.test(name))
@@ -208,6 +248,7 @@ export function inspectSource(file, code) {
       report(p.node, `${p.node.name}: use readStored/writeStored/useStored from lib/stored.ts`);
     },
     CallExpression(p) {
+      countLocale(p.node, totals);
       const callee = p.node.callee;
       const first = p.node.arguments[0];
       if (toastCall(p) && inFailure(p) && !isErrorKind(p.node.arguments[1]))
@@ -600,6 +641,7 @@ export async function inspectDesktopUi(root = ROOT) {
   const problems = [];
   const styled = new Set();
   const scoped = [];
+  const totals = { alert: 0, locale: 0, clipboard: 0 };
   for (const entry of entries) {
     if (!entry.isFile() || /\.(test|d)\.tsx?$/u.test(entry.name)) continue;
     const path = join(entry.parentPath, entry.name);
@@ -607,7 +649,7 @@ export async function inspectDesktopUi(root = ROOT) {
     const script = /\.tsx?$/u.test(entry.name);
     if (!script && !entry.name.endsWith(".css")) continue;
     const code = await readFile(path, "utf8");
-    if (script) problems.push(...inspectSource(file, code), ...inspectFileSize(file, code));
+    if (script) problems.push(...inspectSource(file, code, totals), ...inspectFileSize(file, code));
     else for (const name of stylesheetClasses(code)) styled.add(name);
     if (classScope(file)) scoped.push([file, code]);
     problems.push(...inspectColors(file, code), ...inspectAddonNames(file, code));
@@ -615,7 +657,10 @@ export async function inspectDesktopUi(root = ROOT) {
   const utilities = await tailwindClasses(root);
   for (const [file, code] of scoped)
     problems.push(...inspectClasses(file, code, styled, utilities), ...inspectLayout(file, code));
-  problems.push(...errorBudgetProblems(await errorTallyOf(root)));
+  problems.push(
+    ...errorBudgetProblems(await errorTallyOf(root)),
+    ...sharedUiBudgetProblems(totals),
+  );
   return problems.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
 
