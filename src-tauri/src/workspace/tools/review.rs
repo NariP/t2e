@@ -1,13 +1,10 @@
-use super::{error, word, Context, Result, Scope};
+use super::{approval, error, word, Context, Result, Scope};
 use crate::onboarding::RunnerId;
 use crate::organizations::project_git;
 use crate::workspace::model::{RunContext, Turn};
 use crate::workspace::review;
-use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::str::FromStr;
-
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mutual_review_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM mutual_review_approvals WHERE expires<unixepoch()";
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let claude = args["claudeModel"]
@@ -142,7 +139,6 @@ fn start(
     };
     let claude_model = validate_model(args, "claudeModel")?;
     let codex_model = validate_model(args, "codexModel")?;
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
     let call_key = json!({
         "thread": ctx.thread,
         "paths": paths,
@@ -153,18 +149,7 @@ fn start(
     })
     .to_string();
     if let Some(token) = args["confirmToken"].as_str() {
-        let used: Option<String> = ctx
-            .db
-            .query_row(
-                "DELETE FROM mutual_review_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                params![token, ctx.thread, call_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        if used.is_none() {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
+        approval::check(ctx, "review", token, &call_key)?;
         let req_id = uuid::Uuid::new_v4().to_string();
         let req: review::Request = serde_json::from_value(json!({
             "thread": ctx.thread,
@@ -191,17 +176,13 @@ fn start(
             "paths": paths,
         }));
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
-        .execute(
-            "INSERT INTO mutual_review_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, call_key],
-        )
-        .map_err(error)?;
-    Ok(json!({
-        "approvalRequired": {
-            "title": format!("상호 리뷰 시작 · {}개 파일", paths.len()),
-            "details": format!(
+    approval::ask(
+        ctx,
+        approval::Ask {
+            tool: "review",
+            call: &call_key,
+            title: format!("상호 리뷰 시작 · {}개 파일", paths.len()),
+            details: format!(
                 "대상 파일: {}\n첫 리뷰어: {}\n지시사항: {}",
                 paths.join(", "),
                 first.unwrap_or("기본값"),
@@ -211,10 +192,10 @@ fn start(
                     instruction
                 }
             ),
-            "operation": "create",
-            "token": token,
-        }
-    }))
+            operation: "create",
+        },
+        None,
+    )
 }
 
 #[cfg(test)]

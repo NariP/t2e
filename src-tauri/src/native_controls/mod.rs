@@ -4,9 +4,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {

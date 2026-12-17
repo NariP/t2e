@@ -13,9 +13,7 @@ use t2e_worker::{Capabilities, Input, Service};
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 type Transport<'a> = dyn Fn(&str, Input) -> Result<Value> + 'a;
-fn err(e: impl ToString) -> String {
-    e.to_string()
-}
+use crate::err;
 fn known_alias(alias: &str) -> Result<()> {
     t2e_worker::validate_id(alias)?;
     if !alias.as_bytes()[0].is_ascii_alphanumeric() {

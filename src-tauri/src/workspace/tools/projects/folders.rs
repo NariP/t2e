@@ -8,7 +8,7 @@ use std::{
 
 pub(crate) const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS project_parents(org TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE);
-CREATE TABLE IF NOT EXISTS project_folder_cards(token TEXT PRIMARY KEY REFERENCES project_manage_approvals(token) ON DELETE CASCADE,decision TEXT NOT NULL UNIQUE,target TEXT NOT NULL,move_files INTEGER NOT NULL DEFAULT 0,stamp TEXT);
+CREATE TABLE IF NOT EXISTS project_folder_cards(token TEXT PRIMARY KEY REFERENCES tool_approvals(token) ON DELETE CASCADE,decision TEXT NOT NULL UNIQUE,target TEXT NOT NULL,move_files INTEGER NOT NULL DEFAULT 0,stamp TEXT);
 CREATE TABLE IF NOT EXISTS project_transfers(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,entry TEXT NOT NULL,project TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,PRIMARY KEY(thread,entry));";
 
 fn home(root: &Path) -> Result<PathBuf> {
@@ -172,7 +172,7 @@ pub(super) fn request(root: &Path, db: &Connection, args: &Value) -> Result<Valu
     let decision = args["decision"]
         .as_str()
         .ok_or("승인 카드를 선택해 주세요.")?;
-    let (token,thread,org,name,target,bot):(String,String,String,String,String,bool)=db.query_row("SELECT a.token,a.thread,json_extract(a.call,'$.org'),json_extract(a.call,'$.name'),c.target,json_extract(a.call,'$.botId') IS NOT NULL FROM thread_decisions d JOIN project_manage_approvals a ON d.thread=a.thread JOIN project_folder_cards c ON a.token=c.token AND d.id=c.decision WHERE d.id=? AND d.state='pending' AND d.kind='approval' AND a.expires>=unixepoch() LIMIT 1",[decision],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(|_|"프로젝트 만들기 승인이 만료됐어요.")?;
+    let (token,thread,org,name,target,bot):(String,String,String,String,String,bool)=db.query_row("SELECT a.token,a.thread,json_extract(a.call,'$.org'),json_extract(a.call,'$.name'),c.target,json_extract(a.call,'$.botId') IS NOT NULL FROM thread_decisions d JOIN tool_approvals a ON d.thread=a.thread AND a.tool='projects' JOIN project_folder_cards c ON a.token=c.token AND d.id=c.decision WHERE d.id=? AND d.state='pending' AND d.kind='approval' AND a.expires>=unixepoch() LIMIT 1",[decision],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(|_|"프로젝트 만들기 승인이 만료됐어요.")?;
     crate::today::dialogue::privacy(root, &org)?;
     let path = Path::new(&target);
     let dir = match args["parent"].as_str() {

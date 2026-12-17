@@ -1,10 +1,8 @@
-use super::{error, number, word, Context, Result, Scope};
+use super::{approval, error, number, word, Context, Result, Scope};
 use crate::onboarding::RunnerId;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde_json::{json, Value};
 use std::{path::Path, str::FromStr};
-
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS external_session_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM external_session_approvals WHERE expires<unixepoch()";
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if !scope.project {
@@ -115,25 +113,13 @@ fn import(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         }
     }
     let canonical_str = canonical.to_str().ok_or("Unsupported file path.")?;
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
     let call_key = json!({
         "project": scope.space,
         "path": canonical_str,
     })
     .to_string();
     if let Some(token) = args["confirmToken"].as_str() {
-        let used: Option<String> = ctx
-            .db
-            .query_row(
-                "DELETE FROM external_session_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                params![token, ctx.thread, call_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        if used.is_none() {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
+        approval::check(ctx, "external", token, &call_key)?;
         let thread = crate::external_logs::attach(ctx.root, &scope.space, &canonical)?;
         return Ok(json!({
             "projectId": scope.space,
@@ -142,21 +128,17 @@ fn import(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
             "imported": true,
         }));
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
-        .execute(
-            "INSERT INTO external_session_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, call_key],
-        )
-        .map_err(error)?;
-    Ok(json!({
-        "approvalRequired": {
-            "title": format!("외부 대화 가져오기 · {}", scope.name),
-            "details": format!("프로젝트: {}\n파일: {canonical_str}", scope.space),
-            "operation": "create",
-            "token": token,
-        }
-    }))
+    approval::ask(
+        ctx,
+        approval::Ask {
+            tool: "external",
+            call: &call_key,
+            title: format!("외부 대화 가져오기 · {}", scope.name),
+            details: format!("프로젝트: {}\n파일: {canonical_str}", scope.space),
+            operation: "create",
+        },
+        None,
+    )
 }
 
 fn ensure_project_external_thread(ctx: &Context, scope: &Scope, thread: &str) -> Result<()> {

@@ -1,7 +1,6 @@
 use chrono::{DateTime, Days, Local, NaiveDate, TimeZone};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 fn start(day: NaiveDate) -> Result<DateTime<Local>, String> {
     (0..24)
@@ -34,10 +33,8 @@ pub fn fields(raw: &Value) -> Result<Fields, String> {
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or("Missing event ID.")?;
-    let external = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&(calendar, id)).map_err(|e| e.to_string())?)
-    );
+    let external =
+        crate::sha256_hex(serde_json::to_vec(&(calendar, id)).map_err(|e| e.to_string())?);
     let place = raw["calendarName"].as_str().unwrap_or(calendar).to_owned();
     let name = raw["summary"]
         .as_str()

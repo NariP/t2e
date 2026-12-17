@@ -11,18 +11,11 @@ use std::{
 
 type Result<T> = std::result::Result<T, String>;
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS project_worktrees(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, state TEXT NOT NULL CHECK(state IN ('active','source','removing')))";
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 const FILE_LIMIT: usize = 256 * 1024;
 fn git_process(cwd: &Path) -> Command {
-    let mut cmd = Command::new("/usr/bin/git");
-    cmd.env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_LITERAL_PATHSPECS", "1")
+    let mut cmd = crate::git_pool::command();
+    cmd.env("GIT_LITERAL_PATHSPECS", "1")
         .env("GIT_ALLOW_PROTOCOL", "file")
         .env("GIT_EDITOR", "/usr/bin/true")
         .env("GIT_SEQUENCE_EDITOR", "/usr/bin/false")
@@ -43,8 +36,6 @@ fn git_process(cwd: &Path) -> Command {
         .args([
             "-c",
             "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
             "-c",
             "submodule.recurse=false",
         ]);

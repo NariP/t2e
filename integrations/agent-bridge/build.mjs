@@ -1,7 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { writeThirdPartyNotices } from "../third-party.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "../../.out/agent-bridge");
@@ -41,35 +42,8 @@ const results = await Promise.all([
   }),
   build({ ...shared, entryPoints: ["dev-servers.ts"], outfile: join(out, "dev-servers.mjs") }),
 ]);
-const notices = new Map();
-for (const path of results.flatMap((r) => Object.keys(r.metafile.inputs))) {
-  if (!path.includes("node_modules/")) continue;
-  let dir = dirname(join(here, path));
-  while (basename(dir) !== "node_modules" && dir !== dirname(dir)) {
-    try {
-      const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
-      if (!pkg.name) throw Error();
-      const ref = `${pkg.name}@${pkg.version}`;
-      if (!notices.has(ref)) {
-        let terms = pkg.license ?? "";
-        for (const f of ["LICENSE", "LICENSE.md", "LICENSE.txt", "License", "LICENCE"]) {
-          try {
-            terms = await readFile(join(dir, f), "utf8");
-            break;
-          } catch {}
-        }
-        notices.set(ref, terms);
-      }
-      break;
-    } catch {
-      dir = dirname(dir);
-    }
-  }
-}
-await writeFile(
+await writeThirdPartyNotices(
+  results.flatMap((r) => Object.keys(r.metafile.inputs)),
+  here,
   join(out, "THIRD-PARTY.txt"),
-  [...notices]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([n, t]) => `${n}\n${t}`)
-    .join("\n\n"),
 );

@@ -17,9 +17,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY
 CREATE INDEX IF NOT EXISTS tickets_by_thread ON tickets(thread)";
 const UNCONFIRMED: &str = "확인되지 않은 실행: 실행 도중 앱이 꺼져 결과를 확인하지 못했어요. 대상의 상태를 직접 확인해 주세요.";
 
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 
 pub(crate) struct Origin {
     pub thread: String,

@@ -1,8 +1,5 @@
-use super::{error, word, Context, Result};
-use rusqlite::{params, OptionalExtension};
+use super::{approval, word, Context, Result};
 use serde_json::{json, Value};
-
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS app_update_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM app_update_approvals WHERE expires<unixepoch()";
 
 pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
     let isolated = crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some();
@@ -59,46 +56,30 @@ fn install(
             return Err("The available version changed. Check update status again.".into());
         }
     }
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
     let call_key = json!({
         "action": "install",
         "version": version,
     })
     .to_string();
     if let Some(token) = args["confirmToken"].as_str() {
-        let used: Option<String> = ctx
-            .db
-            .query_row(
-                "DELETE FROM app_update_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                params![token, ctx.thread, call_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        if used.is_none() {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
+        approval::check(ctx, "releases", token, &call_key)?;
         installer(version)?;
         return Ok(json!({
             "installed": true,
             "version": version,
         }));
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
-        .execute(
-            "INSERT INTO app_update_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, call_key],
-        )
-        .map_err(error)?;
-    Ok(json!({
-        "approvalRequired": {
-            "title": format!("앱 업데이트 설치 · v{version}"),
-            "details": format!("설치할 버전: {version}"),
-            "operation": "update",
-            "token": token,
-        }
-    }))
+    approval::ask(
+        ctx,
+        approval::Ask {
+            tool: "releases",
+            call: &call_key,
+            title: format!("앱 업데이트 설치 · v{version}"),
+            details: format!("설치할 버전: {version}"),
+            operation: "update",
+        },
+        None,
+    )
 }
 
 #[cfg(test)]

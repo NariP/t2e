@@ -1,3 +1,4 @@
+use super::tickets::Tickets;
 use super::{
     connectors,
     local_data::LocalData,
@@ -5,13 +6,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    io::Read,
-    sync::{Mutex, OnceLock},
-    time::Duration,
-};
+use std::{io::Read, sync::OnceLock, time::Duration};
 
 const OCI: &str = "oci";
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -38,9 +33,6 @@ pub enum Action {
 }
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
-}
-fn hash(v: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(v))
 }
 fn segment(v: &str) -> bool {
     !v.is_empty()
@@ -316,7 +308,7 @@ fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, Strin
                 displayed["commit"] = Value::Null;
             }
             let summary = json!({"deployment":displayed,"sourceMode":if latest{"선택한 브랜치의 실행 시점 최신 커밋"}else{"선택한 기존 배포의 소스"},"operation":if matches!(action,Action::VercelPromote{..}){"운영 반영 승인"}else{"재배포"},"environment":match action{Action::VercelRedeploy{production:false,..}=>"preview",_=>"production"},"rebuild":!matches!(action,Action::VercelPromote{..})||s(&row,"target")!="production","note":if latest{"확인 후에도 브랜치가 바뀔 수 있으며, 전송 시점의 최신 커밋을 빌드합니다. 운영 배포는 도메인 트래픽을 변경할 수 있어요."}else{"선택한 배포의 소스를 사용합니다. 운영 반영은 도메인 트래픽을 변경할 수 있어요."}});
-            let fingerprint = hash(json!([row, project]).to_string());
+            let fingerprint = crate::sha256_hex(json!([row, project]).to_string());
             Ok((summary, fingerprint))
         }
         Action::OracleRun { pipeline } => {
@@ -337,7 +329,7 @@ fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, Strin
                 return Err("단계가 100개를 초과해 전체 확인할 수 없어요.".into());
             }
             let summary = json!({"pipeline":oracle_row(&p),"operation":"파이프라인 실행","note":"Oracle에 등록된 아티팩트와 기본 인자로 실행합니다. 서버·트래픽이 변경될 수 있어요.","stages":st["data"]["items"].as_array().into_iter().flatten().map(|v|json!({"name":v["display-name"],"type":v["deploy-stage-type"]})).collect::<Vec<_>>()});
-            Ok((summary, hash(json!([p, st]).to_string())))
+            Ok((summary, crate::sha256_hex(json!([p, st]).to_string())))
         }
         Action::OracleApprove {
             deployment,
@@ -359,7 +351,7 @@ fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, Strin
                 return Err("승인 단계가 배포 파이프라인과 일치하지 않아요.".into());
             }
             let summary = json!({"deployment":oracle_row(&v),"stage":stage,"reason":reason,"operation":if *approve{"배포 승인"}else{"배포 거절"}});
-            Ok((summary, hash(json!([v, st]).to_string())))
+            Ok((summary, crate::sha256_hex(json!([v, st]).to_string())))
         }
     }
 }
@@ -502,19 +494,13 @@ pub fn list(vault: &Vault, org: &str, id: &str, deployment: Option<&str>) -> Res
 }
 #[derive(Clone)]
 struct Ticket {
-    org: String,
-    account: String,
-    identity: String,
-    scope: String,
     action: Action,
     summary: Value,
     fingerprint: String,
-    expires: i64,
 }
 #[derive(Default)]
 struct Decisions {
-    tickets: Mutex<HashMap<String, Ticket>>,
-    serial: Mutex<()>,
+    tickets: Tickets<Ticket>,
 }
 static DECISIONS: OnceLock<Decisions> = OnceLock::new();
 fn audit_key(a: &Account, action: &Action) -> String {
@@ -526,7 +512,7 @@ fn audit_key(a: &Account, action: &Action) -> String {
     };
     format!(
         "cloud-release-{}",
-        hash(json!([a.service, a.identity, a.scope, target]).to_string())
+        crate::sha256_hex(json!([a.service, a.identity, a.scope, target]).to_string())
     )
 }
 fn blocks(prior: &Value, action: &Action) -> bool {
@@ -555,27 +541,12 @@ impl Decisions {
         if blocks(&prior, &action) {
             return Err("이 대상은 이미 실행을 요청했어요. 새 배포를 선택하거나 콘솔에서 결과를 확인해 주세요.".into());
         }
-        let now = chrono::Utc::now().timestamp_millis();
-        let id = uuid::Uuid::new_v4().to_string();
-        let expires = now + 120000;
-        let mut tickets = self.tickets.lock().map_err(|_| "확인 상태 오류")?;
-        tickets.retain(|_, t| t.expires > now);
-        if tickets.len() >= 100 {
-            return Err("열린 확인 요청이 많아요.".into());
-        }
-        tickets.insert(
-            id.clone(),
-            Ticket {
-                org: org.into(),
-                account: a.id.clone(),
-                identity: a.identity.clone(),
-                scope: a.scope.clone(),
-                action,
-                summary: summary.clone(),
-                fingerprint,
-                expires,
-            },
-        );
+        let ticket = Ticket {
+            action,
+            summary: summary.clone(),
+            fingerprint,
+        };
+        let (id, expires) = self.tickets.hold(a, org, ticket)?;
         Ok(
             json!({"ticket":id,"expiresAt":expires,"org":org,"account":{"id":a.id,"label":a.label},"summary":summary}),
         )
@@ -588,21 +559,7 @@ impl Decisions {
         org: &str,
         id: &str,
     ) -> Result<Value, String> {
-        let t = self
-            .tickets
-            .lock()
-            .map_err(|_| "확인 상태 오류")?
-            .remove(id)
-            .ok_or("확인 시간이 지났거나 이미 사용한 요청이에요.")?;
-        if t.org != org
-            || t.account != a.id
-            || t.identity != a.identity
-            || t.scope != a.scope
-            || t.expires <= chrono::Utc::now().timestamp_millis()
-        {
-            return Err("계정·조직 범위가 바뀌었거나 확인 시간이 지났어요.".into());
-        }
-        let _lock = self.serial.lock().map_err(|_| "실행 잠금 오류")?;
+        let (t, _lock) = self.tickets.take(a, org, id)?;
         let key = audit_key(a, &t.action);
         if blocks(&data.read(&key)?, &t.action) {
             return Err("이미 처리 시도한 요청이에요. 중복 전송하지 않습니다.".into());

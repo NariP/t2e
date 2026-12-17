@@ -180,7 +180,7 @@ fn evaluate(
             if item.spaces.iter().any(|s| hidden.contains(s)) {
                 continue;
             }
-            let key = format!("{:x}", Sha256::digest(item.signature.as_bytes()));
+            let key = crate::sha256_hex(item.signature.as_bytes());
             if known(db, &org, &item, &key)? {
                 continue;
             }

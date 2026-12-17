@@ -1,5 +1,4 @@
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     io::Read,
@@ -295,7 +294,7 @@ pub fn run(
     args: &Value,
 ) -> Result<Value, String> {
     let binary = binary()?;
-    let namespace = format!("{:x}", Sha256::digest(format!("{org}:{thread}").as_bytes()));
+    let namespace = crate::sha256_hex(format!("{org}:{thread}").as_bytes());
     let mut guard = SNAPSHOTS
         .try_lock()
         .map_err(|_| "다른 Mac 앱 제어 요청이 진행 중이에요.")?;

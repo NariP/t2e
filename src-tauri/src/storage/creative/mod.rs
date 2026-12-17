@@ -3,14 +3,12 @@ mod engine;
 mod queue;
 mod status;
 use super::{media_host, outputs, Result};
+use crate::err;
 use crate::{artifacts::ResultSource, profile::ProfileRoot};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use tauri::State;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
 #[cfg(test)]
 pub fn spec() -> Result<Value> {
     let manifest: Value = serde_json::from_str(include_str!(

@@ -20,9 +20,7 @@ use std::{
 use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 const LOG_LIMIT: usize = 32768;
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

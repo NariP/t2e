@@ -1,4 +1,3 @@
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::ErrorKind,
@@ -27,9 +26,9 @@ fn open(root: &Path) -> Result<File, String> {
 
 fn prefix(thread: &str) -> String {
     format!(
-        "{PREFIX}{}-{:x}-",
+        "{PREFIX}{}-{}-",
         std::process::id(),
-        Sha256::digest(thread)
+        crate::sha256_hex(thread)
     )
 }
 

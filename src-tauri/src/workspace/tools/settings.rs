@@ -1,11 +1,8 @@
-use super::{error, Context, Result};
+use super::{approval, error, Context, Result};
 use crate::artifacts::manifest::{Content, SettingKind};
 use crate::profile::ProfileRoot;
-use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
-
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS settings_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM settings_approvals WHERE expires<unixepoch()";
 
 const TIERS: [&str; 5] = ["lead", "design", "review", "build", "light"];
 const EFFORTS: [&str; 9] = [
@@ -1094,37 +1091,16 @@ pub(super) fn call_with_remote(
         rows.push(json!({"key":key,"label":name,"before":old,"value":value,"applied":scope}));
     }
     if needs_approval {
-        ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
         let call_key = json!({"changes": changes}).to_string();
-        if let Some(token) = args["confirmToken"].as_str() {
-            let used: Option<String> = ctx
-                .db
-                .query_row(
-                    "DELETE FROM settings_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                    params![token, ctx.thread, call_key],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(error)?;
-            if used.is_none() {
-                return Err(
-                    "This approval expired or does not match the request. Ask again.".into(),
-                );
-            }
-        } else {
-            let token = uuid::Uuid::new_v4().to_string();
-            ctx.db
-                .execute(
-                    "INSERT INTO settings_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-                    params![token, ctx.thread, call_key],
-                )
-                .map_err(error)?;
-            return Ok(json!({"approvalRequired": {
-                "title": "티투이 설정 변경",
-                "details": preview.join("\n"),
-                "operation": "update",
-                "token": token,
-            }}));
+        let request = approval::Ask {
+            tool: "settings",
+            call: &call_key,
+            title: "티투이 설정 변경".into(),
+            details: preview.join("\n"),
+            operation: "update",
+        };
+        if let Some(ask) = approval::granted(ctx, args, request)? {
+            return Ok(ask);
         }
     }
     store.save()?;

@@ -2,7 +2,7 @@ use crate::jobs::codemode_batch as batch;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 pub mod addon_drafts;
-mod approval;
+pub(super) mod approval;
 mod background;
 mod bot_calls;
 mod bot_handoff;
@@ -73,9 +73,7 @@ pub struct Context<'a> {
 }
 pub(super) const TEXT_PAGE: usize = 4000;
 pub(super) const SUMMARY: usize = 200;
-pub(super) fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+pub(super) use crate::err as error;
 pub(super) struct Scope {
     pub space: String,
     pub name: String,

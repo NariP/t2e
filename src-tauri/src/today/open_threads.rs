@@ -26,9 +26,7 @@ pub struct OpenThreadItem {
     pub routine_id: Option<String>,
 }
 
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 fn has_table(db: &Connection, name: &str) -> Result<bool> {
     db.query_row(

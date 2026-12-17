@@ -279,7 +279,6 @@ fn prepare_update(
     request: &Request,
     resuming: bool,
 ) -> Result<ContextUpdate, String> {
-    use sha2::{Digest, Sha256};
     let runner = name(request.runner);
     let open = open_threads(db, request)?;
     let mut update = ContextUpdate {
@@ -305,7 +304,7 @@ fn prepare_update(
     let mut parts = vec![];
     for (section, text) in request.agent.memory.iter().chain(std::iter::once(&open)) {
         let text = text.trim();
-        let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
+        let digest = crate::sha256_hex(text.as_bytes());
         let before = known.get(*section);
         if before == Some(&digest) || (before.is_none() && text.is_empty()) {
             continue;

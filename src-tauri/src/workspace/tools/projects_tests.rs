@@ -381,7 +381,7 @@ fn create_waits_for_approval_then_connects_once_with_the_original_name() {
     assert_eq!(card["operation"], "create");
     let token = card["token"].as_str().unwrap();
     uuid::Uuid::parse_str(token).unwrap();
-    let raw:String=f.db.query_row("SELECT call FROM project_manage_approvals WHERE token=? AND thread=? AND expires BETWEEN unixepoch()+590 AND unixepoch()+600",params![token,thread],|r|r.get(0)).unwrap();
+    let raw:String=f.db.query_row("SELECT call FROM tool_approvals WHERE token=? AND thread=? AND expires BETWEEN unixepoch()+590 AND unixepoch()+600",params![token,thread],|r|r.get(0)).unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&raw).unwrap(),
         json!({"action":"create","org":"work","name":"Research Notes","targetPath":target,"botId":null})
@@ -399,7 +399,7 @@ fn create_waits_for_approval_then_connects_once_with_the_original_name() {
     assert!(!target.with_file_name("research-notes-2").exists());
     assert_eq!(
         f.db.query_row(
-            "SELECT count(*) FROM project_manage_approvals WHERE token=?",
+            "SELECT count(*) FROM tool_approvals WHERE token=?",
             [token],
             |r| r.get::<_, i64>(0)
         )
@@ -426,11 +426,8 @@ fn create_rejects_tampered_mismatched_and_expired_approvals_before_writing() {
         assert!(manage(&f, thread, changed).is_err());
     }
     assert!(manage(&f, &f.proj_a_thread, args.clone()).is_err());
-    f.db.execute(
-        "UPDATE project_manage_approvals SET expires=unixepoch()-1",
-        [],
-    )
-    .unwrap();
+    f.db.execute("UPDATE tool_approvals SET expires=unixepoch()-1", [])
+        .unwrap();
     assert!(manage(&f, thread, args).is_err());
     assert!(!f.home.path().join("T2E").exists());
 }

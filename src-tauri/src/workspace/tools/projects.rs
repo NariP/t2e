@@ -7,8 +7,6 @@ pub mod folders;
 mod managed;
 mod transfer;
 
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS project_manage_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM project_manage_approvals WHERE expires<unixepoch()";
-
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start or manage projects.".into());
@@ -212,31 +210,27 @@ fn start(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
 fn approval(
     ctx: &Context,
     args: &Value,
-    call_key: &str,
+    call: &str,
     title: String,
     details: String,
     operation: &str,
 ) -> Result<Option<Value>> {
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
-    if let Some(value) = args.get("confirmToken").filter(|v| !v.is_null()) {
-        let token = value.as_str().ok_or("Invalid approval token.")?;
-        let used = ctx.db.execute(
-            "DELETE FROM project_manage_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch()",
-            params![token, ctx.thread, call_key],
-        ).map_err(error)?;
-        if used != 1 {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
-        return Ok(None);
+    let token = args.get("confirmToken").filter(|v| !v.is_null());
+    if token.is_some_and(|v| !v.is_string()) {
+        return Err("Invalid approval token.".into());
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db.execute(
-        "INSERT INTO project_manage_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-        params![token, ctx.thread, call_key],
-    ).map_err(error)?;
-    Ok(Some(json!({"approvalRequired": {
-        "title": title, "details": details, "operation": operation, "token": token,
-    }})))
+    let tool = "projects";
+    super::approval::granted(
+        ctx,
+        args,
+        super::approval::Ask {
+            tool,
+            call,
+            title,
+            details,
+            operation,
+        },
+    )
 }
 
 fn connect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {

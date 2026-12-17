@@ -7,9 +7,7 @@ use std::{
 };
 type Result<T> = std::result::Result<T, String>;
 pub const CHUNK: usize = 256 * 1024;
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 
 pub fn mime(name: &str) -> Option<&'static str> {
     let ext = std::path::Path::new(name)

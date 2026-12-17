@@ -41,9 +41,7 @@ struct Session {
     attachments: Vec<String>,
 }
 
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty()

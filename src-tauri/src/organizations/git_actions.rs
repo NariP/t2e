@@ -10,16 +10,14 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::Mutex,
     time::{Duration, Instant},
 };
 use url::Url;
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -289,14 +287,9 @@ fn send(root: &ProfileRoot, r: RemoteTransfer) -> Result<()> {
     let cred = clone::transfer_auth(root, r.org, r.source, &r.url, |id| {
         super::vault::read_secret(&root.0, &super::vault::Keychain, id)
     })?;
-    let mut cmd = Command::new("/usr/bin/git");
-    cmd.env_clear()
-        .env("PATH", "/bin:/usr/bin")
-        .env("HOME", r.stage)
+    let mut cmd = crate::git_pool::command();
+    cmd.env("HOME", r.stage)
         .env("GIT_ALLOW_PROTOCOL", "https")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .args(["-c", "credential.helper="]);
     match cred {
         TransferAuth::Header(header) => {
@@ -331,8 +324,6 @@ fn send(root: &ProfileRoot, r: RemoteTransfer) -> Result<()> {
         "-c",
         "http.followRedirects=false",
         "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
         "http.lowSpeedLimit=1",
         "-c",
         "http.lowSpeedTime=30",
@@ -350,7 +341,6 @@ fn send(root: &ProfileRoot, r: RemoteTransfer) -> Result<()> {
         .arg("--")
         .arg(r.url.as_str())
         .arg(r.spec)
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -403,8 +393,8 @@ impl Cards {
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )?;
         let lock = root.join(format!(
-            "git-action-{:x}.lock",
-            Sha256::digest(common.as_bytes())
+            "git-action-{}.lock",
+            crate::sha256_hex(common.as_bytes())
         ));
         let file = fs::OpenOptions::new()
             .create(true)

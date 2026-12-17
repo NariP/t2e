@@ -12,9 +12,7 @@ use tauri::State;
 
 type Result<T> = std::result::Result<T, String>;
 
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 fn providers(root: &ProfileRoot) -> Result<Connection> {
     database(&root.0)
