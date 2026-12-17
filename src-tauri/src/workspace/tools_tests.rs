@@ -1568,3 +1568,13 @@ fn a_new_user_message_retires_the_parked_wait() {
         0
     );
 }
+
+#[test]
+fn workflows_checkpoint_in_the_workspace_database() {
+    let dir = tempdir().unwrap();
+    let db = database(dir.path()).unwrap();
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM workflow_runs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}

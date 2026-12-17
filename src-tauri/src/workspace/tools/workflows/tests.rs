@@ -1,0 +1,137 @@
+use super::{
+    driver::{tick, Tools},
+    state::{self, Item, Outcome, Run, Status},
+};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::{cell::RefCell, collections::BTreeSet};
+use uuid::Uuid;
+
+#[derive(Default)]
+struct Fake {
+    seen: RefCell<Vec<Uuid>>,
+}
+
+impl Tools for Fake {
+    fn read_only(&self, action: &str, _: &Value) -> bool {
+        action == "sessions"
+    }
+    fn execute(&self, _: &Run, _: &str, items: &[Item]) -> Vec<(Uuid, Outcome)> {
+        assert!(items.len() <= 3);
+        items
+            .iter()
+            .map(|item| {
+                let mut seen = self.seen.borrow_mut();
+                let fail = [3, 7].contains(&item.input["n"].as_u64().unwrap_or_default())
+                    && !seen.contains(&item.id);
+                seen.push(item.id);
+                let result = if fail {
+                    Outcome::Failed("not sent".into())
+                } else {
+                    Outcome::Done(item.input.clone())
+                };
+                (item.id, result)
+            })
+            .collect()
+    }
+    fn observe(&self, _: &Run, _: &str, _: &str) -> state::Result<Option<Outcome>> {
+        Ok(None)
+    }
+}
+
+fn setup(test: bool) -> (Connection, Run, Fake) {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(state::SCHEMA).unwrap();
+    let run = Run {
+        id: Uuid::new_v4(),
+        artifact: Uuid::new_v4(),
+        revision: 1,
+        title: "test".into(),
+        org: "example".into(),
+        thread: "thread".into(),
+        auto: false,
+        test,
+        options: serde_json::from_value(
+            json!({"runner":crate::onboarding::RunnerId::Claude,"model":"","effort":null}),
+        )
+        .unwrap(),
+        parent: None,
+        inputs: serde_json::from_value(json!({"items":(1..=9).collect::<Vec<_>>() })).unwrap(),
+        steps: serde_json::from_value(json!([
+            {"id":"read","do":"sessions","input":{}},
+            {"id":"work","do":"generate","each":"{{inputs.items}}","input":{"n":"{{item}}"}}
+        ]))
+        .unwrap(),
+        status: Status::Running,
+        cursor: 0,
+        items: Default::default(),
+        checks: Default::default(),
+    };
+    state::insert(&db, &run).unwrap();
+    (db, run, Fake::default())
+}
+
+#[test]
+fn retry_calls_only_two_failed_ids_out_of_nine() {
+    let (db, run, tools) = setup(false);
+    let epoch = Uuid::new_v4();
+    for _ in 0..6 {
+        tick(&db, run.id, epoch, &tools).unwrap();
+    }
+    let (before, mut failed) = state::load(&db, run.id).unwrap().unwrap();
+    assert_eq!(failed.status, Status::Failed);
+    let expected = failed.items["work"]
+        .iter()
+        .filter(|i| matches!(i.outcome, Outcome::Failed(_)))
+        .map(|i| i.id)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(tools.seen.borrow().len(), 10);
+    failed.retry().unwrap();
+    assert!(state::save(&db, &before, &failed).unwrap());
+    for _ in 0..3 {
+        tick(&db, run.id, Uuid::new_v4(), &tools).unwrap();
+    }
+    assert_eq!(
+        tools.seen.borrow()[10..]
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        expected
+    );
+    assert_eq!(
+        state::load(&db, run.id).unwrap().unwrap().1.status,
+        Status::Done
+    );
+}
+
+#[test]
+fn test_mode_runs_reads_and_skips_all_generation_items() {
+    let (db, run, tools) = setup(true);
+    for _ in 0..7 {
+        tick(&db, run.id, Uuid::new_v4(), &tools).unwrap();
+    }
+    let (_, saved) = state::load(&db, run.id).unwrap().unwrap();
+    assert_eq!(saved.status, Status::Done);
+    assert_eq!(tools.seen.borrow().len(), 1);
+    assert_eq!(saved.items["work"].len(), 9);
+    assert!(saved.items["work"]
+        .iter()
+        .all(|i| matches!(&i.outcome,Outcome::Done(v) if v["skipped"]==true)));
+}
+
+#[test]
+fn restart_keeps_completed_receipts_and_never_replays_unknown_writes() {
+    let (db, run, tools) = setup(false);
+    let epoch = Uuid::new_v4();
+    tick(&db, run.id, epoch, &tools).unwrap();
+    let (before, mut run) = state::load(&db, run.id).unwrap().unwrap();
+    run.next().unwrap();
+    run.current_items().unwrap()[0].outcome = Outcome::Claimed { epoch, read: false };
+    assert!(state::save(&db, &before, &run).unwrap());
+    tick(&db, run.id, Uuid::new_v4(), &tools).unwrap();
+    let (_, saved) = state::load(&db, run.id).unwrap().unwrap();
+    assert!(matches!(saved.items["read"][0].outcome, Outcome::Done(_)));
+    assert_eq!(saved.status, Status::Uncertain);
+    assert_eq!(tools.seen.borrow().len(), 1);
+}

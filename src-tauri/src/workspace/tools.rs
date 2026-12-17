@@ -52,6 +52,7 @@ mod tests;
 mod tickets;
 mod waits;
 mod weather;
+pub mod workflows;
 pub(super) type Result<T> = std::result::Result<T, String>;
 pub enum Effect<'a> {
     Drain(&'a str),

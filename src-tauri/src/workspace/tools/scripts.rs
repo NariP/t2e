@@ -106,7 +106,7 @@ fn lookup<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
     }
     Some(cur)
 }
-fn render(value: &Value, env: &Value) -> Result<Value> {
+pub(super) fn render(value: &Value, env: &Value, preview: bool) -> Result<Value> {
     Ok(match value {
         Value::String(s) => {
             let caps = placeholders(s);
@@ -115,11 +115,17 @@ fn render(value: &Value, env: &Value) -> Result<Value> {
             } else if caps.len() == 1 && s.trim() == format!("{{{{{}}}}}", caps[0]) {
                 lookup(env, &caps[0])
                     .cloned()
+                    .or_else(|| preview.then(|| value.clone()))
                     .ok_or_else(|| format!("No value for {}", caps[0]))?
             } else {
                 let mut out = s.clone();
                 for c in caps {
-                    let v = lookup(env, &c).ok_or_else(|| format!("No value for {c}"))?;
+                    let Some(v) = lookup(env, &c) else {
+                        if preview {
+                            continue;
+                        }
+                        return Err(format!("No value for {c}"));
+                    };
                     let text = v
                         .as_str()
                         .map(str::to_owned)
@@ -132,12 +138,12 @@ fn render(value: &Value, env: &Value) -> Result<Value> {
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .map(|v| render(v, env))
+                .map(|v| render(v, env, preview))
                 .collect::<Result<_>>()?,
         ),
         Value::Object(map) => Value::Object(
             map.iter()
-                .map(|(k, v)| Ok((k.clone(), render(v, env)?)))
+                .map(|(k, v)| Ok((k.clone(), render(v, env, preview)?)))
                 .collect::<Result<_>>()?,
         ),
         other => other.clone(),
@@ -265,7 +271,7 @@ pub(super) fn run(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let steps = script["steps"].as_array().cloned().unwrap_or_default();
     for (i, step) in steps.iter().enumerate() {
         let env = json!({"inputs": inputs, "steps": results});
-        let outcome = render(&step["input"], &env).and_then(|input| {
+        let outcome = render(&step["input"], &env, false).and_then(|input| {
             let action = step["action"].as_str().unwrap_or("");
             if NOT_STEPS.contains(&action) {
                 return Err(format!("{action} cannot run inside a script."));
