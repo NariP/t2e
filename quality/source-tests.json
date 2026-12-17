@@ -1561,7 +1561,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/conversation-send-first.test.mjs",
-    "name": "a waiting message that is being sent after the run reads as being sent, not as being passed to the running agent",
+    "name": "a waiting message leaves the waiting list as soon as it enters the conversation",
     "ids": [
       "F01-06"
     ]
