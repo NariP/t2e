@@ -23,7 +23,7 @@ export async function runGemini(host: RunHost) {
   if (prompt.trim().startsWith('/')) throw new Error('Gemini의 /명령은 여기서 지원하지 않습니다.');
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
   const waiting: Inbound[] = [];
-  const runningSteps = new Map<unknown, string>();
+  const runningSteps = new Set<unknown>();
   const approved: string[] = [];
   let conversation = config.resume, current: ChildProcess | undefined, replying = false, interrupting = false, stopped = false;
 
@@ -41,7 +41,7 @@ export async function runGemini(host: RunHost) {
     const tools = offersTools ? await startGeminiTools(appTool) : null;
     if (stopped) { tools?.close(); return end('stopped'); }
     const state: GeminiState = {model: config.model, effort: config.effort};
-    let errors = '', ready = false;
+    let errors = '', ready = false, refused = '';
     const child = spawn(agyPath, geminiArgs({...config, resume: conversation}, text, {tools: !!tools, commands: approved}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
     current = child;
     interrupting = false;
@@ -60,13 +60,17 @@ export async function runGemini(host: RunHost) {
         }
         emit(event);
       }
-      replying = trackTools(runningSteps, line) || replying;
+      const step = toolStep(line);
+      replying ||= step !== null;
+      if (step?.state === 'ACTIVE') runningSteps.add(step.index);
+      else if (step?.command !== undefined) runningSteps.delete(step.index);
+      if (step?.refused) refused = step.command ?? '';
       takeOver();
     });
     child.on('error', e => { waiting.unshift(...(ready ? [] : accepted)); end('failed', e.message); });
     child.on('close', code => {
       tools?.close();
-      const skipped = !stopped && !interrupting && commandDenied(errors) ? [...runningSteps.values()].at(-1) : undefined;
+      const skipped = !stopped && !interrupting && commandDenied(errors) ? refused : undefined;
       runningSteps.clear();
       if (!ready) waiting.unshift(...accepted);
       const r = state.result;
@@ -107,13 +111,20 @@ export async function runGemini(host: RunHost) {
   await launch(prompt, []);
 }
 
-function trackTools(running: Map<unknown, string>, line: string): boolean {
+interface Step { index?: unknown; state?: string; command?: string; refused?: boolean }
+
+function toolStep(line: string): Step | null {
   let step: any;
-  try { step = JSON.parse(line).step_update; } catch { return false; }
-  if (step?.step_type !== 'tool') return step?.step_type === 'agent_response';
-  if (step.state === 'ACTIVE') running.set(step.step_index, String(step.tool_info?.parameters?.CommandLine ?? ''));
-  else running.delete(step.step_index);
-  return true;
+  try { step = JSON.parse(line).step_update; } catch { return null; }
+  if (step?.step_type === 'agent_response') return {};
+  if (step?.step_type !== 'tool') return null;
+  const info = step.tool_info ?? {};
+  return {
+    index: step.step_index,
+    state: step.state,
+    command: String(info.parameters?.CommandLine ?? ''),
+    refused: step.state === 'ERROR' && /denied permission to run command/i.test(info.error?.message ?? ''),
+  };
 }
 
 const APPROVED = '건너뛴 명령을 사용자가 승인했어요. 그 명령을 그대로 실행하고 이어서 하세요.';
