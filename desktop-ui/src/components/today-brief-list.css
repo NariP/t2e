@@ -20,7 +20,7 @@
   font-weight: 600;
   color: var(--muted-foreground);
 }
-.brief-section header > button {
+.brief-section header > [data-slot="button"] {
   margin-left: auto;
 }
 .brief-section ul {
