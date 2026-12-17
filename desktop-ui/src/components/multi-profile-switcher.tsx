@@ -1,4 +1,3 @@
-import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import {
   type ProviderProfile,
@@ -8,6 +7,7 @@ import {
   validVaultAlias,
 } from "@/lib/p2-commands";
 import { type RunnerProfile, resolveEffectiveProfile } from "@/lib/runner-profiles";
+import { useAction } from "@/lib/use-action";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -61,8 +61,7 @@ export function MultiProfileSwitcher(props: SwitchProps) {
 function LiveProfiles(props: SwitchProps & { providerId: string }) {
   const { providerId, orgId = null } = props;
   const [rows, setRows] = useState<ProviderProfile[]>();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [count, setCount] = useState(props.runningCount);
   const [label, setLabel] = useState("");
   const [alias, setAlias] = useState("");
@@ -79,17 +78,11 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
     return () => {
       live = false;
     };
-  }, [providerId, orgId]);
+  }, [setError, providerId, orgId]);
 
   const update = (work: () => Promise<void>) => {
     if (busy || props.disabled) return;
-    setBusy(true);
-    setError("");
-    void attempt(
-      work,
-      (cause) => setError(errorMessage(cause, "프로필을 변경하지 못했어요.")),
-      () => setBusy(false),
-    );
+    void execute(work, (cause) => errorMessage(cause, "프로필을 변경하지 못했어요."));
   };
   const switchDefault = (id: string) =>
     update(async () => {

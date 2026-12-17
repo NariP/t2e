@@ -1,9 +1,10 @@
-import { attempt, attemptSync } from "@/lib/attempt";
+import { attemptSync } from "@/lib/attempt";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
 import { isShared, visibleIn } from "@/lib/orgs";
 import { preferredProviderId } from "@/lib/provider-selection";
 import { readRecords } from "@/lib/records";
+import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import builtin from "../../connectors/registry.json";
@@ -46,8 +47,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
   const [catalog, setCatalog] = useState<Connector[]>(builtin as Connector[]);
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState<Provider | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [seenOrg, setSeenOrg] = useState(org);
   if (seenOrg !== org) {
     setSeenOrg(org);
@@ -86,7 +86,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
     return () => {
       live = false;
     };
-  }, [org]);
+  }, [setError, org]);
   const services = catalog.filter(
     (c) =>
       c.api?.kind !== "comfyui" &&
@@ -134,9 +134,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
   };
   async function save() {
     if (!draft) return;
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         setProviders(
           await call<Provider[]>("provider_save", {
@@ -147,12 +145,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
         setSelected(draft.id);
         setDraft(null);
       },
-      (e) => {
-        setError(errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."),
     );
   }
   return (

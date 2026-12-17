@@ -1,6 +1,7 @@
 import { pickFolder, projectFolder } from "@/features/workspace/api";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { Folder } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -45,22 +46,15 @@ export function OpenProjectFolder({
 
 export function DefaultProjectFolder({ org }: { org: string }) {
   const [path, setPath] = useState("");
-  const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute } = useAction("");
   function update(change: boolean) {
-    setBusy(true);
-    setError("");
-    void attempt(
-      async () => {
-        const parent = change ? await pickFolder() : undefined;
-        if (parent === null) return;
-        const info = await projectFolder<{ path: string }>({ org, parent });
-        setPath(info.path);
-      },
-      (reason) => setError(folderError(reason)),
-      () => setBusy(false),
-    );
+    void execute(async () => {
+      const parent = change ? await pickFolder() : undefined;
+      if (parent === null) return;
+      const info = await projectFolder<{ path: string }>({ org, parent });
+      setPath(info.path);
+    }, folderError);
   }
   if (!localFolders) return null;
   return (

@@ -1,5 +1,5 @@
-import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useState } from "react";
 import { useDirectory } from "../features/organizations/store";
@@ -43,21 +43,13 @@ function GitProfileSummary({ org }: { org: string }) {
 }
 function SystemStatusCard() {
   const [data, setData] = useState<SystemStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute } = useAction("");
   async function check() {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         setData(await call<SystemStatus>("system_status", {}));
       },
-      (e) => {
-        setError(errorMessage(e, "로컬 커넥터를 실행하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "로컬 커넥터를 실행하지 못했어요."),
     );
   }
   return (

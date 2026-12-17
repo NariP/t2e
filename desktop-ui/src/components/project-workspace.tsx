@@ -11,6 +11,7 @@ import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/stored";
+import { useAction } from "@/lib/use-action";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
@@ -330,8 +331,7 @@ export function ProjectWorkspace({
     storePinned(pinned);
   }, [pinned]);
   const [tab, setTab] = useState<"chat" | "diff" | "memory" | "artifacts">("chat");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [dismissedPromos, setDismissedPromos] = useState<string[]>(() =>
     readStoredJson<string[]>("t2e.skill-promo-dismissed", []),
   );
@@ -371,7 +371,7 @@ export function ProjectWorkspace({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [setError]);
   const [seenSeed, setSeenSeed] = useState<WorkSeed | null | undefined>(undefined);
   const [seedDraft, setSeedDraft] = useState<{ key: string; text: string } | null>(null);
   if (seenSeed !== seed) {
@@ -558,19 +558,7 @@ export function ProjectWorkspace({
     submission.pending.length ? submission.pending : session?.messages,
   );
   async function attempt(fn: () => Promise<void>) {
-    setError("");
-    setBusy(true);
-    await settle(
-      async () => {
-        await fn();
-      },
-      (e) => {
-        setError(errorMessage(e, "대화 작업을 마치지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
-    );
+    await execute(fn, (e) => errorMessage(e, "대화 작업을 마치지 못했어요."));
   }
   const selectSession = (
     s: Pick<Session, "id" | "projectId" | "provider" | "model" | "effort">,

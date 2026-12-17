@@ -1,10 +1,10 @@
-import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { publishOnSuccess, signals } from "@/lib/signals";
+import { useAction } from "@/lib/use-action";
 import { remoteWorkspace } from "@/lib/workspace";
 import { workspaceStore } from "@/lib/workspace-store";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../ui/button";
 import type { BlockContext } from "./cards";
 
@@ -36,9 +36,7 @@ export function RepeatSuggestion({
   canExecute,
 }: BlockContext & { id: number }) {
   const [item, setItem] = useState<Proposal | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const organization = projectId === "today" ? "all" : projectId.replace(/^today:/, "");
   useEffect(() => {
     if (remoteWorkspace || !/^today(?::.+)?$/.test(projectId)) return;
@@ -70,42 +68,32 @@ export function RepeatSuggestion({
       live = false;
       unsubscribe();
     };
-  }, [organization, projectId, sessionId]);
+  }, [setError, organization, projectId, sessionId]);
   if (!item) return error ? <p role="alert">{error}</p> : null;
   if (item.id !== id || String(item.message) !== messageId || item.state !== "pending") return null;
   async function decide(decision: "save" | "dismiss") {
-    if (!canExecute || !item || lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
-    await attempt(
-      async () => {
-        const args = {
-          organization,
-          action: {
-            kind: "decideSuggestion",
-            thread: sessionId,
-            id,
-            decision,
-            runner: item.runner,
-          },
-        };
-        const updated = await publishOnSuccess(
-          "today_control",
-          args,
-          invoke<Proposal>("today_control", args),
-        );
-        setItem(updated);
-        if (updated.open === "routines")
-          signals.openRoutine.send({ title: updated.title, prompt: updated.prompt });
-        if (updated.bot) void workspaceStore.refresh();
-      },
-      (cause) => setError(errorMessage(cause)),
-      () => {
-        lock.current = false;
-        setBusy(false);
-      },
-    );
+    if (!canExecute || !item) return;
+    await execute(async () => {
+      const args = {
+        organization,
+        action: {
+          kind: "decideSuggestion",
+          thread: sessionId,
+          id,
+          decision,
+          runner: item.runner,
+        },
+      };
+      const updated = await publishOnSuccess(
+        "today_control",
+        args,
+        invoke<Proposal>("today_control", args),
+      );
+      setItem(updated);
+      if (updated.open === "routines")
+        signals.openRoutine.send({ title: updated.title, prompt: updated.prompt });
+      if (updated.bot) void workspaceStore.refresh();
+    }, errorMessage);
   }
   return (
     <article className="suggestion-card">

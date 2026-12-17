@@ -2,6 +2,7 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { orgName } from "@/lib/orgs";
 import { publishOnSuccess, signals } from "@/lib/signals";
+import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
@@ -37,8 +38,7 @@ function selection(data: Profiles, org: string) {
 export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: () => void }) {
   const { open } = useWorkbench();
   const [data, setData] = useState<Profiles>();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const revision = useRef(0);
   useEffect(() => {
     const reload = () => {
@@ -68,11 +68,10 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
       offGuide();
       offProfile();
     };
-  }, []);
+  }, [setError]);
   const change = (scopeOrg: string, choice: Choice) => {
     if (busy) return;
-    setBusy(true);
-    void attempt(
+    void execute(
       async () => {
         const args = {
           change: {
@@ -91,8 +90,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
         if (value.show) notify(value.show);
         onSelected?.();
       },
-      (e) => setError(errorMessage(e, "기본 프로필을 저장하지 못했어요.")),
-      () => setBusy(false),
+      (e) => errorMessage(e, "기본 프로필을 저장하지 못했어요."),
     );
   };
   const picker = (id: string) => {

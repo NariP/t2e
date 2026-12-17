@@ -3,6 +3,7 @@ import { errorMessage } from "@/lib/error-text";
 import { type Notice, isTodayUnread, useInbox } from "@/lib/inbox-store";
 import { type NoticeGroup, groupNotices, noticeCardDisplay } from "@/lib/notice-display";
 import { type TalkBucket, talkBucket } from "@/lib/notice-policy";
+import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useMemo, useState } from "react";
@@ -100,26 +101,19 @@ export function NoticeChatCard({
   showOriginalLabel = false,
 }: { notice: Notice; readOnly?: boolean; grouped?: boolean; showOriginalLabel?: boolean }) {
   const { refresh } = useInbox("all");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const now = useNow(60000);
   const { context, title, body, action, summaryState } = noticeCardDisplay(n);
   const bucket = talkBucket(n);
   const badge = bucket && bucket !== "low" ? talkBadges[bucket] : undefined;
   const relation = getRelation(n, context);
   async function mark(change: { read?: boolean; archived?: boolean }) {
-    setBusy(true);
-    await attempt(
+    await execute(
       async () => {
         await call("inbox_mark", { org: n.org, id: n.id, ...change });
         await refresh();
       },
-      (e) => {
-        setError(errorMessage(e, "알림을 처리하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "알림을 처리하지 못했어요."),
     );
   }
   async function open() {

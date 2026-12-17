@@ -2,8 +2,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { type PanelId, useWorkbench } from "@/components/workbench";
-import { attempt } from "@/lib/attempt";
 import { ORGS, PERSONAL } from "@/lib/orgs";
+import { useAction } from "@/lib/use-action";
 import { useEffect, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import {
@@ -127,18 +127,11 @@ export function AddonsManager() {
   const [url, setUrl] = useState("");
   const [preview, setPreview] = useState<SourcePreview | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute } = useAction("");
   const [done, setDone] = useState("");
   const run = (task: () => Promise<void>) => {
-    setBusy(true);
-    setError("");
     setDone("");
-    void attempt(
-      task,
-      (e) => setError(e instanceof Error ? e.message : String(e)),
-      () => setBusy(false),
-    );
+    void execute(task, (e) => (e instanceof Error ? e.message : String(e)));
   };
   const loadCatalog = () =>
     run(async () => {

@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
 import { call, nativeWorkspace, poll } from "@/lib/workspace";
 import { Candy } from "lucide-react";
@@ -37,8 +38,7 @@ function getPowerLabel(state: PowerView | null) {
 
 export function EnergyControl() {
   const [state, setState] = useState<PowerView | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const refresh = async () => {
     await attempt(
       async () => {
@@ -52,18 +52,11 @@ export function EnergyControl() {
   };
   useVisibleInterval(() => void refresh(), 10000, { on: nativeWorkspace });
   async function choose(mode: Mode, hour: boolean) {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         setState(await call<PowerView>("sleep_manual", { mode, hour }));
       },
-      (e) => {
-        setError(errorMessage(e, "잠자기 방지 설정을 바꾸지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "잠자기 방지 설정을 바꾸지 못했어요."),
     );
   }
   return (

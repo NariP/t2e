@@ -9,6 +9,7 @@ import { ORGS } from "@/lib/orgs";
 import { visibleIn } from "@/lib/orgs";
 import { readRecords } from "@/lib/records";
 import { signals } from "@/lib/signals";
+import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -65,8 +66,7 @@ export function ConnectorPanel({
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   useEffect(() => {
     let live = true;
     if (nativeWorkspace)
@@ -80,7 +80,7 @@ export function ConnectorPanel({
     return () => {
       live = false;
     };
-  }, []);
+  }, [setError]);
   const [previous, setPrevious] = useState<
     { id: string; org: string; label: string; service: string }[]
   >([]);
@@ -89,7 +89,7 @@ export function ConnectorPanel({
     void readRecords<typeof previous>("providers", [])
       .then(setPrevious)
       .catch((e) => setError(errorMessage(e, "기존 연결을 불러오지 못했어요.")));
-  }, []);
+  }, [setError]);
   const [made, setMade] = useState<Artifact[]>([]);
   const loadMade = useCallback(async () => {
     if (!nativeWorkspace) return;
@@ -118,7 +118,7 @@ export function ConnectorPanel({
         setError(errorMessage(e, "커넥터 목록을 불러오지 못했어요."));
       },
     );
-  }, [org]);
+  }, [org, setError]);
   useEffect(() => {
     void loadMade();
   }, [loadMade]);
@@ -285,9 +285,7 @@ export function ConnectorPanel({
             className="workspace-form"
             onSubmit={async (e) => {
               e.preventDefault();
-              setBusy(true);
-              setError("");
-              await attempt(
+              await execute(
                 async () => {
                   const item = await call<Connector>("add_connector", { name, url });
                   setItems((old) => [...old, item]);
@@ -295,12 +293,7 @@ export function ConnectorPanel({
                   setName("");
                   setUrl("");
                 },
-                (e) => {
-                  setError(errorMessage(e, "커넥터 설정을 바꾸지 못했어요."));
-                },
-                () => {
-                  setBusy(false);
-                },
+                (e) => errorMessage(e, "커넥터 설정을 바꾸지 못했어요."),
               );
             }}
           >

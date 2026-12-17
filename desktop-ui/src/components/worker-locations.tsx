@@ -13,9 +13,9 @@ import {
   worker,
   workerRun,
 } from "@/features/jobs/worker";
-import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useAction } from "@/lib/use-action";
+import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Radio, RadioGroup } from "./ui/radio-group";
@@ -80,9 +80,7 @@ export function WorkerLocations({ org }: { org: string }) {
   const view = known(viewChoice);
   const [state, setState] = useState<State | null>(null);
   const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
+  const { busy, error, run: execute, setError } = useAction("");
   useEffect(() => {
     let live = true;
     setState(null);
@@ -121,21 +119,10 @@ export function WorkerLocations({ org }: { org: string }) {
     return () => {
       live = false;
     };
-  }, [org, addonPlace]);
+  }, [setError, org, addonPlace]);
   async function act(work: () => Promise<void>) {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
     setStatus("");
-    await attempt(
-      work,
-      (e) => setError(errorMessage(e, "실행 위치를 바꾸지 못했어요.")),
-      () => {
-        lock.current = false;
-        setBusy(false);
-      },
-    );
+    await execute(work, (e) => errorMessage(e, "실행 위치를 바꾸지 못했어요."));
   }
   const nameOf = (id: string) => {
     const place = locations.find((row) => row.id === id);

@@ -1,6 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import { TAGS, tagLabel } from "@/lib/orgs";
+import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
 import { type Project, type Workspace, call, nativeWorkspace } from "@/lib/workspace";
 import { Link2, RefreshCw, Smartphone } from "lucide-react";
@@ -63,8 +64,7 @@ export function RemoteSettings() {
   const [execute, setExecute] = useState(false);
   const [code, setCode] = useState<PairCode | null>(null);
   const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: perform, setError } = useAction("");
   const [connection, setConnection] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const organizations = TAGS.map((id) => ({ id, name: tagLabel(id) }));
@@ -108,19 +108,12 @@ export function RemoteSettings() {
     };
   }, [code]);
   async function act(fn: () => Promise<unknown>) {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await perform(
       async () => {
         await fn();
         await refresh();
       },
-      (e) => {
-        setError(errorMessage(e, "원격 연결 설정을 바꾸지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "원격 연결 설정을 바꾸지 못했어요."),
     );
   }
   async function createCode() {

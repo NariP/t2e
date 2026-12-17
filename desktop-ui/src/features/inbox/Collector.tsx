@@ -1,14 +1,13 @@
 import { Button } from "@/components/ui/button";
+import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
-import { attempt } from "../attempt";
 import type { Language } from "../onboarding/model";
 
 type Status = { enabled: boolean; lastAttempt: number | null; failed: number };
 export function Collector({ org, language }: { org: string; language: Language }) {
   const [status, setStatus] = useState<Status | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const t = (en: string, ko: string) => (language === "ko" ? ko : en);
   useEffect(() => {
     let live = true;
@@ -22,24 +21,14 @@ export function Collector({ org, language }: { org: string; language: Language }
     return () => {
       live = false;
     };
-  }, [org]);
+  }, [setError, org]);
   const set = async () => {
     if (!status || busy) return;
-    setBusy(true);
-    setError("");
-    await attempt(
-      async () => {
-        setStatus(
-          await invoke<Status>("collector_set", { organization: org, enabled: !status.enabled }),
-        );
-      },
-      async (e) => {
-        setError(String(e));
-      },
-      async () => {
-        setBusy(false);
-      },
-    );
+    await execute(async () => {
+      setStatus(
+        await invoke<Status>("collector_set", { organization: org, enabled: !status.enabled }),
+      );
+    }, String);
   };
   return (
     <section className="flex flex-col items-start justify-items-start gap-3">

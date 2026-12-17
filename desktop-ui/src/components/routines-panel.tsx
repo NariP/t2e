@@ -1,7 +1,7 @@
-import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useHostEvent } from "@/lib/host-events";
 import type { Provider } from "@/lib/providers";
+import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
 import { useOrgSessionRows, useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace, poll } from "@/lib/workspace";
@@ -134,8 +134,7 @@ export function RoutinesPanel({
   );
   const [items, setItems] = useState<Routine[]>([]);
   const [draft, setDraft] = useState<Routine | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const refresh = () => poll<Routine[]>("list_routines").then(setItems);
@@ -169,7 +168,7 @@ export function RoutinesPanel({
   useEffect(() => {
     if (nativeWorkspace)
       void refreshNow().catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")));
-  }, []);
+  }, [setError]);
   useHostEvent(["t2e:routines", "t2e:routine-error", "t2e:jobs"], () => {
     void refreshNow().catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")));
   });
@@ -179,20 +178,13 @@ export function RoutinesPanel({
   };
   async function save() {
     if (!draft) return;
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         await call("save_routine", { item: draft });
         await refresh();
         setDraft(null);
       },
-      (e) => {
-        setError(errorMessage(e, "루틴을 바꾸지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "루틴을 바꾸지 못했어요."),
     );
   }
   return (

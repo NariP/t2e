@@ -1,8 +1,7 @@
-import { attempt } from "@/lib/attempt";
 import { type BotRow, refreshBots } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { call } from "@/lib/workspace";
-import { useState } from "react";
 import { Button } from "./ui/button";
 
 const risks: Record<string, string> = {
@@ -15,26 +14,19 @@ const risks: Record<string, string> = {
 const phases: Record<string, string> = { design: "설계", review: "점검", build: "구현" };
 
 export function BotNextApproval({ bot, canExecute }: { bot: BotRow; canExecute: boolean }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute } = useAction("");
   if (!bot.next?.length) return null;
   const isDisabled = !canExecute || bot.status !== "active" || busy;
   async function decide(gateId: string, approve: boolean) {
     if (isDisabled) return;
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       () =>
         call("bot_control", {
           projectId: "",
           operation: "decideNext",
           input: { id: bot.id, gateId, approve },
-        }),
-      (e) => setError(errorMessage(e, "다음 작업 결정을 저장하지 못했어요.")),
-      () => {
-        refreshBots();
-        setBusy(false);
-      },
+        }).finally(refreshBots),
+      (e) => errorMessage(e, "다음 작업 결정을 저장하지 못했어요."),
     );
   }
   return (

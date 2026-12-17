@@ -1,6 +1,7 @@
 import { attempt } from "@/lib/attempt";
 import type { Connector } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
 import { Button } from "./ui/button";
@@ -11,8 +12,7 @@ export function ConnectorImport({ onImported }: { onImported: (items: Connector[
   const [open, setOpen] = useState(false);
   const [definition, setDefinition] = useState("");
   const [preview, setPreview] = useState<Manifest | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   async function read(file: File | undefined) {
     if (!file) return;
     setPreview(null);
@@ -30,8 +30,7 @@ export function ConnectorImport({ onImported }: { onImported: (items: Connector[
     );
   }
   async function save() {
-    setBusy(true);
-    await attempt(
+    await execute(
       async () => {
         const items = await call<Connector[]>("import_connectors", { definition });
         onImported(items);
@@ -39,12 +38,7 @@ export function ConnectorImport({ onImported }: { onImported: (items: Connector[
         setPreview(null);
         setDefinition("");
       },
-      (e) => {
-        setError(errorMessage(e, "커넥터를 가져오지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "커넥터를 가져오지 못했어요."),
     );
   }
   return (

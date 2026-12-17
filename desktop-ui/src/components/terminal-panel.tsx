@@ -2,6 +2,7 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { takeTerminalFocus } from "@/lib/terminal-focus";
+import { useAction } from "@/lib/use-action";
 import { useVisibleInterval, useWindowVisible } from "@/lib/use-event";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace, poll, remoteWorkspace } from "@/lib/workspace";
@@ -34,8 +35,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
   const [chosenKeys, setChosenKeys] = useState<ChosenKey[]>([]);
   const [keyName, setKeyName] = useState("");
   const [keyAccountId, setKeyAccountId] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const pid = projectId || data.assistantProjects[0]?.id || data.projects[0]?.id;
   const projectOrg =
     data.allProjects.find((p) => p.id === pid)?.org || (org && org !== "all" ? org : "");
@@ -105,8 +105,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
   }
   async function start() {
     if (!pid) return;
-    setBusy(true);
-    await attempt(
+    await execute(
       async () => {
         const args: Record<string, unknown> = {
           projectId: pid,
@@ -122,12 +121,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         await refresh();
         setSelected(id);
       },
-      (e) => {
-        setError(errorMessage(e, "터미널 작업을 마치지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "터미널 작업을 마치지 못했어요."),
     );
   }
   async function close() {

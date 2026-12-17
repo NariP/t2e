@@ -1,8 +1,8 @@
-import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useKept } from "@/lib/kept-state";
 import type { Provider } from "@/lib/providers";
 import { readStored, writeStored } from "@/lib/stored";
+import { useAction } from "@/lib/use-action";
 import { useOrgSessionRows, useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useState } from "react";
@@ -35,13 +35,10 @@ export function ReviewPanel({
     "review-draft",
     "현재 변경 사항에서 버그, 회귀 위험, 테스트 누락을 검토해 주세요.",
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute } = useAction("");
   const id = projects.some((p) => p.id === projectId) ? projectId : projects[0]?.id || "";
   async function start() {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         const sid = await call<string>("mutual_review", {
           projectId: id,
@@ -59,12 +56,7 @@ export function ReviewPanel({
           nonce: Date.now(),
         });
       },
-      (e) => {
-        setError(errorMessage(e, "리뷰를 시작하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "리뷰를 시작하지 못했어요."),
     );
   }
   const options = [

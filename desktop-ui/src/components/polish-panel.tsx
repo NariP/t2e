@@ -1,6 +1,6 @@
-import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useKept } from "@/lib/kept-state";
+import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
@@ -15,8 +15,7 @@ type Result = {
 export function PolishPanel({ org, onVault }: { org: string; onVault: () => void }) {
   const [accounts, setAccounts] = useState<{ id: string; label: string; org: string }[]>([]);
   const [account, setAccount] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const [text, setText] = useKept(`polish-draft:${org}`, "");
   const [humanize, setHumanize] = useKept(`polish-humanize:${org}`, false);
   const [result, setResult] = useKept<Result | null>(`polish-result:${org}`, null);
@@ -52,20 +51,13 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
     return () => {
       alive = false;
     };
-  }, [org]);
+  }, [setError, org]);
   async function run() {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         setResult(await call<Result>("polish_text", { org, accountId: account, text, humanize }));
       },
-      (e) => {
-        setError(errorMessage(e, "다듬기 작업을 마치지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "다듬기 작업을 마치지 못했어요."),
     );
   }
   return (
