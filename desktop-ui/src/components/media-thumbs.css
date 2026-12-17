@@ -16,7 +16,7 @@
 }
 .media-gallery:not(:has(.media-thumb)),
 .media-gallery > li:not(:has(.media-thumb)) {
-  display: none !important;
+  display: none;
 }
 .media-gallery .media-thumb-missing > span {
   display: none;
