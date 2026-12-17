@@ -47,7 +47,7 @@ export async function waitFor(read, description, { timeout = 30000, interval = 2
 export function mountDesktop(
   code,
   profile,
-  { events = false, path = "/", visible = false, storage = {} } = {},
+  { events = false, path = "/", visible = false, storage = {}, configureWindow } = {},
 ) {
   const dom = new JSDOM(
     '<!doctype html><html lang="en"><body><div id="root"></div></body></html>',
@@ -152,6 +152,7 @@ export function mountDesktop(
     removeListener() {},
   });
   for (const [key, value] of Object.entries(storage)) w.localStorage.setItem(key, value);
+  configureWindow?.(w);
   new Script(code).runInContext(dom.getInternalVMContext());
   const doc = w.document;
   const find = (fn, name) => waitFor(fn, name, { timeout: 15000, interval: 12, doc });
@@ -199,6 +200,7 @@ export function mountDesktop(
     close: () => {
       closed = true;
       try {
+        w.dispatchEvent(new w.Event("fixture-close"));
         dom.window.close();
       } finally {
         for (const port of ports.splice(0)) port.close();

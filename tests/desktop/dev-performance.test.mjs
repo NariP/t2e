@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { renderProfile } from "../../desktop-ui/render-profile.ts";
+import { uiClock } from "../support/ui-clock.mjs";
 import { ui as panels } from "./addon-helpers.mjs";
 import { conversationApp, dom, until } from "./conversation-helpers.mjs";
 import { buildDesktop } from "./dom-fixture.mjs";
@@ -20,7 +21,8 @@ const stored = (value) =>
   );
 
 test("turning on the stall meter in settings records a frozen screen and typing delay to the profile, keeps the choice after a restart and stops recording when turned off", async (t) => {
-  const app = await conversationApp(t);
+  const clock = uiClock({ intervals: true, minimum: 10000 });
+  const app = await conversationApp(t, {}, { configureWindow: clock.attach });
   let view = await app.restart();
   let ui = dom(view);
   const general = await panels(view).openSettingsTab("일반");
@@ -33,15 +35,23 @@ test("turning on the stall meter in settings records a frozen screen and typing 
       "stall meter",
     );
   assert.equal((await toggle()).getAttribute("aria-checked"), "false");
-  await new Promise((r) => setTimeout(r, 300));
+  await clock.advance(10000);
   assert.deepEqual(saved(app, "jank-probe"), [], "nothing is recorded while off");
   (await toggle()).click();
   await until(() => saved(app, "debug").some((v) => v.on === true), "debug saved on");
-  await new Promise((r) => setTimeout(r, 100));
+  await until(() => clock.scheduled(10000), "probe registered");
   const stalledUntil = Date.now() + 350;
   while (Date.now() < stalledUntil);
   const input = view.doc.querySelector('input[type="text"], input:not([type]), textarea');
   ui.type(input, "a");
+  await new Promise((resolve) =>
+    view.doc.defaultView.requestAnimationFrame(() =>
+      view.doc.defaultView.requestAnimationFrame(() =>
+        view.doc.defaultView.requestAnimationFrame(resolve),
+      ),
+    ),
+  );
+  await clock.advance(10000);
   const record = await until(
     () => saved(app, "jank-probe").find((v) => v.blocks.length && v.keys.count),
     "stall record",
@@ -73,7 +83,8 @@ test("turning on the stall meter in settings records a frozen screen and typing 
   const before = saved(app, "jank-probe").length;
   const frozen = Date.now() + 350;
   while (Date.now() < frozen);
-  await new Promise((r) => setTimeout(r, 11000));
+  assert.equal(clock.scheduled(10000), false, "the probe timer was cancelled");
+  await clock.advance(11000);
   assert.equal(saved(app, "jank-probe").length, before, "no record after turning off");
 });
 
@@ -81,10 +92,15 @@ const renderMarks = (record) =>
   record.blocks.flatMap((b) => b.recent).filter((line) => /\brender:[\w:-]+ \d+ms$/.test(line));
 
 async function stalledAfterDrawing(t, env) {
+  const clock = uiClock({ intervals: true, minimum: 10000 });
+  const replacements = renderProfile(env);
   const app = await conversationApp(
     t,
     {},
-    { bundle: await buildDesktop({ ...renderProfile(env) }) },
+    {
+      bundle: await buildDesktop(replacements),
+      configureWindow: clock.attach,
+    },
   );
   const view = await app.restart();
   const general = await panels(view).openSettingsTab("일반");
@@ -97,13 +113,16 @@ async function stalledAfterDrawing(t, env) {
   );
   box.click();
   await until(() => saved(app, "debug").some((v) => v.on === true), "debug saved on");
+  await until(() => clock.scheduled(10000), "probe registered");
+  const frame = () => new Promise((resolve) => view.doc.defaultView.requestAnimationFrame(resolve));
   for (const page of ["오늘", "연결 및 설정", "오늘"]) {
     await view.click(page);
-    await new Promise((r) => setTimeout(r, 60));
+    await frame();
     const stalledUntil = Date.now() + 350;
     while (Date.now() < stalledUntil);
-    await new Promise((r) => setTimeout(r, 60));
+    await frame();
   }
+  await clock.advance(10000);
   return until(
     () => saved(app, "jank-probe").find((v) => v.blocks.some((b) => b.ms >= 250)),
     "stall record",

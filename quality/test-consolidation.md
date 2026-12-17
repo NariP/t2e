@@ -8,3 +8,12 @@
 | `bot-tasks-popover`와 `today-briefing-popover`의 같은 서랍 CSS 정규식 | 공통 서랍 배경, 높이 제한과 스크롤, 입력창과 작업 버튼이 맞닿는 위치 | `bot-tasks-popover`에서 격리 Chromium으로 두 뷰포트 측정. 브리핑의 열기·닫기는 기존 브리핑 테스트에서 계속 확인 |
 | CSS 용량과 전체 스토어 구독 한도, 사이트 이름과 주소, 명령 노출 목록 | 파일과 구성 자체에 적용되는 규칙 | 기존 `desktop-ui-budgets`, `core-hosts`, `command-contract` 유지 |
 | CSS 의사 요소, 화면 통합, 연결 가이드, 나머지 레이아웃 소스 검사 | 아직 실제 렌더링으로 옮기지 않은 각 검사의 요구 사항 | 기존 테스트 유지 |
+
+## 느린 파일
+
+| 파일 | 대기 원인 | 변경 |
+| --- | --- | --- |
+| `tests/browser-engine/worker.test.mjs` | 탭별로 시작하는 Chromium과 늦게 나타나는 대상을 기다리는 테스트 | 편집이 잠금을 잡으면 두 번째 탭을 조작하고, 끝나는 즉시 첫 탭의 대기 대상을 표시 |
+| `tests/desktop/dev-performance.test.mjs` | 기록을 저장하는 10초 타이머 세 번과 끄기 검증의 11초 대기 | 가짜 시계로 저장과 해제를 검사. 메인 스레드 정지 재현은 실제로 유지 |
+| `tests/performance/event-subscriptions.test.mjs` | 빠른 폴링의 중단과 이벤트당 조회 수를 확인하기 위한 여러 초의 고정 대기 | 가짜 시계를 전진시키고 조회 또는 타이머 등록이 관측되면 다음 단계 실행 |
+| `tests/performance/transcript-scroll-renders.test.mjs` | 첫 렌더링과 스크롤 결과를 위한 고정 대기, 같은 모듈의 반복 컴파일 | 화면과 렌더링 카운터를 기다리고 같은 프로세스의 컴파일 결과를 재사용 |

@@ -84,7 +84,7 @@ fn fixture() -> Fixture {
         thread,
         sibling,
         foreign,
-        other: other,
+        other,
     }
 }
 #[test]
