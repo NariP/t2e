@@ -54,7 +54,7 @@ export const uiComponents = {
       })
       .strict(),
     description:
-      "Mermaid architecture, flow, or sequence diagram (flowchart, graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt, pie, mindmap, timeline). No links, HTML, or styling directives.",
+      "Mermaid architecture, flow, or sequence diagram (flowchart, graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt, pie, mindmap, timeline). Draw flows left to right (LR) with at most 6 short-label steps so one screen shows all of it; put details in the text. No links, HTML, or styling directives.",
   },
   TodoBoard: {
     props: z

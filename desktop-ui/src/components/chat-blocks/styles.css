@@ -39,11 +39,33 @@
 .chat-block-error {
   color: var(--status-error);
 }
-.chat-diagram img {
+.chat-diagram .chat-diagram-open {
   display: block;
   width: 100%;
   height: auto;
-  max-height: none;
+  padding: 0;
+  cursor: zoom-in;
+}
+.chat-diagram .chat-diagram-open:hover {
+  background: transparent;
+}
+.chat-diagram img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(60vh, 480px);
+  margin: 0 auto;
+}
+.chat-diagram-dialog[data-slot="dialog-content"] {
+  width: 94vw;
+  max-width: 1600px;
+}
+.chat-diagram-dialog img {
+  width: 100%;
+  height: auto;
+  max-height: 82vh;
+  object-fit: contain;
 }
 .chat-diagram-measure {
   position: fixed;

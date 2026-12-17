@@ -44,6 +44,7 @@ export function MediaThumb({ item }: { item: MediaItem }) {
   const { ref, near } = useNear();
   const waitsForTap = remoteWorkspace && item.kind === "video";
   const { src, error, setError } = useMediaSource(near && !waitsForTap ? item : undefined);
+  if (error && item.mentioned) return null;
   if (error)
     return (
       <span className="media-thumb media-thumb-missing">

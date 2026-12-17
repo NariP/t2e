@@ -14,6 +14,10 @@
   flex-direction: column;
   margin: 0;
 }
+.media-gallery:not(:has(.media-thumb)),
+.media-gallery > li:not(:has(.media-thumb)) {
+  display: none !important;
+}
 .media-gallery .media-thumb-missing > span {
   display: none;
 }

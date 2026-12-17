@@ -688,6 +688,9 @@ pub(crate) fn answer(
 fn clip(text: &str) -> String {
     text.chars().take(REPLY_CAP).collect()
 }
+fn squashed(text: &str) -> String {
+    text.split_whitespace().collect()
+}
 #[derive(Default)]
 struct Transcript {
     parts: Vec<(String, String)>,
@@ -703,10 +706,19 @@ impl Transcript {
     }
     fn result(&mut self, text: &str) {
         let text = clip(text);
-        if !text.trim().is_empty() && !self.parts.iter().any(|(_, body)| *body == text) {
-            self.parts
-                .push((format!("result-{}", self.parts.len()), text));
+        let whole = squashed(&self.text());
+        let last = squashed(&text);
+        let repeated = whole.ends_with(&last)
+            || whole.starts_with(&last)
+            || self.parts.iter().any(|(_, body)| *body == text);
+        if repeated {
+            return;
         }
+        if last.starts_with(&whole) {
+            self.parts.clear();
+        }
+        self.parts
+            .push((format!("result-{}", self.parts.len()), text));
     }
     fn text(&self) -> String {
         self.parts

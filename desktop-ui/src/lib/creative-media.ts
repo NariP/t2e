@@ -1,3 +1,4 @@
+import { fileReference } from "./file-reference.ts";
 import type { Workspace } from "./workspace";
 export type MediaKind = "image" | "video" | "audio";
 export type MediaItem = {
@@ -12,6 +13,7 @@ export type MediaItem = {
   org?: string;
   source?: string;
   sessionTitle?: string;
+  mentioned?: boolean;
 };
 export const mediaMime: Record<string, string> = {
   png: "image/png",
@@ -90,13 +92,37 @@ function sharedMedia(text: string, projectId: string, sessionId?: string) {
   }
   return rows;
 }
+export function writtenMedia(raw: string, projectId: string, sessionId: string): MediaItem | null {
+  const text = raw.trim();
+  const absolute = /^(?:file:\/\/)?\/(?!\/)[^\n]+\.\w{2,5}$/iu.test(text);
+  if (absolute) {
+    const item = mediaReference(text, projectId, "", undefined, sessionId);
+    return item && { ...item, mentioned: true };
+  }
+  const path = fileReference(text)?.path;
+  const kind = path && mediaKind(path);
+  if (!kind) return null;
+  const name = path.split("/").pop() ?? path;
+  return { id: `${projectId}:${path}`, projectId, sessionId, path, name, kind, mentioned: true };
+}
+function mentions(text: string, projectId: string, sessionId: string, linked: MediaItem[]) {
+  const prose = text.replace(/```[\s\S]*?(?:```|$)/g, "");
+  return [...prose.matchAll(/`([^`\n]+)`/g)].flatMap((match) => {
+    const item = writtenMedia(match[1] ?? "", projectId, sessionId);
+    const path = item?.path;
+    if (!path) return [];
+    const isLinked = linked.some((row) => row.path === path || row.path?.endsWith(`/${path}`));
+    return isLinked ? [] : [item];
+  });
+}
 export function linkedMedia(text: string, projectId: string, sessionId: string): MediaItem[] {
   const rows = sharedMedia(text, projectId, sessionId);
   const embedded = new Set(rows.filter((row) => row.embedded).map((row) => row.item.id));
+  const linked = rows.map((row) => row.item);
   return uniqueMedia(
-    rows
-      .map((row) => row.item)
-      .filter((item) => item.path && item.kind !== "audio" && !embedded.has(item.id)),
+    [...linked, ...mentions(text, projectId, sessionId, linked)].filter(
+      (item) => item.path && item.kind !== "audio" && !embedded.has(item.id),
+    ),
   );
 }
 export function conversationMedia(data: Workspace): MediaItem[] {

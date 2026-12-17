@@ -1,8 +1,13 @@
 import { attempt } from "@/lib/attempt";
 import { validateDiagram } from "@/lib/chat-blocks";
+import { type Size, bestLayout, diagramBox, flowLayouts, sizedSvg } from "@/lib/diagram-fit";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import DOMPurify from "dompurify";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "../ui/button";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../ui/dialog";
+
+type Drawing = Size & { uri: string };
 
 let queue: Promise<unknown> = Promise.resolve();
 let serial = 0;
@@ -11,11 +16,41 @@ const nextId = () => {
   return `t2e-diagram-${serial}`;
 };
 const loadMermaid = async () => (await import("mermaid")).default;
-const cache = new Map<string, string>();
+const cache = new Map<string, Drawing>();
+function drawn(raw: string): Drawing {
+  const clean = DOMPurify.sanitize(raw, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ["foreignObject", "script", "a", "image"],
+    FORBID_ATTR: ["href", "xlink:href"],
+  });
+  const { svg, width, height } = sizedSvg(clean);
+  return { uri: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width, height };
+}
 const readTheme = () =>
   `${document.documentElement.className}|${document.documentElement.dataset.theme ?? ""}`;
+function DiagramPicture({ drawing }: { drawing: Drawing }) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button variant="ghost" className="chat-diagram-open" aria-label="도식 크게 보기">
+          <img
+            src={drawing.uri}
+            alt="대화 도식. 상세 내용은 도식 원문에서 확인할 수 있어요."
+            width={drawing.width || undefined}
+            height={drawing.height || undefined}
+          />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="chat-diagram-dialog">
+        <DialogTitle>도식</DialogTitle>
+        <img src={drawing.uri} alt="크게 본 대화 도식" />
+      </DialogContent>
+    </Dialog>
+  );
+}
 export default function ChatDiagram({ source }: { source: string }) {
-  const [result, setResult] = useState<{ source: string; uri?: string; error?: string }>();
+  const [result, setResult] = useState<{ source: string; drawing?: Drawing; error?: string }>();
+  const figure = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState(readTheme);
   useEffect(() => {
     const o = new MutationObserver(() => setTheme(readTheme));
@@ -45,9 +80,10 @@ export default function ChatDiagram({ source }: { source: string }) {
               secondaryColor: color("--status-success-surface"),
               tertiaryColor: color("--status-warning-surface"),
             };
-            const key = JSON.stringify([source, theme, colors]);
-            let uri = cache.get(key);
-            if (!uri) {
+            const box = diagramBox(figure.current?.clientWidth ?? 0, window.innerHeight);
+            const key = JSON.stringify([source, theme, colors, box]);
+            let drawing = cache.get(key);
+            if (!drawing) {
               const mermaid = await loadMermaid();
               if (!alive) return;
               mermaid.initialize({
@@ -56,7 +92,13 @@ export default function ChatDiagram({ source }: { source: string }) {
                 theme: "base",
                 themeVariables: colors,
                 htmlLabels: false,
-                flowchart: { htmlLabels: false },
+                flowchart: {
+                  htmlLabels: false,
+                  wrappingWidth: 130,
+                  nodeSpacing: 30,
+                  rankSpacing: 32,
+                  padding: 8,
+                },
                 maxTextSize: 20000,
                 maxEdges: 200,
                 suppressErrorRendering: true,
@@ -64,20 +106,21 @@ export default function ChatDiagram({ source }: { source: string }) {
               host = document.createElement("div");
               host.className = "chat-diagram-measure";
               document.body.append(host);
-              const rendered = await mermaid.render(nextId(), diagram, host);
-              const svg = DOMPurify.sanitize(rendered.svg, {
-                USE_PROFILES: { svg: true, svgFilters: true },
-                FORBID_TAGS: ["foreignObject", "script", "a", "image"],
-                FORBID_ATTR: ["href", "xlink:href"],
-              });
-              uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-              cache.set(key, uri);
+              const render = async (layout: string) =>
+                drawn((await mermaid.render(nextId(), layout, host)).svg);
+              const [horizontal, vertical] = flowLayouts(diagram);
+              drawing = bestLayout(
+                await render(horizontal),
+                vertical ? await render(vertical) : undefined,
+                box,
+              );
+              cache.set(key, drawing);
               if (cache.size > 30) {
                 const [oldest] = cache.keys();
                 if (oldest !== undefined) cache.delete(oldest);
               }
             }
-            if (alive) setResult({ source, uri });
+            if (alive) setResult({ source, drawing });
           },
           (e) => {
             if (alive)
@@ -102,10 +145,10 @@ export default function ChatDiagram({ source }: { source: string }) {
   }, [source, theme]);
   const current = result?.source === source ? result : undefined;
   return (
-    <figure className="chat-block chat-diagram">
+    <figure ref={figure} className="chat-block chat-diagram">
       <figcaption>도식</figcaption>
-      {current?.uri ? (
-        <img src={current.uri} alt="대화 도식. 상세 내용은 도식 원문에서 확인할 수 있어요." />
+      {current?.drawing ? (
+        <DiagramPicture drawing={current.drawing} />
       ) : (
         <output>{current?.error || "도식 작성 중…"}</output>
       )}

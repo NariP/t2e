@@ -1,7 +1,7 @@
 import { attemptSync } from "@/lib/attempt";
 import { blockLanguage } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
-import { mediaReference } from "@/lib/creative-media";
+import { mediaReference, writtenMedia } from "@/lib/creative-media";
 import { Children, Component, type ReactNode, isValidElement, useCallback, useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -124,8 +124,15 @@ export function ChatMarkdown({
         );
       },
       code: ({ children, className }: { children?: ReactNode; className?: string }) => {
-        const ref =
-          !className && sessionId && typeof children === "string" ? fileReference(children) : null;
+        const written = !className && sessionId && typeof children === "string" ? children : "";
+        const media = writtenMedia(written, projectId, sessionId);
+        if (media)
+          return (
+            <MediaPreviewButton item={media} className="file-ref">
+              <code>{children}</code>
+            </MediaPreviewButton>
+          );
+        const ref = fileReference(written);
         return ref ? (
           <Pressable
             type="button"
