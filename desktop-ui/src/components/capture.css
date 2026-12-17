@@ -6,7 +6,7 @@
   margin-bottom: 16px;
   color: var(--foreground);
 }
-.capture-shortcuts button {
+.capture-shortcuts [data-slot="button"] {
   gap: 8px;
 }
 .capture-shortcuts :is(span, [data-inline="span"]) {
@@ -59,7 +59,7 @@
   gap: 6px;
   min-width: 0;
 }
-.capture-line svg {
+.capture-line .lucide {
   flex-shrink: 0;
 }
 .capture-badge {
@@ -225,7 +225,7 @@
   .capture-shortcuts {
     gap: 4px;
   }
-  .capture-shortcuts button {
+  .capture-shortcuts [data-slot="button"] {
     font-size: 12px;
   }
   .capture-receipt-card {
