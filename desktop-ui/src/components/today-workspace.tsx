@@ -60,6 +60,7 @@ import { ArrowRight, ArrowUp, FolderOpen, Square } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { ApprovalCard } from "./approval-card";
+import { LoginCodeStatus } from "./chat-blocks/login-code";
 import { useComposerAttachments } from "./composer-attachments";
 import { ComposerTools } from "./composer-tools";
 import { JournalPanel } from "./journal-panel";
@@ -857,6 +858,7 @@ export function TodayWorkspace({
                 </Button>
               )}
               {hasDeploymentActivity(assistant) && <DeploymentChatCard session={assistant} />}
+              <LoginCodeStatus status={assistant?.loginCodeStatus} />
               {assistant?.approvals.map((a) => (
                 <ApprovalCard
                   key={a.id}

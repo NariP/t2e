@@ -27,6 +27,7 @@ type Thread = {
   botId: string | null;
   status: string | null;
   runId?: string;
+  loginCodeStatus?: string;
   settingsHistory?: Session["settingsHistory"];
   updatedAt: string | null;
   permission: "allow" | "ask" | "risky";
@@ -53,7 +54,7 @@ type NativeBot = {
 };
 type PendingDecision = DecisionRow & {
   thread: string;
-  options?: { operation?: unknown } | null;
+  options?: { operation?: unknown; code?: Session["approvals"][number]["code"] } | null;
 };
 type Index = {
   suggestionKey?: number;
@@ -172,6 +173,7 @@ function session(
     kind: sessionKind(row.spaceKind, botId),
     status: taskStatus[row.status ?? ""] ?? row.status ?? "idle",
     runId: row.runId,
+    loginCodeStatus: row.loginCodeStatus,
     updatedAt: row.updatedAt ?? "",
     permissionMode: permissionMode(row.permission),
     summaryOnly: true,
@@ -247,6 +249,8 @@ function approvalText(kind: string, prompt: string) {
   return { title, details: rest.join("\n").trim() };
 }
 function toApproval(d: PendingDecision): Session["approvals"][number] {
+  if (d.kind === "loginCode")
+    return { id: d.id, kind: d.kind, title: d.prompt, details: "", code: d.options?.code };
   const classified = d.kind === "approval" ? classifiedPrompt(d.prompt, d.options) : null;
   const questions = decisionQuestions(d);
   return {

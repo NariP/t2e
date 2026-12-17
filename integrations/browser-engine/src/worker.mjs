@@ -12,6 +12,7 @@ import { inspectDom } from "./inspection.mjs";
 import { worldOf } from "./isolated-world.mjs";
 import { LearningRun, SkillStore } from "./learned-skills.mjs";
 import { BatchStore } from "./learning-batch.mjs";
+import { loginCode } from "./login-code.mjs";
 import { ExpiredReference, ObservationProtocol, responseMode } from "./observation-protocol.mjs";
 import {
   TargetMismatch,
@@ -104,6 +105,7 @@ export class Service {
     this.extensionBrowsers = new WeakSet();
     this.selectorMemory = new SelectorMemory();
     this.workTabs = new WorkTabs();
+    this.codeTabs = new Set();
   }
 
   async connection(endpoint, req = null) {
@@ -504,7 +506,7 @@ export class Service {
       throw new ValueError("No extension screenshot transport");
     const key = keyOf(req.endpoint, req.browserContextId, req.sid);
     const target = req.args?.tabId || this.selected.get(key)?.[0];
-    if (!target) throw new ValueError("No observed target");
+    if (!target || this.codeTabs.has(target)) throw new ValueError("No unmasked target");
     const root = await browser.newBrowserCDPSession();
     let png;
     try {
@@ -700,6 +702,7 @@ export class Service {
     const readTarget = args.tabId;
     if (
       action === "inspect" &&
+      !this.codeTabs.has(readTarget) &&
       !has(args, "x") &&
       !has(args, "y") &&
       readTarget &&
@@ -868,6 +871,28 @@ export class Service {
     let args = given;
     const endpoint = req.endpoint;
     const action = args.action;
+    if (["code_prepare", "code_fill", "code_cancel"].includes(action)) {
+      if (this.selected.get(key)?.[0] !== target || this.workTabs.usedElsewhere(req, target))
+        throw new ValueError("Select this conversation's login tab first.");
+      const world = worldOf(page);
+      if (action === "code_fill") this.codeTabs.add(target);
+      const binding = await world.evaluateHandle("()=>document");
+      try {
+        return await binding.evaluate(`(_,arg)=>(${loginCode})(arg)`, args);
+      } catch {
+        return { ok: false, status: "changed" };
+      } finally {
+        await releaseRemote(binding.dispose());
+      }
+    }
+    if (this.codeTabs.has(target)) {
+      const active = await worldOf(page).evaluate(loginCode, { action: "code_guard" });
+      if (!active) this.codeTabs.delete(target);
+      else if (action === "snapshot" || action === "find")
+        return { targetId: target, page: { text: "인증번호 입력됨", controls: [] }, masked: true };
+      else if (!["finish_tab", "close", "navigate"].includes(action))
+        throw new ValueError("Login input protected. Call snapshot after the login finishes.");
+    }
     if (action === "find" && !args.query) throw new ValueError("find requires query");
     if (["open", "reopen", "snapshot", "find"].includes(action)) {
       const observed = await this.snapshot(key, page, target, snapshotOptions(args), {

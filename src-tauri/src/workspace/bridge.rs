@@ -511,6 +511,7 @@ fn expire(db: &Connection, thread: &str) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     db.execute("UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions WHERE thread=?)",[thread]).map_err(|e| e.to_string())?;
+    db.execute("UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND kind='loginCode' AND state='pending'",[thread]).map_err(|e|e.to_string())?;
     db.execute("DELETE FROM live_decisions WHERE thread=?", [thread])
         .map_err(|e| e.to_string())?;
     Ok(())

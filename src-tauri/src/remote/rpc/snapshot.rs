@@ -69,7 +69,7 @@ fn summary(t: &Value, approvals: Vec<Value>, owner: Option<&str>) -> Value {
     };
     json!({"id":t["id"],"projectId":t["projectId"],"title":t["title"],"archived":t["archived"],
         "provider":t["runner"].as_str().unwrap_or("claude"),"model":t["model"],"effort":t["effort"],"botId":bot,
-        "kind":kind,"status":status,"runId":t["runId"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
+        "kind":kind,"status":status,"runId":t["runId"],"loginCodeStatus":t["loginCodeStatus"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
         "permissionMode":mode,"summaryOnly":true,"settingsHistory":[],"messages":[],"activities":[],"approvals":approvals,
         "remoteId":t["remoteId"],"reviewOnly":t["reviewOnly"],"context":"","usage":null,"error":null})
 }
@@ -138,6 +138,9 @@ fn bot(
 
 fn approval(d: &Value) -> Value {
     let prompt = d["prompt"].as_str().unwrap_or_default();
+    if d["kind"] == "loginCode" {
+        return json!({"id":d["id"],"kind":"loginCode","title":prompt,"details":"","code":d["options"]["code"]});
+    }
     if d["kind"] == "question" {
         let mut questions = rows(&d["questions"]).to_vec();
         if questions.is_empty() {

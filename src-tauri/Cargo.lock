@@ -4151,6 +4151,7 @@ dependencies = [
  "csv",
  "dom_query 0.28.0",
  "getrandom 0.2.17",
+ "nix 0.28.0",
  "objc2",
  "objc2-foundation",
  "objc2-web-kit",

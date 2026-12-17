@@ -19,7 +19,17 @@ struct Output {
     bytes: VecDeque<u8>,
     offset: u64,
 }
+#[derive(PartialEq, Eq)]
+pub(crate) struct CodeTarget {
+    owner: String,
+    foreground: i32,
+    position: u64,
+    writes: u64,
+}
 struct Terminal {
+    owner: std::sync::OnceLock<String>,
+    writes: std::sync::atomic::AtomicU64,
+    private_group: std::sync::atomic::AtomicI32,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
@@ -71,6 +81,9 @@ impl Terminals {
             .map_err(|e| format!("터미널 실행 실패: {e}"))?;
         drop(pair.slave);
         let terminal = Arc::new(Terminal {
+            owner: Default::default(),
+            writes: Default::default(),
+            private_group: Default::default(),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             killer: Mutex::new(child.clone_killer()),
@@ -90,6 +103,22 @@ impl Terminals {
                     Ok(0) | Err(_) => (0, true),
                     Ok(n) => (n, false),
                 };
+                let private = output.private_group.load(Ordering::Acquire);
+                if private != 0 {
+                    let group = output
+                        .master
+                        .lock()
+                        .ok()
+                        .and_then(|m| m.process_group_leader());
+                    zeroize::Zeroize::zeroize(&mut buf[..n]);
+                    if group.is_some_and(|current| current != private) {
+                        output.private_group.store(0, Ordering::Release);
+                    }
+                    if eof {
+                        break;
+                    }
+                    continue;
+                }
                 let mut safe = Vec::with_capacity(n);
                 mask.append(&buf[..n], &mut |bytes| safe.extend_from_slice(bytes));
                 if let Ok(mut out) = output.output.lock() {
@@ -120,6 +149,95 @@ impl Terminals {
             .get(id)
             .cloned()
             .ok_or("터미널이 종료되었습니다.".into())
+    }
+    pub(crate) fn bind_thread(&self, id: &str, thread: &str) -> Result<(), String> {
+        self.get(id)?
+            .owner
+            .set(thread.into())
+            .map_err(|_| "Terminal already owned".into())
+    }
+    pub(crate) fn code_target(
+        &self,
+        id: &str,
+        project: &str,
+        thread: &str,
+    ) -> Result<CodeTarget, String> {
+        use nix::sys::termios::LocalFlags;
+        let t = self.get(id)?;
+        let fail = "Login prompt unavailable";
+        if t.owner.get().map(String::as_str) != Some(thread)
+            || t.project != project
+            || t.done.load(Ordering::Acquire)
+        {
+            return Err(fail.into());
+        }
+        let master = t.master.lock().map_err(|_| fail)?;
+        let flags = master.get_termios().ok_or(fail)?.local_flags;
+        let foreground = master
+            .process_group_leader()
+            .filter(|g| *g > 0)
+            .ok_or(fail)?;
+        if flags.contains(LocalFlags::ECHO) || t.private_group.load(Ordering::Acquire) != 0 {
+            return Err(fail.into());
+        }
+        let out = t.output.lock().map_err(|_| fail)?;
+        let tail = out
+            .bytes
+            .iter()
+            .skip(out.bytes.len().saturating_sub(512))
+            .copied()
+            .collect::<Vec<_>>();
+        let text = String::from_utf8_lossy(&tail).to_lowercase();
+        let prompt = text.trim_end().lines().last().unwrap_or("");
+        if ![
+            "verification code",
+            "login code",
+            "one-time code",
+            "otp",
+            "인증번호",
+            "인증 코드",
+        ]
+        .iter()
+        .any(|name| prompt.contains(name))
+            || [
+                "password",
+                "recovery",
+                "backup",
+                "card",
+                "payment",
+                "transfer",
+                "비밀번호",
+                "카드",
+                "복구",
+                "결제",
+                "송금",
+            ]
+            .iter()
+            .any(|s| prompt.contains(s))
+        {
+            return Err(fail.into());
+        }
+        Ok(CodeTarget {
+            owner: thread.into(),
+            foreground,
+            position: out.offset + out.bytes.len() as u64,
+            writes: t.writes.load(Ordering::SeqCst),
+        })
+    }
+    pub(crate) fn fill_code(&self, id: &str, bound: &CodeTarget, code: &str) -> Result<(), String> {
+        let t = self.get(id)?;
+        let fail = "Login prompt changed";
+        let mut writer = t.writer.lock().map_err(|_| fail)?;
+        if &self.code_target(id, &t.project, &bound.owner)? != bound {
+            return Err(fail.into());
+        }
+        t.writes.fetch_add(1, Ordering::SeqCst);
+        t.private_group.store(bound.foreground, Ordering::Release);
+        let line = zeroize::Zeroizing::new(format!("{code}\n"));
+        writer
+            .write_all(line.as_bytes())
+            .and_then(|_| writer.flush())
+            .map_err(|_| fail.into())
     }
     pub fn project(&self, id: &str) -> Result<String, String> {
         Ok(self.get(id)?.project.clone())
@@ -159,6 +277,7 @@ impl Terminals {
             return Err("터미널 실행이 끝났습니다.".into());
         }
         let mut writer = t.writer.lock().map_err(|_| "입력 오류")?;
+        t.writes.fetch_add(1, Ordering::SeqCst);
         writer
             .write_all(text.as_bytes())
             .and_then(|_| writer.flush())
