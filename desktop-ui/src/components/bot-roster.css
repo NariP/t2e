@@ -216,3 +216,25 @@
     height: 26px;
   }
 }
+
+.bot-navigator-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+}
+.bot-navigator-proposed {
+  margin: 8px 4px;
+  border: 1px dashed var(--border);
+  background: none;
+  color: var(--muted-foreground);
+  border-radius: 8px;
+  padding: 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  width: calc(100% - 8px);
+}
+.bot-navigator .project-nav-heading [aria-pressed="true"] {
+  background: var(--secondary);
+}

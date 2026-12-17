@@ -95,17 +95,12 @@
 .bot-tasks-approval {
   padding: 0 12px 8px;
 }
-.bot-side-panel,
-.bot-side-panel > *,
 .bot-board,
 .bot-board li,
 .bot-board .ui-item,
 .bot-board .ui-item > :is(span, [data-inline="span"]) {
   min-width: 0;
   max-width: 100%;
-}
-.bot-side-panel {
-  overflow-x: hidden;
 }
 .bot-board-line {
   display: block;
