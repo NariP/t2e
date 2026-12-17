@@ -22,19 +22,11 @@
   padding: 20px 0;
   border-block: 1px solid var(--border);
 }
-.remote-projects {
-  display: grid;
-  gap: 10px;
-  margin: 16px 0;
-}
-.remote-projects label,
+
 .remote-permission {
   display: flex;
   gap: 10px;
   align-items: center;
-}
-.remote-projects :is(small, [data-inline="small"]) {
-  color: var(--muted-foreground);
 }
 .pair-code {
   margin-top: 20px;
@@ -96,22 +88,7 @@
   flex: 1;
   font-size: 13px;
 }
-.remote-nav,
-.remote-sessionbar {
-  display: flex;
-  gap: 8px;
-  padding: 12px 20px;
-  flex-wrap: wrap;
-}
-.remote-nav .select-trigger {
-  max-width: 100%;
-  min-width: 150px;
-}
-.remote-sessionbar > .select-trigger {
-  flex: 1;
-  min-width: 160px;
-  max-width: 100%;
-}
+
 .remote-session-tools {
   margin: 0 20px;
   padding: 12px;
@@ -132,37 +109,6 @@
   overflow-wrap: anywhere;
   max-width: 100%;
   font-size: 13px;
-}
-.remote-composer {
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(1100px, 100%);
-  padding: 16px 20px max(16px, env(safe-area-inset-bottom));
-  background: var(--background);
-  border-top: 1px solid var(--border);
-  box-shadow: 0 -15px 24px var(--shadow-dock);
-}
-.remote-composer textarea {
-  width: 100%;
-  min-height: 75px;
-  max-height: 160px;
-  resize: vertical;
-  padding: 12px;
-  background: var(--card);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  font-size: 16px;
-}
-.remote-composer .tool-controls {
-  margin-top: 10px;
-  flex-wrap: wrap;
-}
-.remote-composer .model-settings {
-  flex: 1;
-  min-width: 160px;
 }
 .remote-error {
   padding: 12px 20px;
@@ -186,21 +132,12 @@
   .remote-app > header {
     padding: 12px;
   }
-  .remote-nav,
-  .remote-sessionbar {
-    padding: 10px 12px;
-  }
+
   .remote-messages {
     padding-block: 18px;
   }
-  .remote-composer {
-    padding: 12px;
-  }
   .remote-app > header :is(span, [data-inline="span"]) {
     font-size: 12px;
-  }
-  .remote-composer .model-settings {
-    width: 100%;
   }
 }
 
@@ -289,14 +226,6 @@
 .remote-preview a {
   color: var(--primary);
   text-decoration: underline;
-}
-.remote-composer {
-  box-shadow: none;
-}
-.remote-nav button {
-  height: 30px;
-  font-size: 13px;
-  border-radius: 7px;
 }
 
 .remote-settings .remote-pair {
@@ -388,7 +317,7 @@
   border-radius: 12px;
   background: var(--secondary);
 }
-.pair-code > svg {
+.pair-code > .lucide {
   flex-shrink: 0;
   border-radius: 8px;
 }
@@ -502,8 +431,6 @@ body:has(.remote-app[data-page="work"]) {
   overscroll-behavior: none;
 }
 .remote-app[data-page="work"] > header,
-.remote-app[data-page="work"] > .remote-nav,
-.remote-sessionbar,
 .remote-session-tools {
   flex-shrink: 0;
 }
@@ -578,15 +505,6 @@ body:has(.remote-app[data-page="work"]) {
   transform: translateX(-50%);
   z-index: 1;
 }
-.remote-app[data-page="work"] > .remote-composer {
-  position: static;
-  transform: none;
-  width: 100%;
-  flex-shrink: 0;
-  max-height: 45dvh;
-  overflow-y: auto;
-  padding-bottom: max(12px, env(safe-area-inset-bottom));
-}
 body:has(.remote-app),
 body:has(.remote-login) {
   min-width: 0;
@@ -632,7 +550,7 @@ main.remote-app {
   line-height: 1.4;
   margin: 0;
 }
-.remote-drawer button:hover,
+.remote-drawer :where(.ui-menu-button, [data-slot="button"], [data-slot="tabs-trigger"]):hover,
 .remote-folder summary:hover {
   background: var(--secondary);
 }
@@ -699,9 +617,9 @@ main.remote-app {
   font-size: 12px;
   color: var(--muted-foreground);
 }
-.remote-drawer nav button,
+.remote-drawer nav .ui-menu-button,
 .remote-folder summary,
-.remote-drawer footer button {
+.remote-drawer footer .ui-menu-button {
   display: flex;
   align-items: center;
   gap: var(--icon-label-gap-compact);
@@ -714,12 +632,12 @@ main.remote-app {
   border-radius: 7px;
   font-size: 14px;
 }
-.remote-drawer nav button,
+.remote-drawer nav .ui-menu-button,
 .remote-folder summary {
   width: 100%;
   cursor: pointer;
 }
-.remote-drawer nav svg {
+.remote-drawer nav .lucide {
   width: 16px;
   height: 16px;
   flex: none;
@@ -733,13 +651,13 @@ main.remote-app {
 .remote-folder summary::-webkit-details-marker {
   display: none;
 }
-.remote-folder[open] > summary > svg:first-child {
+.remote-folder[open] > summary > .lucide:first-child {
   transform: rotate(90deg);
 }
-.remote-folder button {
+.remote-folder .ui-menu-button {
   padding-left: 30px !important;
 }
-.remote-folder button :is(span, [data-inline="span"]),
+.remote-folder .ui-menu-button :is(span, [data-inline="span"]),
 .remote-folder summary :is(span, [data-inline="span"]) {
   white-space: nowrap;
   overflow: hidden;
@@ -749,8 +667,8 @@ main.remote-app {
   display: block;
   padding: 8px 0 8px 30px;
 }
-.remote-drawer nav button[aria-current="page"],
-.remote-drawer nav button[aria-pressed="true"] {
+.remote-drawer nav .ui-menu-button[aria-current="page"],
+.remote-drawer nav .ui-menu-button[aria-pressed="true"] {
   background: var(--secondary);
   font-weight: 600;
 }
@@ -770,16 +688,6 @@ main.remote-app {
   padding-bottom: 12px;
 }
 
-.remote-theme [role="group"] {
-  display: flex;
-  gap: 4px;
-  padding-inline: 4px;
-}
-.remote-theme [role="group"] button {
-  justify-content: center;
-  flex: 1;
-}
-
 .remote-outgoing > :is(small, [data-inline="small"]),
 .remote-outgoing > :is(div, [data-block="div"]):last-child {
   display: block;
@@ -797,7 +705,7 @@ main.remote-app {
   gap: 8px;
 }
 
-.remote-code-body button,
+.remote-code-body [data-slot="button"],
 .remote-code-body strong,
 .remote-code-body pre {
   text-align: left;
