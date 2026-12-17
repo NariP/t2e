@@ -180,10 +180,15 @@ async function snapshot(page) {
         width: rect.width,
         height: rect.height,
       };
-      for (const k of "display position fontFamily fontSize fontWeight lineHeight letterSpacing textAlign color backgroundColor backgroundImage opacity fill stroke strokeWidth margin padding gap borderTop borderRight borderLeft borderBottom borderRadius boxShadow textShadow outline transform".split(
+      for (const k of "display position fontFamily fontSize fontWeight lineHeight letterSpacing textAlign color backgroundColor backgroundImage opacity fill stroke strokeWidth padding gap borderTop borderRight borderLeft borderBottom borderRadius boxShadow textShadow outline transform".split(
         " ",
       ))
         row[k] = style[k];
+      const computed = el.computedStyleMap();
+      for (const side of ["top", "right", "bottom", "left"]) {
+        const property = `margin-${side}`;
+        row[property] = computed.get(property).toString();
+      }
       rows.push(row);
     }
     return rows;
@@ -271,6 +276,7 @@ async function run(browser, root, width, theme, screens) {
           .locator(".desk-pane textarea")
           .nth(name === "split" ? 1 : 0)
           .waitFor();
+      if (phone) await page.locator(".remote-app textarea").first().waitFor();
       if (name === "today") await page.getByRole("textbox", { name: "T2E에게 요청" }).waitFor();
       if (name === "studio") await page.getByRole("tab", { name: "생성 현황" }).waitFor();
       if (name === "connections") await page.locator(".settings-panel").waitFor();
