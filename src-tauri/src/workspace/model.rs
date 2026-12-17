@@ -162,6 +162,8 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch(crate::external_logs::SCHEMA)
         .map_err(error)?;
     super::tools::approval::install(db)?;
+    db.execute_batch(super::tools::workflows::state::SCHEMA)
+        .map_err(error)?;
     db.execute_batch(super::tools::projects::folders::SCHEMA)
         .map_err(error)?;
     db.execute_batch(super::scratch::SCHEMA).map_err(error)?;

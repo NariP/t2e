@@ -36,6 +36,7 @@ import { ChatReview, reviewSchema } from "./review";
 import { ChatRoutine } from "./routine";
 import { ChatStorage } from "./storage";
 import { ChatTelegram } from "./telegram";
+import { WorkflowCard } from "./workflow";
 
 const ChatAgentUi = lazy(() => import("./agent-ui").then((m) => ({ default: m.ChatAgentUi })));
 const ChatDiagram = lazy(() => import("./diagram"));
@@ -207,6 +208,13 @@ export const CHAT_CARDS: readonly ChatCard[] = [
   card("t2e-storage", storageTicket, (ticket, { sessionId, canExecute }) => (
     <ChatStorage ticket={ticket} sessionId={sessionId} canExecute={canExecute} />
   )),
+  card(
+    "t2e-workflow",
+    (source) => parseBlock(z.object({ id: z.string().uuid() }).strict(), source).id,
+    (id, { sessionId, projectId, canExecute }) => (
+      <WorkflowCard id={id} thread={sessionId} projectId={projectId} canExecute={canExecute} />
+    ),
+  ),
   card("t2e-confirm", confirmTicketId, (ticket, { canExecute }) => (
     <ChatConfirm ticket={ticket} canExecute={canExecute} />
   )),

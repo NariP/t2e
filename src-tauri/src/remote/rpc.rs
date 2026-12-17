@@ -141,6 +141,7 @@ impl Rpc<'_> {
             "workspace_state" | "workspace_sync" => {
                 self.snapshot(cmd == "workspace_sync", &args["request"])
             }
+            "workflow_card" => self.workflow_card(args),
             "ticket_review"
             | "ticket_cancel"
             | "ticket_commit"

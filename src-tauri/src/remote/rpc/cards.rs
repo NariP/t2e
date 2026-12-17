@@ -7,6 +7,36 @@ use serde_json::Value;
 use tauri::Manager;
 
 impl Rpc<'_> {
+    pub(super) fn workflow_card(&self, args: &Value) -> Result<Value> {
+        let thread = field(args, "thread")?;
+        self.session(thread)?;
+        let req = &args["request"];
+        let action = req["action"].as_str().unwrap_or("status");
+        if !matches!(action, "status" | "list") {
+            self.write()?;
+        }
+        if let Some(org) = req["org"].as_str() {
+            self.org(org)?;
+        }
+        if let Some(id) = req["runId"].as_str() {
+            let org: String = self
+                .db
+                .query_row(
+                    "SELECT org FROM workflow_runs WHERE id=? AND thread=?",
+                    rusqlite::params![id, thread],
+                    |r| r.get(0),
+                )
+                .map_err(|_| "Workflow run unavailable")?;
+            self.org(&org)?;
+        }
+        let root = &self.root.0;
+        crate::workspace::tools::workflows::user_call(root, thread, req, &|effect| {
+            if let Some(app) = &self.host.app {
+                crate::workspace::tools::workflows::notify(app, root, effect);
+            }
+        })
+    }
+
     pub(super) fn card(&self, cmd: &str, args: &Value) -> Result<Value> {
         if !cmd.ends_with("_review") {
             self.write()?;

@@ -113,7 +113,7 @@ fn run(
                 .borrow_mut()
                 .push(("drain".into(), thread.to_owned(), String::new()));
         }
-        Effect::Routines => {}
+        Effect::Routines | Effect::Workflows => {}
     };
     call(
         &Context {

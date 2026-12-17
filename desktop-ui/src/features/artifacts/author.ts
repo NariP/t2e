@@ -45,7 +45,7 @@ export type Manifest = {
     | "notion"
     | "figma";
   actions?: Action[];
-  steps?: string[];
+  steps?: (string | { id: string; do?: string; check?: string })[];
   calls?: ToolStep[];
   panels?: { id: string; title: string; entry: string }[];
   headers?: { id: string; title: string; panel: string; placement?: "button" | "menu" }[];

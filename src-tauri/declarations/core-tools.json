@@ -61,7 +61,7 @@
   {
     "name": "routine_save",
     "mutating": true,
-    "description": "routine_save:{purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
+    "description": "routine_save:{workflowId?:UUID,purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
   },
   {
     "name": "journal_list",
@@ -207,6 +207,28 @@
     "name": "script_run",
     "mutating": true,
     "description": "script_run:{name:string,inputs:object} runs a saved script: T2E executes its tool steps directly without model turns. On approvalRequired it stops before the write. Present the approval request and wait for user confirmation. On failure it stops at the failed step and returns completed steps; do not repeat completed writes, continue from the failed step manually."
+  },
+  {
+    "name": "workflows",
+    "batch": {"safety":"read_only"},
+    "description": "workflows:{org?} lists saved workflows by ID, auto mode and the latest run in this conversation.",
+    "botChat": true
+  },
+  {
+    "name": "workflow_save",
+    "mutating": true,
+    "description": "workflow_save:{id?,org?,title,inputs?,steps} prepares the existing artifact Save card. Each step has an id and either do (tool name), input, optional each and when, or check and redo. when has left, op (eq|gt|contains|empty), and right except for empty. Only add check when the user asks for it. Reuse the workflow ID when revising. Put the returned show block in the reply.",
+    "botChat": true
+  },
+  {
+    "name": "workflow_run",
+    "description": "workflow_run:{id,org?,inputs?,test?} starts a workflow in the background. test:true runs only reads, with no synthesized results. The conversation shows the card automatically. End the turn when it starts.",
+    "botChat": true
+  },
+  {
+    "name": "workflow_control",
+    "description": "workflow_control:{runId,action,enabled?} reads status, stops or retries failed items. To change auto mode, use action auto and enabled only after the user explicitly named the workflow and asked to change its auto mode. The user answers checks on the card.",
+    "botChat": true
   },
   {
     "name": "storage",

@@ -416,3 +416,21 @@ async fn today_drawer_only_returns_visible_work_to_devices_with_today_access() {
     assert_eq!(result["suggestions"].as_array().unwrap().len(), 1);
     assert_eq!(result.as_object().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn workflow_card_uses_the_paired_device_scope_and_write_permission() {
+    let f = Phone::new();
+    let id = uuid::Uuid::new_v4();
+    crate::artifacts::handle(f.dir.path(), json!({"op":"create","requestId":id,"context":{"organization":"personal"},"bundle":{"manifest":{"schemaVersion":1,"kind":"workflow","packageId":id,"name":"Example","version":"1.0.0","steps":[{"id":"read","do":"sessions","input":{}}]}}})).unwrap();
+    let start = json!({"thread":"work","request":{"action":"run","id":id,"test":true}});
+    rpc(&f.router, &f.reader, "workflow_card", start.clone(), 403).await;
+    let run = f.send("workflow_card", start).await["run"]["id"].clone();
+    let status = json!({"thread":"work","request":{"action":"status","runId":run}});
+    rpc(&f.router, &f.other, "workflow_card", status.clone(), 403).await;
+    let card = rpc(&f.router, &f.reader, "workflow_card", status, 200).await;
+    assert_eq!(card["state"], "running");
+    assert_eq!(card["auto"], false);
+    let toggle = json!({"thread":"work","request":{"action":"auto","runId":run,"enabled":true}});
+    rpc(&f.router, &f.reader, "workflow_card", toggle.clone(), 403).await;
+    assert_eq!(f.send("workflow_card", toggle).await["auto"], true);
+}

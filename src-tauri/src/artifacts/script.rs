@@ -1,6 +1,7 @@
 use super::{
     dirs, dispatch,
     manifest::{Bundle, Content, Document, ToolStep},
+    workflow_definition::Steps,
     Context, Request,
 };
 use crate::profile::ProfileRoot;
@@ -47,7 +48,15 @@ fn registered(root: &Path, id: Uuid, context: &Context, revision: u64) -> Result
 fn steps(root: &Path, req: &Run) -> Result<Vec<ToolStep>, String> {
     let package = registered(root, req.id, &req.context, req.revision)?;
     let defined = match (package.manifest.content, req.entry.as_deref()) {
-        (Content::Script { calls, .. } | Content::Workflow { calls, .. }, None) => calls,
+        (
+            Content::Script { calls, .. }
+            | Content::Workflow {
+                steps: Steps::Legacy(_),
+                calls,
+                ..
+            },
+            None,
+        ) => calls,
         (Content::Addon { scripts, .. }, Some(entry)) if scripts.iter().any(|s| s == entry) => {
             match package.files.get(entry) {
                 Some(Document::Steps { calls, .. }) => calls.clone(),
