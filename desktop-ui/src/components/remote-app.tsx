@@ -1,3 +1,5 @@
+import { ConversationStrip } from "@/features/creative/Progress";
+import { GenerationPanel } from "@/features/creative/Studio";
 import { attempt } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
@@ -18,7 +20,6 @@ import {
 import { linkedSession, remoteTarget } from "@/lib/remote-session-link";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
-import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import { useDocumentEvent, useInterval, useWindowEvent } from "@/lib/use-event";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
@@ -32,20 +33,18 @@ import {
   call,
 } from "@/lib/workspace";
 import { type SyncResponse, createWorkspaceSync } from "@/lib/workspace-sync";
-import { ArrowUp, Plus, Square } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { BotNextApproval } from "./bot-next-approval";
-import { BotTierButton } from "./bot-tier-button";
 import { BotsPanel } from "./bots-panel";
+import { LoginCodeCard, LoginCodeStatus } from "./chat-blocks/login-code";
+import { ChatComposer } from "./chat-composer";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
-import { CompactionNotice, ContextIndicator } from "./context-indicator";
+import { CompactionNotice } from "./context-indicator";
 import { DeploymentChatCard, DeploymentDashboard } from "./deployment-dashboard";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
-import { FollowupControls } from "./followup-controls";
-import { ModelSettings, savedModelSelection } from "./model-settings";
+import { savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
-import { PermissionControl } from "./permission-control";
 import { ProjectContextPanel } from "./project-context-panel";
 import { RemoteArtifacts } from "./remote-artifacts";
 import { RemoteCode } from "./remote-code";
@@ -53,15 +52,15 @@ import { RemoteNavigation } from "./remote-navigation";
 import { type Outgoing, RemoteOutgoingMessage } from "./remote-outgoing-message";
 import { RemoteTranscript } from "./remote-transcript";
 import { ResumeSessionPicker } from "./resume-session-picker";
+import { RemoteTodayDrawers } from "./today-briefing-popover";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
-import { Input, Textarea } from "./ui/input";
+import { Input } from "./ui/input";
 import { Item } from "./ui/rows";
 import { Select } from "./ui/select";
 import { useChatViewport } from "./use-chat-viewport";
 import { useHomeScreenInstall } from "./use-home-screen-install";
 import { useRemoteTheme } from "./use-remote-theme";
-import { VoiceInput } from "./voice-input";
 import "./remote.css";
 import { withKeys } from "@/lib/keys";
 export default function RemoteApp() {
@@ -76,6 +75,7 @@ export default function RemoteApp() {
   const [projectId, setProjectId] = useState(
     () => new URLSearchParams(location.search).get("project") || "",
   );
+  const [generationOpen, showGeneration] = useState(false);
   const [sessionId, setSessionId] = useState("");
   const [provider, setProvider] = useState<Provider>("claude");
   const [settings, setSettings] = useState(() => ({
@@ -181,6 +181,7 @@ export default function RemoteApp() {
         setDeploymentOrg((o) => (orgs.includes(o) ? o : orgs[0] || ""));
         setData(workspace);
         publishRemoteWorkspace(workspace);
+        signals.generationChange.send();
         const target = pendingLink.current;
         if (target) {
           initialized.current = true;
@@ -298,7 +299,6 @@ export default function RemoteApp() {
   useUiRequest(projectId, sessionId, setPrompt);
   const editForm = useRef<HTMLFormElement>(null);
   const queueEdit = useFollowupComposer(sessionId, !!identity?.execute && !busy, editForm);
-  useAutoGrow(input, queueEdit.value ?? prompt);
   const project = data.projects.find((p) => p.id === projectId);
   const session =
     data.sessions.find((s) => s.id === sessionId && s.projectId === projectId) || acknowledged;
@@ -526,6 +526,7 @@ export default function RemoteApp() {
   const text = prompt.trim();
   const command = text.split(/\s+/)[0]?.toLowerCase();
   const commands: [string, string][] = [
+    ["/create", "생성 현황"],
     ["/resume", "대화 이어하기"],
     ["/rename", "대화 이름 변경"],
     ["/archive", "대화 보관"],
@@ -542,12 +543,12 @@ export default function RemoteApp() {
     });
   }
   function submit() {
-    if (voiceActive) return;
-    if (queueEdit.editing) {
-      void queueEdit.save();
+    if (busy || !identity?.execute || !projectId || attachment.loading || session?.archived) return;
+    if (command === "/create" || /^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text)) {
+      showGeneration(true);
+      setPrompt("");
       return;
     }
-    if (busy || !identity?.execute || !projectId || attachment.loading || session?.archived) return;
     if (isCommand) {
       if (command === "/resume") {
         setResumeOpen(true);
@@ -696,41 +697,6 @@ export default function RemoteApp() {
     );
   };
 
-  const renderComposerAction = () => {
-    const hasFollowup = text || attachment.files.length;
-    const isRunningSession = session && active && !isCommand;
-    if (isRunningSession && hasFollowup) {
-      const isFollowupDisabled =
-        voiceActive || busy || !!outgoing || !identity.execute || attachment.loading;
-      return <FollowupControls disabled={isFollowupDisabled} />;
-    }
-    if (isRunningSession)
-      return (
-        <Button
-          type="button"
-          disabled={busy || !identity.execute}
-          onClick={() => void act(() => call("stop_work", { sessionId: session.id }))}
-          aria-label="작업 중단"
-        >
-          <Square size={12} />
-        </Button>
-      );
-    const isSendDisabled =
-      voiceActive ||
-      busy ||
-      (!!outgoing && !isCommand) ||
-      !identity.execute ||
-      !projectId ||
-      attachment.loading ||
-      (!prompt.trim() && !attachment.files.length) ||
-      session?.archived;
-    return (
-      <Button aria-label="전송" disabled={isSendDisabled}>
-        <ArrowUp size={17} />
-      </Button>
-    );
-  };
-
   const renderSlashMenu = () => {
     if (queueEdit.editing || !identity.execute) return null;
     const matches = commands.filter(([id]) => id.startsWith(text));
@@ -745,7 +711,10 @@ export default function RemoteApp() {
               type="button"
               key={id}
               onClick={() => {
-                if (id === "/resume") {
+                if (id === "/create") {
+                  showGeneration(true);
+                  setPrompt("");
+                } else if (id === "/resume") {
                   setResumeOpen(true);
                   setPrompt("");
                 } else if (id === "/rename") editTitle();
@@ -807,130 +776,98 @@ export default function RemoteApp() {
     const canChangeSettings = identity.execute && !active && !busy;
     const canChangeProvider = canChangeSettings && !outgoing && !session?.followUps?.length;
     const isVoiceDisabled = !identity.execute || busy || !!outgoing || !!session?.archived;
-    const isInputDisabled = !identity.execute || queueEdit.busy || voiceActive;
-    const canPickAttachment = identity.execute && (!outgoing || !!sessionId);
-    const shouldIgnoreDrop = queueEdit.editing || (outgoing && !sessionId);
+    const sending = !!outgoing && !isCommand;
     return (
       <div className="remote-compose-dock">
         <CompactionNotice session={session} />
-        <form
-          ref={editForm}
-          className={`today-composer ${attachment.dragging ? "attachment-dragging" : ""}`}
-          {...(shouldIgnoreDrop ? {} : attachment.events)}
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          {renderSlashMenu()}
-          {queueEdit.editing ? (
-            queueEdit.header
-          ) : (
-            <>
-              {attachment.picker}
-              {attachment.preview}
-            </>
-          )}
-          <Textarea
-            bare
-            ref={input}
-            aria-label="원격 작업 요청"
-            placeholder={getPromptPlaceholder()}
-            value={queueEdit.value ?? prompt}
-            disabled={isInputDisabled}
-            maxLength={queueEdit.editing ? 50000 : undefined}
-            onChange={(e) =>
-              queueEdit.editing ? queueEdit.change(e.target.value) : setPrompt(e.target.value)
-            }
-            enterKeyHint="enter"
-            onKeyDown={(e) => {
-              if (queueEdit.editing && e.key === "Escape") {
-                e.preventDefault();
-                queueEdit.cancel();
-                return;
-              }
-              const shouldSubmit =
-                e.key === "Enter" &&
-                (e.metaKey || e.ctrlKey) &&
-                !e.nativeEvent.isComposing &&
-                e.keyCode !== 229;
-              if (shouldSubmit) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
+        {project?.assistant && !botChat && (
+          <RemoteTodayDrawers readOnly={!identity.execute} sessionId={sessionId} />
+        )}
+        {session && project?.org && !project.assistant && (
+          <ConversationStrip
+            key={session.id}
+            sessionId={session.id}
+            org={project.org}
+            bot={botChat}
+            writable={identity.execute}
+            onFull={() => showGeneration(true)}
           />
-          {queueEdit.editing ? (
-            queueEdit.actions
-          ) : (
-            <div className="today-composebar compact-composebar">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                type="button"
-                className="composer-tools-trigger"
-                aria-label="파일 첨부"
-                disabled={!canPickAttachment}
-                onClick={attachment.pick}
-              >
-                <Plus size={18} />
-              </Button>
-              {!bot && (
-                <PermissionControl
-                  value={permission}
-                  onChange={setPermission}
-                  disabled={!canChangeSettings}
+        )}
+        <ChatComposer
+          formRef={editForm}
+          inputRef={input}
+          editor={queueEdit}
+          attachment={attachment}
+          className="today-composer"
+          toolbarClass="today-composebar"
+          label="원격 작업 요청"
+          placeholder={getPromptPlaceholder()}
+          value={prompt}
+          onChange={setPrompt}
+          voiceActive={voiceActive}
+          onSend={submit}
+          modifiedEnter
+          readOnly={!identity.execute}
+          ignoreDrop={!!outgoing && !sessionId}
+          beforeFiles={renderSlashMenu()}
+          tools={{
+            attachmentOnly: true,
+            attachmentDisabled: !identity.execute || (!!outgoing && !sessionId),
+            permission: bot
+              ? undefined
+              : {
+                  value: permission,
+                  onChange: setPermission,
+                  disabled: !canChangeSettings,
+                },
+            runner: {
+              control: (
+                <Select
+                  label="실행기"
+                  iconOnly
+                  disabled={!canChangeProvider}
+                  value={currentProvider}
+                  onValueChange={(v) => {
+                    if (!v) bot?.reset();
+                    else if (bot) bot.choose(v as typeof provider);
+                    else setProvider(v as typeof provider);
+                  }}
+                  options={[
+                    ...(bot?.pinned ? [{ value: "", label: "등급표대로 되돌리기" }] : []),
+                    ...PROVIDERS.map((v) => ({
+                      value: v as string,
+                      label: providerName(v, true),
+                      icon: <AgentMark provider={v} />,
+                    })),
+                  ]}
                 />
-              )}
-              <Select
-                label="실행기"
-                iconOnly
-                disabled={!canChangeProvider}
-                value={currentProvider}
-                onValueChange={(v) => {
-                  if (!v) bot?.reset();
-                  else if (bot) bot.choose(v as typeof provider);
-                  else setProvider(v as typeof provider);
-                }}
-                options={[
-                  ...(bot?.pinned ? [{ value: "", label: "등급표대로 되돌리기" }] : []),
-                  ...PROVIDERS.map((v) => ({
-                    value: v as string,
-                    label: providerName(v, true),
-                    icon: <AgentMark provider={v} />,
-                  })),
-                ]}
-              />
-              <fieldset
-                data-block="div"
-                className="composer-model-group"
-                aria-label="컨텍스트와 모델"
-              >
-                <ContextIndicator
-                  session={session?.provider === currentProvider ? session : undefined}
-                />
-                {bot ? (
-                  <BotTierButton {...bot} />
-                ) : (
-                  <ModelSettings
-                    compact
-                    provider={currentProvider}
-                    {...settings[currentProvider]}
-                    onChange={(s) => setSettings((v) => ({ ...v, [currentProvider]: s }))}
-                  />
-                )}
-              </fieldset>
-              <VoiceInput
-                scope={`remote:${projectId}:${sessionId}`}
-                value={prompt}
-                onChange={setPrompt}
-                onActiveChange={setVoiceActive}
-                disabled={isVoiceDisabled}
-              />
-              {renderComposerAction()}
-            </div>
-          )}
-        </form>
+              ),
+            },
+            context: session?.provider === currentProvider ? session : undefined,
+            model: bot
+              ? { tier: bot }
+              : {
+                  provider: currentProvider,
+                  ...settings[currentProvider],
+                  onChange: (s) => setSettings((v) => ({ ...v, [currentProvider]: s })),
+                },
+            voice: {
+              scope: `remote:${projectId}:${sessionId}`,
+              onActiveChange: setVoiceActive,
+              disabled: isVoiceDisabled,
+            },
+          }}
+          actions={{
+            running: !!session && active && !isCommand,
+            busy: busy || sending,
+            stopDisabled: busy || !identity.execute,
+            onStop: () => {
+              if (session) void act(() => call("stop_work", { sessionId: session.id }));
+            },
+            sendDisabled: !projectId || session?.archived,
+            sendLabel: "전송",
+          }}
+        />
       </div>
     );
   };
@@ -1000,11 +937,21 @@ export default function RemoteApp() {
           {session?.error && (
             <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
           )}
+          <LoginCodeStatus status={session?.loginCodeStatus} />
           {session?.approvals.map((a) => {
+            const disabled = busy || !identity.execute;
+            const answer = (allow: boolean, answers: Record<string, string>) =>
+              act(() =>
+                call("answer_work", { sessionId: session.id, approvalId: a.id, allow, answers }),
+              );
+            if (a.kind === "loginCode")
+              return (
+                <LoginCodeCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />
+              );
             const hasMissingAnswer = a.questions?.some(
               (q) => !approvalAnswers[a.id]?.[q.id || q.question]?.trim(),
             );
-            const canApprove = !busy && identity.execute && !hasMissingAnswer;
+            const canApprove = !disabled && !hasMissingAnswer;
             return (
               <article className="tool-card" key={a.id}>
                 <h3>{a.title}</h3>
@@ -1043,34 +990,14 @@ export default function RemoteApp() {
                 })}
                 <Button
                   disabled={!canApprove}
-                  onClick={() =>
-                    session &&
-                    void act(() =>
-                      call("answer_work", {
-                        sessionId: session.id,
-                        approvalId: a.id,
-                        allow: true,
-                        answers: approvalAnswers[a.id] || {},
-                      }),
-                    )
-                  }
+                  onClick={() => void answer(true, approvalAnswers[a.id] || {})}
                 >
                   승인·답변
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={busy || !identity.execute}
-                  onClick={() =>
-                    session &&
-                    void act(() =>
-                      call("answer_work", {
-                        sessionId: session.id,
-                        approvalId: a.id,
-                        allow: false,
-                        answers: {},
-                      }),
-                    )
-                  }
+                  disabled={disabled}
+                  onClick={() => void answer(false, {})}
                 >
                   거절
                 </Button>
@@ -1078,6 +1005,21 @@ export default function RemoteApp() {
             );
           })}
         </RemoteTranscript>
+        <Dialog open={generationOpen} onOpenChange={showGeneration}>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>생성 현황</DialogTitle>
+            </DialogHeader>
+            {generationOpen && (
+              <GenerationPanel
+                key={sessionId}
+                thread={sessionId}
+                writable={identity.execute}
+                close={() => showGeneration(false)}
+              />
+            )}
+          </DialogContent>
+        </Dialog>
         <Dialog open={resumeOpen} onOpenChange={setResumeOpen}>
           <DialogContent>
             <DialogHeader>
@@ -1161,7 +1103,14 @@ export default function RemoteApp() {
       case "artifacts":
         return <RemoteArtifacts projectId={projectId} canEdit={identity.execute} />;
       case "inbox":
-        return <NotificationInbox org={org} remote readOnly={!identity.execute} />;
+        return (
+          <NotificationInbox
+            org={org}
+            refreshWorkspace={refresh}
+            remote
+            readOnly={!identity.execute}
+          />
+        );
       case "memory":
         return (
           <section className="remote-memories">
@@ -1196,6 +1145,11 @@ export default function RemoteApp() {
           busy={busy}
           onConversation={openConversation}
           onPage={(id) => {
+            if (id === "create") {
+              setPage("work");
+              showGeneration(true);
+              return;
+            }
             if (id === "code")
               return showInCodeView({ sessionId, tab: "changes", path: undefined });
             if (id === "bots") setBotId("");

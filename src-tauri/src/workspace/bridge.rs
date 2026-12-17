@@ -16,6 +16,7 @@ mod run_report;
 
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,digest TEXT NOT NULL);CREATE TABLE IF NOT EXISTS thread_context_sections(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,section TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(thread,runner,section));CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);";
+const LAST_EVENTS: Duration = Duration::from_secs(5);
 const LINE_CAP: u64 = 8 * 1024 * 1024;
 const REPLY_CAP: usize = 100_000;
 
@@ -504,13 +505,14 @@ impl Drop for Registered<'_> {
     }
 }
 
-fn expire(db: &Connection, thread: &str) -> Result<(), String> {
+pub(crate) fn expire(db: &Connection, thread: &str) -> Result<(), String> {
     db.execute(
         "UPDATE followups SET state='failed',error=? WHERE thread=? AND state='sending'",
         params![UNCONFIRMED, thread],
     )
     .map_err(|e| e.to_string())?;
     db.execute("UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions WHERE thread=?)",[thread]).map_err(|e| e.to_string())?;
+    db.execute("UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND kind='loginCode' AND state='pending'",[thread]).map_err(|e|e.to_string())?;
     db.execute("DELETE FROM live_decisions WHERE thread=?", [thread])
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1107,6 +1109,7 @@ pub(crate) fn run_with_tool(
     };
     let mut usage = Meter::default();
     let mut stopping: Option<Instant> = None;
+    let mut exited: Option<Instant> = None;
     let (effect_tx, effect_rx) = mpsc::channel::<OwnedEffect>();
     let drain_effects = || {
         while let Ok(effect) = effect_rx.try_recv() {
@@ -1124,12 +1127,17 @@ pub(crate) fn run_with_tool(
         }
         let event = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(event) => event?,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(mpsc::RecvTimeoutError::Timeout)
+                if child.0.try_wait().map_err(|e| e.to_string())?.is_none()
+                    || exited.get_or_insert_with(Instant::now).elapsed() < LAST_EVENTS =>
+            {
+                continue
+            }
+            Err(_) => {
                 return Err(if stopping.is_some() {
                     "사용자가 작업을 중단했어요.".into()
                 } else {
-                    "The runner ended without reporting a result.".into()
+                    crate::jobs::interruption::REASON.into()
                 })
             }
         };
@@ -1260,6 +1268,9 @@ pub(crate) fn run_with_tool(
                         meter: std::mem::take(&mut usage),
                     }),
                     Some("stopped") => Err("사용자가 작업을 중단했어요.".into()),
+                    _ if event["code"] == "execution_interrupted" => {
+                        Err(crate::jobs::interruption::REASON.into())
+                    }
                     _ if event["code"] == "usage_limit" => {
                         Err(crate::workspace::USAGE_LIMIT.into())
                     }
@@ -1278,7 +1289,7 @@ pub(crate) fn run_with_tool(
     if outcome.is_err() {
         let partial = transcript.text();
         if !partial.is_empty() {
-            let tx = super::model::completion_transaction(&db, "작성 중이던 답변을")?;
+            let tx = super::model::interrupted_transaction(&db)?;
             tx.execute(
                 "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
                 params![request.thread, partial],

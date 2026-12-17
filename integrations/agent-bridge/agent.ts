@@ -61,6 +61,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
  if(config.readOnly && needsAppToolApproval(args.action,parsed))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
+ if(args.action==='ask_secret')return appRequest(args.action,parsed);
  if(config.permissionMode==='guarded'){
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
   if(risk.risk==='high'){const approval=await ask('permission','T2E '+args.action,JSON.stringify({reason:risk.reason,input:parsed}));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
@@ -80,7 +81,7 @@ function approvalRequired(result: ToolResult): {title: string; details: string; 
  if(!value||typeof value.title!=='string'||typeof value.token!=='string')return null;
  return {title:value.title,details:typeof value.details==='string'?value.details:'',token:value.token,operation:typeof value.operation==='string'?value.operation:undefined};
 }
-async function appRequest(action: string,parsed: unknown,timeoutMs=120000): Promise<ToolResult>{
+async function appRequest(action: string,parsed: unknown,timeoutMs=action==="ask_secret"?17*60_000:120000): Promise<ToolResult>{
  const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'도구 응답 시간 초과. 변경 요청을 자동 재시도하지 마세요.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});
 }
 let browserRulesSent=false;
@@ -97,14 +98,17 @@ let config!: RunConfig,
   cleanup = () => {},
   finished = false;
 const input = createInterface({ input: process.stdin });
-const finish: Finish = async (status, error) => {
+const finish: Finish = async (status, error, reason) => {
   if (finished) return;
   finished = true;
   runAbort.abort();
-  await browserLearning.finish(status, appRequest);
-  await browserLearning.closeFinishedTabs(status,outcome,appRequest);
+  const code = reason ?? (status === "failed" && isUsageLimit(error) ? "usage_limit" : undefined);
+  if (code !== "execution_interrupted") {
+    await browserLearning.finish(status, appRequest);
+    await browserLearning.closeFinishedTabs(status,outcome,appRequest);
+  }
   const exit = () => process.exit(status === "failed" ? 1 : 0);
-  process.stdout.write(JSON.stringify({ type: "done", status, error, ...(status==="failed"&&isUsageLimit(error)?{code:"usage_limit"}:{}), outcome: status==="completed"?outcome:null }) + "\n", exit);
+  process.stdout.write(JSON.stringify({ type: "done", status, error, code, outcome: status==="completed"?outcome:null }) + "\n", exit);
   setTimeout(exit, 120000).unref();
   try {
     cleanup();
@@ -157,7 +161,9 @@ input.on("line", async (line) => {
       setTimeout(() => finish("stopped"), 1500);
     }
   } catch (error) {
-    finish(stopped ? "stopped" : "failed", errorText(error));
+    const detail = errorText(error);
+    const interrupted = !stopped && /process (?:terminated by signal |exited with code (?:12[89]|1[3-9]\d|2\d\d)\b)/i.test(detail) && !isUsageLimit(detail);
+    finish(stopped ? "stopped" : "failed", detail, interrupted ? "execution_interrupted" : undefined);
   }
 });
 input.on("close", () => {

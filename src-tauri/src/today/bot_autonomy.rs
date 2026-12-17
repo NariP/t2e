@@ -17,10 +17,13 @@ pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS bot_auto(id TEXT PRIMARY KEY,o
 mod design;
 #[path = "bot_receipts.rs"]
 mod receipts;
+#[path = "bot_results.rs"]
+pub(crate) mod results;
 
 pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch(receipts::SCHEMA).map_err(err)?;
-    db.execute_batch(design::SCHEMA).map_err(err)
+    db.execute_batch(design::SCHEMA).map_err(err)?;
+    results::install(db)
 }
 pub fn finished(
     db: &Connection,
@@ -37,8 +40,7 @@ pub fn finished(
     let ctx:Option<(String,String,String,Option<String>)>=db.query_row("SELECT b.id,b.org,p.id,coalesce(a.phase,json_extract(r.settings,'$.tier'))
         FROM threads t JOIN spaces b ON b.id=t.space JOIN threads c ON c.id=?1 JOIN spaces p ON p.id=c.space
         LEFT JOIN thread_run_settings r ON r.thread=c.id LEFT JOIN bot_auto a ON a.id=?2
-        LEFT JOIN bot_renderer_settings x ON x.bot=b.id
-        WHERE t.id=?3 AND t.archived=0 AND b.kind='bot' AND b.connected=1 AND p.org=b.org AND p.connected=1 AND coalesce(x.paused,0)=0
+        WHERE t.id=?3 AND t.archived=0 AND b.kind='bot' AND b.connected=1 AND p.org=b.org AND p.connected=1
         AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=?2)",params![child,key,parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
     let Some((bot, org, project, tier)) = ctx else {
         return Ok(false);
@@ -47,6 +49,13 @@ pub fn finished(
         return Ok(false);
     }
     if status == "done"
+        && !db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=? AND paused=1)",
+                [&bot],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(err)?
         && tier.as_deref() == Some("design")
         && !db
             .query_row(
@@ -67,7 +76,7 @@ pub fn finished(
         }
     });
     receipts::record(db, parent, child, key, status, phase, body)?;
-    Ok(false)
+    Ok(true)
 }
 pub fn provide(
     db: &Connection,
@@ -181,6 +190,7 @@ fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
+    tx.execute("UPDATE bot_auto SET state='stopped' WHERE state='ready' AND kind IN ('review','report') AND EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=bot_auto.bot AND (paused=1 OR json_extract(meta,'$.autonomy')='quiet'))",[]).map_err(err)?;
     receipts::flush(&tx, now)?;
     let row:Option<Claimed>=tx.query_row("SELECT a.id,a.bot,a.parent,a.project,a.text,a.kind,s.org,a.phase FROM bot_auto a LEFT JOIN bot_config c ON c.bot=a.bot JOIN spaces s ON s.id=a.bot JOIN spaces p ON p.id=a.project
         LEFT JOIN bot_renderer_settings x ON x.bot=a.bot
@@ -363,25 +373,52 @@ fn begin_at(root: &Path, db: &mut Connection, first: bool, now: i64) -> Result<O
                 );
             }
         }
-        let d = definition(db, &job.org, &job.bot)?;
-        let runner = d
-            .runner
-            .map(|r| json!(r))
-            .or_else(|| {
-                ProfileRoot(root.to_owned())
-                    .read("onboarding")
-                    .ok()
-                    .flatten()
-                    .and_then(|v| v.get("runner").cloned())
-            })
-            .ok_or("Connect an AI before starting the next bot task.")?;
-        serde_json::from_value::<Options>(json!({"runner":runner,"model":"","effort":null}))
-            .map(|options| options.with_tier(root, tier))
-            .map_err(err)
+        bot_options(root, db, &job.org, &job.bot, tier)
     })();
     Ok(Some(Start { job, options }))
 }
+fn bot_options(root: &Path, db: &Connection, org: &str, bot: &str, tier: &str) -> Result<Options> {
+    let d = definition(db, org, bot)?;
+    let runner = d
+        .runner
+        .map(|r| json!(r))
+        .or_else(|| {
+            ProfileRoot(root.to_owned())
+                .read("onboarding")
+                .ok()
+                .flatten()
+                .and_then(|v| v.get("runner").cloned())
+        })
+        .ok_or("Connect an AI before starting the next bot task.")?;
+    serde_json::from_value::<Options>(json!({"runner":runner,"model":"","effort":null}))
+        .map(|options| options.with_tier(root, tier))
+        .map_err(err)
+}
+
+pub(crate) fn review_reply_options(db: &Connection, parent: &str) -> Result<Options> {
+    let missing = "먼저 대화에서 실행기를 선택해 주세요.";
+    let (bot, org) = calls::this_bot(db, parent)?.ok_or(missing)?;
+    let choosing: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks t JOIN bot_design_reviews r ON r.design=t.child
+        WHERE t.parent=? AND r.state IN ('unclear','decide'))",
+            [parent],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !choosing {
+        return Err(missing.into());
+    }
+    let root = db
+        .path()
+        .and_then(|p| Path::new(p).parent())
+        .ok_or(missing)?;
+    bot_options(root, db, &org, &bot, "lead")
+}
+
 pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
+    let tx = workspace::model::completion_transaction(db, "봇 작업 결과를")?;
+    let db = &tx;
     let delivered: Option<String> = db
         .query_row(
             "SELECT state FROM deliveries WHERE request=?",
@@ -402,7 +439,10 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
         params![state, job.turn.request],
     )
     .map_err(err)?;
-    if let Some(e) = outcome.err().filter(|_| delivered.is_none()) {
+    if let Some(e) = outcome
+        .err()
+        .filter(|_| delivered.is_none() && !matches!(job.kind.as_str(), "report" | "review"))
+    {
         db.execute(
             "INSERT INTO messages(thread,role,body)VALUES(?,'error',?)",
             params![job.turn.id, e],
@@ -410,5 +450,5 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
         .map_err(err)?;
         delegation::report(db, &job.turn.id, &job.turn.request, &e, "failed")?;
     }
-    Ok(())
+    tx.commit().map_err(err)
 }

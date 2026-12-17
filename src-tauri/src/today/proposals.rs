@@ -12,7 +12,7 @@ pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS proposal_activity(message INTE
 CREATE TABLE IF NOT EXISTS proposal_details(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,day TEXT NOT NULL,details TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS proposal_day ON proposal_details(day);";
 
-const DIRECT_REQUEST: &str = "m.role='user'
+const DIRECT_REQUEST: &str = "m.internal=0 AND m.role='user'
     AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=m.request)
     AND NOT EXISTS(SELECT 1 FROM bot_auto WHERE id=m.request)
     AND NOT EXISTS(SELECT 1 FROM tasks WHERE request=m.request)

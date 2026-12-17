@@ -69,7 +69,7 @@ fn summary(t: &Value, approvals: Vec<Value>, owner: Option<&str>) -> Value {
     };
     json!({"id":t["id"],"projectId":t["projectId"],"title":t["title"],"archived":t["archived"],
         "provider":t["runner"].as_str().unwrap_or("claude"),"model":t["model"],"effort":t["effort"],"botId":bot,
-        "kind":kind,"status":status,"runId":t["runId"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
+        "kind":kind,"status":status,"runId":t["runId"],"loginCodeStatus":t["loginCodeStatus"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
         "permissionMode":mode,"summaryOnly":true,"settingsHistory":[],"messages":[],"activities":[],"approvals":approvals,
         "remoteId":t["remoteId"],"reviewOnly":t["reviewOnly"],"context":"","usage":null,"error":null})
 }
@@ -138,6 +138,9 @@ fn bot(
 
 fn approval(d: &Value) -> Value {
     let prompt = d["prompt"].as_str().unwrap_or_default();
+    if d["kind"] == "loginCode" {
+        return json!({"id":d["id"],"kind":"loginCode","title":prompt,"details":"","code":d["options"]["code"]});
+    }
     if d["kind"] == "question" {
         let mut questions = rows(&d["questions"]).to_vec();
         if questions.is_empty() {
@@ -320,6 +323,9 @@ impl Rpc<'_> {
             if pages.is_empty() || !reset {
                 feed.cursor = page["cursor"].take();
             }
+            if pages.is_empty() {
+                metadata["reporting"] = page["reporting"].take();
+            }
             if pages.is_empty() && !page["context"].is_null() {
                 let c = &page["context"];
                 metadata["usage"] = json!({"context":{"usedTokens":c["used"],"windowTokens":c["window"]},"cache_read_input_tokens":c["cached"],"input_tokens":c["input"]});
@@ -346,10 +352,10 @@ impl Rpc<'_> {
                     index
                 }
             };
-            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"internal":m["internal"],"attachments":m["attachments"]});
+            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"internal":m["internal"],"attachments":m["attachments"],"reports":m["reports"]});
             messages.push(json!({"index":index,"message":message}));
         }
-        let queue = model::followups::list(self.db, id)?;
+        let queue = model::followups::visible(self.db, id)?;
         metadata["followUps"]=Value::Array(rows(&queue).iter().map(|q|{
             let state=match q["state"].as_str().unwrap_or_default(){"ready"=>"pending","held"=>"editing",other=>other};
             json!({"message":{"id":q["id"].to_string(),"role":"user","text":q["text"],"request":q["request"]},"state":state,"immediate":false,"error":q["error"]})

@@ -1,0 +1,59 @@
+.generation-panel,
+.generation-progress,
+.production-drawer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 10px;
+  font-size: 13px;
+}
+.generation-panel,
+.production-drawer {
+  padding: 12px;
+}
+.generation-panel {
+  height: 100%;
+  overflow-y: auto;
+}
+.generation-progress article {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 0;
+}
+.generation-progress .generation-link {
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+  height: auto;
+  padding: 4px;
+}
+.generation-link > span {
+  min-width: 0;
+}
+.generation-link small {
+  color: var(--muted-foreground);
+}
+.generation-progress article > div {
+  display: grid;
+  gap: 3px;
+}
+.generation-panel > * {
+  flex-shrink: 0;
+}
+.generation-panel li > button {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.generation-panel .result-thumbnail {
+  flex-shrink: 0;
+}
+.generation-panel .generation-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}

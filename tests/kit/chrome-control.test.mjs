@@ -311,6 +311,52 @@ test(
 );
 
 test(
+  "F07-03 login code enters only the paired tab and stays out of reads",
+  { skip, timeout: 60000 },
+  async () => {
+    const tab = await world.context.newPage();
+    const url = "https://fixture.test/login";
+    try {
+      await tab.route(url, (r) =>
+        r.fulfill({
+          contentType: "text/html",
+          body: '<input autocomplete="one-time-code"><h1>Ready</h1>',
+        }),
+      );
+      await tab.goto(url);
+      const { tabs } = await world.call("login", { action: "tabs" });
+      const tabId = tabs.find((t) => t.url === url)?.targetId;
+      assert.ok(tabId);
+      await world.call("login", { action: "snapshot", tabId });
+      const target = { tabId, ticket: "fixture-paired", selector: "input" };
+      const ready = await world.call("login", { ...target, action: "code_prepare" });
+      assert.equal(ready.address, "https://fixture.test");
+      const result = await world.call("login", {
+        ...target,
+        action: "code_fill",
+        values: ["7Q4X19"],
+      });
+      assert.equal(result.status, "filled");
+      assert.equal(await tab.locator("input").inputValue(), "7Q4X19");
+      await tab.locator("input").evaluate((e) => {
+        document.querySelector("h1").textContent = `Check ${e.value}`;
+      });
+      const masked = await world.call("login", { action: "snapshot", tabId });
+      assert.ok(masked.revision);
+      const heading = await world.call("login", {
+        action: "read",
+        tabId,
+        steps: [{ op: "text", selector: "h1" }],
+      });
+      assert.equal(heading.results[0].text, "Check [REDACTED]");
+      assert.doesNotMatch(JSON.stringify([result, masked, heading]), /7Q4X19/);
+    } finally {
+      await tab.close();
+    }
+  },
+);
+
+test(
   "F07-07 a lost connection reports an unknown change and never sends it again",
   { skip, timeout: 120000 },
   async () => {

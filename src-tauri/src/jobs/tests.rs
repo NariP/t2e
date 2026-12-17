@@ -565,7 +565,61 @@ fn an_agent_parks_its_conversation_once_and_resumes_on_the_same_runner() {
         .as_str()
         .unwrap()
         .contains("Scheduled time reached"));
-    assert_eq!(resume::dispatchable(&mut db, 2000).unwrap(), vec![thread]);
+    use crate::workspace::model;
+    assert_eq!(
+        model::query(&db, model::Query::Followups { id: thread.clone() }).unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        resume::dispatchable(&mut db, 2000).unwrap(),
+        vec![thread.clone()]
+    );
+    model::followups::drain(
+        &mut db,
+        &thread,
+        |db, turn, opts| model::turn_with_options(db, turn, &opts, |_| Ok("resumed".into())),
+        || {},
+    )
+    .unwrap();
+    let visible = model::feed::page(&db, &thread, None, None, None).unwrap();
+    assert_eq!(visible["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(visible["messages"][0]["text"], "resumed");
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM messages WHERE internal=1 AND thread=?",
+            [&thread],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        2
+    );
+    let copied = "0123456789abcdef0123456789abcdef";
+    db.execute(
+        "UPDATE messages SET internal=0 WHERE thread=? AND role='user'",
+        [&thread],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO deliveries VALUES(?,?,?,'done')",
+        rusqlite::params![copied, thread, queued[0]["text"].as_str()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO renderer_queue_submissions VALUES(?,?,?,0)",
+        rusqlite::params![copied, thread, queued[0]["text"].as_str()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
+        rusqlite::params![thread, queued[0]["text"].as_str(), copied],
+    )
+    .unwrap();
+    db.execute_batch("DROP TRIGGER bot_report_fallback; DROP TABLE bot_report_batches;")
+        .unwrap();
+    crate::today::bots::autonomy::install(&db).unwrap();
+    let page = model::feed::page(&db, &thread, None, None, None).unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(page["messages"][1]["text"], queued[0]["text"]);
 }
 
 #[test]

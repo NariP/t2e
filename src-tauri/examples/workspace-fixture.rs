@@ -641,6 +641,7 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::storage::media_host::media_abort,
             t2e::storage::media_host::media_selection,
             t2e::storage::media_host::media_list,
+            t2e::storage::media_host::media_chunk,
             t2e::usage::catalog::model_catalog,
             t2e::usage::usage_tokens,
             t2e::usage::renderer_report::get_usage,

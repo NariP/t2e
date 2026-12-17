@@ -396,7 +396,7 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         }
         Command::Read { id } => {
             require_thread(&tx, &orgs, &id)?;
-            let mut stmt=tx.prepare("SELECT role,substr(body,1,32768),request FROM (SELECT role,body,request,id FROM messages WHERE thread=? ORDER BY id DESC LIMIT 80) ORDER BY id").map_err(err)?;
+            let mut stmt=tx.prepare("SELECT role,substr(body,1,32768),request FROM (SELECT role,body,request,id FROM messages WHERE internal=0 AND thread=? ORDER BY id DESC LIMIT 80) ORDER BY id").map_err(err)?;
             let rows = stmt
                 .query_map([&id], |r| {
                     Ok(json!({"role":r.get::<_,String>(0)?,"text":r.get::<_,String>(1)?,"request":r.get::<_,Option<String>>(2)?}))
@@ -406,7 +406,7 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
                 .query_row("SELECT draft FROM threads WHERE id=?", [&id], |r| r.get(0))
                 .map_err(err)?;
             let messages = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
-            let queue = crate::workspace::model::followups::list(&tx, &id)?;
+            let queue = crate::workspace::model::followups::visible(&tx, &id)?;
             json!({"messages":messages,"followUps":queue,"draft":draft,"writable":writable})
         }
         Command::Draft { id, text } => {

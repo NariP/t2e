@@ -25,7 +25,7 @@ import {
 } from "./runtime.mjs";
 
 const WORDS =
-  "publish|post|send|submit order|place order|pay|purchase|buy|게시|게시하기|발행|발행하기|보내기|전송|전송하기|결제|결제하기|구매|구매하기|주문하기";
+  "publish|post|send|submit order|place order|pay|payment|transfer|send money|confirm payment|confirm transfer|purchase|buy|송금|송금하기|이체|이체하기|게시|게시하기|발행|발행하기|보내기|전송|전송하기|결제|결제하기|구매|구매하기|주문하기";
 const FINAL = new RegExp(
   `^(?:${WORDS})(?: (?:now|all|changes|selected))?(?:\\s*\\(?\\d+\\)?(?:개|건)?)?$`,
   "i",

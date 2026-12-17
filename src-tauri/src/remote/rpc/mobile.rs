@@ -136,7 +136,7 @@ impl Rpc<'_> {
             let message = number(source, "messageId")?;
             self.db
                 .query_row(
-                    "SELECT 1 FROM messages WHERE id=? AND thread=?",
+                    "SELECT 1 FROM messages WHERE id=? AND thread=? AND internal=0",
                     rusqlite::params![message, session],
                     |_| Ok(()),
                 )

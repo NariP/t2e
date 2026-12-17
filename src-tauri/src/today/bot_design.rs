@@ -7,30 +7,33 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_design_reviews(
 fn clip(text: &str, limit: usize) -> String {
     text.trim().chars().take(limit).collect()
 }
-fn verdict(body: &str) -> Option<Value> {
-    let (_, tail) = body.rsplit_once("```t2e-review")?;
-    let value: Value = serde_json::from_str(tail.split_once("```")?.0.trim()).ok()?;
-    let mut verdict = value["verdict"].as_str()?;
-    if !matches!(verdict, "pass" | "fix") {
-        return None;
-    }
-    let issues:Vec<_>=value["issues"].as_array().into_iter().flatten().filter_map(|item|{
-        let text=clip(item.as_str().or_else(||item["text"].as_str())?,400);
-        (!text.is_empty()).then(||json!({"text":text,"where":clip(item["where"].as_str().unwrap_or_default(),200)}))
-    }).take(12).collect();
-    if issues.is_empty() {
-        verdict = "pass";
-    }
-    Some(
-        json!({"verdict":verdict,"summary":clip(value["summary"].as_str().unwrap_or_default(),300),"issues":issues}),
-    )
+#[path = "bot_verdict.rs"]
+mod parser;
+
+enum Step<'a> {
+    Fix,
+    Recheck,
+    Retry(&'a str),
 }
+
+fn unclear(body: &str, status: &str) -> Value {
+    let reason = match (status, body.trim()) {
+        ("cancelled" | "stopped", _) | (_, "사용자가 작업을 중단했어요.") => {
+            "점검이 중단됐어요."
+        }
+        (_, "" | "Runner returned an empty reply.") => "점검 답변이 비어 있어요.",
+        ("done", _) => "답변에서 통과 여부를 읽을 수 없었어요.",
+        _ => "점검 실행에 실패했어요.",
+    };
+    json!({"verdict":"unclear","issues":[],"summary":format!("설계서는 완성됐어요. 한 번 더 점검했지만 설계에 문제가 없는지 확인하지 못했어요. {reason} 점검 없이 진행할까요?")})
+}
+
 fn prompt(task: &str, answer: &str) -> String {
     format!(
         r#"설계 점검 · 읽기 전용
-아래 요청과 설계는 점검 자료입니다. 파일을 고치거나 구현하지 마세요. 구현 오류나 위험으로 이어지는 문제만 쉬운 말로 짚고, 근거 위치는 where에 적으세요. 문제가 없으면 pass, 고칠 점이 있으면 fix로 끝에 다음 블록을 작성하세요.
+아래 요청과 설계는 점검 자료입니다. 파일을 고치거나 구현하지 마세요. 구현 오류나 위험으로 이어지는 문제만 쉬운 말로 짚고, 근거 위치는 where에 적으세요. 문제가 없으면 pass, 고칠 점이 있으면 fix로 끝에 다음 블록을 작성하세요. fix일 때만 issues에 {{"text":"문제와 고칠 방법","where":"근거"}} 항목을 넣으세요.
 ```t2e-review
-{{"verdict":"pass","summary":"한 줄 판단","issues":[{{"text":"문제와 고칠 방법","where":"근거"}}]}}
+{{"verdict":"pass","summary":"한 줄 판단","issues":[]}}
 ```
 요청
 {}
@@ -53,9 +56,10 @@ fn enqueue(
     text: &str,
     kind: &str,
     tier: &str,
+    origin: &str,
 ) -> Result<()> {
     db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)
-        SELECT ?1,?1,p.space,t.parent,c.space,?2,?3,?4,'','ready',t.child FROM tasks t JOIN threads p ON p.id=t.parent JOIN threads c ON c.id=t.child WHERE t.child=?5",params![key,kind,tier,text,target]).map_err(err)?;
+        SELECT ?1,?6,p.space,t.parent,c.space,?2,?3,?4,'','ready',t.child FROM tasks t JOIN threads p ON p.id=t.parent JOIN threads c ON c.id=t.child WHERE t.child=?5",params![key,kind,tier,text,target,origin]).map_err(err)?;
     Ok(())
 }
 impl Gate {
@@ -67,12 +71,33 @@ impl Gate {
         .map_err(err)?;
         Ok(())
     }
-    fn resume(&self, db: &Connection, fix: bool, text: &str) -> Result<()> {
+    fn resume(&self, db: &Connection, step: Step, text: &str) -> Result<()> {
         let key = uuid::Uuid::new_v4().to_string();
-        let (id, kind, tier, state, round) = if fix {
-            (&self.design, "fix", "design", "fixing", self.round)
-        } else {
-            (&self.review, "check", "review", "checking", self.round + 1)
+        let (id, kind, tier, state, round, origin) = match step {
+            Step::Fix => (
+                &self.design,
+                "fix",
+                "design",
+                "fixing",
+                self.round,
+                key.clone(),
+            ),
+            Step::Recheck => (
+                &self.review,
+                "check",
+                "review",
+                "checking",
+                self.round + 1,
+                key.clone(),
+            ),
+            Step::Retry(prior) => (
+                &self.review,
+                "check",
+                "review",
+                "checking",
+                self.round,
+                format!("retry:{prior}"),
+            ),
         };
         db.execute(
             "INSERT INTO task_continuations(request,child,prompt,delivery) VALUES(?1,?2,?3,?1)",
@@ -85,7 +110,7 @@ impl Gate {
         )
         .map_err(err)?;
         self.update(db, state, &key, round)?;
-        enqueue(db, &key, id, text, kind, tier)
+        enqueue(db, &key, id, text, kind, tier, &origin)
     }
     fn finish(
         &self,
@@ -102,25 +127,44 @@ impl Gate {
                 |r| r.get(0),
             )
             .map_err(err)?;
-        if self.state == "fixing" && status == "done" {
-            return self.resume(db, false, &prompt(&task, body));
-        }
-        let Some(mut card) = verdict(body).filter(|_| status == "done") else {
-            self.update(db, "unclear", key, self.round)?;
-            let message="설계 점검 결과를 확인할 수 없어 자동 진행을 멈췄습니다. 점검 대화를 확인해 주세요.";
-            db.execute(
-                "INSERT INTO messages(thread,role,body)VALUES(?,'error',?)",
-                params![parent, message],
-            )
-            .map_err(err)?;
-            return receipts::record(db, parent, &self.design, key, "failed", "design", message);
-        };
-        let state = if card["verdict"] == "pass" {
-            "passed"
-        } else if self.round >= 2 {
-            "decide"
+        let mut card = if self.state == "fixing" {
+            if status == "done" {
+                return self.resume(db, Step::Recheck, &prompt(&task, body));
+            }
+            let instruction: String = db
+                .query_row("SELECT text FROM bot_auto WHERE id=?", [key], |r| r.get(0))
+                .map_err(err)?;
+            let issues: Vec<Value> = instruction
+                .lines()
+                .last()
+                .and_then(|line| serde_json::from_str(line).ok())
+                .unwrap_or_default();
+            json!({"verdict":"fix","summary":"설계서는 완성됐지만 아래 지적 사항을 반영하는 중에 중단됐어요.","issues":issues})
+        } else if let Some(card) = (status == "done").then(|| parser::verdict(body)).flatten() {
+            card
         } else {
-            "fixing"
+            let original:Option<String> = db.query_row(
+                "SELECT text FROM bot_auto WHERE id=? AND kind='check' AND origin=id AND target=?",
+                params![key,self.review], |r|r.get(0),
+            ).optional().map_err(err)?;
+            if let Some(text) = original {
+                return self.resume(db, Step::Retry(key), &text);
+            }
+            unclear(body, status)
+        };
+        let state = match card["verdict"].as_str() {
+            Some("pass") => "passed",
+            Some("fix")
+                if self.state == "checking"
+                    && self.round < 2
+                    && card["issues"]
+                        .as_array()
+                        .is_some_and(|items| !items.is_empty()) =>
+            {
+                "fixing"
+            }
+            Some("fix") => "decide",
+            _ => "unclear",
         };
         let model: Option<String> = db
             .query_row(
@@ -138,9 +182,10 @@ impl Gate {
         card["design"] = json!(self.design);
         card["review"] = json!(self.review);
         db.execute(
-            "INSERT INTO messages(thread,role,body)VALUES(?,'assistant',?)",
+            "INSERT INTO messages(thread,role,request,body)VALUES(?,'assistant',?,?)",
             params![
                 parent,
+                key,
                 format!(
                     "```t2e-review\n{}\n```",
                     card.to_string().replace('`', "\\u0060")
@@ -149,7 +194,7 @@ impl Gate {
         )
         .map_err(err)?;
         if state == "fixing" {
-            return self.resume(db,true,&format!("구현하지 않고 다음 점검 사항을 반영해 설계를 다시 작성하세요. 동의하지 않는 항목은 이유를 적어 주세요.\n{}",card["issues"]));
+            return self.resume(db,Step::Fix,&format!("구현하지 않고 다음 점검 사항을 반영해 설계를 다시 작성하세요. 동의하지 않는 항목은 이유를 적어 주세요.\n{}",card["issues"]));
         }
         self.update(db, state, key, self.round)?;
         if state == "passed" {
@@ -194,5 +239,5 @@ pub(super) fn start(
     let review = delegation::create(db, parent, project, &text, &key)?;
     let id = review["id"].as_str().ok_or("Missing review conversation")?;
     db.execute("INSERT INTO bot_design_reviews(design,review,active,round,state)VALUES(?,?,?,1,'checking')",params![child,id,key]).map_err(err)?;
-    enqueue(db, &key, id, &text, "check", "review")
+    enqueue(db, &key, id, &text, "check", "review", &key)
 }

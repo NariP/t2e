@@ -20,6 +20,13 @@ export type Memory = {
   updatedAt: string;
 };
 export type Approval = {
+  code?: {
+    address: string;
+    length?: number | null;
+    expiresAt: number;
+    kind?: "secret" | "code";
+    fields?: { name: string; label: string; length?: number | null }[];
+  };
   id: string;
   kind: string;
   title: string;
@@ -40,6 +47,8 @@ export type ModelChoice = {
 };
 export type Session = {
   summaryOnly?: boolean;
+  loginCodeStatus?: string;
+  reporting?: boolean;
   runId?: string;
   followUps?: {
     message: Session["messages"][number];
@@ -81,6 +90,13 @@ export type Session = {
   messages: {
     author?: string;
     internal?: boolean;
+    reports?: {
+      title: string;
+      body: string;
+      child: string;
+      status?: string;
+      branch?: string | null;
+    }[];
     id: string;
     role: string;
     text: string;

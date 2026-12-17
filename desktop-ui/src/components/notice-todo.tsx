@@ -1,6 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
-import type { Notice } from "@/lib/inbox-store";
+import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
 import { OrganizationName } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
@@ -60,6 +60,7 @@ export function NoticeTodo({ notice }: { notice: Notice }) {
           id: notice.id,
           draft: { title: title.trim(), date, content },
         });
+        await refreshInbox();
         setSaved(entry);
       },
       (e) => {

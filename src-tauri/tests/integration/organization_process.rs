@@ -94,11 +94,14 @@ fn project_processes_reuse_the_thread_pty_keep_servers_and_reap_on_stop_and_drop
     });
     assert!(status(other)["sessions"].as_array().unwrap().is_empty());
     assert!(call(other, json!({"op":"stop","slot":"dev"})).is_err());
-    let server_pid = || {
+    let written = || {
         fs::read_to_string(repo.join("server.pid"))
-            .unwrap()
-            .parse::<i32>()
-            .unwrap()
+            .ok()
+            .and_then(|pid| pid.parse::<i32>().ok())
+    };
+    let server_pid = || {
+        until(|| written().is_some());
+        written().unwrap()
     };
     let first_pid = server_pid();
     let alive = |pid: i32| {

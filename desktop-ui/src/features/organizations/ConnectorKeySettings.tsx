@@ -13,7 +13,10 @@ import {
 import { useText } from "./language";
 import { updateDirectory, useDirectory } from "./store";
 
-export function ConnectorKeySettings(ref: BindingContext) {
+export function ConnectorKeySettings({
+  onSaved,
+  ...ref
+}: BindingContext & { onSaved?: () => void }) {
   const t = useText();
   const { directory, error } = useDirectory();
   const saved = directory?.connectorBindings?.find(
@@ -62,7 +65,10 @@ export function ConnectorKeySettings(ref: BindingContext) {
         e.preventDefault();
         fail(null);
         void updateDirectory((s) => bindConnector(s, ref, service, keyId || undefined))
-          .then(() => open(false))
+          .then(() => {
+            open(false);
+            onSaved?.();
+          })
           .catch(fail);
       }}
     >
@@ -109,7 +115,10 @@ export function ConnectorKeySettings(ref: BindingContext) {
           onClick={() => {
             fail(null);
             void updateDirectory((s) => forgetBinding(s, ref))
-              .then(() => open(false))
+              .then(() => {
+                open(false);
+                onSaved?.();
+              })
               .catch(fail);
           }}
         >

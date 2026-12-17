@@ -114,7 +114,7 @@ fn saved_logins(root: &Path, org: &str, origin: &str) -> Result<Vec<SavedLogin>>
         .collect())
 }
 
-fn labels(root: &Path, org: &str, origin: &str) -> Result<Value> {
+pub(crate) fn labels(root: &Path, org: &str, origin: &str) -> Result<Value> {
     let path = root.join("vault.sqlite");
     if !path.is_file() {
         return Ok(json!([]));

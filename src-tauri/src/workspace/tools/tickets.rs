@@ -52,7 +52,11 @@ fn costs_money(
     Ok(engines
         .iter()
         .find(|e| e["connector"] == args["connector"])
-        .is_none_or(|e| e["paid"] == true || e["ownServer"] != true))
+        .is_none_or(|e| {
+            e["paid"] == true
+                || e["ownServer"] != true
+                || (e["requiresAuth"] == true && e["account"].is_null())
+        }))
 }
 pub(super) fn generate(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let origin = Origin {

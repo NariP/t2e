@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { build, transformSync } from "esbuild";
+import { composerScenario } from "../../tests/desktop/composer-scenario.mjs";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -184,7 +185,15 @@ test("RemoteApp fills leading zeros and scrubs pairing credentials without losin
 
 const first = "aaaaaaaa-1111-4222-8333-444444444444";
 const second = "bbbbbbbb-1111-4222-8333-444444444444";
-async function paired(t: TestContext, full: boolean, writable: boolean, withBot = false) {
+async function paired(
+  t: TestContext,
+  full: boolean,
+  writable: boolean,
+  withBot = false,
+  generation = false,
+  login = false,
+  withDrawers = false,
+) {
   const view = mountDesktop(
     (await bundle).outputFiles[0].text,
     {},
@@ -214,6 +223,26 @@ async function paired(t: TestContext, full: boolean, writable: boolean, withBot 
     settingsHistory: [],
     context: "",
   };
+  if (login)
+    Object.assign(session, {
+      approvals: [
+        {
+          id: "login-code:phone",
+          kind: "loginCode",
+          title: "Example (문자) 인증번호",
+          details: "",
+          code: {
+            address: "https://fixture.test",
+            kind: "secret",
+            fields: [
+              { name: "앞", label: "First" },
+              { name: "뒤", label: "Second" },
+            ],
+            expiresAt: Date.now() + 300000,
+          },
+        },
+      ],
+    });
   const task = {
     ...session,
     id: "nested",
@@ -283,6 +312,26 @@ async function paired(t: TestContext, full: boolean, writable: boolean, withBot 
       if (args.operation === "decideNext") decisions.push(args.input.gateId);
       return result({ sessionId: "chat" });
     }
+    if (generation && command === "creative_action") {
+      assert.equal(args.request.organization, first);
+      assert.equal(args.request.op, "status");
+      return result([
+        {
+          id: "job",
+          thread: args.request.thread || "nested",
+          organization: first,
+          engine: "Engine",
+          model: "Model",
+          prompt: "Harbor",
+          state: "blocked",
+          saved: true,
+          title: "Task",
+          created: 1,
+        },
+      ]);
+    }
+    if (generation && command === "creative_index")
+      return result({ items: [], unavailable: [], total: 0 });
     if (command === "start_work") {
       sent.push(args);
       messages.push({
@@ -383,6 +432,14 @@ async function paired(t: TestContext, full: boolean, writable: boolean, withBot 
         ],
       });
     if (command === "answer_work") {
+      if (
+        args.approvalId === "login-code:phone" &&
+        args.allow &&
+        args.answers.loginCode === JSON.stringify(["7Q4X19", " a-! "])
+      ) {
+        decisions.push(args.sessionId);
+        Object.assign(session, { approvals: [], loginCodeStatus: "filled" });
+      }
       if (args.sessionId === "nested" && args.approvalId === "nested-request" && args.allow) {
         decisions.push(args.sessionId);
         task.approvals = [];
@@ -392,7 +449,40 @@ async function paired(t: TestContext, full: boolean, writable: boolean, withBot 
       if (isApproved) session.approvals = [];
       return result({});
     }
-    if (command === "inbox_state") return result({ items: [], sources: [] });
+    if (command === "today_overview" && !withDrawers)
+      return result({ openThreads: [], suggestions: [] });
+    if (command === "inbox_state" && !withDrawers) return result({ items: [], sources: [] });
+    if (command === "today_overview")
+      return result({
+        openThreads: [
+          {
+            id: "routine:a",
+            org: first,
+            sourceKind: "routine",
+            sourceId: "a",
+            routineId: "a",
+            sourceRef: "routine:#a",
+            title: "Phone reminder",
+          },
+        ],
+        suggestions: [],
+      });
+    if (command === "inbox_state")
+      return result({
+        items: [
+          {
+            id: "12",
+            org: first,
+            title: "Phone notice",
+            body: "Details",
+            timestamp: new Date().toISOString(),
+            service: "fixture",
+            important: true,
+            read: false,
+          },
+        ],
+        sources: [],
+      });
     return result([]);
   };
   w.phone();
@@ -420,6 +510,27 @@ function checkPhoneCommands(calls: Set<string>) {
   for (const command of calls)
     assert.match(rpc, new RegExp(`"${command}"\\s*(?:\\||=>|if )`), command);
 }
+
+test("login card is available on phone and can be answered from notifications", async (t) => {
+  const view = await paired(t, true, true, false, false, true);
+  const doc = view.doc;
+  await view.find(() => doc.querySelector(".login-code-card input"), "phone code card");
+  await view.click("메뉴 열기");
+  await view.click("알림함");
+  const input = await view.find(
+    () => doc.querySelector(".notification-inbox .login-code-card input"),
+    "notification code",
+  );
+  input.value = "7Q4X19";
+  const secondInput = doc.querySelectorAll(".notification-inbox .login-code-card input")[1];
+  secondInput.value = " a-! ";
+  secondInput.dispatchEvent(
+    new doc.defaultView.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+  );
+  await view.find(() => view.decisions.includes("desktop"), "phone answer");
+  await view.find(() => !doc.querySelector(".login-code-card"), "card removed");
+  assert.ok(view.frames.every((frame) => !frame.includes("7Q4X19")));
+});
 
 test("phone keeps a draft after 403 and unpairs after 401", async (t) => {
   const view = await paired(t, true, true);
@@ -791,5 +902,75 @@ test("Cloud Build on a phone sends a ticket only after explicit confirmation", a
       assert.deepEqual(writes[1], { org: "work", accountId: "cloud", ticket: "one-use" });
     } else assert.deepEqual(writes, []);
     checkPhoneCommands(calls);
+  }
+});
+
+test("phone shares the composer submission contract with modified Enter", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "paired");
+  await view.click("승인·답변");
+  await view.find(() => !view.doc.body.textContent.includes("Approve?"), "approval");
+  const box = view.doc.querySelector(".remote-compose-dock textarea");
+  await composerScenario(view, box, () => view.sent.map((entry) => entry.prompt), true);
+});
+
+test("read-only phone shows the warning badge, progress and full panel without actions", async (t) => {
+  const view = await paired(t, false, false, true, true);
+  const trigger = await view.find(
+    () => view.doc.querySelector('button[aria-label="제작, 확인 필요 1"]'),
+    "production",
+  );
+  assert.equal(trigger.querySelector(".count-badge").dataset.tone, "warning");
+  trigger.click();
+  await view.find(
+    () => view.doc.querySelector(".production-drawer")?.textContent.includes("Harbor"),
+    "items",
+  );
+  assert.ok(!view.doc.body.textContent.includes("결과 다시 확인"));
+  await view.click("전체 보기");
+  await view.find(
+    () => view.doc.querySelector(".generation-panel")?.textContent.includes("Harbor"),
+    "phone panel",
+  );
+  assert.ok(!view.doc.querySelector(".generation-progress article > div button"));
+  checkPhoneCommands(view.calls);
+});
+
+test("Today on a phone uses both drawers and respects read-only devices", async (t) => {
+  for (const writable of [false, true]) {
+    const view = await paired(t, true, writable, false, false, false, true);
+    await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+    const bar = view.doc.querySelector(".remote-compose-dock .today-briefing-bar");
+    assert.ok(bar);
+    await view.find(() => bar.textContent === "알림1할 일1", "phone counts");
+    await view.click("메뉴 열기");
+    const badge = await view.find(
+      () => view.doc.querySelector(".remote-drawer .important-notice-badge"),
+      "phone Today badge",
+    );
+    assert.equal(badge.textContent, "1");
+    badge.closest("button").click();
+    await view.find(
+      () =>
+        !view.doc.querySelector(".remote-drawer") &&
+        view.doc.activeElement?.getAttribute("aria-label") === "메뉴 열기",
+      "closed menu and restored focus",
+    );
+    assert.ok(!view.doc.querySelector(".composer-drawer"));
+    await view.click("알림 열기");
+    const notices = await view.find(
+      () => view.doc.querySelector('.composer-drawer[aria-label="알림"]'),
+      "notices",
+    );
+    assert.match(notices.textContent, /Phone notice/);
+    assert.equal(!!notices.querySelector('[aria-label="읽음으로 표시"]'), writable);
+    assert.equal(notices.textContent.includes("모두 읽음"), writable);
+    await view.click("할 일 열기");
+    const tasks = await view.find(
+      () => view.doc.querySelector('.composer-drawer[aria-label="할 일"]'),
+      "tasks",
+    );
+    assert.match(tasks.textContent, /Phone reminder/);
+    assert.equal(!!tasks.querySelector('[aria-label="Phone reminder 완료"]'), writable);
   }
 });

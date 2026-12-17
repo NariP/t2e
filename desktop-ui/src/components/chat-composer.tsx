@@ -1,0 +1,210 @@
+import { useAutoGrow } from "@/lib/use-auto-grow";
+import type { Session } from "@/lib/workspace";
+import { ArrowUp, Plus, Square } from "lucide-react";
+import type { ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react";
+import { BotTierButton } from "./bot-tier-button";
+import type { useComposerAttachments } from "./composer-attachments";
+import { ComposerTools } from "./composer-tools";
+import { ContextIndicator } from "./context-indicator";
+import type { useFollowupComposer } from "./followup-composer";
+import { FollowupControls } from "./followup-controls";
+import { ModelSettings } from "./model-settings";
+import { PermissionControl } from "./permission-control";
+import { ProviderProfileSelect } from "./provider-profile-select";
+import type { useSlashLauncher } from "./slash-launcher";
+import { Button } from "./ui/button";
+import { Textarea } from "./ui/input";
+import { VoiceInput } from "./voice-input";
+
+type Tools = {
+  attachmentOnly?: boolean;
+  attachmentDisabled?: boolean;
+  permission?: ComponentProps<typeof PermissionControl>;
+  runner: ComponentProps<typeof ProviderProfileSelect> | { control: ReactNode };
+  context?: Session;
+  model: ComponentProps<typeof ModelSettings> | { tier: ComponentProps<typeof BotTierButton> };
+  voice: Pick<ComponentProps<typeof VoiceInput>, "scope" | "onActiveChange" | "disabled">;
+};
+
+type Actions = {
+  running: boolean;
+  busy: boolean;
+  sendDisabled?: boolean;
+  sendLabel: string;
+  sendSize?: number;
+  stopDisabled?: boolean;
+  stopSize?: number;
+  stopFill?: string;
+  className?: string;
+  onStop: () => void;
+};
+
+type Props = {
+  formRef: RefObject<HTMLFormElement | null>;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  className: string;
+  toolbarClass: string;
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  deferSend?: (form: HTMLFormElement) => void;
+  voiceActive: boolean;
+  readOnly?: boolean;
+  modifiedEnter?: boolean;
+  ignoreDrop?: boolean;
+  editor: ReturnType<typeof useFollowupComposer>;
+  attachment: ReturnType<typeof useComposerAttachments>;
+  slash?: Pick<ReturnType<typeof useSlashLauncher>, "menu" | "inputProps" | "onKeyDown">;
+  header?: ReactNode;
+  beforeFiles?: ReactNode;
+  afterFiles?: ReactNode;
+  tools: Tools;
+  actions: Actions;
+};
+
+function SendAction({
+  actions,
+  hasDraft,
+  blocked,
+}: { actions: Actions; hasDraft: boolean; blocked: boolean }) {
+  if (actions.running && hasDraft) return <FollowupControls disabled={blocked} />;
+  if (actions.running)
+    return (
+      <Button
+        type="button"
+        className={actions.className}
+        disabled={actions.stopDisabled}
+        aria-label="작업 중단"
+        onClick={actions.onStop}
+      >
+        <Square size={actions.stopSize ?? 12} fill={actions.stopFill ?? "none"} />
+      </Button>
+    );
+  return (
+    <Button
+      type="submit"
+      className={actions.className}
+      aria-label={actions.sendLabel}
+      disabled={blocked || !hasDraft || actions.sendDisabled}
+    >
+      <ArrowUp size={actions.sendSize ?? 17} />
+    </Button>
+  );
+}
+
+function ToolRow({ tools, pick }: { tools: Tools; pick: () => void }) {
+  return (
+    <>
+      {tools.attachmentOnly ? (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          type="button"
+          className="composer-tools-trigger"
+          aria-label="파일 첨부"
+          disabled={tools.attachmentDisabled}
+          onClick={pick}
+        >
+          <Plus size={18} />
+        </Button>
+      ) : (
+        <ComposerTools onAttach={pick} />
+      )}
+      {tools.permission && <PermissionControl {...tools.permission} />}
+      {"control" in tools.runner ? (
+        tools.runner.control
+      ) : (
+        <ProviderProfileSelect {...tools.runner} />
+      )}
+      <fieldset data-block="div" className="composer-model-group" aria-label="컨텍스트와 모델">
+        <ContextIndicator session={tools.context} />
+        {"tier" in tools.model ? (
+          <BotTierButton {...tools.model.tier} />
+        ) : (
+          <ModelSettings compact {...tools.model} />
+        )}
+      </fieldset>
+    </>
+  );
+}
+
+export function ChatComposer(props: Props) {
+  const { editor, attachment, slash, actions, tools, value, inputRef } = props;
+  const draft = editor.value ?? value;
+  useAutoGrow(inputRef, draft);
+  const hasDraft = !!value.trim() || attachment.files.length > 0;
+  const blocked = !!props.readOnly || props.voiceActive || actions.busy || attachment.loading;
+  const canDrop = !editor.editing && !props.ignoreDrop && !props.readOnly;
+  function submit(form: HTMLFormElement) {
+    if (props.voiceActive || props.readOnly) return;
+    if (editor.editing) return void editor.save();
+    if (!hasDraft || blocked) return;
+    if (!actions.running && props.deferSend) return props.deferSend(form);
+    props.onSend();
+  }
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (editor.editing && event.key === "Escape") {
+      event.preventDefault();
+      editor.cancel();
+      return;
+    }
+    if (!editor.editing && slash?.onKeyDown(event)) return;
+    const sendKey = props.modifiedEnter ? event.metaKey || event.ctrlKey : !event.shiftKey;
+    if (event.key !== "Enter" || !sendKey) return;
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
+  return (
+    <form
+      ref={props.formRef}
+      data-slot="chat-composer"
+      className={`${props.className} ${attachment.dragging ? "attachment-dragging" : ""}`}
+      {...(canDrop ? attachment.events : {})}
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit(e.currentTarget);
+      }}
+    >
+      {props.header}
+      {editor.editing ? (
+        editor.header
+      ) : (
+        <>
+          {props.beforeFiles}
+          {attachment.picker}
+          {attachment.preview}
+          {slash?.menu}
+          {props.afterFiles}
+        </>
+      )}
+      <Textarea
+        bare
+        ref={inputRef}
+        {...slash?.inputProps}
+        aria-label={props.label}
+        placeholder={props.placeholder}
+        value={draft}
+        disabled={props.readOnly || editor.busy || props.voiceActive}
+        maxLength={editor.editing ? 50000 : undefined}
+        enterKeyHint={props.modifiedEnter ? "enter" : undefined}
+        onChange={(e) => {
+          if (editor.editing) editor.change(e.target.value);
+          else props.onChange(e.target.value);
+        }}
+        onKeyDown={onKeyDown}
+      />
+      {editor.editing ? (
+        editor.actions
+      ) : (
+        <div className={`${props.toolbarClass} compact-composebar`}>
+          <ToolRow tools={tools} pick={attachment.pick} />
+          <VoiceInput {...tools.voice} value={value} onChange={props.onChange} />
+          <SendAction actions={actions} blocked={blocked} hasDraft={hasDraft} />
+        </div>
+      )}
+    </form>
+  );
+}

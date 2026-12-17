@@ -356,12 +356,15 @@ fn delegated_projects_obey_org_and_three_job_limit_and_report_to_origin() {
         text: "Prepare report".into(),
     };
     turn(&mut db, &run, |_| Ok("Report ready".into())).unwrap();
-    assert!(
-        lookup(&db, json!({"kind":"messages","id":parent}))[0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Report ready")
-    );
+    let report = crate::today::bots::autonomy::claim(&mut db)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.turn.id, parent);
+    turn(&mut db, &report.turn, |_| Ok("Summary".into())).unwrap();
+    let page = lookup(&db, json!({"kind":"messageFeed","id":parent}));
+    assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(page["messages"][0]["text"], "Summary");
+    assert_eq!(page["messages"][0]["reports"][0]["body"], "Report ready");
     assert!(delegate(&mut db, &project, "fourth").is_ok());
     assert_eq!(
         lookup(&db, json!({"kind":"relations","id":parent}))

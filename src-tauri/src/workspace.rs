@@ -634,6 +634,7 @@ impl TurnRuntime for tauri::Wry {
         options: Options,
         turn: &Turn,
     ) -> Result<String, String> {
+        crate::jobs::start_wakes(app, root);
         let _guard = crate::storage::local_work(app);
         execute(root, ctx, options, app, turn)
     }
@@ -746,7 +747,7 @@ pub(crate) fn thread_lock(root: &Path, id: &str) -> Result<std::fs::File, String
         .map_err(|e| e.to_string())?;
     Ok(lock)
 }
-fn schedule_drain<R: TurnRuntime>(app: &tauri::AppHandle<R>, thread: String) {
+pub(crate) fn schedule_drain<R: TurnRuntime>(app: &tauri::AppHandle<R>, thread: String) {
     use tauri::Manager;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {

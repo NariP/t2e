@@ -27,6 +27,7 @@ type Thread = {
   botId: string | null;
   status: string | null;
   runId?: string;
+  loginCodeStatus?: string;
   settingsHistory?: Session["settingsHistory"];
   updatedAt: string | null;
   permission: "allow" | "ask" | "risky";
@@ -53,7 +54,7 @@ type NativeBot = {
 };
 type PendingDecision = DecisionRow & {
   thread: string;
-  options?: { operation?: unknown } | null;
+  options?: { operation?: unknown; code?: Session["approvals"][number]["code"] } | null;
 };
 type Index = {
   suggestionKey?: number;
@@ -63,6 +64,7 @@ type Index = {
   approvals?: PendingDecision[];
 };
 type Page = {
+  reporting?: boolean;
   cursor: { message: number; edit: number };
   more: boolean;
   messages: {
@@ -71,6 +73,7 @@ type Page = {
     text: string;
     request?: string | null;
     internal?: boolean;
+    reports?: Message["reports"];
     attachments?: Session["messages"][number]["attachments"];
   }[];
   context?: {
@@ -172,6 +175,7 @@ function session(
     kind: sessionKind(row.spaceKind, botId),
     status: taskStatus[row.status ?? ""] ?? row.status ?? "idle",
     runId: row.runId,
+    loginCodeStatus: row.loginCodeStatus,
     updatedAt: row.updatedAt ?? "",
     permissionMode: permissionMode(row.permission),
     summaryOnly: true,
@@ -247,6 +251,8 @@ function approvalText(kind: string, prompt: string) {
   return { title, details: rest.join("\n").trim() };
 }
 function toApproval(d: PendingDecision): Session["approvals"][number] {
+  if (d.kind === "loginCode")
+    return { id: d.id, kind: d.kind, title: d.prompt, details: "", code: d.options?.code };
   const classified = d.kind === "approval" ? classifiedPrompt(d.prompt, d.options) : null;
   const questions = decisionQuestions(d);
   return {
@@ -326,7 +332,8 @@ async function readDetail(
         input_tokens: meter.input,
       }
     : null;
-  const controlVersion = JSON.stringify([usage, followUps, approvals, activities]);
+  const reporting = firstPage.reporting;
+  const controlVersion = JSON.stringify([reporting, usage, followUps, approvals, activities]);
   let cursor = page.cursor;
   const chunks = [page.messages];
   while (page.more && page.messages.length) {
@@ -350,6 +357,7 @@ async function readDetail(
         old.role === row.role &&
         old.request === request &&
         old.internal === row.internal &&
+        JSON.stringify(old.reports) === JSON.stringify(row.reports ?? undefined) &&
         JSON.stringify(old.attachments) === JSON.stringify(attachments)
       )
         continue;
@@ -358,6 +366,7 @@ async function readDetail(
         role: row.role,
         text: row.text,
         internal: row.internal,
+        reports: row.reports ?? undefined,
         request,
         attachments,
       };
@@ -373,7 +382,7 @@ async function readDetail(
   history.controls = controlVersion;
   return {
     id,
-    metadata: { ...metadata, followUps, approvals, activities, usage },
+    metadata: { ...metadata, reporting, followUps, approvals, activities, usage },
     reset: !prior,
     messageCount: history.messages.length,
     messages: [...changes].map(([index, message]) => ({ index, message })),

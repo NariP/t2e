@@ -86,7 +86,7 @@ function sharedMedia(text: string, projectId: string, sessionId?: string) {
       embedded ? "image" : undefined,
       sessionId,
     );
-    if (item) rows.push({ item, embedded });
+    if (item) rows.push({ item: { ...item, sessionId }, embedded });
   }
   return rows;
 }
@@ -112,6 +112,7 @@ export function conversationMedia(data: Workspace): MediaItem[] {
         rows.set(id, {
           id,
           projectId: project.id,
+          sessionId: session.id,
           attachmentId: file.id,
           name: file.name,
           kind: kind as MediaKind,

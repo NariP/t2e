@@ -49,7 +49,8 @@ export async function runCodex(host: RunHost) {
     emit({ type: "diagnostic", text: String(data).slice(-2000) }),
   );
   child.on("error", (err) => finish("failed", err.message));
-  child.on("exit", () => {
+  child.on("exit", (code, signal) => {
+    const killed = !!signal || !code || code >= 128;
     for (const r of requests.values()) {
       clearTimeout(r.timer);
       r.reject(new Error("Codex 실행기가 종료되었습니다."));
@@ -58,6 +59,7 @@ export async function runCodex(host: RunHost) {
       finish(
         host.stopped ? "stopped" : "failed",
         "Codex 실행기가 완료 결과 없이 종료되었습니다.",
+        killed && !host.stopped ? "execution_interrupted" : undefined,
       );
   });
   async function codexSkillInputs(prompt: string){

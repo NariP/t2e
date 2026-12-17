@@ -1,4 +1,5 @@
 import { IntegrationDialog, SearchDialog, TaskDialog } from "@/app/dialogs";
+import { usePageLinks } from "@/app/navigation";
 import { TasksPage, UsageHistory, UsageInfo } from "@/app/pages";
 import { NotificationInbox, ProviderBalances, SubscriptionLimits } from "@/app/panels";
 import { EnergyPopover } from "@/components/energy-control";
@@ -89,7 +90,6 @@ import { panelRegistry } from "@/app/panel-registry";
 import {
   BotsPanel,
   ConnectorPanel,
-  CreativePanel,
   DeploymentDashboard,
   ProjectDesk,
   ProviderPanel,
@@ -257,20 +257,7 @@ export default function App() {
       setHide({ on: !hide.on });
     }
   });
-  useWindowEvent("hashchange", () => {
-    const target = location.hash.slice(1);
-    if (target === "browser") openPanel("browser");
-    else if (target === "today" || target === "home") setPage("home");
-    else if (target === "connections") setPage("connections");
-    else {
-      const next = nav.find((item) => item.id === target);
-      if (next) setPage(next.id);
-    }
-  });
-  useEffect(() => {
-    const next = page === "home" ? "today" : page;
-    if (location.hash.slice(1) !== next) history.replaceState(history.state, "", `#${next}`);
-  }, [page]);
+  usePageLinks(page, setPage, openPanel);
   const navigate = (next: Page, service?: string) => {
     if (next === "connections") setSettingsTab("general");
     if (next === "bots") setBotId("");
@@ -291,6 +278,11 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
   signals.navigate.useOn((id) => {
+    if (id === "studio") {
+      navigate("home");
+      openPanel("create");
+      return;
+    }
     if (nav.some((n) => n.id === id)) navigate(id as Page);
   });
   signals.remoteSettings.useOn(() => {
@@ -310,7 +302,10 @@ export default function App() {
     const session = data.sessions.find((s) => s.id === target.sessionId);
     if (!session) return;
     const project = data.projects.find((p) => p.id === session.projectId);
-    if (project?.assistant) {
+    if (session.kind === "bot-chat" && session.botId) {
+      setBotId(session.botId);
+      setPage("bots");
+    } else if (project?.assistant) {
       setPage("home");
       setTimeout(() => signals.assistantResume.send({ sessionId: session.id }), 0);
     } else {
@@ -757,7 +752,7 @@ export default function App() {
               </div>
             </div>
 
-            {["vault", "connectors", "inbox", "studio"].includes(page) && (
+            {["vault", "connectors", "inbox"].includes(page) && (
               <OrganizationTagSelect
                 allowAll
                 value={org}
@@ -896,7 +891,6 @@ export default function App() {
             {page === "inbox" && (
               <NotificationInbox org={org} onVault={() => navigate("providers")} />
             )}
-            {page === "studio" && <CreativePanel org={org} />}
             {page === "connections" && <SettingsPanel initialTab={settingsTab} />}
           </main>
         </div>

@@ -30,13 +30,12 @@ pub(super) fn overview(db: &Connection, id: &str, org: &str, projects: &[String]
         SELECT id,name,org FROM spaces WHERE kind='project' AND connected=1 AND org=?1
         AND (?2='[]' OR id IN (SELECT value FROM json_each(?2)))
     ), recent AS (
-        SELECT c.id,c.title,k.state,a.id AS project,a.name,
-        (SELECT m.id FROM messages m WHERE m.thread=c.id AND m.role='assistant' ORDER BY m.id DESC LIMIT 1) AS reply
+        SELECT c.id,c.title,k.state,a.id AS project,a.name
         FROM tasks k JOIN threads p ON p.id=k.parent JOIN threads c ON c.id=k.child JOIN allowed a ON a.id=c.space
         WHERE p.space=?3 ORDER BY coalesce((SELECT max(id) FROM messages WHERE thread=c.id),0) DESC,k.rowid DESC LIMIT 10
     )
     SELECT json_object('projects',(SELECT json_group_array(json_object('id',id,'name',name,'org',org)) FROM (SELECT * FROM allowed ORDER BY name,id LIMIT 60)),
-    'recentTasks',(SELECT json_group_array(json_object('sessionId',r.id,'projectId',r.project,'project',r.name,'title',r.title,'status',r.state,'lastReply',substr(m.body,1,160))) FROM recent r LEFT JOIN messages m ON m.id=r.reply))").map_err(err)?;
+    'recentTasks',(SELECT json_group_array(json_object('sessionId',r.id,'projectId',r.project,'project',r.name,'title',r.title,'status',r.state)) FROM recent r))").map_err(err)?;
     let raw: String = query
         .query_row(params![org, scope, id], |r| r.get(0))
         .map_err(err)?;

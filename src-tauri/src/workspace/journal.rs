@@ -152,7 +152,7 @@ fn message_source(source: Option<i64>, reference: Option<&str>) -> Result<Option
 fn validate_source(db: &Connection, source: i64, org: &str, project: Option<&str>) -> Result<()> {
     let allowed:bool=db.query_row(
         "SELECT EXISTS(SELECT 1 FROM messages m JOIN threads t ON m.thread=t.id JOIN spaces s ON t.space=s.id
-         WHERE m.id=?1 AND (s.org=?2 OR s.id='today') AND (s.kind<>'project' OR s.id=?3))",
+         WHERE m.id=?1 AND m.internal=0 AND (s.org=?2 OR s.id='today') AND (s.kind<>'project' OR s.id=?3))",
         params![source,org,project],|r|r.get(0)).map_err(error)?;
     if !allowed {
         return Err("The source message belongs to another workspace.".into());

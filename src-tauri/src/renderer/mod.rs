@@ -1,5 +1,4 @@
 pub mod catalog;
-pub mod comfy;
 pub mod deployment;
 pub mod discovery;
 pub mod feedback;

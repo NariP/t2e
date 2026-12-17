@@ -8,7 +8,7 @@ for (const [name, width, inset] of [
   ["bot-tasks", "780px", "16px"],
 ]) {
   const css = readFileSync(
-    new URL(`../src/components/${name}-popover.css`, import.meta.url),
+    new URL("../src/components/composer-strip.css", import.meta.url),
     "utf8",
   );
   const { window } = new JSDOM(`
@@ -17,7 +17,7 @@ for (const [name, width, inset] of [
       .shadow-xs { box-shadow: 0 1px 2px var(--border); }
       ${css}
     </style>
-    <div class="${name}-bar">
+    <div class="composer-strip ${name}-bar">
       <button class="rounded-md shadow-xs" aria-expanded="false">
         <span>Label</span><svg></svg>
       </button>

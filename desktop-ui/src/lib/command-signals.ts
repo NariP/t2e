@@ -69,7 +69,7 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
     { topic: "vaultChange", when: (args) => args.decision === "register" },
   ],
   provider_save: records("providers"),
-  provider_submit: records("api-jobs"),
+  creative_action: [{ topic: "workspaceChange", when: (args) => request(args).op !== "status" }],
   inbox_todo: records("journal", (args) => Boolean(args.draft)),
   inbox_action: [
     {

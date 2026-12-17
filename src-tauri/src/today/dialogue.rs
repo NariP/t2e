@@ -447,7 +447,7 @@ pub fn build_continue_in_project_handoff(
     }
     let mut messages = tx
         .prepare(
-            "SELECT id,role,body FROM messages WHERE thread=?1 AND role IN ('user','assistant')
+            "SELECT id,role,body FROM messages WHERE thread=?1 AND internal=0 AND role IN ('user','assistant')
          AND trim(body)<>'' AND (?2='[]' OR id IN (SELECT value FROM json_each(?2)))
          ORDER BY id DESC LIMIT 8",
         )

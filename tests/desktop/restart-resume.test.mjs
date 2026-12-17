@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { openConversation, seedConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
@@ -63,4 +64,56 @@ test("a resumed run that cannot start says why", async (t) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.ok(texts.includes("이어서 시작하지 못했어요: runner missing"));
+});
+
+test("an uncertain delivery offers one explicit continuation without replaying the original request", async (t) => {
+  const app = await openApp(t, { language: "ko" });
+  const thread = await seed(app, "Interrupted report", "interrupted");
+  await app.backend.invoke("fixture_quit_mid_run", { thread: thread.id, minutesAgo: 1 });
+  const request = `quit-${thread.id}`;
+  const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
+  try {
+    const job = {
+      id: request,
+      scope: thread.id,
+      kind: "run",
+      payload: { runner: "codex" },
+      fingerprint: "test",
+      state: "uncertain",
+      dependencies: [],
+      revision: 2,
+      nextAt: 0,
+      leaseUntil: 0,
+      result: { reason: "execution_interrupted" },
+      notificationId: "test",
+      notified: false,
+    };
+    db.prepare("INSERT INTO run_jobs(id,thread,record) VALUES(?,?,?)").run(
+      request,
+      thread.id,
+      JSON.stringify(job),
+    );
+  } finally {
+    db.close();
+  }
+  const view = await app.restart();
+  await openConversation(view, "Interrupted report");
+  await view.find(
+    () => view.doc.body.textContent.includes("실행이 중단됐어요"),
+    "interruption notice",
+  );
+  const before = await feed(app, thread.id);
+  assert.ok(!before.includes(NOTE));
+  assert.ok(!before.includes("Resumed work finished"));
+  const button = view.doc.querySelector(".system-notice-body .chat-next button");
+  assert.equal(button?.textContent, "이어서 진행");
+  button.click();
+  button.click();
+  await view.find(
+    () => view.doc.body.textContent.includes("Local runner response"),
+    "continued work",
+  );
+  const after = await feed(app, thread.id);
+  assert.equal(after.filter((text) => text.startsWith("중단된 작업")).length, 1);
+  assert.equal(after.filter((text) => text === "Render the report").length, 1);
 });

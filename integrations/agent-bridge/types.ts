@@ -74,7 +74,7 @@ export interface SubagentEvent extends BridgeEvent {
   status: 'running' | 'completed' | 'failed' | 'cancelled';
 }
 export type Emit = (event: BridgeEvent) => void;
-export type Finish = (status: 'completed' | 'failed' | 'stopped', error?: string) => void;
+export type Finish = (status: 'completed' | 'failed' | 'stopped', error?: string, reason?: 'execution_interrupted') => void;
 
 export interface TaskOutcome {
   status: 'completed' | 'incomplete' | 'needs_input';

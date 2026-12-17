@@ -140,7 +140,7 @@ fn propose(ctx: &Context, args: &Value) -> Result<Value> {
             .ok_or("messageIds must be message IDs from conversation_history.")?;
         let user: bool = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND thread=? AND role='user')",
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND thread=? AND internal=0 AND role='user')",
                 params![id, thread],
                 |r| r.get(0),
             )
@@ -210,7 +210,7 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
         user_turn(&tx, thread)?;
         let n=tx.execute("UPDATE soul_change_notice SET acknowledged=1
             WHERE id=? AND bot=? AND org=? AND acknowledged=0 AND EXISTS(
-                SELECT 1 FROM messages m WHERE m.thread=? AND m.request=? AND m.role='user' AND m.id>soul_change_notice.message)",
+                SELECT 1 FROM messages m WHERE m.thread=? AND m.request=? AND m.internal=0 AND m.role='user' AND m.id>soul_change_notice.message)",
             params![id.as_i64().ok_or("Choose a notice id.")?,bot,org,thread,current_request(&tx,thread)?]).map_err(error)?;
         if n != 1 {
             return Err("Choose a pending notice from a later user turn.".into());

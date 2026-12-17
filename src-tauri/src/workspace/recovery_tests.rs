@@ -353,7 +353,13 @@ fn restarted_delegation_keeps_its_root_through_retry_and_reports_once() {
         )
         .unwrap();
     assert_eq!(status, ("done".into(), true));
-    let reports: i64 = db.query_row("SELECT count(*) FROM messages WHERE thread='parent' AND role='assistant' AND body LIKE '%Analysis complete%'",[],|r|r.get(0)).unwrap();
+    let reports: i64 = db
+        .query_row(
+            "SELECT count(*) FROM bot_receipts WHERE parent='parent' AND body='Analysis complete'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert_eq!(reports, 1);
 }
 

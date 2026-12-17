@@ -73,7 +73,7 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let message: Option<i64> = ctx
         .db
         .query_row(
-            "SELECT max(id) FROM messages WHERE thread=? AND role='user'",
+            "SELECT max(id) FROM messages WHERE thread=? AND internal=0 AND role='user'",
             [ctx.thread],
             |r| r.get(0),
         )
@@ -222,14 +222,14 @@ WITH visible_spaces AS (
     SELECT m.id,t.title topic,m.body FROM turns a JOIN threads t ON t.id=a.thread
     JOIN visible_spaces s ON s.id=t.space
     JOIN messages m ON m.thread=t.id AND (m.id=a.id OR m.request=a.request)
-    WHERE t.archived=0 AND m.role IN ('user','assistant') AND (?2 IS NULL OR s.id=?2)
+    WHERE t.archived=0 AND m.internal=0 AND m.role IN ('user','assistant') AND (?2 IS NULL OR s.id=?2)
         AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.source=m.id)
     GROUP BY m.id
 ), entries AS (
     SELECT n.topic,n.title,n.body,n.id journal_id,n.source message_id,m.body message_body
     FROM notes n LEFT JOIN messages m ON m.id=n.source
     LEFT JOIN threads t ON t.id=m.thread LEFT JOIN visible_spaces s ON s.id=t.space
-    WHERE n.source IS NULL OR (s.id IS NOT NULL AND t.archived=0 AND m.role IN ('user','assistant'))
+    WHERE n.source IS NULL OR (s.id IS NOT NULL AND t.archived=0 AND m.internal=0 AND m.role IN ('user','assistant'))
     UNION ALL
     SELECT topic,'','',NULL,id,body FROM conversation
 )

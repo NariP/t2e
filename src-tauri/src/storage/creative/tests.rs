@@ -141,7 +141,7 @@ fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_
         sync::{Arc, Mutex},
     };
     let (_dir, root, db) = without_studio();
-    assert!(index(&root, "personal", "", 0).is_err());
+    assert!(index(&root, "personal", "", 0).is_ok());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let home = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -315,11 +315,11 @@ fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_
 
 #[test]
 fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_queued() {
-    let (_dir, root, db) = fresh();
+    let (_dir, root, db) = without_studio();
     let manifest = music_manifest();
     let source=crate::artifacts::handle(&root.0,json!({"op":"install","origin":"local:mureka","context":{"organization":"personal"},"bundle":{"manifest":manifest,"files":{}}})).unwrap();
     let id = source["id"].as_str().unwrap();
-    root.write("organizations",&json!({"organizations":[{"id":"personal"}],"connectorBindings":[{"organization":"personal","connectorId":id,"service":"mureka","origin":"https://api.mureka.ai","keyId":"account"}],"accounts":[{"id":"account","scope":["personal"],"service":"mureka"}]})).unwrap();
+
     let options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let call = |action: &str, args: Value| {
@@ -338,7 +338,7 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
     };
     let made = call(
         "generate",
-        json!({"connector":id,"account":"account","kind":"audio","model":"auto","prompt":"River at dawn","ratio":"1:1","duration":6,"resolution":"720p"}),
+        json!({"connector":id,"kind":"audio","model":"auto","prompt":"River at dawn","ratio":"1:1","duration":6,"resolution":"720p"}),
     );
     let ticket = made["ticket"]
         .as_str()
@@ -351,6 +351,15 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
     assert!(card["warnings"][0].as_str().unwrap().contains("유료"));
     assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
     assert_eq!(call("generation_status", json!({}))["jobs"], json!([]));
+    assert_eq!(card["generationKey"]["connectorId"], id);
+    assert!(crate::tickets::commit(
+        &root.0,
+        &crate::organizations::process::Processes::default(),
+        &ticket
+    )
+    .is_err());
+    assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
+    root.write("organizations",&json!({"organizations":[{"id":"personal"}],"connectorBindings":[{"organization":"personal","connectorId":id,"service":"mureka","origin":"https://api.mureka.ai","keyId":"account"}],"accounts":[{"id":"account","scope":["personal"],"service":"mureka"}]})).unwrap();
     let done = crate::tickets::commit(
         &root.0,
         &crate::organizations::process::Processes::default(),
@@ -374,4 +383,55 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
     let second = other["ticket"].as_str().unwrap().to_owned();
     crate::tickets::cancel(&root.0, &second).unwrap();
     assert_eq!(queue::due(&db, i64::MAX / 2).unwrap().len(), 1);
+}
+
+#[test]
+fn panel_keeps_history_and_scopes_actions_to_visible_jobs() {
+    let (_dir, root, db) = without_studio();
+    prepare(&db).unwrap();
+    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a2','a','Second')")
+        .unwrap();
+    for (id, thread, state) in [
+        ("a", "a1", "queued"),
+        ("b", "a2", "failed"),
+        ("c", "a2", "blocked"),
+        ("d", "a1", "done"),
+        ("e", "b1", "queued"),
+    ] {
+        db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created,remote) VALUES(?,?,'personal',?,?,1,1,'saved')",params![id,thread,state,json!({"prompt":id,"model":"test","connector":"missing"}).to_string()]).unwrap();
+    }
+    let act = |op: &str, id: &str| {
+        handle(
+            &root,
+            serde_json::from_value(json!({"op":op,"organization":"personal","id":id})).unwrap(),
+        )
+    };
+    let list = |thread: Option<&str>| {
+        handle(
+            &root,
+            serde_json::from_value(
+                json!({"op":"status","organization":"personal","thread":thread}),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(list(None).as_array().unwrap().len(), 3);
+    assert_eq!(list(Some("a1"))[0]["prompt"], "a");
+    assert_eq!(list(Some("a1")).as_array().unwrap().len(), 1);
+    assert!(act("retry", "b").is_err());
+    assert!(act("cancel", "e").is_err());
+    act("acknowledge", "b").unwrap();
+    act("cancel", "a").unwrap();
+    act("retry", "c").unwrap();
+    assert_eq!(list(None).as_array().unwrap().len(), 1);
+    assert_eq!(list(None)[0]["state"], "polling");
+    assert!(act("cancel", "c").is_err());
+    assert_eq!(history(&root, "personal").unwrap().len(), 4);
+    root.write(
+        "preferences",
+        &json!({"privacy":{"enabled":true,"bots":["a"]}}),
+    )
+    .unwrap();
+    assert_eq!(list(None), json!([]));
 }

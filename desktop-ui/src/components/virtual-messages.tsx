@@ -45,6 +45,7 @@ import { InquiryProgress as InquiryProgressView } from "./inquiry-progress";
 import { type Feedback, MessageFeedback } from "./message-feedback";
 import { ReplyButton } from "./reply-quote";
 import { SessionServers } from "./session-servers";
+import { TaskResults, thinkingLabel } from "./task-results";
 import { NoticePlatformGroup as NoticePlatformGroupView } from "./today-notices";
 import "./virtual-messages.css";
 import "./bots.css";
@@ -87,7 +88,9 @@ const MessageRow = memo(
     variant: "desktop" | "remote";
     bot?: BotRow;
   }) {
-    if (message.author === "system") {
+    const isNextNotice =
+      message.role === "system" && /^[^\n]+\n```t2e-next\n[^\n]+\n```$/u.test(message.text);
+    if (message.author === "system" || isNextNotice) {
       const cut = message.text.indexOf("\n");
       const head = cut < 0 ? message.text : message.text.slice(0, cut);
       const rest = cut < 0 ? "" : message.text.slice(cut + 1).trim();
@@ -137,6 +140,7 @@ const MessageRow = memo(
           )
         )}
         <div className="markdown">
+          <TaskResults reports={message.reports} />
           <MessageAttachments files={message.attachments} projectId={projectId} />
           <ChatMarkdown
             text={message.text}
@@ -193,6 +197,7 @@ const MessageRow = memo(
     a.variant === b.variant &&
     a.message.id === b.message.id &&
     a.message.text === b.message.text &&
+    a.message.reports === b.message.reports &&
     a.message.role === b.message.role &&
     JSON.stringify(a.message.attachments) === JSON.stringify(b.message.attachments),
 );
@@ -361,7 +366,8 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     scrollToCaptureSource(rows, session.id, virtual);
   }, [rows, session.id, virtual]);
   signals.captureSource.useOn(() => scrollToCaptureSource(rows, session.id, virtual));
-  const thinking = session.status === "running" && messages.at(-1)?.role === "user";
+  const thinking =
+    session.reporting || (session.status === "running" && messages.at(-1)?.role === "user");
   function renderRow(row: Row) {
     if ("divider" in row)
       return (
@@ -452,7 +458,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
           <ChatProgress>
             {session.status === "queued"
               ? "동시에 돌릴 수 있는 수가 차서 순서를 기다리는 중이에요…"
-              : thinkingLabel(messages.at(-1))}
+              : thinkingLabel(messages.at(-1), session.reporting)}
           </ChatProgress>
         </div>
       )}
@@ -461,15 +467,6 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   );
 });
 
-function thinkingLabel(last?: { internal?: boolean; text: string }) {
-  if (last?.internal && /^\[봇 보고\]/.test(last.text)) {
-    const n = /맡긴 일 (\d+)건/.exec(last.text)?.[1];
-    return `task${n && n !== "1" ? ` ${n}개` : ""}가 끝났어요. 결과를 정리하는 중…`;
-  }
-  if (last?.internal && /^\[맡긴 알림\]/.test(last.text))
-    return "새 알림을 읽고 할 일을 정리하는 중…";
-  return "생각 중…";
-}
 export function useTranscriptFollow(
   scrollRef: RefObject<HTMLDivElement | null>,
   stickRef: RefObject<boolean>,

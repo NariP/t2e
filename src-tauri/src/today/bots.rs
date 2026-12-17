@@ -270,7 +270,7 @@ pub(crate) fn roster_index(db: &Connection) -> Result<Value> {
 
 fn roster_rows(db: &Connection, include_reply: bool) -> Result<Value> {
     let last_reply = if include_reply {
-        "(SELECT substr(m.body,1,250) FROM messages m JOIN threads t ON t.id=m.thread WHERE t.space=s.id AND m.role='assistant' ORDER BY m.id DESC LIMIT 1)"
+        "(SELECT substr(m.body,1,250) FROM messages m JOIN threads t ON t.id=m.thread WHERE t.space=s.id AND m.role='assistant' AND m.internal=0 ORDER BY m.id DESC LIMIT 1)"
     } else {
         "NULL"
     };

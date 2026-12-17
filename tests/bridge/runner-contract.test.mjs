@@ -410,3 +410,32 @@ test("gemini: a refused command ends with a plain answer instead of an empty one
   assert.match(run.events.findLast((event) => event.type === "message").text, /실행하지 않았어요/);
   assert.equal(run.records().filter((entry) => entry.argv).length, 1);
 });
+
+for (const kind of runners) {
+  test(`${kind}: losing only the runner reports interruption once without repeating work`, async (t) => {
+    const run = launch(kind, { hold: true });
+    t.after(run.kill);
+    await run.wait((event) => event.type === "message", "partial reply");
+    const workers = () => run.records().filter((entry) => entry.pid && entry.argv[0] !== "auth");
+    const runner = workers()[0].pid;
+    assert.ok(alive(runner));
+    process.kill(runner, "SIGKILL");
+    const done = await run.wait((event) => event.type === "done", "interruption");
+    await run.exited;
+    assert.equal(done.status, "failed");
+    assert.equal(done.code, "execution_interrupted", JSON.stringify(done));
+    assert.equal(run.events.filter((event) => event.type === "done").length, 1);
+    assert.equal(workers().length, 1);
+  });
+}
+
+for (const kind of runners) {
+  test(`${kind}: a runner that gives up on its own is a failure, not an interruption`, async (t) => {
+    const run = launch(kind, { env: { FAKE_MODE: "refuse" } });
+    t.after(run.kill);
+    const done = await run.wait((event) => event.type === "done", "failure");
+    assert.equal(done.status, "failed");
+    assert.equal(done.code, undefined, JSON.stringify(done));
+    assert.ok(done.error);
+  });
+}

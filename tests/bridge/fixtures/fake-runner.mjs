@@ -10,6 +10,10 @@ const record = (entry) =>
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const keepAlive = () => setInterval(() => {}, 1 << 30);
 record({ pid: process.pid, argv, env: Object.keys(process.env) });
+if (process.env.FAKE_MODE === "refuse" && argv[0] !== "auth") {
+  console.error("The selected model is not available");
+  process.exit(1);
+}
 
 function claude() {
   if (argv[0] === "auth") {

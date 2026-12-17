@@ -19,7 +19,7 @@ pub fn context(db: &Connection, thread: &str, compact: bool) -> Result<Context> 
         .map_err(error)?
         .unwrap_or_default();
     let ascending = if compact { "ASC" } else { "DESC" };
-    let sql = format!("SELECT id,json_object('role',role,'text',body) FROM messages WHERE thread=?1 AND id>?2 AND role IN ('user','assistant') AND NOT EXISTS(SELECT 1 FROM relay_notices WHERE message=messages.id) ORDER BY id {ascending} LIMIT 100");
+    let sql = format!("SELECT id,json_object('role',role,'text',body) FROM messages WHERE thread=?1 AND id>?2 AND internal=0 AND role IN ('user','assistant') AND NOT EXISTS(SELECT 1 FROM relay_notices WHERE message=messages.id) ORDER BY id {ascending} LIMIT 100");
     let mut statement = db.prepare(&sql).map_err(error)?;
     let mut rows = statement.query(params![thread, after]).map_err(error)?;
     let mut tokens = 64000;
@@ -101,7 +101,7 @@ pub fn handoff(
     let client = super::followups::client_request(db, thread, request)?;
     let before:i64=db.query_row("SELECT coalesce(max(id),9223372036854775807) FROM messages WHERE thread=? AND request=? AND role='user'",params![thread,client],|r|r.get(0)).map_err(error)?;
     let mut stmt=db.prepare("SELECT m.id,m.role,m.body,(SELECT json_group_array(json_object('id',a.digest,'name',a.name)) FROM message_attachments a WHERE a.message=m.id)
-        FROM messages m WHERE thread=?1 AND m.id<?2 AND role IN ('user','assistant')
+        FROM messages m WHERE thread=?1 AND m.id<?2 AND internal=0 AND role IN ('user','assistant')
         AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY m.id DESC LIMIT 20").map_err(error)?;
     let mut rows = stmt.query(params![thread, before]).map_err(error)?;
     let mut recent = vec![];
@@ -129,7 +129,7 @@ pub fn handoff(
     let mut left = 24000usize;
     for order in ["ASC", "DESC"] {
         let limit = if order == "ASC" { 8 } else { 40 };
-        let sql=format!("SELECT id,body FROM messages m WHERE thread=?1 AND id<?2 AND role='user' AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY id {order} LIMIT {limit}");
+        let sql=format!("SELECT id,body FROM messages m WHERE thread=?1 AND id<?2 AND internal=0 AND role='user' AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY id {order} LIMIT {limit}");
         let mut stmt = db.prepare(&sql).map_err(error)?;
         let mut rows = stmt.query(params![thread, oldest]).map_err(error)?;
         while let Some(row) = rows.next().map_err(error)? {

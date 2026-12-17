@@ -24,7 +24,7 @@ export const panelCatalog = {
   "remote-control": { title: "원격 제어", agent: true },
   todo: { title: "할 일", agent: true },
   journal: { title: "일지", agent: true },
-  create: { title: "생성 요청", agent: true, accountTag: "toolbar" },
+  create: { title: "생성 현황", agent: true },
   browser: { title: "브라우저", agent: true, accountTag: "own" },
   usage: { title: "사용량", agent: true },
   agents: { title: "실행 현황", agent: true },

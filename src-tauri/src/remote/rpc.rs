@@ -2,6 +2,7 @@ mod actions;
 mod bots;
 mod cards;
 mod deployment;
+mod generation;
 mod inbox;
 mod mobile;
 mod review;
@@ -134,6 +135,9 @@ impl Rpc<'_> {
     }
     fn execute(&mut self, cmd: &str, args: &Value) -> Result<Value> {
         match cmd {
+            "creative_action" | "creative_index" | "media_chunk" | "output_chunk" => {
+                self.generation(cmd, args)
+            }
             "workspace_state" | "workspace_sync" => {
                 self.snapshot(cmd == "workspace_sync", &args["request"])
             }
@@ -161,6 +165,7 @@ impl Rpc<'_> {
                 )
             }
             "organizations" => self.organizations(),
+            "today_overview" => self.today_drawer(),
             "bots" => Ok(self.snapshot(false, &Value::Null)?["bots"].take()),
             "model_tiers" if args["operation"] == "get" => self.tiers(),
             "model_catalog" => self.models(args),

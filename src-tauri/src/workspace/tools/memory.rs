@@ -21,7 +21,7 @@ const VISIBLE: &str = "
         WHERE msg.id=CASE
             WHEN m.source_ref LIKE 'msg:#%' THEN substr(m.source_ref,6)
             WHEN m.source_ref LIKE 'journal:%' THEN (SELECT source FROM journal WHERE id=substr(m.source_ref,9))
-        END AND (owner.id IN (SELECT value FROM json_each(?3))
+        END AND (msg.internal=1 OR owner.id IN (SELECT value FROM json_each(?3))
             OR owner.org IN (SELECT value FROM json_each(?2))
             OR (owner.id!='today' AND owner.org!=coalesce(nullif(m.org,''),s.org)))
     )";
