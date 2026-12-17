@@ -61,3 +61,17 @@ for (const [name, width, inset] of [
     assert.equal(window.getComputedStyle(icon).transform, "rotate(180deg)");
   });
 }
+
+test("a conversation continues behind its drawer buttons instead of stopping above a blank band", () => {
+  const css = readFileSync(
+    new URL("../src/components/composer-strip.css", import.meta.url),
+    "utf8",
+  );
+  const { window } = new JSDOM(`<style>${css}</style>
+    <div><div class="work-transcript"></div><div class="composer-strip bot-tasks-bar"></div></div>`);
+  const bar = window.getComputedStyle(window.document.querySelector(".bot-tasks-bar"));
+  assert.equal(bar.marginTop, "-26px");
+  assert.equal(bar.pointerEvents, "none");
+  assert.match(css, /:has\(> \.bot-tasks-bar\) > \.work-transcript::after \{[^}]*height: 26px;/u);
+  assert.equal(bar.backgroundColor, "rgba(0, 0, 0, 0)");
+});
