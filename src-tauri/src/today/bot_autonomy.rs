@@ -363,25 +363,52 @@ fn begin_at(root: &Path, db: &mut Connection, first: bool, now: i64) -> Result<O
                 );
             }
         }
-        let d = definition(db, &job.org, &job.bot)?;
-        let runner = d
-            .runner
-            .map(|r| json!(r))
-            .or_else(|| {
-                ProfileRoot(root.to_owned())
-                    .read("onboarding")
-                    .ok()
-                    .flatten()
-                    .and_then(|v| v.get("runner").cloned())
-            })
-            .ok_or("Connect an AI before starting the next bot task.")?;
-        serde_json::from_value::<Options>(json!({"runner":runner,"model":"","effort":null}))
-            .map(|options| options.with_tier(root, tier))
-            .map_err(err)
+        bot_options(root, db, &job.org, &job.bot, tier)
     })();
     Ok(Some(Start { job, options }))
 }
+fn bot_options(root: &Path, db: &Connection, org: &str, bot: &str, tier: &str) -> Result<Options> {
+    let d = definition(db, org, bot)?;
+    let runner = d
+        .runner
+        .map(|r| json!(r))
+        .or_else(|| {
+            ProfileRoot(root.to_owned())
+                .read("onboarding")
+                .ok()
+                .flatten()
+                .and_then(|v| v.get("runner").cloned())
+        })
+        .ok_or("Connect an AI before starting the next bot task.")?;
+    serde_json::from_value::<Options>(json!({"runner":runner,"model":"","effort":null}))
+        .map(|options| options.with_tier(root, tier))
+        .map_err(err)
+}
+
+pub(crate) fn review_reply_options(db: &Connection, parent: &str) -> Result<Options> {
+    let missing = "먼저 대화에서 실행기를 선택해 주세요.";
+    let (bot, org) = calls::this_bot(db, parent)?.ok_or(missing)?;
+    let choosing: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks t JOIN bot_design_reviews r ON r.design=t.child
+        WHERE t.parent=? AND r.state IN ('unclear','decide'))",
+            [parent],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !choosing {
+        return Err(missing.into());
+    }
+    let root = db
+        .path()
+        .and_then(|p| Path::new(p).parent())
+        .ok_or(missing)?;
+    bot_options(root, db, &org, &bot, "lead")
+}
+
 pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
+    let tx = workspace::model::completion_transaction(db, "봇 작업 결과를")?;
+    let db = &tx;
     let delivered: Option<String> = db
         .query_row(
             "SELECT state FROM deliveries WHERE request=?",
@@ -410,5 +437,5 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
         .map_err(err)?;
         delegation::report(db, &job.turn.id, &job.turn.request, &e, "failed")?;
     }
-    Ok(())
+    tx.commit().map_err(err)
 }

@@ -740,8 +740,11 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             if let Some((owner,prior,id))=previous {
                 if owner!=thread||prior!=body{return Err("다른 대기 메시지에 사용된 요청 ID입니다.".into());}json!({"id":id})
             }else{
-                let settings:String=tx.query_row("SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread=?",[&thread],|r|r.get(0)).map_err(|_|"먼저 대화에서 실행기를 선택해 주세요.")?;
-                let mut opts:super::Options=serde_json::from_str(&settings).map_err(error)?;
+                let settings:Option<String>=tx.query_row("SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread=?",[&thread],|r|r.get(0)).optional().map_err(error)?;
+                let mut opts:super::Options=match settings {
+                    Some(settings)=>serde_json::from_str(&settings).map_err(error)?,
+                    None=>crate::today::bots::autonomy::review_reply_options(&tx,&thread)?,
+                };
                 if let Some(runner)=provider {
                     if runner!=opts.runner||crate::today::bots::calls::this_bot(&tx,&thread)?.is_some() {
                         opts=super::Options::builtin(runner);
