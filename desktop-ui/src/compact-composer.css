@@ -12,9 +12,6 @@
   margin-top: 6px;
   padding: 0;
 }
-.compact-composebar > .select-trigger > .lucide {
-  display: none;
-}
 .compact-composebar .composer-model-group > .composer-model-trigger {
   display: inline-flex;
   align-items: center;
@@ -68,13 +65,6 @@
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
 }
-.composer-profile-row .select-trigger {
-  width: 100%;
-  height: 34px;
-  min-height: 34px;
-  font-size: 13px;
-  padding: 6px 9px;
-}
 .composer-settings-labels {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 90px;
@@ -94,13 +84,6 @@
   width: auto;
   min-width: 0;
   max-width: none;
-}
-.composer-settings-popover .model-settings .select-trigger {
-  width: 100%;
-  height: 34px;
-  min-height: 34px;
-  font-size: 13px;
-  padding: 6px 9px;
 }
 .composer-settings-popover .model-settings > :is(span, [data-inline="span"]) {
   grid-column: 1 / -1;
@@ -273,19 +256,6 @@
     opacity: 1;
     pointer-events: auto;
   }
-}
-.compact-composebar > .select-trigger > :is(span, [data-inline="span"]):first-child {
-  flex: 0 0 18px;
-  width: 18px;
-  min-width: 18px;
-  overflow: visible;
-}
-.compact-composebar > .select-trigger .select-value {
-  flex: 0 0 18px;
-  width: 18px;
-  min-width: 18px;
-  gap: 0;
-  overflow: visible;
 }
 .desk-tab-contents {
   display: flex;

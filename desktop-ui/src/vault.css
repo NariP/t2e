@@ -403,8 +403,8 @@
   font-size: 14px;
   font-weight: 400;
 }
-.secret-entry .select-trigger {
-  min-height: 42px;
+.secret-entry {
+  --select-min-height: 42px;
 }
 .vault-form-actions {
   display: flex;

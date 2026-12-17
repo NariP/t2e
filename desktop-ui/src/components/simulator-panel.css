@@ -17,8 +17,7 @@
 }
 .simulator-toolbar > :is(span, [data-inline="span"]),
 .simulator-toolbar > input,
-.simulator-toolbar > select,
-.simulator-toolbar > .select-trigger {
+.simulator-toolbar > select {
   flex: 1;
   min-width: 0;
 }

@@ -356,7 +356,6 @@
     font-size: 18px;
   }
 }
-
 .model-settings,
 .work-compose .model-settings {
   display: flex;
@@ -402,7 +401,6 @@
   font-size: 13px;
   color: var(--muted-foreground);
 }
-
 .work-compose .model-settings {
   display: flex;
   flex: 1;
@@ -419,11 +417,6 @@
 }
 .model-settings .model-setting {
   min-width: 0;
-}
-.model-settings .model-setting .select-trigger {
-  width: 100%;
-  min-width: 0;
-  height: 38px;
 }
 .model-settings .select-value {
   min-width: 0;
@@ -444,9 +437,6 @@
   flex-wrap: nowrap;
   gap: 8px;
 }
-.work-compose-toolbar > .select-trigger {
-  flex-shrink: 0;
-}
 .work-compose-toolbar > button:last-child {
   flex-shrink: 0;
 }
@@ -461,16 +451,10 @@
   .model-settings .model-setting:nth-child(2) {
     flex-basis: 72px;
   }
-  .model-settings .select-trigger {
-    padding-inline: 8px;
-    font-size: 13px;
-    gap: 4px;
-  }
   .model-settings .model-status {
     display: none;
   }
 }
-
 .work-compose .model-settings {
   flex: 0 1 auto;
 }
@@ -478,9 +462,6 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: 210px;
-}
-.model-settings .model-setting .select-trigger {
-  width: auto;
 }
 .model-settings .model-setting:nth-child(2) {
   flex: 0 0 auto;
@@ -491,13 +472,9 @@
     flex: 0 1 auto;
   }
 }
-
 .work-compose .model-settings .model-setting:first-child {
   width: 136px;
   flex: 0 1 136px;
-}
-.model-settings .model-setting:first-child .select-trigger {
-  width: 100%;
 }
 @media (max-width: 700px) {
   .work-compose .model-settings .model-setting:first-child {
@@ -505,7 +482,6 @@
     flex-basis: 118px;
   }
 }
-
 .work-message > strong {
   display: flex;
   align-items: center;
@@ -521,7 +497,6 @@
   border-radius: 9px;
   padding: 0;
 }
-
 .approval-question {
   display: flex;
   flex-direction: column;

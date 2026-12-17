@@ -82,10 +82,6 @@
     padding: 16px;
   }
 }
-.notification-inbox > .tool-controls > .select-trigger {
-  width: 210px;
-  flex: 0 1 210px;
-}
 .notification-inbox > .tool-controls {
   gap: 12px;
 }

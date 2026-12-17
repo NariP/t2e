@@ -33,11 +33,6 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.skills-page .skill-filters > .select-trigger {
-  width: auto;
-  flex: 0 0 auto;
-  min-width: 130px;
-}
 .skills-page .skill-filters > input {
   width: auto;
   flex: 1 1 180px;

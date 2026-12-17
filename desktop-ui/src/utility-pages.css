@@ -44,10 +44,6 @@
 .settings-row > :is(label, .settings-label) {
   font-size: 14px;
 }
-.settings-row > .select-trigger {
-  width: 220px;
-  max-width: 100%;
-}
 .utility-page .settings-panel .remote-settings {
   padding: 20px 0;
   border: 0;
@@ -58,8 +54,8 @@
   width: 180px;
   flex: 0 1 180px;
 }
-.utility-page .journal-filters .select-trigger {
-  width: 160px;
+.utility-page .journal-filters {
+  --select-width: 160px;
 }
 .utility-page .inbox-settings .tool-card {
   border: 0;
@@ -81,8 +77,8 @@
   width: auto;
   max-width: 420px;
 }
-.utility-page .routine-filters .select-trigger {
-  width: 150px;
+.utility-page .routine-filters {
+  --select-width: 150px;
 }
 .utility-page .routine-list > article {
   border-bottom: 1px solid var(--border);
@@ -142,9 +138,6 @@
   .utility-page .settings-row {
     gap: 10px;
   }
-  .utility-page .settings-row > .select-trigger {
-    width: 100%;
-  }
   .utility-page .inbox-heading > .tool-controls {
     width: 100%;
   }
@@ -158,8 +151,8 @@
 .utility-page .connector-filters .connector-search {
   flex: 1 1 200px;
 }
-.utility-page .connector-filters > .select-trigger {
-  width: 160px;
+.utility-page .connector-filters {
+  --select-width: 160px;
 }
 .settings-panel .settings-section {
   display: flex;
@@ -283,11 +276,6 @@
   min-width: 0;
   max-width: none;
 }
-.settings-panel .model-settings .select-trigger {
-  width: 100%;
-  min-height: 40px;
-  height: auto;
-}
 .settings-panel .model-settings > :is(span, [data-inline="span"]) {
   grid-column: 1 / -1;
 }
@@ -296,9 +284,6 @@
   grid-template-columns: minmax(100px, 140px) minmax(0, 260px);
   gap: 12px;
   justify-content: start;
-}
-.settings-panel .settings-row > .select-trigger {
-  width: 100%;
 }
 .utility-page .inbox-list .tool-card:last-child,
 .utility-page .inbox-settings .tool-card:last-child,
@@ -417,17 +402,6 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-.model-tier-cell .select-trigger {
-  width: auto;
-  max-width: 100%;
-  min-width: 96px;
-  min-height: 32px;
-  padding: 4px 8px;
-  gap: 6px;
-  font-size: 13px;
-  border-color: var(--border);
-  background: var(--card);
 }
 .model-tier-fallback {
   display: flex;

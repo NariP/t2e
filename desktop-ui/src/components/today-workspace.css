@@ -222,12 +222,6 @@
   flex: 0 0 82px;
   width: 82px;
 }
-.today-composebar .model-settings .select-trigger {
-  width: 100%;
-  min-width: 0;
-  padding-left: 10px;
-  padding-right: 10px;
-}
 .today-composebar .model-status {
   display: none;
 }
@@ -271,7 +265,6 @@
   background: var(--brand-subtle);
   border: 1px solid var(--border);
 }
-
 .today-workspace.is-conversation .today-content {
   padding-top: 24px;
 }

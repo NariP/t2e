@@ -12,14 +12,6 @@
 .local-tag-select > :is(span, [data-inline="span"]) {
   flex-shrink: 0;
 }
-.local-tag-select > .select-trigger {
-  width: auto;
-  min-width: 112px;
-  min-height: 32px;
-  padding: 5px 10px;
-  font-size: 13px;
-  line-height: 20px;
-}
 .local-tag-new {
   display: flex;
   flex-wrap: wrap;
