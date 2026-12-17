@@ -227,6 +227,7 @@ test("a waiting message leaves the waiting list as soon as it enters the convers
   assert.ok(usable("Wait in line").includes("지금 반영"));
 
   await releaseFollowup(app);
+  await until(async () => (await sent()).length === 3, "the last waiting message sent");
   await until(async () => (await queue()).length === 0, "queue empty");
   assert.deepEqual(await sent(), [
     "Fixture long run: build",
