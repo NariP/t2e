@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { within } from "@testing-library/dom";
+import { userEvent } from "@testing-library/user-event";
 import { JSDOM } from "jsdom";
 import { buildUi, mountDesktop } from "../desktop/dom-fixture.mjs";
 
@@ -53,7 +55,11 @@ export async function renderComponent(t, { component, invoke, setup = "" }) {
   const view = mountDesktop(bundle.outputFiles[0].text, { invoke });
   t.after(() => view.close());
   await view.doc.defaultView.ready;
-  return view;
+  return {
+    ...view,
+    screen: within(view.doc.body),
+    user: userEvent.setup({ document: view.doc, delay: null }),
+  };
 }
 
 export async function applyStyles(doc, ...files) {

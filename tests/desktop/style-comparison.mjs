@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
-import { extname, resolve, sep } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { PROVIDERS } from "../../desktop-ui/src/lib/providers.ts";
@@ -241,6 +241,8 @@ async function run(browser, root, width, theme, screens) {
       theme === "dark",
     );
     screens[key] = rows;
+    if (process.env.T2E_SCREENS)
+      await page.screenshot({ path: join(process.env.T2E_SCREENS, `${key}.png`) });
     console.log(key, rows.length);
   }
   try {

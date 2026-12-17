@@ -68,16 +68,11 @@ test("a question is answered on the card for the round on screen", async (t) => 
       return asked.length ? { ...run, state: "running", question: null } : run;
     },
   });
-  const input = await view.find(() => view.doc.querySelector("form input"), "question");
-  assert.match(view.doc.body.textContent, /loop 2\/10번째/u);
-  const send = view.doc.querySelector('form button[type="submit"]');
-  assert.equal(send.disabled, true);
-  const { HTMLInputElement, Event } = view.doc.defaultView;
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "4");
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  await view.find(() => !send.disabled, "ready to send");
-  send.click();
-  await view.find(() => asked.length, "answer");
+  const { screen, user } = view;
+  const input = await screen.findByRole("textbox", { name: run.question.text });
+  screen.getByText(/loop 2\/10번째/u);
+  assert.equal(screen.getByRole("button", { name: "보내기" }).disabled, true);
+  await user.type(input, "4{Enter}");
+  await view.find(() => !screen.queryByRole("textbox"), "question closed");
   assert.deepEqual({ ...asked[0] }, { action: "reply", key: "x#2", value: "4", runId: "run" });
-  await view.find(() => !view.doc.querySelector("form"), "question closed");
 });
