@@ -138,7 +138,7 @@ flowchart LR
 | `pnpm package:release` | 서명 설정을 사용해 배포용 `.app`, `.dmg` 및 업데이터 파일 빌드 |
 | `pnpm release:macos --repo NariP/t2e` | 배포 인증 정보로 macOS 앱 서명·공증 및 업데이트 메타데이터 준비 |
 
-GitHub Actions의 [`release.yml`](.github/workflows/release.yml)은 `v*` 태그를 푸시하거나 수동으로 실행하면 배포 절차를 시작합니다.
+GitHub Actions의 [`release.yml`](.github/workflows/release.yml)은 `release/*` 브랜치를 푸시하면 앱을 빌드하고 서명·공증해 둡니다. 같은 커밋에 `v*` 태그를 푸시하면 빌드와 검증이 통과했는지 확인하고 그 파일을 게시합니다.
 
 </details>
 

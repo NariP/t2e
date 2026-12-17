@@ -79,7 +79,10 @@ if (import.meta.main) {
   if (!app || !archive || !output)
     throw Error("Pass the macOS app, source archive and a new evidence directory");
   const stage = process.env.GITHUB_ACTIONS
-    ? stageFromTag(process.env.GITHUB_REF, process.env.T2E_PRIVATE_REPOSITORY === "true")
+    ? stageFromTag(
+        process.env.T2E_CANDIDATE_REF ?? "",
+        process.env.T2E_PRIVATE_REPOSITORY === "true",
+      )
     : "private";
   const source = process.env.GITHUB_ACTIONS ? process.env.GITHUB_SHA : "local";
   const { features, acceptance, quality } = JSON.parse(

@@ -1,10 +1,20 @@
-import { always } from "@antithesishq/bombadil";
-import { extract } from "@antithesishq/bombadil/browser";
-export * from "@antithesishq/bombadil/browser/defaults";
+import { actions, always, weighted } from "@antithesishq/bombadil";
+import { type ActionTemplate, extract } from "@antithesishq/bombadil/browser";
+import { defaultActions } from "@antithesishq/bombadil/browser/defaults";
+export * from "@antithesishq/bombadil/browser/defaults/properties";
 
-const activeTools = extract(({ document }) =>
-  [...document.querySelectorAll(".workbench")].map(
-    (workbench) => workbench.querySelectorAll('[role="tab"][aria-selected="true"]').length,
+const wait = actions<ActionTemplate>(() => ["Wait"]);
+export const explore = weighted<ActionTemplate>([
+  [20, defaultActions],
+  [1, wait],
+]);
+
+const activeTabs = extract(({ document }) =>
+  [...document.querySelectorAll('[role="tablist"]')].map(
+    (tabs) =>
+      [...tabs.querySelectorAll('[role="tab"][aria-selected="true"]')].filter(
+        (tab) => tab.closest('[role="tablist"]') === tabs,
+      ).length,
   ),
 );
 const emptyComposers = extract(
@@ -20,13 +30,11 @@ const exposedPassword = extract(({ document }) =>
     (field) => field.autocomplete === "current-password" && field.type !== "password",
   ),
 );
-export const one_active_panel_per_conversation = always(() =>
-  activeTools.current.every((n) => n <= 1),
-);
+export const one_active_tab_per_tab_list = always(() => activeTabs.current.every((n) => n <= 1));
 export const sending_requires_text = always(() => emptyComposers.current === 0);
 export const password_fields_are_masked = always(() => !exposedPassword.current);
 
 const fixtureViolation = extract(({ document }) =>
   document.documentElement.hasAttribute("data-fixture-violation"),
 );
-export const only_mocked_operations = always(() => !fixtureViolation.current);
+export const no_blocked_resources = always(() => !fixtureViolation.current);
