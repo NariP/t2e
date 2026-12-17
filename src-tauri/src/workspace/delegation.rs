@@ -232,6 +232,16 @@ pub fn abandon(db: &Connection, child: &str, key: &str, reason: &str) -> Result<
     }
     Ok(())
 }
+pub fn put_away(db: &Connection, parent: &str, child: &str) -> Result<bool> {
+    db.execute(
+        "UPDATE threads SET archived=1 WHERE id=?2 AND archived=0
+         AND EXISTS(SELECT 1 FROM tasks WHERE parent=?1 AND child=?2 AND state IN ('failed','cancelled'))
+         AND NOT EXISTS(SELECT 1 FROM deliveries WHERE thread=?2 AND state='submitted')",
+        params![parent, child],
+    )
+    .map(|changed| changed > 0)
+    .map_err(error)
+}
 pub fn stop(db: &Connection, parent: &str, child: &str) -> Result<i64> {
     let key: String = db
         .query_row(

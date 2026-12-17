@@ -423,6 +423,17 @@ fn a_task_is_handed_to_a_project_once_and_can_be_withdrawn_before_it_runs() {
         })
         .unwrap();
     assert_eq!(state, "cancelled");
+    let request = json!({"id":"any","sessionId":child});
+    assert!(call(&f.db, &f.foreign, "bot_stop", &request)["error"].is_string());
+    let away = call(&f.db, &f.thread, "bot_stop", &request);
+    assert_eq!(away["putAway"], true);
+    let archived: bool =
+        f.db.query_row("SELECT archived FROM threads WHERE id=?", [&child], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(archived);
+    assert!(call(&f.db, &f.thread, "bot_stop", &request)["error"].is_string());
     assert_eq!(
         call(&f.db, &f.thread, "bots", &json!({}))["bots"],
         json!([])

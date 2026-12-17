@@ -9,19 +9,28 @@ const sources = new Map([
   ["tests/render.test.mjs", 'spawn("node", ["scripts/render.mjs"]);'],
   ["tests/style.test.mjs", 'readFile(new URL("../desktop-ui/src/theme.css", import.meta.url));'],
   ["tests/unrelated.test.mjs", ""],
+  ["tests/scan.test.mjs", 'readdirSync(resolve("desktop-ui/src"), { recursive: true });'],
   ["tests/rust-fixture.test.mjs", 'import "./desktop/fixture-host.mjs";'],
   ["tests/desktop/fixture-host.mjs", ""],
   ["src-tauri/src/lib.rs", ""],
 ]);
 const tests = [...sources.keys()].filter((file) => file.endsWith(".test.mjs"));
 
-test("changed verification follows bundle aliases, text reads and spawned scripts", () => {
+test("changed verification follows bundle aliases, spawned scripts and folder scans", () => {
+  const plan = changedTestPlan(sources, tests, ["desktop-ui/src/view.tsx"]);
+  assert.deepEqual(
+    plan.tests.filter(({ run }) => run).map(({ file }) => file),
+    ["tests/render.test.mjs", "tests/scan.test.mjs"],
+  );
+});
+
+test("a style change runs tests that read styles, not screens built without them", () => {
   const plan = changedTestPlan(sources, tests, ["desktop-ui/src/theme.css"]);
   assert.deepEqual(
     plan.tests.filter(({ run }) => run).map(({ file }) => file),
-    ["tests/render.test.mjs", "tests/style.test.mjs"],
+    ["tests/style.test.mjs", "tests/scan.test.mjs"],
   );
-  assert.equal(plan.tests[0].paths[0], "desktop-ui/src/theme.css");
+  assert.equal(plan.tests[1].paths[0], "desktop-ui/src/theme.css");
   assert.deepEqual(plan.crates, []);
 });
 

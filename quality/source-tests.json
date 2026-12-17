@@ -34,7 +34,7 @@
   {
     "suite": "node",
     "file": "tests/factory/verify-changed.test.mjs",
-    "name": "changed verification follows bundle aliases, text reads and spawned scripts",
+    "name": "changed verification follows bundle aliases, spawned scripts and folder scans",
     "ids": [
       "F17-05"
     ]

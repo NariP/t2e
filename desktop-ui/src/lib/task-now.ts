@@ -79,3 +79,13 @@ export function progressLine(progress: Progress | undefined) {
   const doing = progress.text ? activityText(progress.text, progress.detail) : "";
   return plain(progress.said ?? "") || doing;
 }
+
+const reasons: [RegExp, string][] = [
+  [/empty reply/i, "답이 비어 있었어요."],
+  [/database is locked/i, "저장이 잠시 막혀 멈췄어요."],
+  [/interrupted/i, "실행이 중간에 끊겼어요."],
+];
+export function failureReason(error: string) {
+  const known = reasons.find(([pattern]) => pattern.test(error))?.[1];
+  return known ?? (plain(error.split("\n")[0] ?? "") || "실패했어요.");
+}

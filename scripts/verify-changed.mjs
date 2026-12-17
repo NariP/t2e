@@ -52,17 +52,24 @@ if (values.json) {
   for (const manifest of plan.crates) console.log(`RUN  ${manifest} — Rust crate affected`);
   if (!values.plan) {
     const stamp = await sourceStamp();
-    const steps = [["pnpm", "typecheck"]];
+    const steps = [
+      [process.execPath, "scripts/toolchain.mjs", "format"],
+      ["pnpm", "lint"],
+      ["pnpm", "typecheck"],
+    ];
+    if (plan.changes.some((file) => /^(?:desktop-ui\/src|addons)\/.+\.tsx?$/u.test(file)))
+      steps.push(["pnpm", "compiler:report"]);
+    const preflight = steps.length;
     if (selected.length)
       steps.push([process.execPath, "scripts/test.mjs", "--prepare", ...selected]);
     if (plan.crates.length)
       steps.push([process.execPath, "scripts/toolchain.mjs", "verify-crates", ...plan.crates]);
     let exit = 0;
-    for (const [program, ...args] of steps) {
+    for (const [index, [program, ...args]] of steps.entries()) {
       const result = spawnSync(program, args, { stdio: "inherit" });
       if (result.error) throw result.error;
       exit ||= result.status ?? 1;
-      if (program === "pnpm" && exit) break;
+      if (exit && index < preflight) break;
     }
     const end = await sourceStamp();
     if (stamp.sourceSha256 !== end.sourceSha256)

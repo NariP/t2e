@@ -56,14 +56,32 @@ function pathIndex(sources) {
   return names;
 }
 
-function links(file, source, sources, names) {
+const listsFolders = /\b(?:readdir|readdirSync|glob|globSync)\(|"ls-files"/u;
+const folder = (path) => `folder:${path}`;
+
+function folderIndex(sources) {
+  const folders = new Set();
+  for (const file of sources.keys())
+    for (let path = dirname(file); path !== "."; path = dirname(path)) folders.add(path);
+  return folders;
+}
+
+function changeOrigins(change) {
+  const origins = [change];
+  for (let path = dirname(change); path !== "."; path = dirname(path)) origins.push(folder(path));
+  return origins;
+}
+
+function links(file, source, sources, names, folders) {
   const deps = new Set();
+  const scans = listsFolders.test(source);
   const candidates = source.matchAll(/["'`]([@.\w][@\w./-]{1,250})["'`]/gu);
   for (const [, raw] of candidates) {
     if (raw === "desktop-ui/src/bootstrap.ts" && file === "tests/desktop/dom-fixture.mjs") continue;
     const local = raw.startsWith("@/") ? `desktop-ui/src/${raw.slice(2)}` : raw;
     for (const base of ["", dirname(file), "desktop-ui/src"]) {
-      const path = posix.normalize(posix.join(base, local));
+      const path = posix.normalize(posix.join(base, local)).replace(/\/$/u, "");
+      if (scans && folders.has(path)) deps.add(folder(path));
       for (const end of [
         "",
         ".ts",
@@ -98,12 +116,16 @@ function links(file, source, sources, names) {
   return deps;
 }
 
-function impacted(reversed, origin) {
-  const seen = new Set([origin]);
-  const pending = [origin];
+const rendersStyles = "tests/desktop/p5-ui-computer-use-smoke.test.mjs";
+const isScreenCode = (file) => /^(?:desktop-ui\/src|addons\/[^/]+\/ui)\/.+\.tsx?$/u.test(file);
+
+function impacted(reversed, origins) {
+  const style = origins[0].endsWith(".css");
+  const seen = new Set(style ? [...origins, rendersStyles] : origins);
+  const pending = [...origins];
   for (const path of pending) {
     for (const parent of reversed.get(path) ?? []) {
-      if (seen.has(parent)) continue;
+      if (seen.has(parent) || (style && isScreenCode(parent))) continue;
       seen.add(parent);
       pending.push(parent);
     }
@@ -123,9 +145,10 @@ function crateScope(changes, global) {
 export function changedTestPlan(sources, files, changes) {
   const reversed = new Map();
   const names = pathIndex(sources);
+  const folders = folderIndex(sources);
   for (const [file, source] of sources) {
     if (!source) continue;
-    for (const dep of links(file, source, sources, names)) {
+    for (const dep of links(file, source, sources, names, folders)) {
       const parents = reversed.get(dep) ?? new Set();
       parents.add(file);
       reversed.set(dep, parents);
@@ -136,15 +159,16 @@ export function changedTestPlan(sources, files, changes) {
   const related = new Map();
   let unresolved;
   for (const change of changes) {
-    const paths = impacted(reversed, change);
+    const paths = impacted(reversed, changeOrigins(change));
     for (const manifest of crates) {
       if (change.startsWith(`${dirname(manifest)}/`))
-        for (const file of impacted(reversed, manifest)) paths.add(file);
+        for (const file of impacted(reversed, [manifest])) paths.add(file);
     }
     for (const file of files) {
       if (paths.has(file)) related.set(file, [...(related.get(file) ?? []), change]);
     }
-    if (!/\.md$/u.test(change) && !files.some((file) => paths.has(file)) && !reversed.has(change))
+    const named = impacted(reversed, [change]);
+    if (!/\.md$/u.test(change) && !files.some((file) => named.has(file)) && !reversed.has(change))
       unresolved ??= change;
   }
   const fallback = globalFile
