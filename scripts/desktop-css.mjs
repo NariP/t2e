@@ -3,15 +3,16 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 function selectors(code) {
-  return [...code.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{};]+)\{/gu)]
+  return [...code.matchAll(/([^{};]+)\{/gu)]
     .map((m) => m[1].replace(/\[[^\]]*\]/gu, ""))
     .filter((s) => !s.trimStart().startsWith("@"));
 }
 export function cssStats(code) {
+  const rules = code.replace(/\/\*[\s\S]*?\*\//gu, "");
   return {
-    lines: code ? code.trimEnd().split("\n").length : 0,
-    important: (code.match(/!\s*important\b/giu) ?? []).length,
-    tags: selectors(code).filter((s) => /(?:^|[\s,>+~(])(?:button|svg)(?![\w-])/iu.test(s)).length,
+    lines: code.split("\n").length - Number(code.endsWith("\n")),
+    important: (rules.match(/!\s*important\b/giu) ?? []).length,
+    tags: selectors(rules).filter((s) => /(?:^|[\s,>+~(])(?:button|svg)(?![\w-])/iu.test(s)).length,
   };
 }
 export async function cssInventory(root = "desktop-ui/src") {
@@ -57,20 +58,16 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
 }
 
 const legacy = {
-  "workbench.css": 2044,
-  "components/bots.css": 1861,
-  "dashboard.css": 1559,
-  "components/remote.css": 809,
-  "compact-composer.css": 741,
-  "vault.css": 656,
-  "workspace.css": 565,
-  "utility-pages.css": 494,
-  "components/deployment-dashboard.css": 472,
+  "compact-composer.css": 609,
   "components/chat-blocks/agent-ui.css": 402,
-  "theme.css": 386,
+  "components/deployment-dashboard.css": 470,
   "components/journal-panel.css": 341,
+  "components/remote.css": 645,
+  "theme.css": 386,
+  "utility-pages.css": 362,
+  "vault.css": 500,
 };
-export function cssProblems(files, budget = { lines: 17049, important: 85, tags: 189 }) {
+export function cssProblems(files, budget = { lines: 16075, important: 2, tags: 13 }) {
   const problems = [];
   const total = { lines: 0, important: 0, tags: 0 };
   for (const [file, code] of files) {

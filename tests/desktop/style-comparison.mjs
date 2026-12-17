@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { PROVIDERS } from "../../desktop-ui/src/lib/providers.ts";
 
 export function compareScreens(before, after) {
   const changes = [];
@@ -38,7 +39,7 @@ const sessions = ["first", "second", "chat", "today"].map((id, i) => ({
   id,
   projectId: i === 3 ? "home" : "demo",
   title: `작업 ${i + 1}`,
-  provider: "claude",
+  provider: PROVIDERS[0],
   status: "idle",
   updatedAt: stamp,
   approvals: [],
@@ -65,7 +66,7 @@ const bots = [
     memory: "",
     skills: [],
     revision: 1,
-    provider: "claude",
+    provider: PROVIDERS[0],
     projectId: "demo",
     scope: { kind: "all" },
     sessionIds: [],
@@ -278,12 +279,18 @@ async function run(browser, root, width, theme, screens) {
           .waitFor();
       if (phone) await page.locator(".remote-app textarea").first().waitFor();
       if (name === "today") await page.getByRole("textbox", { name: "T2E에게 요청" }).waitFor();
-      if (name === "studio") await page.getByRole("tab", { name: "생성 현황" }).waitFor();
+      if (name === "studio") {
+        await page.getByRole("tab", { name: "생성 현황", selected: true }).waitFor();
+        await page
+          .locator(".workbench-panel .generation-panel")
+          .getByRole("button", { name: "이 대화" })
+          .waitFor();
+      }
+      if (name === "vault") await page.locator(".vault-panel").waitFor();
+      if (name === "deployments") await page.locator(".deployment-dashboard").waitFor();
       if (name === "connections") await page.locator(".settings-panel").waitFor();
       if (name === "inbox") await page.getByText("테스트 알림", { exact: true }).first().waitFor();
-      await page.waitForFunction(
-        () => !document.querySelector("main").innerText.includes("불러오는 중…"),
-      );
+      await page.waitForFunction(() => !document.body.innerText.includes("불러오는 중…"));
       await record(name);
       if (name === "today") {
         const menu = page.getByRole("button", { name: "화면 도구 더 보기" });
