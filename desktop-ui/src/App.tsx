@@ -490,11 +490,7 @@ function DesktopApp() {
                   aria-expanded={!sidebarCollapsed}
                   onClick={() => setSidebarCollapsed((value) => !value)}
                 >
-                  {sidebarCollapsed ? (
-                    <ChevronsRight size={16} strokeWidth={1.6} />
-                  ) : (
-                    <ChevronsLeft size={16} strokeWidth={1.6} />
-                  )}
+                  {sidebarCollapsed ? <ChevronsRight /> : <ChevronsLeft />}
                 </Button>
               </SidebarTooltip>
 
@@ -505,7 +501,7 @@ function DesktopApp() {
                 aria-label="메뉴 닫기"
                 onClick={() => setSidebarOpen(false)}
               >
-                <X size={22} />
+                <X />
               </Button>
             </div>
             <div className="sidebar-navigation">
@@ -565,7 +561,7 @@ function DesktopApp() {
                   aria-label="빠르게 찾기"
                   onClick={() => setSearchOpen(true)}
                 >
-                  <SidebarIcon icon={Search} size={17} />
+                  <SidebarIcon icon={Search} />
                   <span>빠르게 찾기</span>
                   <kbd>⌘ K</kbd>
                 </MenuButton>
@@ -645,7 +641,7 @@ function DesktopApp() {
                 aria-expanded={sidebarOpen}
                 aria-controls="main-navigation"
               >
-                <Menu size={20} />
+                <Menu />
               </Button>
             </div>
             <time className="header-date" data-tauri-drag-region>
@@ -695,7 +691,7 @@ function DesktopApp() {
                     size="icon"
                     aria-label="화면 도구 더 보기"
                   >
-                    <MoreHorizontal size={18} />
+                    <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent

@@ -36,7 +36,7 @@ export function OpenProjectFolder({
           );
         }}
       >
-        {name ? <Folder size={14} /> : "Finder에서 열기"}
+        {name ? <Folder /> : "Finder에서 열기"}
       </Button>
       {error && <span role="alert">{error}</span>}
     </>

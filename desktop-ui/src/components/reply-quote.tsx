@@ -11,7 +11,7 @@ export function ReplyButton({
   return (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="icon-xs"
       aria-label="이 메시지에 답글"
       title="답글"
       onClick={(e) => {
@@ -30,7 +30,7 @@ export function ReplyButton({
         });
       }}
     >
-      <Reply size={15} />
+      <Reply />
     </Button>
   );
 }
@@ -45,11 +45,11 @@ export function ReplyChip({ sessionId, quote }: { sessionId: string; quote: Quot
       <Button
         type="button"
         variant="ghost"
-        size="icon-sm"
+        size="icon-xs"
         aria-label="답글 취소"
         onClick={() => setQuote(sessionId, null)}
       >
-        <X size={14} />
+        <X />
       </Button>
     </output>
   );

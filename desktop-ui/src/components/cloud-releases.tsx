@@ -301,7 +301,7 @@ export function CloudReleases({
           disabled={busy}
           onClick={() => void load()}
         >
-          <RefreshCw size={15} />
+          <RefreshCw />
         </Button>
       </header>
       {!canExecute && (

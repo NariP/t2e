@@ -51,7 +51,7 @@
 .failed-message-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--icon-gap);
   flex-shrink: 0;
 }
 .work-message.user.is-failed .markdown {

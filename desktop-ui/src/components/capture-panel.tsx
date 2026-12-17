@@ -322,7 +322,7 @@ function EntryEditor({
                 close();
               }}
             >
-              <MessageSquare size={16} />
+              <MessageSquare />
             </Button>
           )}
         </div>
@@ -460,13 +460,13 @@ function EntryEditor({
           <Button disabled={busy || !draft.title.trim()}>저장</Button>
           <Button
             type="button"
-            variant="outline"
+            variant="destructive"
             size="icon"
             disabled={busy}
             aria-label="기록 삭제"
             onClick={() => setDeleting(true)}
           >
-            <Trash2 size={16} />
+            <Trash2 />
           </Button>
         </div>
       )}

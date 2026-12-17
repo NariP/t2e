@@ -811,8 +811,6 @@ export function TodayWorkspace({
               busy,
               sendDisabled: route.pending || !!route.error,
               sendLabel: "요청 보내기",
-              sendSize: 18,
-              stopSize: 16,
               onStop: () => {
                 if (assistant)
                   void call("stop_work", { sessionId: assistant.id }).catch((e) =>

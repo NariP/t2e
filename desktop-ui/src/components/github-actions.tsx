@@ -428,7 +428,7 @@ export function GitHubActions({
           onClick={() => void load()}
           aria-label="GitHub Actions 새로고침"
         >
-          <RefreshCw size={15} />
+          <RefreshCw />
         </Button>
       </header>
       {!usable ? (

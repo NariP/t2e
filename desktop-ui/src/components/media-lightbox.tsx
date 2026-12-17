@@ -111,7 +111,7 @@ export function MediaLightbox({
           </Button>
           <DialogClose asChild>
             <Button variant="ghost" size="icon-sm" aria-label="닫기">
-              <X size={18} />
+              <X />
             </Button>
           </DialogClose>
         </header>
@@ -136,7 +136,7 @@ export function MediaLightbox({
                 disabled={index === 0}
                 onClick={() => go(-1)}
               >
-                <ChevronLeft size={22} />
+                <ChevronLeft />
               </Button>
               <Button
                 className="media-lightbox-nav"
@@ -147,7 +147,7 @@ export function MediaLightbox({
                 disabled={index === items.length - 1}
                 onClick={() => go(1)}
               >
-                <ChevronRight size={22} />
+                <ChevronRight />
               </Button>
             </>
           )}

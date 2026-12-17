@@ -29,7 +29,7 @@ export function JournalCalendar({
                 aria-label={`캘린더 연결 상태 ${unavailable.length}개`}
                 title="캘린더 연결 상태"
               >
-                <CalendarOff size={16} />
+                <CalendarOff />
               </Button>
             </PopoverTrigger>
             <PopoverContent

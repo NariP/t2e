@@ -96,7 +96,7 @@ export function LoginCodeCard({
           disabled={disabled || busy}
           onClick={() => void send(false)}
         >
-          <X size={14} />
+          <X />
         </Button>
       </div>
       <bdi dir="ltr">{address}</bdi>

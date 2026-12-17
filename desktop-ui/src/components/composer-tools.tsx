@@ -50,7 +50,7 @@ export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
           className="composer-tools-trigger"
           aria-label="추가 메뉴"
         >
-          <Plus size={18} />
+          <Plus />
         </Button>
       </PopoverTrigger>
       <PopoverContent

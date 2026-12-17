@@ -32,7 +32,7 @@ export function PermissionControl({
           disabled={disabled}
           aria-label={`실행 권한: ${current[1]}`}
         >
-          <Icon size={16} />
+          <Icon />
         </Button>
       </PopoverTrigger>
       <PopoverContent

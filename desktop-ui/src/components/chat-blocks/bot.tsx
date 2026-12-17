@@ -147,7 +147,7 @@ export function ChatBot({
             disabled={busy}
             onClick={() => void load()}
           >
-            <RefreshCw size={15} />
+            <RefreshCw />
           </Button>
         </div>
       </header>

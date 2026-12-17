@@ -13,7 +13,7 @@ export function CopyIdButton({ id, label }: { id: string; label: string }) {
   return (
     <Button
       variant="ghost"
-      size="icon-xs"
+      size="icon"
       type="button"
       className="copy-id-button"
       aria-label={done ? `${label} 복사됨` : `${label} 복사`}
@@ -23,7 +23,7 @@ export function CopyIdButton({ id, label }: { id: string; label: string }) {
         ignoreOptional(navigator.clipboard.writeText(id).then(() => setDone(true)));
       }}
     >
-      {done ? <Check size={12} /> : <Copy size={12} />}
+      {done ? <Check /> : <Copy />}
     </Button>
   );
 }

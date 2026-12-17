@@ -87,7 +87,7 @@ export function UsageInfo() {
           className="usage-info-trigger"
           aria-label="사용량 집계 안내"
         >
-          <Info size={18} strokeWidth={1.6} />
+          <Info />
         </Button>
       </PopoverTrigger>
 

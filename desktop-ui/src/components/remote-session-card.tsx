@@ -106,12 +106,12 @@ export function RemoteSessionCard({
         {onClose && (
           <Button
             type="button"
-            size="icon-sm"
+            size="icon-xs"
             variant="ghost"
             aria-label="원격 대화 안내 닫기"
             onClick={onClose}
           >
-            <X size={14} />
+            <X />
           </Button>
         )}
       </header>

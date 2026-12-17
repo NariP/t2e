@@ -132,7 +132,7 @@ export function EnergyPopover() {
           aria-label="잠자기 방지"
           title="잠자기 방지"
         >
-          <Candy size={18} strokeWidth={1.6} />
+          <Candy />
         </Button>
       </PopoverTrigger>
       <PopoverContent className="energy-popover" align="end" sideOffset={12} collisionPadding={12}>

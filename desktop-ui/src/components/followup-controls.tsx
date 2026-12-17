@@ -19,10 +19,11 @@ export function FollowupControls({ disabled }: { disabled: boolean }) {
               type="submit"
               size="icon-sm"
               className="followup-action followup-send"
+              data-icon-primary=""
               aria-label="다음 차례에 보내기"
               disabled={disabled}
             >
-              <ArrowUp size={18} aria-hidden="true" />
+              <ArrowUp aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent className="composer-action-tooltip" side="top" sideOffset={8}>
@@ -42,18 +43,25 @@ const HEADINGS: Record<string, string> = {
   uncertain: "전달 확인 필요",
 };
 function FollowupIconAction({
+  danger,
   label,
   disabled,
   onClick,
   children,
-}: { label: string; disabled: boolean; onClick: () => void; children: React.ReactNode }) {
+}: {
+  danger?: boolean;
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
   return (
     <TooltipProvider delayDuration={250}>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
-            variant="ghost"
-            size="icon-sm"
+            variant={danger ? "destructive" : "ghost"}
+            size="icon-xs"
             type="button"
             aria-label={label}
             disabled={disabled}
@@ -136,6 +144,7 @@ function FollowupMessage({
               type="button"
               disabled={busy}
               aria-label="대기 메시지 삭제"
+              data-danger="true"
               onClick={() =>
                 void act("delete_followup", { expected: text }).then((ok) => {
                   if (ok) setDeleted(true);
@@ -199,9 +208,10 @@ function FollowupMessage({
                 disabled={busy}
                 onClick={() => void act("retry_followup", {})}
               >
-                <RotateCw size={15} aria-hidden="true" />
+                <RotateCw aria-hidden="true" />
               </FollowupIconAction>
               <FollowupIconAction
+                danger
                 label="목록에서 삭제"
                 disabled={busy}
                 onClick={() =>
@@ -210,7 +220,7 @@ function FollowupMessage({
                   })
                 }
               >
-                <Trash2 size={15} aria-hidden="true" />
+                <Trash2 aria-hidden="true" />
               </FollowupIconAction>
             </>
           )}

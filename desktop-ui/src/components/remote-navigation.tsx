@@ -157,7 +157,7 @@ export function RemoteNavigation({
             disabled={busy}
             aria-label="메뉴 열기"
           >
-            <Menu size={22} />
+            <Menu />
           </Button>
         </DialogTrigger>
         <DialogDrawer className="remote-drawer">
@@ -171,7 +171,7 @@ export function RemoteNavigation({
                 className="remote-menu-icon"
                 aria-label="메뉴 닫기"
               >
-                <X size={20} />
+                <X />
               </Button>
             </DialogClose>
           </div>

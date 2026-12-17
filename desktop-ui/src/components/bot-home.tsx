@@ -245,13 +245,13 @@ export function BotHome({
                 <CopyIdButton id={bot.id} label="봇 ID" />
                 <Button
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon"
                   type="button"
                   aria-label="봇 설정"
                   title="봇 설정"
                   onClick={() => onEdit?.()}
                 >
-                  <Settings2 size={14} />
+                  <Settings2 />
                 </Button>
               </div>
             </div>

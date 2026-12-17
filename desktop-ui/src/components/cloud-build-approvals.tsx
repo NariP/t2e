@@ -354,7 +354,7 @@ export function CloudBuildApprovals({
           disabled={!usable || loading || !!pending}
           onClick={() => void load()}
         >
-          <RefreshCw size={15} />
+          <RefreshCw />
         </Button>
       </header>
       {!usable ? (

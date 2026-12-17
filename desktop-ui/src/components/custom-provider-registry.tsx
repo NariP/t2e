@@ -343,13 +343,13 @@ export function CustomProviderRegistry({
                   </div>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="destructive"
                     size="icon-xs"
                     aria-label={`${item.name} 삭제`}
                     disabled={busy}
                     onClick={() => handleRemove(item.id)}
                   >
-                    <Trash2 size={14} />
+                    <Trash2 />
                   </Button>
                 </div>
                 <div className="custom-provider-meta">
