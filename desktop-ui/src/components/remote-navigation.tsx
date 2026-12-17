@@ -29,6 +29,7 @@ import type { useHomeScreenInstall } from "./use-home-screen-install";
 import type { useRemoteTheme } from "./use-remote-theme";
 
 const tools = [
+  { id: "create", label: "생성 현황", icon: Image },
   { id: "artifacts", label: "결과물", icon: Image },
   { id: "code", label: "코드 보기", icon: Code },
   { id: "memory", label: "메모리", icon: BookOpen },

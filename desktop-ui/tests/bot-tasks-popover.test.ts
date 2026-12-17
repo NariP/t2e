@@ -17,7 +17,7 @@ test("bot chat keeps approvals in the timeline and mounts the task button just b
   );
   assert.match(
     component("project-workspace.tsx"),
-    /session\?\.kind === "bot-chat" && \(?\s*<BotTasksPopover sessionId=\{session.id\} \/>\s*\)?\}\s*<ChatComposer\s+[\s\S]*?work-compose/u,
+    /<ConversationStrip\s+[^>]+\/>\s*\)\}\s*<ChatComposer\s+[\s\S]*?work-compose/u,
   );
 });
 
@@ -121,8 +121,7 @@ function mount(t: TestContext, code: string) {
 
 async function taskButton(t: TestContext) {
   popover ??= bundle(`
-    import {BotTasksPopover, botTasksTriggerLabel} from "./components/bot-tasks-popover";
-    window.label = botTasksTriggerLabel;
+    import {BotTasksPopover} from "./components/bot-tasks-popover";
     window.render = () => root.render(<BotTasksPopover sessionId="chat" />);
   `);
   return mount(t, await popover);
@@ -136,23 +135,15 @@ async function taskMessage(t: TestContext) {
   return mount(t, await message);
 }
 
-test("task labels prioritize open states, then today's completions, then history", async (t) => {
-  const { w } = await taskButton(t);
-  const counts = { warn: 0, running: 0, waiting: 0, done: 0, today: 0 };
-  assert.equal(w.label(counts), "task · 열린 task 없음");
-  assert.equal(w.label({ ...counts, done: 7 }), "task · 완료 7");
-  assert.equal(w.label({ ...counts, done: 7, today: 2 }), "task · 오늘 완료 2");
-  assert.equal(w.label({ ...counts, running: 1 }), "task · 진행 중 1");
-  assert.equal(
-    w.label({ warn: 3, running: 1, waiting: 2, done: 7, today: 2 }),
-    "task · 확인 필요 3 · 진행 중 1 · 대기 2",
-  );
-});
-
 test("the button opens the live board despite the stored hide setting and closes on full view", async (t) => {
   const view = await taskButton(t);
   view.render([{ status: "running" }, { status: "queued" }]);
-  const trigger = await view.button("task · 진행 중 1 · 대기 1");
+  const trigger = await view.find(
+    () => view.doc.querySelector('button[aria-label="task, 진행 1, 대기 1"]'),
+    "task counts",
+  );
+  assert.equal(trigger.title, "task, 진행 1, 대기 1");
+  assert.equal(trigger.querySelector(".count-badge").textContent, "2");
   assert.ok(trigger.closest(".composer-strip"));
   assert.ok(!view.doc.querySelector(".task-line"));
   trigger.click();
@@ -165,15 +156,15 @@ test("the button opens the live board despite the stored hide setting and closes
   assert.equal(view.w.target, "bot");
 });
 
-test("empty and historical boards remain accessible without open tasks", async (t) => {
+test("history alone hides the task trigger and large open counts are capped", async (t) => {
   const view = await taskButton(t);
-  view.render([]);
-  await view.click("task · 열린 task 없음");
-  await view.button("크게 보기");
-  assert.match(view.doc.querySelector(".bot-tasks-popover").textContent, /열린 task가 없어요\./u);
+  view.render(Array.from({ length: 101 }, () => ({ status: "queued" })));
+  await view.find(
+    () => view.doc.querySelector(".count-badge")?.textContent === "99+",
+    "large count",
+  );
   view.render([{ status: "completed" }]);
-  await view.click("완료 1");
-  await view.find(() => view.doc.querySelector(".task-line"), "completed task");
+  await view.find(() => !view.doc.querySelector(".composer-strip"), "no open tasks");
 });
 
 test("a task message shows one summary, no task rows, and opens the full board", async (t) => {

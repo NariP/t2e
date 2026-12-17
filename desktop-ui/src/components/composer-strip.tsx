@@ -1,12 +1,13 @@
 import { ChevronUp } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { formatCount } from "./count-badge";
+import { CountBadge, formatCount } from "./count-badge";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import "./composer-strip.css";
 
 type Count = { label: string; count: number };
-type StripItem = {
+export type StripItem = {
+  badge?: { count: number; warning: boolean };
   name: string;
   counts: Count[];
   empty?: string;
@@ -47,9 +48,21 @@ export function ComposerStrip({
           }
         >
           <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="xs" aria-label={item.triggerLabel}>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              aria-label={item.triggerLabel}
+              title={item.triggerLabel}
+            >
               {item.icon}
-              <span className="truncate">{stripLabel(item)}</span>
+              <span className="truncate">{item.badge ? item.name : stripLabel(item)}</span>
+              {item.badge && (
+                <CountBadge
+                  count={item.badge.count}
+                  tone={item.badge.warning ? "warning" : "default"}
+                />
+              )}
               <ChevronUp size={14} aria-hidden="true" />
             </Button>
           </PopoverTrigger>

@@ -1,30 +1,39 @@
 import { useBotViewOfChat } from "@/lib/bots";
-import { BotFlowsLive, type BotTaskCounts, botTaskParts, useBotTaskRows } from "./bot-flows-live";
-import { ComposerStrip, stripLabel } from "./composer-strip";
+import { BotFlowsLive, useBotTaskRows } from "./bot-flows-live";
+import { ComposerStrip, type StripItem } from "./composer-strip";
 
-function tasks(counts: BotTaskCounts) {
-  return { name: "task", counts: botTaskParts(counts), empty: "열린 task 없음" };
-}
-
-export function botTasksTriggerLabel(counts: BotTaskCounts) {
-  return stripLabel(tasks(counts));
-}
-
-export function BotTasksPopover({ sessionId }: { sessionId: string }) {
+export function BotTasksPopover({
+  sessionId,
+  production,
+}: { sessionId: string; production?: StripItem }) {
   const data = useBotViewOfChat(sessionId);
-  const { counts } = useBotTaskRows(data);
-  if (!data.bot) return null;
-  return (
-    <ComposerStrip
-      className="bot-tasks-bar"
-      items={[
-        {
-          ...tasks(counts),
-          panelLabel: `${data.bot.name} · task`,
-          panelClass: "bot-tasks-popover",
-          content: (close) => <BotFlowsLive sessionId={sessionId} embedded onOpenFull={close} />,
-        },
-      ]}
-    />
-  );
+  const {
+    counts: { warn, running, waiting },
+  } = useBotTaskRows(data);
+  const count = warn + running + waiting;
+  const items: StripItem[] = [];
+  if (data.bot && count) {
+    const counts = [
+      { label: "진행", count: running },
+      { label: "대기", count: waiting },
+      { label: "확인 필요", count: warn },
+    ].filter((row) => row.count);
+    const summary = counts.map((row) => `${row.label} ${row.count}`).join(", ");
+    items.push({
+      name: "task",
+      counts,
+      badge: { count, warning: warn > 0 },
+      triggerLabel: `task, ${summary}`,
+      panelLabel: `${data.bot.name} · task`,
+      panelClass: "bot-tasks-popover",
+      content: (close) => (
+        <>
+          <strong>{summary}</strong>
+          <BotFlowsLive sessionId={sessionId} embedded onOpenFull={close} />
+        </>
+      ),
+    });
+  }
+  if (production) items.push(production);
+  return <ComposerStrip className="bot-tasks-bar" items={items} />;
 }

@@ -7,7 +7,6 @@ pub mod templates;
 pub use store::execution::{public_host, send_http, HttpAction, NEEDS_CONFIRMATION};
 pub use store::git::{at_commit, at_commit_at, InstallPreview};
 pub use store::weather;
-pub(crate) use store::workflow;
 pub use store::{engine, manifest, market, script};
 
 pub(crate) fn require_installed(

@@ -185,7 +185,13 @@ test("RemoteApp fills leading zeros and scrubs pairing credentials without losin
 
 const first = "aaaaaaaa-1111-4222-8333-444444444444";
 const second = "bbbbbbbb-1111-4222-8333-444444444444";
-async function paired(t: TestContext, full: boolean, writable: boolean, withBot = false) {
+async function paired(
+  t: TestContext,
+  full: boolean,
+  writable: boolean,
+  withBot = false,
+  generation = false,
+) {
   const view = mountDesktop(
     (await bundle).outputFiles[0].text,
     {},
@@ -284,6 +290,26 @@ async function paired(t: TestContext, full: boolean, writable: boolean, withBot 
       if (args.operation === "decideNext") decisions.push(args.input.gateId);
       return result({ sessionId: "chat" });
     }
+    if (generation && command === "creative_action") {
+      assert.equal(args.request.organization, first);
+      assert.equal(args.request.op, "status");
+      return result([
+        {
+          id: "job",
+          thread: args.request.thread || "nested",
+          organization: first,
+          engine: "Engine",
+          model: "Model",
+          prompt: "Harbor",
+          state: "blocked",
+          saved: true,
+          title: "Task",
+          created: 1,
+        },
+      ]);
+    }
+    if (generation && command === "creative_index")
+      return result({ items: [], unavailable: [], total: 0 });
     if (command === "start_work") {
       sent.push(args);
       messages.push({
@@ -802,4 +828,26 @@ test("phone shares the composer submission contract with modified Enter", async 
   await view.find(() => !view.doc.body.textContent.includes("Approve?"), "approval");
   const box = view.doc.querySelector(".remote-compose-dock textarea");
   await composerScenario(view, box, () => view.sent.map((entry) => entry.prompt), true);
+});
+
+test("read-only phone shows the warning badge, progress and full panel without actions", async (t) => {
+  const view = await paired(t, false, false, true, true);
+  const trigger = await view.find(
+    () => view.doc.querySelector('button[aria-label="제작, 확인 필요 1"]'),
+    "production",
+  );
+  assert.equal(trigger.querySelector(".count-badge").dataset.tone, "warning");
+  trigger.click();
+  await view.find(
+    () => view.doc.querySelector(".production-drawer")?.textContent.includes("Harbor"),
+    "items",
+  );
+  assert.ok(!view.doc.body.textContent.includes("결과 다시 확인"));
+  await view.click("전체 보기");
+  await view.find(
+    () => view.doc.querySelector(".generation-panel")?.textContent.includes("Harbor"),
+    "phone panel",
+  );
+  assert.ok(!view.doc.querySelector(".generation-progress article > div button"));
+  checkPhoneCommands(view.calls);
 });

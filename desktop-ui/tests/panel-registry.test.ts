@@ -33,7 +33,6 @@ test("account-tag panels are registered once with how their account chooser is s
       "google-calendar": "toolbar",
       "vault-import": "toolbar",
       "vault-transfer": "toolbar",
-      create: "toolbar",
       browser: "own",
       polish: "toolbar",
     },

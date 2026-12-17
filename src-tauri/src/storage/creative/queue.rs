@@ -38,7 +38,7 @@ impl Request {
     pub fn account(&self) -> Option<&str> {
         Some(self.account.as_str()).filter(|id| !id.is_empty())
     }
-    pub fn source(&self, root: &ProfileRoot) -> Result<Value> {
+    fn manifest(&self, root: &ProfileRoot) -> Result<Value> {
         let context = json!({"organization":self.organization});
         let item = crate::artifacts::handle(
             &root.0,
@@ -54,6 +54,14 @@ impl Request {
         {
             return Err("Review the selected generation connector and version again".into());
         }
+        Ok(m.clone())
+    }
+    pub fn source(&self, root: &ProfileRoot) -> Result<Value> {
+        let m = self.manifest(root)?;
+        self.authorize(root, &m)?;
+        Ok(m)
+    }
+    fn authorize(&self, root: &ProfileRoot, m: &Value) -> Result<()> {
         let url = url::Url::parse(m["baseUrl"].as_str().ok_or("Invalid service")?).map_err(err)?;
         let dir = root
             .read("organizations")
@@ -67,7 +75,7 @@ impl Request {
             self.account(),
             m["requiresAuth"] == true,
         )?;
-        Ok(m.clone())
+        Ok(())
     }
     pub fn visible(&self, root: &ProfileRoot, db: &Connection) -> Result<()> {
         let hidden = privacy(root, &self.organization)?;
@@ -176,14 +184,20 @@ pub(super) fn review(root: &ProfileRoot, input: Value, now: i64) -> Result<Value
     let db = media_host::db(&root.0)?;
     prepare(&db)?;
     r.visible(root, &db)?;
-    let m = r.source(root)?;
+    let m = r.manifest(root)?;
+    let key = if m["requiresAuth"] == true && r.account().is_none() {
+        json!({"connectorId":r.connector,"organization":r.organization,"origin":m["baseUrl"]})
+    } else {
+        r.authorize(root, &m)?;
+        Value::Null
+    };
     r.validate(&db, &m, now)?;
     let id = Uuid::new_v4().to_string();
     db.execute("INSERT INTO creative_jobs(id,thread,org,input,state,due,created) VALUES(?,?,?,?,'draft',?,?)",params![id,r.thread,r.organization,serde_json::to_string(&r).map_err(err)?,r.schedule.max(now),now]).map_err(err)?;
     let asks = engine_of(&m)?.asks_first();
-    Ok(json!({"id":id,"service":m["name"],"input":r,"asksFirst":asks}))
+    Ok(json!({"id":id,"service":m["name"],"input":r,"asksFirst":asks,"key":key}))
 }
-pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Result<()> {
+pub(super) fn checked(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Result<Request> {
     let db = media_host::db(&root.0)?;
     prepare(&db)?;
     let body: String = db
@@ -193,9 +207,26 @@ pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Resu
             |r| r.get(0),
         )
         .map_err(|_| "This review is no longer pending")?;
-    let r: Request = serde_json::from_str(&body).map_err(err)?;
+    let mut r: Request = serde_json::from_str(&body).map_err(err)?;
+    let manifest = r.manifest(root)?;
+    if r.account().is_none() && manifest["requiresAuth"] == true {
+        let dir = root
+            .read("organizations")
+            .map_err(err)?
+            .unwrap_or_else(|| json!({}));
+        r.account =
+            crate::organizations::connector::account_choice(&dir, org, &r.connector.to_string())?
+                .and_then(|choice| choice.chosen)
+                .ok_or("생성 서비스에 사용할 키를 선택해 주세요.")?;
+    }
     r.visible(root, &db)?;
-    r.validate(&db, &r.source(root)?, now)?;
+    r.authorize(root, &manifest)?;
+    r.validate(&db, &manifest, now)?;
+    Ok(r)
+}
+pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Result<()> {
+    let r = checked(root, org, id, now)?;
+    let db = media_host::db(&root.0)?;
     std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -204,8 +235,8 @@ pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Resu
         .map_err(err)?;
     if db
         .execute(
-            "UPDATE creative_jobs SET state='queued' WHERE id=? AND state='draft'",
-            [id],
+            "UPDATE creative_jobs SET state='queued',input=? WHERE id=? AND org=? AND state='draft'",
+            params![serde_json::to_string(&r).map_err(err)?,id,org],
         )
         .map_err(err)?
         != 1

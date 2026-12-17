@@ -21,6 +21,7 @@ function signal<T = void>(name: string): Signal<T> {
 }
 export const signals = {
   warning: signal<{ message: string; detail?: string }>("t2e:warning"),
+  generationChange: signal("t2e-generation-change"),
   workspaceChange: signal("t2e-workspace-change"),
   recordsChange: signal<string | undefined>("t2e-records-change"),
   vaultChange: signal("t2e-vault-change"),

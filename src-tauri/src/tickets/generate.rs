@@ -1,4 +1,4 @@
-use super::{Draft, Env, Kind, Origin, Result, AGAIN};
+use super::{Draft, Env, Kind, Origin, Result};
 use crate::profile::ProfileRoot;
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -123,26 +123,18 @@ fn prepare(root: &Path, _: &Connection, origin: &Origin, args: &Value) -> Result
         },
         confirm: "생성".into(),
         danger: false,
-        payload: json!({"org": org, "job": review["id"]}),
+        payload: json!({"org": org, "job": review["id"],"key":review["key"]}),
     })
 }
 
 fn check(env: &Env, _: &Connection, _: &Origin, payload: &Value) -> Result<()> {
     let profile = ProfileRoot(env.root.to_path_buf());
-    let pending = crate::storage::creative::pending(
+    crate::storage::creative::check_draft(
         &profile,
         payload["org"].as_str().unwrap_or(""),
         payload["job"].as_str().unwrap_or(""),
-    )?;
-    if pending {
-        Ok(())
-    } else {
-        Err(format!(
-            "이 생성 요청은 더 이상 대기 중이 아니에요. {AGAIN}"
-        ))
-    }
+    )
 }
-
 fn commit(env: &Env, _: &mut Connection, payload: &Value) -> Result<(String, Value)> {
     let profile = ProfileRoot(env.root.to_path_buf());
     let org = payload["org"].as_str().unwrap_or("");

@@ -1166,3 +1166,87 @@ async fn p71_mobile_suggestions_enforce_all_orgs_and_share_desktop_decisions() {
 
 #[path = "rpc_stage_tests.rs"]
 mod stage;
+
+#[tokio::test]
+async fn generation_panel_respects_read_only_and_organization_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let reader = phone(&mut db, false);
+    let writer = phone(&mut db, true);
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    crate::profile::ProfileRoot(dir.path().into())
+        .write(
+            "organizations",
+            &json!({"organizations":[{"id":"shared"},{"id":"private"}]}),
+        )
+        .unwrap();
+    crate::storage::creative::prepare(&db).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','bot','bot','shared');INSERT INTO threads(id,space,title) VALUES('t','p','talk')").unwrap();
+    db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created) VALUES('j','t','shared','queued',?,1,1)",[json!({"prompt":"river","connector":"missing","model":"test"}).to_string()]).unwrap();
+    let saved =
+        crate::storage::media::store(&mut db, "t", "image.png", std::io::Cursor::new(b"fixture"))
+            .unwrap();
+    let gallery = rpc(
+        &router,
+        &reader,
+        "creative_index",
+        json!({"organization":"shared","thread":"t","search":"image","kind":"image","offset":0}),
+        200,
+    )
+    .await;
+    assert_eq!(gallery["items"][0]["digest"], saved.digest);
+    let chunk = rpc(
+        &router,
+        &reader,
+        "media_chunk",
+        json!({"thread":"t","digest":saved.digest,"index":0}),
+        200,
+    )
+    .await;
+    assert_eq!(chunk, "Zml4dHVyZQ==");
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('x','bot','other','private'); INSERT INTO threads(id,space,title) VALUES('other','x','outside')").unwrap();
+    rpc(
+        &router,
+        &writer,
+        "media_chunk",
+        json!({"thread":"other","digest":saved.digest,"index":0}),
+        403,
+    )
+    .await;
+    let list = json!({"request":{"op":"status","organization":"shared"}});
+    let cancel = json!({"request":{"op":"cancel","organization":"shared","id":"j"}});
+    assert_eq!(
+        rpc(&router, &reader, "creative_action", list.clone(), 200).await[0]["prompt"],
+        "river"
+    );
+    rpc(&router, &reader, "creative_action", cancel.clone(), 403).await;
+    rpc(
+        &router,
+        &writer,
+        "creative_action",
+        json!({"request":{"op":"status","organization":"private"}}),
+        403,
+    )
+    .await;
+    rpc(
+        &router,
+        &writer,
+        "creative_action",
+        json!({"request":{"op":"confirm","organization":"shared","id":"j"}}),
+        400,
+    )
+    .await;
+    rpc(
+        &router,
+        &reader,
+        "creative_index",
+        json!({"organization":"private","search":"","offset":0}),
+        403,
+    )
+    .await;
+    rpc(&router, &writer, "creative_action", cancel, 200).await;
+    assert_eq!(
+        rpc(&router, &reader, "creative_action", list, 200).await,
+        json!([])
+    );
+}

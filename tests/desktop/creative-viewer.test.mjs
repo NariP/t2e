@@ -55,7 +55,7 @@ async function workbenchList(t) {
   );
   h.type(composer, "/create");
   await view.click("요청 보내기");
-  await view.find(() => h.tabs().includes("생성 요청"), "creative panel");
+  await view.find(() => h.tabs().includes("생성 현황"), "creative panel");
   const items = await view.find(() => {
     const body = h.activeBody();
     const rows = [...(body?.querySelectorAll("li > button") ?? [])].filter((b) =>
@@ -112,5 +112,83 @@ test("Next in the enlarged view follows the on-screen order and Keep in panel cl
   );
   assert.equal(pinned.querySelector("h3").textContent, shown[1]);
   await view.find(() => pinned.querySelector(`img[alt="${shown[1]}"]`), "pinned image");
-  assert.equal(h.tabs().at(-1), "생성 요청");
+  assert.equal(h.tabs().at(-1), "생성 현황");
+});
+
+test("old studio links open the results panel on home without an installed package", async (t) => {
+  const app = await openApp(t, { language: "ko", sections: { organizations }, path: "/#studio" });
+  const { view } = app;
+  await view.find(
+    () => view.doc.querySelector("main.page-home") && view.doc.querySelector(".generation-panel"),
+    "legacy link",
+  );
+  assert.equal(view.doc.defaultView.location.hash, "#today");
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.ok(view.doc.querySelector(".generation-panel"));
+  assert.ok(!view.doc.body.textContent.includes("크리에이티브"));
+  assert.ok(!view.doc.querySelector(".generation-panel textarea"));
+});
+
+test("the active bot can ask for progress and sees only its own jobs first", async (t) => {
+  const app = await openApp(t, {
+    language: "ko",
+    sections: { organizations },
+    commands: {
+      creative_action: ({ request }) => {
+        const thread = request.thread || "other";
+        return [
+          {
+            id: "one",
+            thread,
+            organization: "personal",
+            state: "failed",
+            prompt: "Synthetic picture",
+            engine: "Engine",
+            model: "Model",
+            title: "Current",
+            created: 1,
+          },
+        ];
+      },
+    },
+  });
+  const { view } = app;
+  view.doc.defaultView.HTMLCanvasElement.prototype.getContext = () => null;
+  await app.backend.invoke("workspace_mutate", {
+    request: { kind: "newBot", org: "personal", name: "Synthetic Helper" },
+  });
+  await view.click("봇");
+  await view.click("Synthetic Helper");
+  const box = await view.find(() => view.doc.querySelector(".bot-chat-pane textarea"), "bot");
+  const failed = await view.find(
+    () => view.doc.querySelector('button[aria-label="제작, 실패 1"]'),
+    "unacknowledged failure",
+  );
+  assert.ok(!failed.querySelector(".count-badge"));
+  const h = ui(view);
+  h.type(box, "지금 만드는 거 보여 줘");
+  h.key(box, "Enter");
+  const panel = await view.find(() => view.doc.querySelector(".generation-panel"), "bot panel");
+  await view.find(() => panel.querySelector(".count-badge"), "other jobs");
+  assert.equal(panel.querySelector('button[aria-pressed="true"]').textContent, "이 대화");
+  assert.ok(!panel.textContent.includes("Synthetic picture"));
+});
+
+test("the composer menu opens progress and a collapsed panel stops loading the gallery", async (t) => {
+  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const { view } = app;
+  await view.click("오늘");
+  await view.click("추가 메뉴");
+  const menu = await view.find(() => view.doc.querySelector(".composer-tools-popover"), "menu");
+  const entry = ui(view).byText("button", "생성 현황", menu);
+  assert.ok(entry);
+  entry.click();
+  const reads = () => app.backend.calls.filter((c) => c.command === "creative_index").length;
+  await view.find(() => reads() > 0, "visible gallery");
+  await view.click("패널 접기");
+  await view.find(() => !view.doc.querySelector(".generation-panel"), "closed panel");
+  const before = reads();
+  view.emit("t2e:jobs");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(reads(), before);
 });

@@ -84,8 +84,8 @@ export const slashCommands = [
   { name: "journal", label: "일지", description: "프로젝트 작업 일지 기록", panel: "journal" },
   {
     name: "create",
-    label: "생성 요청",
-    description: "저장한 AI 연결로 생성 요청",
+    label: "생성 현황",
+    description: "진행 중인 작업과 완성된 결과 보기",
     panel: "create",
   },
   {

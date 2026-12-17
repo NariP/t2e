@@ -108,6 +108,11 @@ export function useSlashLauncher({
     else if (command.action === "attach") onAttach();
   }
   function execute(text: string) {
+    if (/^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text.trim())) {
+      onChange("");
+      open("create");
+      return true;
+    }
     if (
       /^(?:(?:새|신규|api|API|미니맥스|MiniMax|제미나이|Gemini|시댄스|Seedance)\s*)*(?:키|키를|키를 좀|키 좀)\s*(?:등록|추가|넣고|저장)/.test(
         text.trim(),

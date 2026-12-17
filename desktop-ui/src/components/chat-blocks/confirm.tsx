@@ -1,3 +1,4 @@
+import { ConnectorKeySettings } from "@/features/organizations/ConnectorKeySettings";
 import {
   CONFIRM_STATES,
   type ConfirmOutcome,
@@ -81,6 +82,12 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
               ))}
             </ul>
           )}
+          {pending && review.generationKey && canExecute && (
+            <div>
+              <p>생성 서비스에 사용할 키를 연결해 주세요.</p>
+              <ConnectorKeySettings {...review.generationKey} onSaved={refresh} />
+            </div>
+          )}
           {pending && <small>{until}까지 확인할 수 있어요.</small>}
         </>
       )}
@@ -89,7 +96,7 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
           <Button
             size="sm"
             variant={review.danger ? "destructive" : "default"}
-            disabled={busy}
+            disabled={busy || !!review.generationKey}
             onClick={() => void act("ticket_commit")}
           >
             {review.confirmLabel}

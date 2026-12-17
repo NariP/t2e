@@ -94,8 +94,9 @@ try {
           .querySelector(`main.page-${expected === "today" ? "home" : expected}`)
           ?.innerText.trim().length > 0 &&
         !document.querySelector("main")?.innerText.includes("불러오는 중…"),
-      route,
+      route === "studio" ? "today" : route,
     );
+    if (route === "studio") await workbench.getByRole("tab", { name: "생성 현황" }).waitFor();
     if (route === "projects")
       await page.getByRole("textbox", { name: "프로젝트·대화 검색" }).waitFor();
     if (route === "bots") {
