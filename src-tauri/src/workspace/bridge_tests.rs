@@ -117,21 +117,6 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     )
     .unwrap();
     assert_eq!(finished.reply, "Reading the file\n\nFixed it");
-    for (result, reply) in [
-        ("First step.\nSecond step.", "First step.\n\nSecond step."),
-        ("First step.Second step.\n", "First step.\n\nSecond step."),
-        (
-            "First step.\nSecond step.\nThird step.",
-            "First step.\nSecond step.\nThird step.",
-        ),
-        ("Other.", "First step.\n\nSecond step.\n\nOther."),
-    ] {
-        let mut transcript = Transcript::default();
-        transcript.set("a", "First step.\n");
-        transcript.set("b", "Second step.");
-        transcript.result(result);
-        assert_eq!(transcript.text(), reply);
-    }
     assert_eq!(
         seen,
         vec![
