@@ -1423,7 +1423,7 @@ fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> 
         "PRAGMA foreign_keys=ON;
          CREATE TABLE spaces(id TEXT PRIMARY KEY,org TEXT,connected INTEGER);
          CREATE TABLE threads(id TEXT PRIMARY KEY,space TEXT,archived INTEGER);
-         CREATE TABLE messages(thread TEXT,role TEXT,body TEXT);
+         CREATE TABLE messages(thread TEXT,role TEXT,body TEXT,internal INTEGER NOT NULL DEFAULT 0,request TEXT);
          CREATE TABLE deliveries(thread TEXT,state TEXT);
          CREATE TABLE thread_decisions(thread TEXT,state TEXT);
          CREATE TABLE conversation_mail(target TEXT,state TEXT);
