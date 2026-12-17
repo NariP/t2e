@@ -163,7 +163,7 @@
   flex: 1;
   min-width: 0;
 }
-.chat-routine header svg {
+.chat-routine header .lucide {
   flex-shrink: 0;
 }
 .chat-routine dl {
