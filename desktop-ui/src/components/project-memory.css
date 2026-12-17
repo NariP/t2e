@@ -1,0 +1,39 @@
+.work-memory article {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 14px;
+}
+.work-memory article > :is(div, [data-block="div"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.work-memory time {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  margin-left: auto;
+}
+.work-memory h3 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.6;
+  margin: 12px 0;
+}
+.work-memory pre {
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.7;
+  max-height: 260px;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+@media (max-width: 700px) {
+  .memory-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
