@@ -1250,3 +1250,62 @@ async fn generation_panel_respects_read_only_and_organization_scope() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn login_code_phone_only_a_writable_device_can_answer_and_only_status_is_returned() {
+    use crate::workspace::tools::{login_code, Context};
+    let root = tempfile::tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let reader = phone(&mut db, false);
+    let writer = phone(&mut db, true);
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space,title) VALUES('conversation','project','Login');").unwrap();
+    let router = http::router(root.path().into(), ORIGIN.into());
+    let path = root.path().to_path_buf();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let task = tokio::task::spawn_blocking(move || {
+        let db = database(&path).unwrap();
+        let opts =
+            serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+        let sender = std::cell::RefCell::new(Some(tx));
+        let notify = |_: crate::workspace::tools::Effect<'_>| {
+            if let Some(tx) = sender.take() {
+                tx.send(()).unwrap();
+            }
+        };
+        let ctx = Context {
+            db: &db,
+            root: &path,
+            thread: "conversation",
+            options: &opts,
+            notify: &notify,
+            read_only: false,
+        };
+        let card = json!({"kind":"secret","address":"https://fixture.test","fields":[{"name":"앞","label":"First"},{"name":"뒤","label":"Last"}]});
+        login_code::wait_fields(
+            &ctx,
+            "login-code:phone",
+            "Example · 본인 확인",
+            card,
+            10,
+            |values| {
+                values.is_some_and(|v| v.len() == 2 && *v[0] == " 7Q4X19!" && *v[1] == "A-@$&")
+            },
+        )
+        .unwrap()
+    });
+    rx.await.unwrap();
+    let snapshot = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
+    let card = &snapshot["sessions"][0]["approvals"][0];
+    assert_eq!(card["kind"], "loginCode");
+    assert_eq!(card["code"]["address"], "https://fixture.test");
+    assert_eq!(card["code"]["fields"][1]["label"], "Last");
+    let private = json!([" 7Q4X19!", "A-@$&"]).to_string();
+    let args = json!({"sessionId":"conversation","approvalId":card["id"],"allow":true,"answers":{"loginCode":private}});
+    rpc(&router, &reader, "answer_work", args.clone(), 403).await;
+    let response = rpc(&router, &writer, "answer_work", args, 200).await;
+    assert!(!response.to_string().contains("7Q4X19"));
+    assert_eq!(task.await.unwrap(), json!({"status":"filled"}));
+    let summary = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
+    assert!(!summary.to_string().contains("7Q4X19"));
+    assert_eq!(summary["sessions"][0]["approvals"], json!([]));
+}

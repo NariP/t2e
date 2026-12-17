@@ -13,7 +13,17 @@ use tauri::Manager;
 use uuid::Uuid;
 
 fn decision(args: &Value) -> Result<String> {
-    if !args["allow"].as_bool().ok_or("Invalid request")? {
+    let allow = args["allow"].as_bool().ok_or("Invalid request")?;
+    if args["approvalId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("login-code:"))
+    {
+        if !allow {
+            return Ok("@cancel".into());
+        }
+        return Ok(field(&args["answers"], "loginCode")?.into());
+    }
+    if !allow {
         return Ok("deny".into());
     }
     let mut answers = serde_json::Map::new();

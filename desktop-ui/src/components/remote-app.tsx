@@ -37,6 +37,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { AgentMark } from "./agent-mark";
 import { BotNextApproval } from "./bot-next-approval";
 import { BotsPanel } from "./bots-panel";
+import { LoginCodeCard, LoginCodeStatus } from "./chat-blocks/login-code";
 import { ChatComposer } from "./chat-composer";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
 import { CompactionNotice } from "./context-indicator";
@@ -932,11 +933,21 @@ export default function RemoteApp() {
           {session?.error && (
             <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
           )}
+          <LoginCodeStatus status={session?.loginCodeStatus} />
           {session?.approvals.map((a) => {
+            const disabled = busy || !identity.execute;
+            const answer = (allow: boolean, answers: Record<string, string>) =>
+              act(() =>
+                call("answer_work", { sessionId: session.id, approvalId: a.id, allow, answers }),
+              );
+            if (a.kind === "loginCode")
+              return (
+                <LoginCodeCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />
+              );
             const hasMissingAnswer = a.questions?.some(
               (q) => !approvalAnswers[a.id]?.[q.id || q.question]?.trim(),
             );
-            const canApprove = !busy && identity.execute && !hasMissingAnswer;
+            const canApprove = !disabled && !hasMissingAnswer;
             return (
               <article className="tool-card" key={a.id}>
                 <h3>{a.title}</h3>
@@ -975,34 +986,14 @@ export default function RemoteApp() {
                 })}
                 <Button
                   disabled={!canApprove}
-                  onClick={() =>
-                    session &&
-                    void act(() =>
-                      call("answer_work", {
-                        sessionId: session.id,
-                        approvalId: a.id,
-                        allow: true,
-                        answers: approvalAnswers[a.id] || {},
-                      }),
-                    )
-                  }
+                  onClick={() => void answer(true, approvalAnswers[a.id] || {})}
                 >
                   승인·답변
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={busy || !identity.execute}
-                  onClick={() =>
-                    session &&
-                    void act(() =>
-                      call("answer_work", {
-                        sessionId: session.id,
-                        approvalId: a.id,
-                        allow: false,
-                        answers: {},
-                      }),
-                    )
-                  }
+                  disabled={disabled}
+                  onClick={() => void answer(false, {})}
                 >
                   거절
                 </Button>
@@ -1108,7 +1099,15 @@ export default function RemoteApp() {
       case "artifacts":
         return <RemoteArtifacts projectId={projectId} canEdit={identity.execute} />;
       case "inbox":
-        return <NotificationInbox org={org} remote readOnly={!identity.execute} />;
+        return (
+          <NotificationInbox
+            org={org}
+            snapshot={data}
+            refreshWorkspace={refresh}
+            remote
+            readOnly={!identity.execute}
+          />
+        );
       case "memory":
         return (
           <section className="remote-memories">

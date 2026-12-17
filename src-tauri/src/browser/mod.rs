@@ -16,6 +16,32 @@ use tauri::{
 };
 use uuid::Uuid;
 
+pub(crate) fn login_code(
+    org: &str,
+    tab: Uuid,
+    mut args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let app = app_handle().ok_or("Browser unavailable")?;
+    let view = app
+        .get_webview(&tab_label(scope(&app, org)?, tab))
+        .ok_or("Login tab unavailable")?;
+    let url = view.url().map_err(|_| "Login page unavailable")?;
+    if url.scheme() != "https" {
+        return Err("HTTPS required".into());
+    }
+    let payload = args.to_string();
+    crate::workspace::tools::login_code::wipe(&mut args);
+    let result = isolated::evaluate(
+        &view,
+        include_str!("../../../integrations/browser-engine/src/login-code.mjs"),
+        payload,
+    )?;
+    if result["status"] == "ready" && result["address"] != url.origin().ascii_serialization() {
+        return Err("Login tab changed".into());
+    }
+    Ok(result)
+}
+
 const PREFIX: &str = "t2e-site-";
 
 fn scope_id(root: &Path, org: &str) -> Result<[u8; 16], String> {

@@ -98,3 +98,42 @@ fn a_key_from_another_account_tag_or_with_a_plain_name_is_refused_before_startin
     assert!(start(json!([{"name":"PATH","id":ACCOUNT}])).is_err());
     assert_eq!(terminals.list(&project).unwrap(), json!([]));
 }
+
+#[test]
+fn login_code_requires_owned_silent_unchanged_prompt_and_never_echoes() {
+    let t = Terminals::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = CommandBuilder::new("/bin/sh");
+    cmd.cwd(dir.path());
+    cmd.args([
+        "-c",
+        "stty -echo; printf 'Login code: '; read -r code; [ \"$code\" = '7Q4X19' ] && touch accepted; printf '%s' \"$code\"; sleep 0.1; printf ' Welcome back'; sleep 0.1",
+    ]);
+    let id = t
+        .spawn(cmd, "p".into(), "shell".into(), None, Mask::new(vec![]))
+        .unwrap();
+    t.bind_thread(&id, "one").unwrap();
+    let target = (0..150)
+        .find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            t.code_target(&id, "p", "one").ok()
+        })
+        .unwrap();
+    assert!(t.code_target(&id, "p", "two").is_err());
+    assert!(t.code_target(&id, "other", "one").is_err());
+    t.fill_code(&id, &target, "7Q4X19").unwrap();
+    assert!(t.fill_code(&id, &target, "7Q4X19").is_err());
+    for _ in 0..150 {
+        if t.get(&id).unwrap().done.load(Ordering::Acquire) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(dir.path().join("accepted").exists());
+    let data = t.read(&id, 0).unwrap();
+    let bytes: Vec<u8> = serde_json::from_value(data["bytes"].clone()).unwrap();
+    let shown = String::from_utf8_lossy(&bytes);
+    assert!(!shown.contains("7Q4X19"));
+    assert!(shown.contains("[REDACTED] Welcome back"), "{shown}");
+    t.shutdown();
+}

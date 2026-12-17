@@ -25,6 +25,7 @@ mod inbox;
 mod inbox_manage;
 mod inquiries;
 mod journal;
+pub(crate) mod login_code;
 pub(super) mod memory;
 mod migration;
 mod mobile;
@@ -277,6 +278,7 @@ dispatch! { ctx, scope, action, args;
     "session_inquiry" => inquiries::call(ctx, scope, args),
     "project_reconnect" => reconnect::call(ctx, scope, args),
     "browser" => browser::call(ctx, scope, args),
+    "ask_secret" => login_code::call(ctx,scope,args),
     "browser_control" => browser_control::call(ctx, scope, args),
     "open_links" => chrome::open_links(ctx,scope,args),
     "chrome_profile" => chrome::call(ctx, scope, args),
@@ -304,3 +306,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     });
     outcome.unwrap_or_else(|message| json!({"error":message}))
 }
+
+#[cfg(test)]
+#[path = "tools/login_code_tests.rs"]
+pub(crate) mod login_code_tests;

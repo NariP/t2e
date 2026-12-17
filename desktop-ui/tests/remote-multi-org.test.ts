@@ -191,6 +191,7 @@ async function paired(
   writable: boolean,
   withBot = false,
   generation = false,
+  login = false,
 ) {
   const view = mountDesktop(
     (await bundle).outputFiles[0].text,
@@ -221,6 +222,26 @@ async function paired(
     settingsHistory: [],
     context: "",
   };
+  if (login)
+    Object.assign(session, {
+      approvals: [
+        {
+          id: "login-code:phone",
+          kind: "loginCode",
+          title: "Example (문자) 인증번호",
+          details: "",
+          code: {
+            address: "https://fixture.test",
+            kind: "secret",
+            fields: [
+              { name: "앞", label: "First" },
+              { name: "뒤", label: "Second" },
+            ],
+            expiresAt: Date.now() + 300000,
+          },
+        },
+      ],
+    });
   const task = {
     ...session,
     id: "nested",
@@ -410,6 +431,14 @@ async function paired(
         ],
       });
     if (command === "answer_work") {
+      if (
+        args.approvalId === "login-code:phone" &&
+        args.allow &&
+        args.answers.loginCode === JSON.stringify(["7Q4X19", " a-! "])
+      ) {
+        decisions.push(args.sessionId);
+        Object.assign(session, { approvals: [], loginCodeStatus: "filled" });
+      }
       if (args.sessionId === "nested" && args.approvalId === "nested-request" && args.allow) {
         decisions.push(args.sessionId);
         task.approvals = [];
@@ -447,6 +476,27 @@ function checkPhoneCommands(calls: Set<string>) {
   for (const command of calls)
     assert.match(rpc, new RegExp(`"${command}"\\s*(?:\\||=>|if )`), command);
 }
+
+test("login card is available on phone and can be answered from notifications", async (t) => {
+  const view = await paired(t, true, true, false, false, true);
+  const doc = view.doc;
+  await view.find(() => doc.querySelector(".login-code-card input"), "phone code card");
+  await view.click("메뉴 열기");
+  await view.click("알림함");
+  const input = await view.find(
+    () => doc.querySelector(".notification-inbox .login-code-card input"),
+    "notification code",
+  );
+  input.value = "7Q4X19";
+  const secondInput = doc.querySelectorAll(".notification-inbox .login-code-card input")[1];
+  secondInput.value = " a-! ";
+  secondInput.dispatchEvent(
+    new doc.defaultView.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+  );
+  await view.find(() => view.decisions.includes("desktop"), "phone answer");
+  await view.find(() => !doc.querySelector(".login-code-card"), "card removed");
+  assert.ok(view.frames.every((frame) => !frame.includes("7Q4X19")));
+});
 
 test("phone keeps a draft after 403 and unpairs after 401", async (t) => {
   const view = await paired(t, true, true);

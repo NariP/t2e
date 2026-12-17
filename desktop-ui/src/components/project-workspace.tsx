@@ -53,6 +53,7 @@ import { useWorkspaceError } from "@/lib/use-workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
+import { LoginCodeStatus } from "./chat-blocks/login-code";
 import {
   type DraftAttachment,
   moveAttachmentDraft,
@@ -1050,6 +1051,7 @@ export function ProjectWorkspace({
                           {errorMessage(session.error, "대화 작업을 마치지 못했어요.")}
                         </div>
                       )}
+                      <LoginCodeStatus status={session?.loginCodeStatus} />
                       {session?.approvals.map((a) => (
                         <ApprovalCard
                           key={a.id}

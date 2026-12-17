@@ -78,6 +78,7 @@ pub(super) fn call_with(
                 None => vec![],
             };
             let id = open(terminals, ctx.root, project, &keys)?;
+            terminals.bind_thread(&id, ctx.thread)?;
             let ui = json!({"projectId": project, "id": id});
             let mut result = panels::opened(scope, args, "terminal", ui);
             result["id"] = json!(id);

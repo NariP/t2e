@@ -4,6 +4,7 @@ import { questionParts } from "@/lib/question-format";
 import type { Approval } from "@/lib/workspace";
 import { Check } from "lucide-react";
 import { useState } from "react";
+import { LoginCodeCard } from "./chat-blocks/login-code";
 import { OperationBadge } from "./operation-badge";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -38,6 +39,7 @@ export function ApprovalCard({
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
+  if (a.kind === "loginCode") return <LoginCodeCard key={a.id} approval={a} onAnswer={onAnswer} />;
   const respond = async (allow: boolean) => {
     setPending(true);
     await attempt(
