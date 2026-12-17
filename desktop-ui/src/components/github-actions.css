@@ -52,7 +52,7 @@
   gap: 14px;
   margin-top: 16px;
 }
-.github-inputs > button {
+.github-inputs > [data-slot="button"] {
   align-self: flex-start;
 }
 .github-actions :is(small, [data-inline="small"]) {
