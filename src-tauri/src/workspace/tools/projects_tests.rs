@@ -6,6 +6,7 @@ use std::cell::RefCell;
 
 struct Fixture {
     dir: tempfile::TempDir,
+    home: tempfile::TempDir,
     _proj_a: tempfile::TempDir,
     _proj_b: tempfile::TempDir,
     _proj_hidden: tempfile::TempDir,
@@ -22,7 +23,8 @@ fn act(db: &mut Connection, data: Value) -> Value {
 }
 
 fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(home.path()).unwrap();
     ProfileRoot(dir.path().to_path_buf())
         .write(
             "preferences",
@@ -70,6 +72,7 @@ fn fixture() -> Fixture {
         .to_owned();
     Fixture {
         dir,
+        home,
         _proj_a: proj_a,
         _proj_b: proj_b,
         _proj_hidden: proj_hidden,
@@ -366,7 +369,7 @@ fn create_waits_for_approval_then_connects_once_with_the_original_name() {
     let f = fixture();
     let thread = &f.today_thread;
     let mut args = json!({"action":"create","name":"Research Notes","org":"work"});
-    let root = f.dir.path().canonicalize().unwrap().join("workspaces");
+    let root = f.home.path().canonicalize().unwrap().join("T2E");
     let target = root.join("work/research-notes");
     let proposal = manage(&f, thread, args.clone()).unwrap();
     let card = &proposal["approvalRequired"];
@@ -429,7 +432,7 @@ fn create_rejects_tampered_mismatched_and_expired_approvals_before_writing() {
     )
     .unwrap();
     assert!(manage(&f, thread, args).is_err());
-    assert!(!f.dir.path().join("workspaces").exists());
+    assert!(!f.home.path().join("T2E").exists());
 }
 
 #[test]
@@ -452,13 +455,13 @@ fn create_validates_names_visibility_read_only_and_forbids_a_path() {
         changed[key] = value;
         assert!(manage(&f, &f.today_thread, changed).is_err());
     }
-    assert!(!f.dir.path().join("workspaces").exists());
+    assert!(!f.home.path().join("T2E").exists());
 }
 
 #[test]
 fn create_confines_unicode_traversal_and_colliding_long_slugs() {
     let f = fixture();
-    let root = f.dir.path().canonicalize().unwrap().join("workspaces");
+    let root = f.home.path().canonicalize().unwrap().join("T2E");
     let long = "A".repeat(120);
     for name in [
         "리서치 작업공간",
@@ -500,12 +503,7 @@ fn create_never_substitutes_a_different_target_or_reconnects_a_missing_folder() 
     let f = fixture();
     let args = json!({"action":"create","org":"work","name":"Notes"});
     let card = manage(&f, &f.today_thread, args.clone()).unwrap();
-    let target = f
-        .dir
-        .path()
-        .canonicalize()
-        .unwrap()
-        .join("workspaces/work/notes");
+    let target = f.home.path().canonicalize().unwrap().join("T2E/work/notes");
     std::fs::create_dir_all(&target).unwrap();
     let mut changed = args.clone();
     changed["confirmToken"] = card["approvalRequired"]["token"].clone();
@@ -527,13 +525,13 @@ fn create_never_substitutes_a_different_target_or_reconnects_a_missing_folder() 
 #[cfg(unix)]
 #[test]
 fn create_does_not_follow_swapped_workspace_or_organization_symlinks() {
-    for link in ["workspaces", "workspaces/work"] {
+    for link in ["T2E", "T2E/work"] {
         let f = fixture();
         let outside = tempfile::tempdir().unwrap();
         let mut args = json!({"action":"create","org":"work","name":"Notes"});
         let card = manage(&f, &f.today_thread, args.clone()).unwrap();
         args["confirmToken"] = card["approvalRequired"]["token"].clone();
-        let path = f.dir.path().join(link);
+        let path = f.home.path().join(link);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(outside.path(), path).unwrap();
         assert!(manage(&f, &f.today_thread, args).is_err());
@@ -638,7 +636,7 @@ fn scope_write_failure_rolls_back_the_project_but_consumes_the_approval() {
     assert!(manage(&f, &thread, args.clone())
         .unwrap_err()
         .contains("scope write failed"));
-    assert!(!f.dir.path().join("workspaces/work/research").exists());
+    assert!(!f.home.path().join("T2E/work/research").exists());
     let count: i64 =
         f.db.query_row(
             "SELECT count(*) FROM spaces WHERE kind='project' AND name='Research'",
@@ -649,4 +647,223 @@ fn scope_write_failure_rolls_back_the_project_but_consumes_the_approval() {
     assert_eq!(count, 0);
     f.db.execute_batch("DROP TRIGGER fail_scope").unwrap();
     assert!(manage(&f, &thread, args).is_err());
+}
+
+#[test]
+fn project_folder_prefers_the_organizations_common_parent_and_respects_a_confirmed_change() {
+    let mut f = fixture();
+    let base = f.home.path().canonicalize().unwrap().join("team");
+    for name in ["web", "api"] {
+        let path = base.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        act(
+            &mut f.db,
+            json!({"kind":"connectProject","path":path,"org":"work"}),
+        );
+    }
+    let args = json!({"action":"create","org":"work","name":"Draft"});
+    let first = manage(&f, &f.today_thread, args.clone()).unwrap();
+    assert!(first["approvalRequired"]["details"]
+        .as_str()
+        .unwrap()
+        .contains(base.join("draft").to_str().unwrap()));
+    let preferred = base.join("next");
+    std::fs::create_dir(&preferred).unwrap();
+    let mut change = json!({"action":"folder","org":"work","path":preferred});
+    let card = manage(&f, &f.today_thread, change.clone()).unwrap();
+    assert_eq!(
+        manage(&f, &f.today_thread, args.clone()).unwrap()["approvalRequired"]["details"],
+        first["approvalRequired"]["details"]
+    );
+    change["confirmToken"] = card["approvalRequired"]["token"].clone();
+    manage(&f, &f.today_thread, change).unwrap();
+    let created = approved_create(&f, &f.today_thread, args);
+    assert_eq!(created["path"], json!(preferred.join("draft")));
+    assert!(base.join("web").is_dir());
+    for path in [f.home.path(), f.dir.path(), f._proj_b.path()] {
+        assert!(manage(
+            &f,
+            &f.today_thread,
+            json!({"action":"folder","org":"work","path":path})
+        )
+        .is_err());
+    }
+}
+
+#[test]
+fn project_folder_card_describes_files_and_does_not_move_by_default() {
+    let mut f = fixture();
+    let (_, thread) = bot_chat(&mut f, vec![]);
+    let source = f.dir.path().join("agent-home").join(&thread).join("clips");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("a.png"), b"image").unwrap();
+    let mut args = json!({"action":"create","name":"Film"});
+    let card = manage(&f, &thread, args.clone()).unwrap();
+    let details = card["approvalRequired"]["details"].as_str().unwrap();
+    assert!(
+        details.contains("clips") && details.contains("5 B"),
+        "{details}"
+    );
+    args["confirmToken"] = card["approvalRequired"]["token"].clone();
+    let made = manage(&f, &thread, args).unwrap();
+    assert!(source.join("a.png").is_file());
+    assert!(!Path::new(made["created"]["path"].as_str().unwrap())
+        .join("clips")
+        .exists());
+}
+
+#[test]
+fn project_folder_move_keeps_links_and_thumbnails_and_rolls_back_failures() {
+    use std::fs;
+    for fail in [true, false] {
+        let mut f = fixture();
+        let (bot, thread) = bot_chat(&mut f, vec![]);
+        let old = f.dir.path().join("agent-home").join(&thread).join("clips");
+        fs::create_dir_all(&old).unwrap();
+        let link = old.join("frame.png");
+        fs::write(&link, b"frame").unwrap();
+        fs::write(old.join("cut.mp4"), b"clip").unwrap();
+        let image = old.parent().unwrap().join("poster.png");
+        fs::write(&image, b"poster").unwrap();
+        let mut args = json!({"action":"create","name":"Film"});
+        let card = manage(&f, &thread, args.clone()).unwrap();
+        let meta = &card["approvalRequired"];
+        args["confirmToken"] = meta["token"].clone();
+        let prompt = format!(
+            "{}\n{}",
+            meta["title"].as_str().unwrap(),
+            meta["details"].as_str().unwrap()
+        );
+        f.db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,'live:d','run','approval',?,'[]','{}')",params![meta["projectDecision"].as_str(),thread,prompt]).unwrap();
+        let parent = f.home.path().canonicalize().unwrap().join("chosen");
+        fs::create_dir_all(parent.join("film")).unwrap();
+        let data = json!({"decision":meta["projectDecision"],"parent":parent});
+        let preview = folders::request(f.dir.path(), &f.db, &data).unwrap();
+        assert_eq!(preview["target"], json!(parent.join("film-2")));
+        assert_eq!(preview["count"], 3);
+        assert_eq!(preview["bytes"], 15);
+        let mut select = data.clone();
+        select["target"] = preview["target"].clone();
+        select["moveFiles"] = json!(true);
+        select["stamp"] = preview["stamp"].clone();
+        f.db.execute(
+            "INSERT INTO routines(id,org,definition,enabled) VALUES('schedule','work',?,1)",
+            [json!({"path":old}).to_string()],
+        )
+        .unwrap();
+        assert!(folders::request(f.dir.path(), &f.db, &select)
+            .unwrap_err()
+            .contains("예약"));
+        f.db.execute("DELETE FROM routines WHERE id='schedule'", [])
+            .unwrap();
+        let servers = f.dir.path().join("dev-servers");
+        fs::create_dir_all(&servers).unwrap();
+        fs::write(
+            servers.join("a.json"),
+            json!({"cwd":old,"pid":std::process::id()}).to_string(),
+        )
+        .unwrap();
+        assert!(folders::request(f.dir.path(), &f.db, &select)
+            .unwrap_err()
+            .contains("서버"));
+        fs::remove_file(servers.join("a.json")).unwrap();
+        let mut stale = select.clone();
+        stale["stamp"] = json!("outdated");
+        assert!(folders::request(f.dir.path(), &f.db, &stale).is_err());
+        folders::request(f.dir.path(), &f.db, &select).unwrap();
+        if fail {
+            f.db.execute_batch("CREATE TEMP TRIGGER fail_after_copy BEFORE INSERT ON project_transfers WHEN NEW.entry='poster.png' BEGIN SELECT RAISE(ABORT,'connection failed'); END;").unwrap();
+        }
+        let made = manage(&f, &thread, args);
+        assert_eq!(fs::read(&link).unwrap(), b"frame");
+        if fail {
+            assert!(made.unwrap_err().contains("connection failed"));
+            assert!(!old.is_symlink());
+            assert_eq!(fs::read(&image).unwrap(), b"poster");
+            assert!(!parent.join("film-2").exists());
+        } else {
+            let created = made.unwrap();
+            assert_eq!(created["created"]["org"], "work");
+            let output = parent.join("film-2/clips/frame.png");
+            assert_eq!(link.canonicalize().unwrap(), output);
+            let media = crate::storage::renderer_files::conversation_media(
+                f.dir.path(),
+                &bot,
+                Some(&thread),
+                link.to_str().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(media.0, b"frame");
+            let preview = crate::storage::renderer_files::conversation_media(
+                f.dir.path(),
+                &bot,
+                Some(&thread),
+                image.to_str().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(preview.0, b"poster");
+        }
+    }
+}
+
+#[test]
+fn project_folder_two_consecutive_delegations_share_the_approved_working_directory() {
+    let mut f = fixture();
+    f.db.execute("UPDATE spaces SET connected=0 WHERE kind='project'", [])
+        .unwrap();
+    let (_, thread) = bot_chat(&mut f, vec![]);
+    f.db.execute(
+        "INSERT INTO thread_run_settings VALUES(?,'request','{}')",
+        [&thread],
+    )
+    .unwrap();
+    f.db.execute("INSERT INTO messages(thread,role,body,request) VALUES(?,'user','Make two scenes','request')",[&thread]).unwrap();
+    let project = approved_create(&f, &thread, json!({"action":"create","name":"Scenes"}));
+    let target = Path::new(project["path"].as_str().unwrap());
+    let options = crate::workspace::Options::builtin(crate::onboarding::RunnerId::Codex);
+    for key in ["first", "second"] {
+        let started = RefCell::new(None);
+        let result = super::super::call(
+            &Context {
+                db: &f.db,
+                root: f.dir.path(),
+                thread: &thread,
+                read_only: false,
+                options: &options,
+                notify: &|effect| {
+                    if let Effect::Start {
+                        thread,
+                        text,
+                        request,
+                        ..
+                    } = effect
+                    {
+                        started.replace(Some(model::Turn {
+                            id: thread.into(),
+                            text: text.into(),
+                            request: request.into(),
+                        }));
+                    }
+                },
+            },
+            "bot_run",
+            &json!({"requestId":key,"projectId":project["id"],"prompt":format!("Make {key} scene")}),
+        );
+        assert_eq!(result["started"], true, "{result}");
+        model::turn(&mut f.db, &started.into_inner().unwrap(), |ctx| {
+            let cwd = Path::new(ctx.cwd.as_deref().unwrap());
+            assert_eq!(cwd, target);
+            for ext in ["txt", "png"] {
+                std::fs::write(cwd.join(format!("{key}.{ext}")), key).unwrap();
+            }
+            Ok("ready".into())
+        })
+        .unwrap();
+    }
+    assert_eq!(std::fs::read_dir(target).unwrap().count(), 4);
+    assert!(!f.dir.path().join("agent-home").exists());
+    assert_eq!(
+        std::fs::read_dir(target.parent().unwrap()).unwrap().count(),
+        1
+    );
 }

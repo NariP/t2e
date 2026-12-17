@@ -1,0 +1,280 @@
+use super::{error, Result};
+use rusqlite::{params, Connection};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs, io,
+    os::unix::fs::{symlink, MetadataExt},
+    path::{Path, PathBuf},
+};
+
+#[derive(Default)]
+pub(super) struct Files {
+    pub names: Vec<String>,
+    pub bytes: u64,
+    pub count: u64,
+    pub stamp: String,
+    pub warning: Option<String>,
+}
+impl Files {
+    pub fn ensure_ready(&self) -> Result<()> {
+        if let Some(reason) = &self.warning {
+            return Err(reason.clone());
+        }
+        if self.names.is_empty() {
+            return Err("옮길 파일이 없어요.".into());
+        }
+        Ok(())
+    }
+}
+
+fn busy(root: &Path, db: &Connection, source: &Path) -> Result<Option<String>> {
+    let servers = root.join("dev-servers");
+    if servers.is_dir() {
+        for entry in fs::read_dir(servers).map_err(error)? {
+            let path = entry.map_err(error)?.path();
+            if path.extension().is_none_or(|v| v != "json") || path.is_symlink() {
+                continue;
+            }
+            let row: Value =
+                serde_json::from_slice(&fs::read(path).map_err(error)?).map_err(error)?;
+            let Some(cwd) = row["cwd"].as_str() else {
+                continue;
+            };
+            let Some(pid) = row["pid"].as_u64().filter(|n| *n > 1) else {
+                continue;
+            };
+            if Path::new(cwd)
+                .canonicalize()
+                .unwrap_or_else(|_| cwd.into())
+                .starts_with(source)
+                && std::process::Command::new("/bin/kill")
+                    .args(["-0", &pid.to_string()])
+                    .output()
+                    .map_err(error)?
+                    .status
+                    .success()
+            {
+                return Ok(Some(
+                    "이 폴더를 쓰는 서버가 있어요. 서버를 멈춘 뒤 옮겨 주세요.".into(),
+                ));
+            }
+        }
+    }
+    let path = source.to_str().ok_or("지원하지 않는 경로예요.")?;
+    let url = url::Url::from_directory_path(source).map_err(|_| "잘못된 경로예요.")?;
+    let scheduled:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM routines WHERE enabled=1 AND (instr(definition,?1)>0 OR instr(definition,?2)>0 OR instr(definition,?3)>0))",params![path,url.as_str().trim_end_matches('/'),path.strip_prefix("/private").unwrap_or(path)],|r|r.get(0)).map_err(error)?;
+    Ok(
+        scheduled
+            .then(|| "이 경로를 쓰는 예약 작업이 있어요. 예약을 변경한 뒤 옮겨 주세요.".into()),
+    )
+}
+
+fn scan(path: &Path, files: &mut Files, hash: &mut Sha256) -> Result<()> {
+    let meta = fs::symlink_metadata(path).map_err(error)?;
+    hash.update(path.as_os_str().as_encoded_bytes());
+    hash.update(meta.ino().to_le_bytes());
+    hash.update(meta.mtime().to_le_bytes());
+    hash.update(meta.mtime_nsec().to_le_bytes());
+    if meta.is_dir() {
+        for child in entries(path)? {
+            scan(&child, files, hash)?;
+        }
+    } else if meta.is_file() {
+        files.bytes += meta.len();
+        files.count += 1;
+        hash.update(meta.len().to_le_bytes());
+    } else {
+        files.warning = Some("링크나 특수 파일이 있어 자동으로 옮길 수 없어요.".into());
+    }
+    Ok(())
+}
+
+fn entries(path: &Path) -> Result<Vec<PathBuf>> {
+    let mut items = fs::read_dir(path)
+        .map_err(error)?
+        .map(|e| e.map(|v| v.path()))
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(error)?;
+    items.sort();
+    Ok(items)
+}
+
+pub(super) fn inspect(root: &Path, db: &Connection, thread: &str) -> Result<Files> {
+    let mut files = Files::default();
+    let source = root
+        .canonicalize()
+        .map_err(error)?
+        .join("agent-home")
+        .join(thread);
+    if !source.try_exists().map_err(error)? {
+        return Ok(files);
+    }
+    if !crate::workspace::scratch::safe_id(thread)
+        || source.is_symlink()
+        || root.join("agent-home").is_symlink()
+    {
+        files.warning = Some("대화 폴더의 위치를 확인해 주세요.".into());
+        return Ok(files);
+    }
+    let mut hash = Sha256::new();
+    for path in entries(&source)? {
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("지원하지 않는 파일 이름이에요.")?;
+        if path.is_symlink()
+            && db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM project_transfers WHERE thread=? AND entry=?)",
+                    params![thread, name],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(error)?
+        {
+            continue;
+        }
+        files.names.push(name.to_owned());
+        scan(&path, &mut files, &mut hash)?;
+    }
+    files.stamp = format!("{:x}", hash.finalize());
+    if !files.names.is_empty() && files.warning.is_none() {
+        files.warning = busy(root, db, &source.canonicalize().map_err(error)?)?;
+    }
+    Ok(files)
+}
+
+#[derive(Default)]
+pub(super) struct Copies(Vec<(PathBuf, u64, u64)>);
+
+impl Copies {
+    fn remember(&mut self, path: &Path, meta: fs::Metadata) {
+        self.0.push((path.to_owned(), meta.dev(), meta.ino()));
+    }
+    pub(super) fn rollback(self) {
+        for (path, dev, ino) in self.0.into_iter().rev() {
+            let Ok(meta) = path.symlink_metadata() else {
+                continue;
+            };
+            if meta.dev() == dev && meta.ino() == ino {
+                let result = if meta.is_dir() {
+                    fs::remove_dir(path)
+                } else {
+                    fs::remove_file(path)
+                };
+                if let Err(e) = result {
+                    eprintln!("Could not remove an incomplete copy: {e}");
+                }
+            }
+        }
+    }
+}
+
+fn copy(from: &Path, to: &Path, copies: &mut Copies) -> Result<()> {
+    let meta = fs::symlink_metadata(from).map_err(error)?;
+    if meta.is_dir() {
+        fs::create_dir(to).map_err(error)?;
+        copies.remember(to, to.symlink_metadata().map_err(error)?);
+        for path in entries(from)? {
+            copy(
+                &path,
+                &to.join(path.file_name().ok_or("잘못된 파일 경로예요.")?),
+                copies,
+            )?;
+        }
+    } else if meta.is_file() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut input = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(from)
+            .map_err(error)?;
+        let mut output = fs::File::create_new(to).map_err(error)?;
+        copies.remember(to, output.metadata().map_err(error)?);
+        if io::copy(&mut input, &mut output).map_err(error)? != meta.len() {
+            return Err("파일 크기가 바뀌었어요.".into());
+        }
+        output.set_permissions(meta.permissions()).map_err(error)?;
+        output.sync_all().map_err(error)?;
+    } else {
+        return Err("링크나 특수 파일을 옮길 수 없어요.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn verified_copy(
+    root: &Path,
+    db: &Connection,
+    thread: &str,
+    target: &Path,
+    stamp: &str,
+    copies: &mut Copies,
+) -> Result<Files> {
+    let files = inspect(root, db, thread)?;
+    files.ensure_ready()?;
+    if files.stamp != stamp {
+        return Err("작업 파일이 바뀌었어요. 다시 확인해 주세요.".into());
+    }
+    for name in &files.names {
+        copy(
+            &root.join("agent-home").join(thread).join(name),
+            &target.join(name),
+            copies,
+        )?;
+    }
+    let mut copied = Files::default();
+    scan(target, &mut copied, &mut Sha256::new())?;
+    if copied.warning.is_some() || (copied.count, copied.bytes) != (files.count, files.bytes) {
+        return Err("파일 수나 크기가 일치하지 않아요. 원본을 유지했어요.".into());
+    }
+    let after = inspect(root, db, thread)?;
+    after.ensure_ready()?;
+    if after.stamp != stamp {
+        return Err("복사 중에 파일이 바뀌었어요. 원본을 유지했어요.".into());
+    }
+    Ok(files)
+}
+
+pub(super) fn finish(
+    tx: rusqlite::Transaction<'_>,
+    root: &Path,
+    thread: &str,
+    target: &Path,
+    project: &str,
+    files: Files,
+) -> Result<()> {
+    let source = root
+        .canonicalize()
+        .map_err(error)?
+        .join("agent-home")
+        .join(thread);
+    let backup = tempfile::tempdir_in(root).map_err(error)?.keep();
+    let mut moved = Vec::new();
+    let result = (|| {
+        for name in &files.names {
+            tx.execute(
+                "INSERT INTO project_transfers VALUES(?,?,?)",
+                params![thread, name, project],
+            )
+            .map_err(error)?;
+            let old = source.join(name);
+            let saved = backup.join(name);
+            fs::rename(&old, &saved).map_err(error)?;
+            moved.push((old.clone(), saved));
+            symlink(target.join(name), old).map_err(error)?;
+        }
+        tx.commit().map_err(error)
+    })();
+    if result.is_err() {
+        for (old, saved) in moved.into_iter().rev() {
+            if old.is_symlink() {
+                fs::remove_file(&old).map_err(error)?
+            }
+            fs::rename(saved, old).map_err(error)?;
+        }
+    }
+    if let Err(e) = fs::remove_dir_all(&backup) {
+        eprintln!("project transfer cleanup: {e}")
+    }
+    result
+}

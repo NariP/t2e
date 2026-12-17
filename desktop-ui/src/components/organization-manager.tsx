@@ -11,6 +11,7 @@ import {
 import { updateDirectory, useDirectory } from "../features/organizations/store";
 import { attempt } from "../lib/attempt";
 import { LinkProfiles } from "./link-profiles";
+import { DefaultProjectFolder } from "./project-folders";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -116,6 +117,7 @@ export function OrganizationManager() {
             </span>
             {row.name}
           </span>
+          <DefaultProjectFolder org={row.id} />
           <Button variant="ghost" aria-label={`${row.name} 편집`} onClick={() => setEditing(row)}>
             편집
           </Button>

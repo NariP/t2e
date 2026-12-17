@@ -449,3 +449,64 @@ fn parity_delta_retries_without_replaying_unchanged_sections() {
     let same = capture(&f, RunnerId::Claude, "unchanged", "continue", RECEIVED);
     assert!(same["contextUpdate"].is_null());
 }
+
+#[test]
+fn project_folder_runner_uses_a_private_temporary_directory() {
+    let f = fixture();
+    let out = tempdir().unwrap();
+    let cmd=fake(out.path(),&format!("IFS= read -r start\nprintf '%s' \"${{TMPDIR:-}}\" > \"$OUT/tmp\"\ncat <<'EOF'\n{RECEIVED}\nEOF"));
+    let mut db = database(f.profile.path()).unwrap();
+    let turn = model::Turn {
+        id: f.thread.clone(),
+        text: "test".into(),
+        request: "temp".into(),
+    };
+    model::turn_with_options(&mut db, &turn, &f.options, |ctx| {
+        let agent = ctx.agent.unwrap();
+        let mut req = request(&f, &agent, RunnerId::Claude);
+        req.request = "temp";
+        run(cmd, &req, |_, _| {}).map(|v| v.reply)
+    })
+    .unwrap();
+    let actual = fs::read_to_string(out.path().join("tmp")).unwrap();
+    assert_eq!(
+        Path::new(&actual),
+        f.profile.path().join("runner-tmp").join(&f.thread)
+    );
+    assert!(Path::new(&actual).is_dir());
+}
+
+#[test]
+fn project_folder_scratch_retains_linked_files_and_waits_seven_days() {
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let scratch = crate::workspace::scratch::prepare(f.profile.path(), &f.thread).unwrap();
+    let keep = scratch.join("image one.png");
+    fs::write(&keep, "one").unwrap();
+    let discard = scratch.join("cache");
+    fs::write(&discard, "temp").unwrap();
+    db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+        params![
+            f.thread,
+            format!("![image]({})", url::Url::from_file_path(&keep).unwrap())
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO deliveries VALUES('x',?,'work','submitted')",
+        [&f.thread],
+    )
+    .unwrap();
+    let sweep = |time| crate::workspace::scratch::clean(f.profile.path(), &db, time).unwrap();
+    let now = crate::jobs::clock();
+    sweep(now + 700000);
+    assert!(discard.exists());
+    db.execute("UPDATE deliveries SET state='done'", [])
+        .unwrap();
+    sweep(now + 604799);
+    assert!(discard.exists());
+    sweep(now + 604805);
+    assert!(!discard.exists());
+    assert!(keep.is_file());
+}

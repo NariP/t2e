@@ -729,6 +729,14 @@ pub(super) fn next_due(root: &Path) -> Result<Option<i64>> {
     } else {
         None
     };
+    let scratch = if exists("runner_scratch")? {
+        db.query_row("SELECT min(due) FROM runner_scratch", [], |r| {
+            r.get::<_, Option<i64>>(0)
+        })
+        .map_err(err)?
+    } else {
+        None
+    };
     let archive = if exists("tasks")? {
         crate::workspace::model::delegation::next_archive_at(&db)?
     } else {
@@ -745,6 +753,7 @@ pub(super) fn next_due(root: &Path) -> Result<Option<i64>> {
         .chain(super::resume::next(&db)?)
         .chain(crate::organizations::background::next(&db)?)
         .chain(archive)
+        .chain(scratch)
         .chain(super::worker::next(root)?)
         .min())
 }
