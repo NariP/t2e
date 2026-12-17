@@ -4,9 +4,18 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS conversation_mail(request TEXT PRIMARY KEY,source TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,target TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,action TEXT NOT NULL,instruction TEXT NOT NULL,queue_request TEXT NOT NULL UNIQUE,state TEXT NOT NULL DEFAULT 'queued');CREATE INDEX IF NOT EXISTS mail_by_source ON conversation_mail(source);
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS conversation_mail(request TEXT PRIMARY KEY,source TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,target TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,action TEXT NOT NULL,instruction TEXT NOT NULL,queue_request TEXT NOT NULL UNIQUE,state TEXT NOT NULL DEFAULT 'queued',closed INTEGER NOT NULL DEFAULT 0);CREATE INDEX IF NOT EXISTS mail_by_source ON conversation_mail(source);
 CREATE TABLE IF NOT EXISTS relay_notices(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,delivered INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS notices_pending ON relay_notices(thread,delivered,message);";
+pub fn install(db: &Connection) -> Result<()> {
+    db.execute_batch(SCHEMA).map_err(error)?;
+    super::add_column(
+        db,
+        "conversation_mail",
+        "closed",
+        "ALTER TABLE conversation_mail ADD COLUMN closed INTEGER NOT NULL DEFAULT 0",
+    )
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Letter {
@@ -37,7 +46,7 @@ pub fn targets(db: &Connection, id: &str) -> Result<Value> {
     rows(db,"SELECT json_object('id',t.id,'title',t.title,'space',s.id,'spaceName',s.name,'org',s.org,'bot',CASE WHEN s.kind='bot' THEN s.id ELSE NULL END) FROM threads origin JOIN spaces source ON source.id=origin.space JOIN spaces s ON source.org=s.org JOIN threads t ON t.space=s.id WHERE origin.id=? AND t.id<>origin.id AND t.archived=0 AND origin.archived=0 AND s.connected=1 AND source.connected=1 ORDER BY s.name,t.title,t.id",[id])
 }
 pub fn receipts(db: &Connection, id: &str) -> Result<Value> {
-    rows(db,"SELECT json_object('request',m.request,'target',m.target,'title',t.title,'action',m.action,'instruction',m.instruction,'state',CASE WHEN f.id IS NOT NULL AND m.state IN ('queued','failed') THEN f.state ELSE m.state END) FROM conversation_mail m JOIN threads t ON t.id=m.target LEFT JOIN followups f ON f.request=m.queue_request WHERE m.source=? ORDER BY m.rowid DESC LIMIT 50",[id])
+    rows(db,"SELECT json_object('request',m.request,'target',m.target,'title',t.title,'action',m.action,'instruction',m.instruction,'state',CASE WHEN f.id IS NOT NULL AND m.state IN ('queued','failed') THEN f.state ELSE m.state END,'expired',json(CASE WHEN m.state='cancelled' AND m.closed<unixepoch()-1800 THEN 'true' ELSE 'false' END)) FROM conversation_mail m JOIN threads t ON t.id=m.target LEFT JOIN followups f ON f.request=m.queue_request WHERE m.source=? ORDER BY m.rowid DESC LIMIT 50",[id])
 }
 pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
     let Letter {
@@ -150,7 +159,7 @@ pub fn cancel(db: &Connection, source: &str, request: &str) -> Result<Value> {
         return Err("That inquiry is already running and cannot be cancelled.".into());
     }
     db.execute(
-        "UPDATE conversation_mail SET state='cancelled' WHERE request=? AND source=?",
+        "UPDATE conversation_mail SET state='cancelled',closed=unixepoch() WHERE request=? AND source=?",
         params![key, source],
     )
     .map_err(error)?;

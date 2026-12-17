@@ -153,10 +153,17 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       return engineCapabilities(args);
     case "inquiry_progress": {
       const rows = await invoke<
-        { request: string; title: string; state: string; action: string; instruction: string }[]
+        {
+          request: string;
+          title: string;
+          state: string;
+          action: string;
+          instruction: string;
+          expired: boolean;
+        }[]
       >("workspace_query", { request: { kind: "relayReceipts", id: args.sessionId } });
       return rows
-        .filter((r) => r.action === "ask" && !["done", "failed"].includes(r.state))
+        .filter((r) => r.action === "ask" && !r.expired && !["done", "failed"].includes(r.state))
         .map((r) => ({
           id: r.request,
           targetTitle: r.title,

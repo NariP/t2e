@@ -148,7 +148,7 @@ fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
     db.execute_batch(crate::usage::context::SCHEMA)
         .map_err(error)?;
     db.execute_batch(run_context::SCHEMA).map_err(error)?;
-    db.execute_batch(relay::SCHEMA).map_err(error)?;
+    relay::install(db)?;
     db.execute_batch(followups::SCHEMA).map_err(error)?;
     db.execute_batch(followups::LINKS).map_err(error)?;
     db.execute_batch(delegation::SCHEMA).map_err(error)?;
@@ -181,7 +181,6 @@ fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
     Ok(())
 }
 fn add_message_columns(db: &Connection) -> Result<()> {
-    let sql = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name=?)";
     for (name, statement) in [
         ("request", "ALTER TABLE messages ADD COLUMN request TEXT"),
         (
@@ -189,23 +188,28 @@ fn add_message_columns(db: &Connection) -> Result<()> {
             "ALTER TABLE messages ADD COLUMN internal INTEGER NOT NULL DEFAULT 0",
         ),
     ] {
-        if db
-            .query_row(sql, [name], |r| r.get::<_, bool>(0))
-            .map_err(error)?
-        {
-            continue;
-        }
-        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-            .map_err(error)?;
-        if !tx
-            .query_row(sql, [name], |r| r.get::<_, bool>(0))
-            .map_err(error)?
-        {
-            tx.execute_batch(statement).map_err(error)?;
-        }
-        tx.commit().map_err(error)?;
+        add_column(db, "messages", name, statement)?;
     }
     Ok(())
+}
+fn add_column(db: &Connection, table: &str, name: &str, statement: &str) -> Result<()> {
+    let exists = |db: &Connection| {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
+            [table, name],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(error)
+    };
+    if exists(db)? {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    if !exists(&tx)? {
+        tx.execute_batch(statement).map_err(error)?;
+    }
+    tx.commit().map_err(error)
 }
 fn migrate_memories(db: &Connection) -> Result<()> {
     let had_fts: bool = db

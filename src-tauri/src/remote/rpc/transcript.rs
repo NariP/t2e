@@ -38,6 +38,7 @@ impl Rpc<'_> {
                     let state = field(row, "state")?;
                     if row["action"] != "ask"
                         || matches!(state, "done" | "failed")
+                        || row["expired"] == true
                         || self.session(field(row, "target")?).is_err()
                     {
                         continue;

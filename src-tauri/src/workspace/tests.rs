@@ -1841,3 +1841,47 @@ fn parity_index_only_sends_changed_threads_and_invalidates_selected_details() {
         json!(["a"])
     );
 }
+
+#[test]
+fn a_cancelled_inquiry_is_shown_for_half_an_hour_and_old_records_are_not() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         CREATE TABLE conversation_mail(request TEXT PRIMARY KEY,source TEXT NOT NULL,target TEXT NOT NULL,
+            action TEXT NOT NULL,instruction TEXT NOT NULL,queue_request TEXT NOT NULL UNIQUE,state TEXT NOT NULL DEFAULT 'queued');",
+    )
+    .unwrap();
+    relay::install(&db).unwrap();
+    relay::install(&db).unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=OFF;
+         CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT);
+         CREATE TABLE followups(id INTEGER PRIMARY KEY,request TEXT,state TEXT);
+         INSERT INTO threads VALUES('from','From'),('to','To');
+         INSERT INTO conversation_mail(request,source,target,action,instruction,queue_request,state) VALUES
+            ('old','from','to','ask','Old','q0','cancelled'),('now','from','to','ask','Now','q1','queued'),
+            ('open','from','to','ask','Open','q2','queued');
+         INSERT INTO followups(request,state) VALUES('q1','ready'),('q2','ready');",
+    )
+    .unwrap();
+    let expired = || -> std::collections::BTreeMap<String, bool> {
+        let rows = relay::receipts(&db, "from").unwrap();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let request = row["request"].as_str().unwrap().to_owned();
+                (request, row["expired"].as_bool().unwrap())
+            })
+            .collect()
+    };
+    relay::cancel(&db, "from", "now").unwrap();
+    let shown = expired();
+    assert!(shown["old"] && !shown["now"] && !shown["open"]);
+    db.execute(
+        "UPDATE conversation_mail SET closed=closed-1801 WHERE request='now'",
+        [],
+    )
+    .unwrap();
+    assert!(expired()["now"]);
+}
