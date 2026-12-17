@@ -1,6 +1,8 @@
 import {answerInquiry} from './session-inquiry.ts';
 import {uiCatalog} from './agent-ui.ts';
 import {recoveryAdvice} from './adaptive-work.ts';
+import type {ApprovalPresentation} from './approval-shape.ts';
+import {appPresentation} from './approval-presentation.ts';
 import {taskOutcome} from './task-outcome.ts';
 import {OutputGuard} from './output-guard.ts';
 import type {AskReply, BridgeEvent, Finish, RunConfig, TaskOutcome} from './types.ts';
@@ -57,6 +59,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(args.action==="help"&&parsed.action==="wait_for"&&parsed.kind){delete parsed.action;args={...args,action:"wait_for"};}
  if(args.action==="help")return {...toolHelp(parsed.action)};
  args={...args,action:sharedTodoAction(args.action,parsed)};
+ const permission=async(reason?:string)=>ask('permission','T2E '+args.action,await appPresentation(args.action,parsed,appRequest,{reason,cwd:config.cwd}));
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
@@ -64,8 +67,8 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(args.action==='ask_secret'||args.action==='github_connection')return appRequest(args.action,parsed);
  if(config.permissionMode==='guarded'){
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
-  if(risk.risk==='high'){const approval=await ask('permission','T2E '+args.action,JSON.stringify({reason:risk.reason,input:parsed}));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
- } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await ask('permission','T2E '+args.action,JSON.stringify(parsed));if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
+  if(risk.risk==='high'){const approval=await permission(risk.reason);if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
+ } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await permission();if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
  let result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed))));
  ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});
  const required=approvalRequired(result);
@@ -115,14 +118,16 @@ const finish: Finish = async (status, error, reason) => {
   } catch {}
   input.close();
 }
-function ask(kind: 'permission' | 'question' | 'captcha', title: string, details?: string, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal, operation?: string): Promise<AskReply> {
+function ask(kind: 'permission' | 'question' | 'captcha', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal, operation?: string): Promise<AskReply> {
   if(signal.aborted)return Promise.resolve({allow:false});
   return new Promise<AskReply>(resolve=>{
     const abort=()=>{pending.delete(id);emit({type:'resolved',id});settle({allow:false});};
     const settle=(value: AskReply)=>{signal.removeEventListener('abort',abort);resolve(value);};
     pending.set(id,settle);
     signal.addEventListener('abort',abort,{once:true});
-    emit({ type: "approval", id, kind, title:kind==='question'?'확인이 필요해요':title, details:kind==='question'?undefined:details, questions, ...(operation?{operation}:{}) });
+    const presentation=typeof details==='object'?details:undefined;
+    const fallback=presentation?.blocks.find(block=>block.kind==='command')?.body??presentation?.reason;
+    emit({ type: "approval", id, kind, title:kind==='question'?'확인이 필요해요':title, details:kind==='question'?undefined:fallback??details, presentation, questions, ...(operation?{operation}:{}) });
   });
 }
 input.on("line", async (line) => {

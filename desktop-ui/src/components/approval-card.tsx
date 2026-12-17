@@ -5,8 +5,8 @@ import { questionParts } from "@/lib/question-format";
 import type { Approval } from "@/lib/workspace";
 import { Check } from "lucide-react";
 import { useState } from "react";
+import { ApprovalContent } from "./approval-content";
 import { LoginCodeCard } from "./chat-blocks/login-code";
-import { OperationBadge } from "./operation-badge";
 import { ProjectCreationCard, localFolders } from "./project-folders";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -60,9 +60,7 @@ export function ApprovalCard({
   };
   return (
     <div className="approval-card">
-      <strong>{a.title}</strong>
-      {a.operation && <OperationBadge operation={a.operation} />}
-      {a.details && <pre>{a.details}</pre>}
+      <ApprovalContent approval={a} />
       {a.questions?.map((q) => {
         const key = q.id || q.question;
         return (

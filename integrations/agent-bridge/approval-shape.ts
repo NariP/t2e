@@ -1,0 +1,14 @@
+export type ApprovalBlock = {
+  kind: "code" | "command" | "message" | "amount" | "input";
+  label: string;
+  body: string;
+};
+export type ApprovalPresentation = {
+  title: string;
+  reason: string;
+  description?: string;
+  targets: { label: string; value: string }[];
+  blocks: ApprovalBlock[];
+  expanded: boolean;
+  unverified?: boolean;
+};

@@ -13,7 +13,7 @@ const tools = JSON.parse(
   readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
 );
 
-async function invoke(t, action, args, config = {}, card = null, allow = true) {
+async function invoke(t, action, args, config = {}, card = null, allow = true, tabs = null) {
   const root = mkdtempSync(join(tmpdir(), "t2e-guarded-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const codexPath = join(root, "codex");
@@ -59,7 +59,8 @@ async function invoke(t, action, args, config = {}, card = null, allow = true) {
     }
     if (event.type === "app_tool") {
       events.push(event);
-      const result = card && !event.args.confirmToken ? { approvalRequired: card } : { ok: true };
+      let result = card && !event.args.confirmToken ? { approvalRequired: card } : { ok: true };
+      if (event.args.action === "tabs" && tabs) result = tabs;
       send({ type: "tool_result", id: event.id, result });
     }
     if (event.type === "done") {
@@ -154,4 +155,66 @@ test("read-only blocks terminal writes without dispatching", async (t) => {
   assert.deepEqual(events, []);
   assert.equal(toolResult.success, false);
   assert.match(JSON.stringify(toolResult.contentItems), /읽기 전용/);
+});
+
+test("a script uses only the matching engine tab, even when agent text names another site", async (t) => {
+  const input = {
+    action: "evaluate",
+    org: "work",
+    profileId: "primary",
+    tabId: "t2",
+    reason: "Check other.test",
+    url: "https://wrong.test",
+    script: "const n = 1;\nn + 2",
+    password: "private-fixture",
+  };
+  const tabs = {
+    org: "work",
+    profileId: "primary",
+    value: {
+      selectedTabId: "t1",
+      tabs: [
+        { targetId: "t1", url: "https://elsewhere.test" },
+        { targetId: "t2", url: "https://active.test/page?token=private-query", title: "Preview" },
+      ],
+    },
+  };
+  const { events } = await invoke(t, "browser_control", input, {}, null, false, tabs);
+  assert.deepEqual(
+    events.map((e) => e.type),
+    ["app_tool", "approval"],
+  );
+  assert.deepEqual(events[0].args, { action: "tabs", profileId: "primary", org: "work" });
+  const { presentation } = events[1];
+  assert.equal(presentation.title, "웹페이지에서 스크립트 실행");
+  assert.equal(presentation.expanded, false);
+  assert.deepEqual(
+    presentation.targets.map((t) => t.value),
+    ["active.test", "Preview"],
+  );
+  assert.equal(presentation.description, input.reason);
+  assert.equal(presentation.blocks.find((b) => b.kind === "code").body, input.script);
+  assert.doesNotMatch(JSON.stringify(events[1]), /private-fixture|private-query/);
+});
+
+test("a missing engine tab never falls back to a supplied address and approval still sends the original input", async (t) => {
+  const input = {
+    action: "upload",
+    tabId: "gone",
+    url: "https://wrong.test",
+    files: ["report.txt"],
+  };
+  const { events } = await invoke(t, "browser_control", input, {}, null, true, {
+    value: { tabs: [] },
+  });
+  assert.deepEqual(
+    events.map((e) => e.type),
+    ["app_tool", "approval", "app_tool", "app_tool"],
+  );
+  assert.equal(events[3].args.action, "learning_flush");
+  assert.ok(events[1].presentation.expanded);
+  assert.doesNotMatch(JSON.stringify(events[1].presentation.targets), /wrong.test/);
+  const { learningBatchId, ...sent } = events[2].args;
+  assert.ok(learningBatchId);
+  assert.deepEqual(sent, input);
 });

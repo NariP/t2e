@@ -114,7 +114,6 @@ export async function runCodex(host: RunHost) {
             m.method.includes("commandExecution")
               ? "명령 실행 승인"
               : "파일 변경 승인",
-            p.command || [p.reason, ...(paths ?? [])].filter(Boolean).join("\n") || "바꿀 파일 이름을 받지 못했어요.",
           );
           send({
             id: m.id,

@@ -1,3 +1,4 @@
+import {presentApproval} from './approval-presentation.ts';
 import {spawn} from 'node:child_process';
 import type {ChildProcess} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -104,7 +105,7 @@ export async function runGemini(host: RunHost) {
   const askAboutSkipped = async (command: string) => {
     if (config.readOnly) return end('failed', '읽기 전용 대화라 승인이 필요한 명령은 실행할 수 없어요.');
     if (!command || approved.includes(command)) return end('failed', 'Gemini가 승인이 필요한 동작을 실행하지 못했어요. Claude나 Codex로 바꿔서 다시 시도해 주세요.');
-    const answer = await ask('permission', '명령 실행 승인', command);
+    const answer = await ask('permission', '명령 실행 승인', presentApproval('commandExecution',{command},{cwd:config.cwd}));
     if (stopped) return end('stopped');
     if (answer.allow) {
       approved.push(command);
