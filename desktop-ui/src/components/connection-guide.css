@@ -121,8 +121,8 @@
   white-space: normal;
   line-height: 1.25;
 }
-.connection-guide .guide-providers button[aria-pressed="true"],
-.connection-guide .guide-languages button[aria-pressed="true"] {
+.connection-guide .guide-providers [data-slot="button"][aria-pressed="true"],
+.connection-guide .guide-languages [data-slot="button"][aria-pressed="true"] {
   border-color: var(--primary);
   background: var(--accent);
   color: var(--accent-foreground);
