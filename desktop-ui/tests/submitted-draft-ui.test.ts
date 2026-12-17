@@ -128,7 +128,7 @@ for (const name of ["today", "project"]) {
 }
 
 test("a message being sent uses the same bubble rules as the saved one", async () => {
-  const css = await readFile(resolve(src, "workbench.css"), "utf8");
+  const css = await readFile(resolve(src, "components/transcript.css"), "utf8");
   const { window } = new JSDOM(`<style>${css}</style>
     <div class="project-workspace"><div class="virtual-message">
       <article class="work-message user"><div class="markdown"><p>text</p></div></article></div>

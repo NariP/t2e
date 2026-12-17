@@ -22,19 +22,10 @@
   padding: 20px 0;
   border-block: 1px solid var(--border);
 }
-.remote-projects {
-  display: grid;
-  gap: 10px;
-  margin: 16px 0;
-}
-.remote-projects label,
 .remote-permission {
   display: flex;
   gap: 10px;
   align-items: center;
-}
-.remote-projects :is(small, [data-inline="small"]) {
-  color: var(--muted-foreground);
 }
 .pair-code {
   margin-top: 20px;
@@ -96,30 +87,11 @@
   flex: 1;
   font-size: 13px;
 }
-.remote-nav,
-.remote-sessionbar {
-  display: flex;
-  gap: 8px;
-  padding: 12px 20px;
-  flex-wrap: wrap;
-}
-.remote-nav .select-trigger {
-  max-width: 100%;
-  min-width: 150px;
-}
-.remote-sessionbar > .select-trigger {
-  flex: 1;
-  min-width: 160px;
-  max-width: 100%;
-}
 .remote-session-tools {
   margin: 0 20px;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
-}
-.remote-session-tools .tool-controls {
-  margin: 12px 0;
 }
 .remote-messages,
 .remote-memories {
@@ -132,37 +104,6 @@
   overflow-wrap: anywhere;
   max-width: 100%;
   font-size: 13px;
-}
-.remote-composer {
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(1100px, 100%);
-  padding: 16px 20px max(16px, env(safe-area-inset-bottom));
-  background: var(--background);
-  border-top: 1px solid var(--border);
-  box-shadow: 0 -15px 24px var(--shadow-dock);
-}
-.remote-composer textarea {
-  width: 100%;
-  min-height: 75px;
-  max-height: 160px;
-  resize: vertical;
-  padding: 12px;
-  background: var(--card);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  font-size: 16px;
-}
-.remote-composer .tool-controls {
-  margin-top: 10px;
-  flex-wrap: wrap;
-}
-.remote-composer .model-settings {
-  flex: 1;
-  min-width: 160px;
 }
 .remote-error {
   padding: 12px 20px;
@@ -186,24 +127,13 @@
   .remote-app > header {
     padding: 12px;
   }
-  .remote-nav,
-  .remote-sessionbar {
-    padding: 10px 12px;
-  }
   .remote-messages {
     padding-block: 18px;
-  }
-  .remote-composer {
-    padding: 12px;
   }
   .remote-app > header :is(span, [data-inline="span"]) {
     font-size: 12px;
   }
-  .remote-composer .model-settings {
-    width: 100%;
-  }
 }
-
 .remote-artifacts {
   padding: 20px;
   display: grid;
@@ -282,23 +212,10 @@
   max-height: 60dvh;
   overflow: auto;
 }
-.remote-preview .tool-controls {
-  margin: 12px 0;
-  font-size: 13px;
-}
 .remote-preview a {
   color: var(--primary);
   text-decoration: underline;
 }
-.remote-composer {
-  box-shadow: none;
-}
-.remote-nav button {
-  height: 30px;
-  font-size: 13px;
-  border-radius: 7px;
-}
-
 .remote-settings .remote-pair {
   display: grid;
   gap: 24px;
@@ -388,7 +305,7 @@
   border-radius: 12px;
   background: var(--secondary);
 }
-.pair-code > svg {
+.pair-code > .lucide {
   flex-shrink: 0;
   border-radius: 8px;
 }
@@ -425,68 +342,6 @@
     font-size: 28px;
   }
 }
-
-.remote-deployments {
-  padding: 16px 20px;
-  min-width: 0;
-  display: grid;
-  gap: 16px;
-}
-.remote-app .deployment-dashboard,
-.remote-app .github-actions,
-.remote-app .build-approvals {
-  min-width: 0;
-  max-width: 100%;
-}
-.remote-app .github-actions strong,
-.remote-app .deployment-row strong {
-  font-size: 14px;
-  color: var(--foreground);
-}
-.remote-app .github-actions header :is(span, [data-inline="span"]) {
-  flex: initial;
-}
-.remote-app .deployment-toolbar,
-.remote-app .deployment-heading {
-  flex-wrap: wrap;
-}
-.remote-app .deployment-toolbar .app-tablist {
-  flex-wrap: wrap;
-}
-.remote-app .deployment-toolbar .app-tabbar {
-  overflow: visible;
-}
-.remote-app .build-region input,
-.remote-app .github-action-form input,
-.remote-app .github-inputs input,
-.remote-app .github-inputs select {
-  font-size: 16px;
-}
-@media (max-width: 520px) {
-  .remote-deployments {
-    padding: 12px;
-  }
-  .remote-app .github-action-form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .remote-app .github-run,
-  .remote-app .github-environment {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .build-approval-dialog {
-    max-width: calc(100vw - 24px);
-    max-height: calc(100dvh - 24px);
-    overflow-y: auto;
-  }
-  .build-approval-details > :is(div, [data-block="div"]) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .build-approval-details dd {
-    overflow-wrap: anywhere;
-  }
-}
-
 .remote-app[data-page="work"] {
   position: fixed;
   inset: var(--chat-viewport-top, 0px) 0 auto;
@@ -502,8 +357,6 @@ body:has(.remote-app[data-page="work"]) {
   overscroll-behavior: none;
 }
 .remote-app[data-page="work"] > header,
-.remote-app[data-page="work"] > .remote-nav,
-.remote-sessionbar,
 .remote-session-tools {
   flex-shrink: 0;
 }
@@ -578,15 +431,6 @@ body:has(.remote-app[data-page="work"]) {
   transform: translateX(-50%);
   z-index: 1;
 }
-.remote-app[data-page="work"] > .remote-composer {
-  position: static;
-  transform: none;
-  width: 100%;
-  flex-shrink: 0;
-  max-height: 45dvh;
-  overflow-y: auto;
-  padding-bottom: max(12px, env(safe-area-inset-bottom));
-}
 body:has(.remote-app),
 body:has(.remote-login) {
   min-width: 0;
@@ -595,7 +439,6 @@ body:has(.remote-login) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-
 main.remote-app:not([data-page="work"]) {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -632,7 +475,7 @@ main.remote-app {
   line-height: 1.4;
   margin: 0;
 }
-.remote-drawer button:hover,
+.remote-drawer :where(.ui-menu-button, [data-slot="button"], [data-slot="tabs-trigger"]):hover,
 .remote-folder summary:hover {
   background: var(--secondary);
 }
@@ -699,9 +542,9 @@ main.remote-app {
   font-size: 12px;
   color: var(--muted-foreground);
 }
-.remote-drawer nav button,
+.remote-drawer nav .ui-menu-button,
 .remote-folder summary,
-.remote-drawer footer button {
+.remote-drawer footer .ui-menu-button {
   display: flex;
   align-items: center;
   gap: var(--icon-label-gap-compact);
@@ -714,12 +557,12 @@ main.remote-app {
   border-radius: 7px;
   font-size: 14px;
 }
-.remote-drawer nav button,
+.remote-drawer nav .ui-menu-button,
 .remote-folder summary {
   width: 100%;
   cursor: pointer;
 }
-.remote-drawer nav svg {
+.remote-drawer nav .lucide {
   width: 16px;
   height: 16px;
   flex: none;
@@ -733,13 +576,13 @@ main.remote-app {
 .remote-folder summary::-webkit-details-marker {
   display: none;
 }
-.remote-folder[open] > summary > svg:first-child {
+.remote-folder[open] > summary > .lucide:first-child {
   transform: rotate(90deg);
 }
-.remote-folder button {
-  padding-left: 30px !important;
+.remote-folder .ui-menu-button {
+  --menu-inset: 30px;
 }
-.remote-folder button :is(span, [data-inline="span"]),
+.remote-folder .ui-menu-button :is(span, [data-inline="span"]),
 .remote-folder summary :is(span, [data-inline="span"]) {
   white-space: nowrap;
   overflow: hidden;
@@ -749,8 +592,8 @@ main.remote-app {
   display: block;
   padding: 8px 0 8px 30px;
 }
-.remote-drawer nav button[aria-current="page"],
-.remote-drawer nav button[aria-pressed="true"] {
+.remote-drawer nav .ui-menu-button[aria-current="page"],
+.remote-drawer nav .ui-menu-button[aria-pressed="true"] {
   background: var(--secondary);
   font-weight: 600;
 }
@@ -769,17 +612,6 @@ main.remote-app {
 .remote-app[data-keyboard-open="true"] .remote-compose-dock {
   padding-bottom: 12px;
 }
-
-.remote-theme [role="group"] {
-  display: flex;
-  gap: 4px;
-  padding-inline: 4px;
-}
-.remote-theme [role="group"] button {
-  justify-content: center;
-  flex: 1;
-}
-
 .remote-outgoing > :is(small, [data-inline="small"]),
 .remote-outgoing > :is(div, [data-block="div"]):last-child {
   display: block;
@@ -788,7 +620,6 @@ main.remote-app {
   font-size: 12px;
   color: var(--muted-foreground);
 }
-
 .remote-code-body {
   max-height: 60dvh;
   min-width: 0;
@@ -796,8 +627,7 @@ main.remote-app {
   display: grid;
   gap: 8px;
 }
-
-.remote-code-body button,
+.remote-code-body [data-slot="button"],
 .remote-code-body strong,
 .remote-code-body pre {
   text-align: left;
@@ -806,4 +636,10 @@ main.remote-app {
   overflow-wrap: anywhere;
   height: auto;
   min-width: 0;
+}
+.utility-page .settings-panel .remote-settings {
+  padding: 20px 0;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
 }

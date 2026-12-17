@@ -61,6 +61,9 @@ test("the count badge never shares its background with the drawer button", () =>
   const badge = fill(read("count-badge.css"), ".count-badge");
   const strip = read("composer-strip.css");
   assert.ok(badge);
-  assert.notEqual(badge, fill(strip, ".composer-strip > button"));
-  assert.notEqual(badge, fill(strip, '.composer-strip > button[aria-expanded="true"]'));
+  assert.notEqual(badge, fill(strip, '.composer-strip > [data-slot="popover-trigger"]'));
+  assert.notEqual(
+    badge,
+    fill(strip, '.composer-strip > [data-slot="popover-trigger"][aria-expanded="true"]'),
+  );
 });

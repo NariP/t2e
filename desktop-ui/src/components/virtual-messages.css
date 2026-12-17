@@ -83,7 +83,7 @@
   font-size: 13px;
   line-height: 1.5;
 }
-.inquiry-progress-row svg {
+.inquiry-progress-row .lucide {
   flex-shrink: 0;
 }
 .inquiry-progress-row :is(span, [data-inline="span"]) {

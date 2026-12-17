@@ -84,7 +84,7 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
 });
 
 test("the project and bot composer uses the same button gap as Today", async () => {
-  const css = await readFile("desktop-ui/src/workspace.css", "utf8");
+  const css = await readFile("desktop-ui/src/components/chat-composer.css", "utf8");
   const spaced = [...css.matchAll(/([^{}]+)\{[^}]*\bgap:\s*12px/gu)].map(([, head]) => head.trim());
   for (const head of spaced.filter((head) => head.startsWith(".work-compose >")))
     assert.ok(head.includes(":not(.compact-composebar)"), head);

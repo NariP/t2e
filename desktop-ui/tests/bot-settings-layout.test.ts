@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 
-const css = readFileSync(new URL("../src/components/bots.css", import.meta.url), "utf8");
+const css = ["bot-settings", "bot-home"]
+  .map((name) => readFileSync(new URL(`../src/components/${name}.css`, import.meta.url), "utf8"))
+  .join("\n");
 const { window } = new JSDOM(`<style>${css}</style>
   <div class="bots-shell-content">
     <div class="tool-pane bots-page">

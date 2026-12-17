@@ -58,7 +58,7 @@
   min-height: 80px;
   resize: vertical;
 }
-.bot-task > button {
+.bot-task > [data-slot="button"] {
   align-self: flex-end;
 }
 .bot-task-row {

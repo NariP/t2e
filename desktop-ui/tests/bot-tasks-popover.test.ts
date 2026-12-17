@@ -22,7 +22,7 @@ test("bot chat keeps approvals in the timeline and mounts the task button just b
 });
 
 test("the floating task board uses the popover surface and bounded scrolling", () => {
-  const css = component("composer-strip.css");
+  const css = [component("composer-strip.css"), component("chat-composer.css")].join("\n");
   const panel = css.match(/\.composer-drawer\s*\{([^}]*)\}/u)?.[1];
   assert.ok(panel);
   assert.match(css, /\.bot-tasks-bar \+ \.work-compose\s*\{[^}]*margin-top:\s*0;/u);

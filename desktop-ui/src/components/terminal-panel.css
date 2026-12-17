@@ -1,0 +1,123 @@
+.energy-popover {
+  width: min(370px, calc(100vw - 24px));
+  padding: 20px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  border-radius: 16px;
+  box-shadow: 0 10px 40px var(--shadow-dialog);
+  z-index: 60;
+}
+.energy-control h3 {
+  font-size: 17px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+.energy-control :is(p, output:not([data-inline], [data-block])) {
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 8px 0;
+}
+.energy-control .energy-detail {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+dl.energy-detail {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0;
+}
+dl.energy-detail div {
+  display: flex;
+  gap: 8px;
+}
+dl.energy-detail :is(dt, dd) {
+  margin: 0;
+}
+.energy-modes,
+.energy-timers {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.energy-modes :where([data-slot="button"]) {
+  font-size: 13px;
+}
+.energy-modes :where([data-slot="button"])[aria-pressed="true"] {
+  background: var(--secondary);
+  border-color: var(--primary);
+}
+.energy-timers :where([data-slot="button"]) {
+  font-size: 12px;
+  padding: 6px;
+}
+.terminal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.terminal-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+}
+.terminal-panel-heading h2 {
+  flex: 1;
+  margin: 0;
+}
+.terminal-empty {
+  display: grid;
+  gap: 12px;
+  padding: 16px 0;
+}
+.terminal-panel .xterm {
+  padding: 10px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.terminal-keys {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.terminal-keys summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+.terminal-keys-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.terminal-keys-body small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.terminal-keys-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.terminal-keys-form input {
+  flex: 1 1 130px;
+}
+.terminal-keys-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.terminal-keys-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}

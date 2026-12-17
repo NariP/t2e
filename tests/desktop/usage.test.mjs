@@ -133,8 +133,8 @@ test("the usage page shows the last seven days of Claude Code and Codex tokens f
     ]),
   );
   assert.deepEqual(rows, {
-    "티투이로 쓴 양": "$4.50 · 38% · 110만 토큰 · 요청 1회",
-    "터미널 등에서 직접": "$7.50 · 211만 토큰 · 요청 2회",
+    "티투이로 쓴 양": "$4.50 · 38% · 1.1M 토큰 · 요청 1회",
+    "터미널 등에서 직접": "$7.50 · 2.1M 토큰 · 요청 2회",
   });
   assert.equal(page.querySelector(".chart-summary strong").textContent, "$12.00");
   await view.find(
@@ -164,8 +164,8 @@ test("the usage page shows the last seven days of Claude Code and Codex tokens f
     }),
   );
   assert.deepEqual(models, {
-    "claude-sonnet-4-5": ["300만", "10만", "2", "$10.50"],
-    "gpt-6-astra": ["10만", "1만", "1", "$1.50"],
+    "claude-sonnet-4-5": ["3M", "100K", "2", "$10.50"],
+    "gpt-6-astra": ["100K", "10K", "1", "$1.50"],
   });
   assert.match(page.textContent, /확인한 로그 2개/);
 });

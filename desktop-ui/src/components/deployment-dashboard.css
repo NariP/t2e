@@ -55,13 +55,6 @@
   flex-wrap: wrap;
   margin: 20px 0;
 }
-.deployment-toolbar .app-tabbar {
-  flex: 1 0 auto;
-  border: 0;
-}
-.deployment-toolbar .app-tablist {
-  flex-wrap: wrap;
-}
 .deployment-search {
   display: flex;
   align-items: center;
@@ -170,7 +163,7 @@
 .deployment-project:hover {
   text-decoration: underline;
 }
-.deployment-project svg {
+.deployment-project .lucide {
   flex: none;
 }
 .deployment-row-end {
@@ -313,7 +306,6 @@
     font-size: 20px;
   }
 }
-
 .utility-page > .deployment-dashboard,
 .remote-deployments > .deployment-dashboard {
   padding: 0;
@@ -356,13 +348,9 @@
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
-.server-deployment .github-actions {
-  margin-top: 16px;
-}
-.server-deployment > header > button {
+.server-deployment > header > [data-slot="button"] {
   flex-shrink: 0;
 }
-
 .deployment-dashboard {
   --deployment-body: 14px;
   font-size: var(--deployment-body);
@@ -453,20 +441,30 @@
 .server-deployment > header {
   flex-wrap: wrap;
 }
-.server-release-controls {
-  min-width: 0;
-}
-.server-release-result {
-  font-size: 13px;
-  margin: 8px 0;
-  overflow-wrap: anywhere;
-}
-.deployment-dashboard .build-approval-note,
-.deployment-dashboard .github-run :is(small, [data-inline="small"]) {
-  font-size: 13px;
-}
-
 .deployment-tabs {
   flex: 1 0 auto;
   min-width: 0;
+}
+.remote-deployments {
+  padding: 16px 20px;
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.remote-app .deployment-dashboard {
+  min-width: 0;
+  max-width: 100%;
+}
+.remote-app .deployment-row strong {
+  font-size: 14px;
+  color: var(--foreground);
+}
+.remote-app .deployment-toolbar,
+.remote-app .deployment-heading {
+  flex-wrap: wrap;
+}
+@media (max-width: 520px) {
+  .remote-deployments {
+    padding: 12px;
+  }
 }

@@ -113,7 +113,7 @@ test("chat-progress preserves inline-flex over output[data-inline]", async () =>
 });
 
 test("today workspace aligns reply-thinking to the 780px transcript column", async () => {
-  const css = await readFile(resolve(src, "workbench.css"), "utf8");
+  const css = await readFile(resolve(src, "components/today-workspace.css"), "utf8");
   const rule = css.match(/\.today-workspace\s+\.reply-thinking\s*\{([^}]*)\}/u)?.[1];
   assert.ok(rule);
   assert.match(rule, /\bmax-width:\s*780px;/u);

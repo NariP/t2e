@@ -1,14 +1,3 @@
-.workbench:has(.compact-shell) {
-  background: var(--canvas);
-}
-.workbench-main:has(.compact-shell) {
-  overflow: hidden;
-}
-.workbench-main .compact-shell {
-  height: 100dvh;
-  min-height: 0;
-  background: var(--canvas);
-}
 .compact-shell .main-shell {
   height: 100%;
   min-width: 0;
@@ -59,17 +48,6 @@
 .compact-shell .topbar-right {
   gap: var(--icon-gap);
 }
-.workbench:has(> .panel-reopen) .compact-shell .main-shell > .topbar {
-  padding-right: calc(8px + var(--icon-cell) + var(--icon-group));
-}
-.workbench:has(.compact-shell) > .panel-reopen {
-  z-index: 46;
-  top: 6px;
-  right: 8px;
-}
-:root[data-window-chrome="macos-overlay"] .workbench:has(.compact-shell) > .panel-reopen {
-  top: 2px;
-}
 .compact-shell .main-shell > main {
   flex: 1;
   min-height: 0;
@@ -93,22 +71,6 @@
   padding-top: 8px;
   padding-bottom: 16px;
 }
-.compact-shell .sidebar-heading {
-  min-height: 36px;
-  margin-bottom: 0;
-  padding-bottom: 0;
-}
-.compact-shell .sidebar-heading .brand {
-  padding-bottom: 0;
-}
-.compact-shell .sidebar-navigation {
-  margin-top: -7px;
-}
-.compact-shell .sidebar .sidebar-secondary-nav {
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
-  margin-top: var(--icon-group);
-}
 .compact-shell .sidebar nav {
   gap: 4px;
 }
@@ -116,16 +78,6 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-.compact-shell .sidebar-bottom {
-  gap: 4px;
-}
-.compact-shell .sidebar-bottom .nav-item {
-  margin-inline: auto;
-}
-.compact-shell .sidebar-navigation > .nav-item,
-.compact-shell .sidebar-bottom > .nav-item + .nav-item {
-  margin-top: 4px;
 }
 .shell-overflow-menu {
   z-index: 100;
@@ -155,7 +107,7 @@
 .shell-overflow-menu [role="menuitem"][data-current="true"] {
   background: var(--secondary);
 }
-.shell-overflow-menu [role="menuitem"] svg,
+.shell-overflow-menu [role="menuitem"] .lucide,
 .shell-overflow-menu [role="menuitem"] img {
   width: 16px;
   height: 16px;
@@ -170,12 +122,6 @@
   :root[data-window-chrome="macos-overlay"] .workbench .compact-shell .sidebar {
     padding-top: 40px;
   }
-  :root[data-window-chrome="macos-overlay"] .compact-shell .sidebar-heading::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto;
-    height: 40px;
-  }
   :root[data-window-chrome="macos-overlay"] .compact-shell .main-shell > .topbar {
     padding-left: 44px;
   }
@@ -189,56 +135,6 @@
   }
   .compact-shell.icon-rail .nav-item {
     margin-inline: auto;
-  }
-  .compact-shell.icon-rail .nav-item > .important-notice-badge,
-  .compact-shell.icon-rail .rail-bot-count {
-    top: -1px;
-    right: -1px;
-    min-width: 14px;
-    height: 14px;
-    padding: 0 2px;
-    font-size: 9px;
-  }
-  .compact-shell.icon-rail .rail-bot {
-    width: 36px;
-    height: 36px;
-  }
-  .compact-shell.icon-rail .rail-bot-more-chip {
-    width: 26px;
-    height: 26px;
-  }
-  .compact-shell .brand-compact {
-    width: 28px;
-    height: 28px;
-  }
-  .compact-shell .sidebar .brand {
-    padding: 0;
-    justify-content: center;
-    width: 36px;
-    min-height: 32px;
-  }
-  .workbench:has(.compact-shell) {
-    --sidebar-size: 44px;
-  }
-  .workbench:has(.compact-shell) > .workbench-panel {
-    margin: 40px 4px 4px 0;
-    height: calc(100dvh - 44px);
-    border: 1px solid var(--canvas-border);
-    border-radius: 14px;
-    box-shadow: var(--shadow-canvas);
-  }
-  .workbench:has(.compact-shell) > .workbench-panel > .workbench-tabs {
-    height: 38px;
-    border-radius: 14px 14px 0 0;
-    overflow: hidden;
-  }
-  .workbench:has(.compact-shell) > .workbench-panel > .workbench-tab-body {
-    border-radius: 0 0 14px 14px;
-  }
-  .workbench.panel-expanded:has(.compact-shell) > .workbench-panel {
-    margin: 40px 4px 4px 8px;
-    height: calc(100dvh - 44px);
-    width: calc(100% - 12px);
   }
 }
 @media (max-width: 700px) {
@@ -259,14 +155,6 @@
     display: none;
   }
 }
-
-@media (max-width: 700px) {
-  .workbench:has(.compact-shell) > .workbench-panel {
-    top: 40px;
-    height: calc(100dvh - 40px);
-  }
-}
-
 .compact-shell .sidebar .sidebar-icon {
   position: relative;
   display: inline-flex;
@@ -277,7 +165,7 @@
   flex: none;
   overflow: visible;
 }
-.compact-shell .sidebar .sidebar-icon > svg {
+.compact-shell .sidebar .sidebar-icon > .lucide {
   flex: none;
 }
 .compact-shell .sidebar .sidebar-icon-back,
@@ -289,6 +177,6 @@
   flex: none;
   gap: var(--icon-gap);
 }
-.app-history button:disabled {
+.app-history [data-icon-button]:disabled {
   opacity: 0.35;
 }

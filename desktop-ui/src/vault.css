@@ -48,7 +48,7 @@
   color: var(--muted-foreground);
   border-bottom: 0;
 }
-.vault-empty svg {
+.vault-empty .lucide {
   margin: 0 auto 12px;
 }
 .vault-empty :is(p, output:not([data-inline], [data-block])) {
@@ -152,7 +152,6 @@
     padding: 16px;
   }
 }
-
 .figma-connection {
   padding: 20px;
   border: 1px solid var(--border);
@@ -188,12 +187,8 @@
     flex-wrap: wrap;
   }
 }
-
 .account-overview {
   padding: 0;
-}
-.account-overview .tool-controls {
-  flex-wrap: wrap;
 }
 .account-rows article > :is(div, [data-block="div"]) {
   min-width: 0;
@@ -230,7 +225,6 @@
   border-radius: 0;
   padding: 18px 0;
 }
-
 .account-management-dialog[data-slot="dialog-content"] {
   display: flex;
   flex-direction: column;
@@ -270,13 +264,6 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-}
-.vault-management-tabs > .app-tabbar {
-  flex-shrink: 0;
-  padding: 0 24px;
-  width: 100%;
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
 }
 .vault-dialog-body {
   padding: 24px;
@@ -349,7 +336,7 @@
 .vault-edit-dialog .workspace-form {
   gap: 18px;
 }
-.vault-edit-dialog .workspace-form > button[type="submit"] {
+.vault-edit-dialog .workspace-form > [data-slot="button"][type="submit"] {
   align-self: flex-end;
   min-width: 100px;
   margin-top: 6px;
@@ -389,12 +376,6 @@
 .secret-entry-tabs {
   gap: 0;
 }
-.secret-entry-tabs > .app-tabbar {
-  padding: 0;
-  width: 100%;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 24px;
-}
 .secret-entry form {
   display: flex;
   flex-direction: column;
@@ -419,8 +400,8 @@
   font-size: 14px;
   font-weight: 400;
 }
-.secret-entry .select-trigger {
-  min-height: 42px;
+.secret-entry {
+  --select-min-height: 42px;
 }
 .vault-form-actions {
   display: flex;
@@ -429,7 +410,7 @@
   padding-top: 18px;
   border-top: 1px solid var(--border);
 }
-.vault-form-actions > button {
+.vault-form-actions > [data-slot="button"] {
   min-height: 40px;
   min-width: 120px;
 }
@@ -441,106 +422,6 @@
   padding: 20px 0;
   font-size: 14px;
 }
-.credential-import {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 20px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  min-width: 0;
-}
-.credential-import header {
-  margin: 0;
-  display: block;
-}
-.credential-import h3,
-.credential-import h4 {
-  margin: 0 0 8px;
-  font-size: 16px;
-  line-height: 1.5;
-  font-weight: 600;
-}
-.credential-import :is(p, output:not([data-inline], [data-block])) {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--muted-foreground);
-}
-.credential-import > button {
-  align-self: flex-start;
-}
-.credential-import-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-}
-.credential-import .connector-search {
-  margin: 0;
-}
-.credential-import .password-preview,
-.credential-import .env-import-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  max-height: min(280px, 32dvh);
-  overflow: auto;
-  overscroll-behavior: contain;
-  margin: 0;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-.credential-import .password-preview label,
-.credential-import .env-import-list label {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  cursor: pointer;
-}
-.credential-import .password-preview label:last-child,
-.credential-import .env-import-list label:last-child {
-  border-bottom: 0;
-}
-.credential-import label > :is(span, [data-inline="span"]) {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.credential-import label strong {
-  display: block;
-  font-weight: 500;
-  line-height: 1.5;
-}
-.credential-import label :is(small, [data-inline="small"]) {
-  display: block;
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted-foreground);
-}
-.credential-import input[type="checkbox"] {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  min-height: 16px;
-  margin: 0;
-  accent-color: var(--check-accent);
-}
-.credential-import .credential-import-result {
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: var(--secondary);
-  color: var(--foreground);
-}
 @media (max-width: 600px) {
   .account-management-dialog[data-slot="dialog-content"] {
     max-height: calc(100dvh - 24px);
@@ -549,9 +430,6 @@
   .account-management-dialog > [data-slot="dialog-header"] {
     padding: 20px 48px 16px 20px;
   }
-  .vault-management-tabs > .app-tabbar {
-    padding: 0 16px;
-  }
   .vault-dialog-body,
   .secret-entry {
     padding: 20px;
@@ -559,45 +437,11 @@
   .account-details .connector-heading > :is(div, [data-block="div"]):last-child {
     width: auto;
   }
-  .credential-import-toolbar {
-    flex-wrap: wrap;
-  }
 }
-.vault-management-tabs > .app-tabbar,
-.secret-entry-tabs > .app-tabbar {
-  border-bottom: 0;
-  justify-content: flex-start;
-  border-radius: 0;
-}
-.vault-management-tabs > .app-tabbar > [role="tab"],
-.secret-entry-tabs > .app-tabbar > [role="tab"] {
-  flex: 0 0 auto;
-  height: 32px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  box-shadow: none !important;
-  font-size: 13px;
-  font-weight: 400;
-}
-.vault-management-tabs > .app-tabbar > [role="tab"][data-state="active"],
-.secret-entry-tabs > .app-tabbar > [role="tab"][data-state="active"] {
-  border-color: var(--border);
-  background: var(--card);
-}
-.vault-management-tabs > .app-tabbar > [role="tab"]:focus,
-.vault-management-tabs > .app-tabbar > [role="tab"]:focus-visible,
-.secret-entry-tabs > .app-tabbar > [role="tab"]:focus,
-.secret-entry-tabs > .app-tabbar > [role="tab"]:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-
 .connector-results li:last-child,
 .account-details .vault-accounts article:last-child {
   border-bottom: 0;
 }
-
 .vault-storage {
   margin-bottom: 20px;
   padding: 16px 18px;
@@ -625,7 +469,7 @@
   gap: 12px;
   margin-top: 8px;
 }
-.vault-storage-migration > button {
+.vault-storage-migration > [data-slot="button"] {
   justify-self: start;
 }
 .vault-storage-migration ul {

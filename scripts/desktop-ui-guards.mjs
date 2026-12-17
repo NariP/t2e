@@ -4,6 +4,8 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseSync, traverse } from "@babel/core";
 
+import { cssProblems } from "./desktop-css.mjs";
+
 const ROOT = "desktop-ui/src";
 const ADDONS = "addons";
 const ADDON_NAMES = /youtube/giu;
@@ -640,6 +642,7 @@ export async function inspectDesktopUi(root = ROOT) {
   const entries = await sourceEntries(root);
   const problems = [];
   const styled = new Set();
+  const cssFiles = new Map();
   const scoped = [];
   const totals = { alert: 0, locale: 0, clipboard: 0 };
   for (const entry of entries) {
@@ -650,7 +653,10 @@ export async function inspectDesktopUi(root = ROOT) {
     if (!script && !entry.name.endsWith(".css")) continue;
     const code = await readFile(path, "utf8");
     if (script) problems.push(...inspectSource(file, code, totals), ...inspectFileSize(file, code));
-    else for (const name of stylesheetClasses(code)) styled.add(name);
+    else {
+      if (!file.startsWith("../")) cssFiles.set(file, code);
+      for (const name of stylesheetClasses(code)) styled.add(name);
+    }
     if (classScope(file)) scoped.push([file, code]);
     problems.push(...inspectColors(file, code), ...inspectAddonNames(file, code));
   }
@@ -658,6 +664,7 @@ export async function inspectDesktopUi(root = ROOT) {
   for (const [file, code] of scoped)
     problems.push(...inspectClasses(file, code, styled, utilities), ...inspectLayout(file, code));
   problems.push(
+    ...cssProblems(cssFiles),
     ...errorBudgetProblems(await errorTallyOf(root)),
     ...sharedUiBudgetProblems(totals),
   );

@@ -1,0 +1,46 @@
+.agent-mark {
+  display: inline-flex;
+  vertical-align: middle;
+  line-height: 0;
+  width: var(--mark-size, 28px);
+  min-width: var(--mark-min, auto);
+  flex-basis: var(--mark-basis, auto);
+  height: var(--mark-size, 28px);
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.agent-mark.claude {
+  color: var(--agent-claude-foreground);
+}
+.agent-mark.codex {
+  color: var(--agent-codex-foreground);
+}
+.agent-mark.gemini {
+  color: var(--agent-gemini-foreground);
+}
+.agent-mark.neutral {
+  background: var(--agent-neutral);
+  color: var(--agent-neutral-foreground);
+}
+.dark .agent-mark.neutral {
+  background: var(--secondary);
+}
+.agent-mark.claude,
+.agent-mark.codex,
+.agent-mark.gemini {
+  background: transparent;
+}
+.agent-mark img {
+  display: block;
+  width: var(--mark-image, var(--mark-size, 22px));
+  height: var(--mark-image, var(--mark-size, 22px));
+  object-fit: contain;
+}
+.agent-mark.claude img {
+  filter: invert(52%) sepia(34%) saturate(785%) hue-rotate(329deg) brightness(92%) contrast(87%);
+}
+.dark .agent-mark.codex img {
+  filter: invert(1);
+}

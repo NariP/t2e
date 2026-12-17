@@ -1,0 +1,136 @@
+.project-desk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.project-panes {
+  display: flex;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+}
+.project-panes > :is(div, [data-block="div"]) {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.project-desk.split .project-panes > :is(div, [data-block="div"]) {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+}
+.project-desk.split .project-panes > .focused {
+  border-color: var(--brand-emphasis);
+}
+.project-desk.split .workspace-toolbar {
+  flex-wrap: wrap;
+}
+.project-desk.split .session-tabbar > :is(div, [data-block="div"]) {
+  min-width: 120px;
+}
+.project-desk.split .engine-status {
+  flex-wrap: wrap;
+}
+.main-shell > main.page-projects {
+  padding: 0;
+  max-width: none;
+}
+.project-panes {
+  gap: 0;
+  overflow: hidden;
+}
+@media (max-width: 800px) {
+  .project-desk.split .project-panes {
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+  }
+  .main-shell > main.page-home,
+  .main-shell > main.page-projects {
+    height: calc(100dvh - 56px);
+  }
+}
+.terminal-desk .project-panes {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: 0;
+}
+.terminal-desk .project-panes > .desk-pane {
+  position: relative;
+  flex-basis: 0;
+  min-width: 360px;
+  padding: 0 20px 18px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  container-type: inline-size;
+  border-right: 1px solid var(--border);
+}
+.terminal-desk .project-panes > .desk-pane:last-child {
+  border-right: 0;
+}
+.desk-resizer {
+  position: absolute;
+  right: -5px;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  z-index: 10;
+  cursor: col-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.desk-resizer:after {
+  content: "";
+  width: 3px;
+  height: 28px;
+  border-radius: 4px;
+  background: var(--resizer);
+  box-shadow: 0 0 0 3px var(--background);
+}
+.desk-resizer:hover:after,
+.desk-resizer:focus-visible:after {
+  background: var(--brand-emphasis);
+}
+.desk-resizer:focus-visible {
+  outline: 0;
+}
+.project-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.project-shell > .project-desk {
+  flex: 1;
+  min-width: 0;
+}
+.project-remove-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.archive-selection-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px 8px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.archive-delete-list {
+  max-height: 240px;
+  overflow: auto;
+  padding-left: 20px;
+  margin: 12px 0;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}

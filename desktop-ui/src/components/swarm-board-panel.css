@@ -38,7 +38,7 @@
 .swarm-panel h3 {
   font-size: 14px;
 }
-.swarm-panel :is(h2, h3) svg {
+.swarm-panel :is(h2, h3) .lucide {
   width: 17px;
   height: 17px;
   color: var(--muted-foreground);
@@ -91,10 +91,10 @@
   white-space: pre-wrap;
   margin: 0;
 }
-.swarm-panel button {
+.swarm-panel [data-slot="button"] {
   max-width: 100%;
 }
-.swarm-panel fieldset > button {
+.swarm-panel fieldset > [data-slot="button"] {
   height: auto;
   min-height: 32px;
   white-space: normal;
@@ -120,14 +120,14 @@
   gap: 4px;
   color: var(--muted-foreground);
 }
-.swarm-task > button {
+.swarm-task > [data-slot="button"] {
   justify-self: start;
 }
 @container (max-width: 280px) {
   .swarm-inline {
     flex-wrap: wrap;
   }
-  .swarm-inline > button {
+  .swarm-inline > [data-slot="button"] {
     width: 100%;
   }
 }
@@ -139,7 +139,7 @@
   cursor: pointer;
   color: var(--muted-foreground);
 }
-.swarm-peers button {
+.swarm-peers [data-slot="button"] {
   display: grid;
   gap: 2px;
   width: 100%;

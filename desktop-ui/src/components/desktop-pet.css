@@ -1,7 +1,7 @@
 html.pet-window,
 html.pet-window body,
 html.pet-window #root {
-  background: transparent !important;
+  background: transparent;
   width: 100%;
   min-width: 0;
   height: 100%;
@@ -45,7 +45,7 @@ html.pet-window #root {
 .desktop-pet:focus-within .pet-toolbar {
   opacity: 1;
 }
-.pet-toolbar button,
+.pet-toolbar [data-slot="pressable"],
 .pet-caption {
   border: 1px solid var(--pet-border);
   background: var(--pet);

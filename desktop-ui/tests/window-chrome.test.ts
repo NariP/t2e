@@ -32,7 +32,16 @@ test("applying and clearing window chrome updates only the root overlay attribut
   assert.equal(root.dataset.theme, "dark");
 });
 
-const layout = readFileSync(new URL("../src/shell-layout.css", import.meta.url), "utf8");
+const layout = [
+  "shell-layout",
+  "app/brand",
+  "app/sidebar",
+  "components/workbench",
+  "components/today-notices",
+  "components/bot-roster",
+]
+  .map((name) => readFileSync(new URL(`../src/${name}.css`, import.meta.url), "utf8"))
+  .join("\n");
 const iconStyles = readFileSync(
   new URL("../src/components/ui/icon-buttons.css", import.meta.url),
   "utf8",

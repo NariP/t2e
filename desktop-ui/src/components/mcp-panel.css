@@ -44,7 +44,7 @@
   color: var(--muted-foreground);
   font-size: 13px;
 }
-.mcp-server-list button {
+.mcp-server-list [data-slot="button"] {
   flex-shrink: 0;
 }
 .mcp-auth {

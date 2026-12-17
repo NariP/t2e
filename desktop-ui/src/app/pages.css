@@ -1,0 +1,259 @@
+.page-footnote {
+  font-size: 13px;
+}
+.panel {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--card);
+  overflow: hidden;
+}
+.panel-heading {
+  padding: 19px 21px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.panel-heading h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 550;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.panel-heading :is(p, output:not([data-inline], [data-block])) {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  margin: 5px 0 0;
+  line-height: 1.6;
+}
+.panel-heading [data-slot="badge"] {
+  font-size: 11px;
+  font-weight: 400;
+  padding: 1px 6px;
+  color: var(--muted-foreground);
+}
+.empty-tasks {
+  padding: 13px 20px 28px;
+  text-align: center;
+  min-height: 213px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+}
+.empty-stack {
+  display: grid;
+  place-items: center;
+  width: 47px;
+  height: 42px;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  transform: rotate(-6deg);
+  color: var(--empty-icon);
+  box-shadow: 5px 4px 0 var(--secondary);
+  margin-bottom: 12px;
+}
+.empty-tasks h3 {
+  font-size: 13px;
+  font-weight: 500;
+  margin: 0 0 7px;
+}
+.empty-tasks :is(p, output:not([data-inline], [data-block])) {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  line-height: 1.8;
+  margin: 0 0 13px;
+}
+.task-list {
+  padding: 0 18px 10px;
+}
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 2px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  width: 100%;
+  background: none;
+  text-align: left;
+}
+.task-status-icon {
+  display: grid;
+  place-items: center;
+  background: var(--secondary);
+  width: 29px;
+  height: 29px;
+  border-radius: 8px;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.task-status-icon.done {
+  color: var(--done);
+  background: var(--done-surface);
+}
+.task-row > :is(div, [data-block="div"]) {
+  flex: 1;
+  min-width: 0;
+}
+.task-row strong {
+  font-size: 13px;
+  font-weight: 500;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-row :is(div, [data-block="div"]) > :is(span, [data-inline="span"]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  margin-top: 6px;
+}
+.task-row b {
+  font-weight: 400;
+  color: var(--border);
+}
+.task-row [data-slot="badge"] {
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.task-row > .lucide {
+  color: var(--muted-foreground);
+}
+.page-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 8px 0 18px;
+}
+.page-actions > [data-slot="button"] {
+  font-size: 13px;
+}
+.task-page {
+  min-height: 350px;
+}
+.task-page .empty-tasks {
+  min-height: 350px;
+}
+.page-footnote {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.8;
+  margin-top: 15px;
+}
+.task-detail-text {
+  font-size: 14px;
+  white-space: pre-wrap;
+  line-height: 1.9;
+  max-height: 300px;
+  overflow: auto;
+}
+@media (min-width: 1550px) {
+  .panel-heading {
+    padding: 22px 24px;
+  }
+}
+@media (max-width: 700px) {
+  .panel-heading {
+    padding: 17px;
+  }
+  .task-row {
+    gap: 8px;
+  }
+  .task-row [data-slot="badge"] {
+    display: none;
+  }
+  .task-row strong {
+    font-size: 13px;
+  }
+  .task-row :is(div, [data-block="div"]) > :is(span, [data-inline="span"]) {
+    font-size: 11px;
+  }
+  .task-list {
+    padding-inline: 14px;
+  }
+  .page-actions > [data-slot="button"] {
+    font-size: 12px;
+    gap: 5px;
+    height: 30px;
+  }
+}
+.panel-heading h2 {
+  font-size: 16px;
+}
+.panel-heading :is(p, output:not([data-inline], [data-block])) {
+  font-size: 12px;
+}
+.empty-tasks {
+  padding-block: 23px;
+  min-height: 235px;
+}
+.empty-tasks h3 {
+  font-size: 15px;
+}
+.empty-tasks :is(p, output:not([data-inline], [data-block])) {
+  font-size: 13px;
+}
+.task-row strong {
+  font-size: 14px;
+}
+.task-row :is(div, [data-block="div"]) > :is(span, [data-inline="span"]) {
+  font-size: 12px;
+}
+.task-row [data-slot="badge"] {
+  font-size: 11px;
+}
+.task-row {
+  padding-block: 20px;
+}
+@media (max-width: 700px) {
+  .panel-heading h2 {
+    font-size: 15px;
+  }
+  .task-row strong {
+    font-size: 13px;
+  }
+  .task-row :is(div, [data-block="div"]) > :is(span, [data-inline="span"]) {
+    font-size: 11px;
+  }
+  .page-actions > [data-slot="button"] {
+    font-size: 12px;
+    height: 35px;
+  }
+  .page-footnote {
+    font-size: 12px;
+  }
+}
+.panel-heading h2 {
+  font-size: 18px;
+  font-weight: 650;
+}
+.empty-tasks {
+  min-height: 170px;
+}
+.empty-tasks h3 {
+  margin-bottom: 16px;
+  color: var(--foreground);
+}
+
+.utility-page .task-page {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.utility-page .empty-tasks {
+  border-bottom: 0;
+  padding: 36px 0;
+}
+.utility-page .page-footnote {
+  margin-top: 16px;
+}

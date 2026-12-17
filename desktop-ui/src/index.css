@@ -133,13 +133,13 @@ a:focus-visible {
   box-shadow: none;
   border-color: var(--ring);
 }
-:root :is(.today-composer, .page-projects .work-compose, .composer-panel):focus-within,
+:root :is(.today-composer, .page-projects .work-compose):focus-within,
 :root :is(.search-input, .project-nav-search):focus-within {
   border-color: var(--ring);
   outline: none;
   box-shadow: none;
 }
-:root :is(.today-composer, .page-projects .work-compose, .composer-panel) textarea:focus,
+:root :is(.today-composer, .page-projects .work-compose) textarea:focus,
 :root :is(.search-input, .project-nav-search) input:focus {
   border-color: transparent;
   outline: none;
@@ -161,10 +161,7 @@ svg {
   align-items: center;
   gap: var(--icon-label-gap);
 }
-.icon-label--compact {
-  gap: var(--icon-label-gap-compact);
-}
-.icon-label > svg {
+.icon-label > .lucide {
   display: block;
   flex-shrink: 0;
 }
@@ -189,11 +186,6 @@ svg {
 }
 .ui-accordion-content[data-state="closed"] {
   animation: ui-accordion-up 0.2s ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-accordion-content {
-    animation: none !important;
-  }
 }
 
 output {

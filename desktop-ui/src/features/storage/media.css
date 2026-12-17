@@ -63,30 +63,11 @@
 .asset-stage audio {
   width: min(100%, 40rem);
 }
-.asset-gallery button {
+.asset-gallery [data-slot="button"] {
   color: inherit;
 }
 .asset-gallery footer {
   justify-content: center;
-}
-.project-results {
-  list-style: none;
-  padding: 0;
-  max-height: 55vh;
-  overflow: auto;
-}
-.project-results li {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  flex-wrap: wrap;
-  padding: .4rem;
-  border-bottom: 1px solid var(--border);
-}
-.project-results li > div {
-  flex: 1;
-  min-width: 10rem;
-  overflow-wrap: anywhere;
 }
 .result-thumbnail {
   display: inline-block;

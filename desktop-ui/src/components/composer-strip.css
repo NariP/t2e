@@ -7,7 +7,7 @@
   margin: 0 auto;
   box-sizing: border-box;
 }
-.composer-strip > button {
+.composer-strip > [data-slot="popover-trigger"] {
   max-width: 100%;
   pointer-events: auto;
   height: 26px;
@@ -25,15 +25,15 @@
   font-size: 12px;
   font-weight: 500;
 }
-.composer-strip > button:hover,
-.composer-strip > button[aria-expanded="true"] {
+.composer-strip > [data-slot="popover-trigger"]:hover,
+.composer-strip > [data-slot="popover-trigger"][aria-expanded="true"] {
   background: var(--accent);
   color: var(--foreground);
 }
-.composer-strip > button > svg:last-child {
+.composer-strip > [data-slot="popover-trigger"] > .lucide:last-child {
   transition: transform 150ms ease;
 }
-.composer-strip > button[aria-expanded="true"] > svg:last-child {
+.composer-strip > [data-slot="popover-trigger"][aria-expanded="true"] > .lucide:last-child {
   transform: rotate(180deg);
 }
 .composer-drawer {
@@ -67,12 +67,6 @@
 }
 .bot-tasks-popover {
   padding: 12px;
-}
-.page-projects .bot-tasks-bar + .work-compose {
-  margin-top: 0;
-}
-.page-projects .bot-tasks-bar + .work-compose::before {
-  content: none;
 }
 .bot-tasks-popover .bot-tasklist {
   margin: 0;

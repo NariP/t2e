@@ -61,7 +61,7 @@
   padding: 56px 20px;
   text-align: center;
 }
-.inbox-empty svg {
+.inbox-empty .lucide {
   margin: auto;
 }
 .inbox-list .briefing-meta {
@@ -82,17 +82,6 @@
     padding: 16px;
   }
 }
-.notification-inbox > .tool-controls > .select-trigger {
-  width: 210px;
-  flex: 0 1 210px;
-}
-.notification-inbox > .tool-controls {
-  gap: 12px;
-}
-.notification-inbox > .tool-controls > :is(span, [data-inline="span"]) {
-  font-size: 14px;
-  color: var(--muted-foreground);
-}
 .google-connect {
   display: grid;
   gap: 14px;
@@ -109,16 +98,39 @@
 .google-connect :is(p, output:not([data-inline], [data-block])) {
   line-height: 1.6;
 }
-.google-connect .tool-controls {
-  flex-wrap: wrap;
-}
-.google-connect .tool-controls > :is(div, [data-block="div"]):first-child {
-  flex: 1;
-  min-width: 180px;
-}
 .google-connect details :is(p, output:not([data-inline], [data-block])) {
   margin: 10px 0;
 }
 .google-connect :is([role="status"], output) {
   font-size: 13px;
+}
+.utility-page > .notification-inbox > .inbox-heading h2 {
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.utility-page .inbox-settings .tool-card {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 18px 0;
+  margin: 0;
+  background: transparent;
+}
+.utility-page .inbox-list {
+  gap: 12px;
+}
+.utility-page .inbox-heading {
+  margin-bottom: 0;
+}
+@media (max-width: 700px) {
+  .utility-page .inbox-settings {
+    padding: 16px;
+  }
+}
+.utility-page .inbox-list .tool-card:last-child,
+.utility-page .inbox-settings .tool-card:last-child {
+  border-bottom: 0;
 }

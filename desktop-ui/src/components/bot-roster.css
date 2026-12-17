@@ -1,0 +1,240 @@
+.bot-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+.bot-roster section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bot-roster h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-label-gap-compact);
+  margin: 6px 3px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.bot-roster h3 :is(span, [data-inline="span"]) {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--status-warning-fill);
+  color: var(--status-fill-foreground);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+.bot-roster .bot-roster-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+.bot-roster .bot-roster-row:hover,
+.bot-roster .bot-roster-row.selected {
+  background: var(--secondary);
+}
+.bot-roster .bot-roster-row.paused .bot-avatar {
+  opacity: 0.55;
+}
+.bot-roster-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+.bot-roster-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.bot-roster-name strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-roster-name time {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.bot-roster-line {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-nav-session .bot-avatar {
+  flex: 0 0 16px;
+}
+.remote-bots .bot-roster {
+  margin: 0;
+}
+.rail-bots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+.rail-bot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.rail-bot:hover,
+.rail-bot.selected {
+  background: var(--sidebar-hover);
+}
+.rail-bot-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--unread);
+  box-shadow: 0 0 0 2px var(--sidebar);
+}
+.rail-bot-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  background: var(--status-error-fill);
+  color: var(--status-fill-foreground);
+  font-variant-numeric: tabular-nums;
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  border: 1px solid var(--background);
+}
+.bot-navigator .bot-roster section[aria-label="봇"] > h3 {
+  display: none;
+}
+.bot-roster-row.draggable {
+  touch-action: none;
+  will-change: transform;
+}
+.bot-roster .is-dragging .bot-roster-row {
+  user-select: none;
+}
+.rail-bot-more {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.bot-roster h3 .bot-roster-waiting-count {
+  margin-left: 2px;
+}
+.bot-roster .bot-roster-row.is-waiting .bot-roster-name strong::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--status-warning-fill);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 25%, transparent);
+  vertical-align: middle;
+}
+.bot-roster-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bot-roster-group + .bot-roster-group {
+  margin-top: 6px;
+}
+.bot-roster-group h4 {
+  margin: 4px 6px 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.rail-bot-more-chip {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--chip);
+  color: var(--chip-foreground);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 701px) {
+  .compact-shell.icon-rail .rail-bot-count {
+    top: -1px;
+    right: -1px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 2px;
+    font-size: 9px;
+  }
+  .compact-shell.icon-rail .rail-bot {
+    width: 36px;
+    height: 36px;
+  }
+  .compact-shell.icon-rail .rail-bot-more-chip {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+.bot-navigator-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+}
+.bot-navigator-proposed {
+  margin: 8px 4px;
+  border: 1px dashed var(--border);
+  background: none;
+  color: var(--muted-foreground);
+  border-radius: 8px;
+  padding: 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  width: calc(100% - 8px);
+}
+.bot-navigator .project-nav-heading [aria-pressed="true"] {
+  background: var(--secondary);
+}
