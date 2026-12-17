@@ -42,7 +42,7 @@ const mocks: Record<string, string> = {
     export const duration = () => "";
   `,
   "@/lib/workspace": `
-    export const nativeWorkspace = true;
+    export const nativeWorkspace = true, remoteWorkspace = false;
     export const call = async (name, args) => window.answer = { name, ...args };
   `,
   "@/lib/capture-records": "export const openCaptureSource = () => {};",

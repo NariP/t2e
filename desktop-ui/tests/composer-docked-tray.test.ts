@@ -34,6 +34,7 @@ for (const [name, width, inset] of [
     assert.equal(style.paddingLeft, inset);
     assert.equal(style.paddingRight, inset);
     assert.equal(style.boxSizing, "border-box");
+    assert.equal(style.gap, "4px");
     if (name === "bot-tasks") assert.equal(style.flexShrink, "0");
   });
 
@@ -42,16 +43,16 @@ for (const [name, width, inset] of [
     const icon = button?.querySelector("svg:last-child");
     assert.ok(button && icon);
     const style = window.getComputedStyle(button);
-    assert.equal(style.height, "30px");
-    assert.equal(style.borderTopLeftRadius, "12px");
-    assert.equal(style.borderTopRightRadius, "12px");
+    assert.equal(style.height, "26px");
+    assert.equal(style.borderTopLeftRadius, "10px");
+    assert.equal(style.borderTopRightRadius, "10px");
     assert.equal(style.borderBottomLeftRadius, "0px");
     assert.equal(style.borderBottomRightRadius, "0px");
     assert.equal(style.borderBottomWidth, "0px");
     assert.equal(style.boxShadow, "none");
-    assert.equal(style.paddingLeft, "12px");
-    assert.equal(style.paddingRight, "12px");
-    assert.equal(style.gap, "6px");
+    assert.equal(style.paddingLeft, "9px");
+    assert.equal(style.paddingRight, "9px");
+    assert.equal(style.gap, "4px");
     assert.equal(style.fontSize, "12px");
     assert.equal(style.fontWeight, "500");
     assert.equal(window.getComputedStyle(icon).transition, "transform 150ms ease");
