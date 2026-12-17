@@ -182,7 +182,7 @@ pub(super) fn review_pending(db: &Connection, thread: &str) -> Result<bool> {
         [thread], |r|r.get(0),
     ).map_err(err)
 }
-pub(super) fn conversation_result(db: &Connection, thread: &str) -> Result<Option<String>> {
+pub(crate) fn conversation_result(db: &Connection, thread: &str) -> Result<Option<String>> {
     if review_pending(db, thread)? {
         return Ok(None);
     }

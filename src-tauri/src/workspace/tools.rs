@@ -63,6 +63,7 @@ pub enum Effect<'a> {
         options: super::Options,
     },
     Routines,
+    Workflows,
 }
 pub struct Context<'a> {
     pub db: &'a Connection,
@@ -256,6 +257,10 @@ dispatch! { ctx, scope, action, args;
     "script_list" => scripts::list(ctx.db, scope),
     "script_save" => scripts::save(ctx, scope, args),
     "script_run" => scripts::run(ctx, scope, args),
+    "workflows" => workflows::list(ctx, scope, args),
+    "workflow_save" => workflows::draft(ctx, scope, args),
+    "workflow_run" => workflows::begin(ctx, scope, args),
+    "workflow_control" => workflows::control(ctx, scope, args, false),
     "storage" => storage::call(ctx, args),
     "connector" => connectors::call(ctx, scope, args),
     "weather" => weather::forecast(args),

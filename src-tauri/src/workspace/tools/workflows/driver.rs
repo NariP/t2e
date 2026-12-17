@@ -42,10 +42,10 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
     {
         let read = tools.read_only(&action.tool, &row.input);
         if snapshot.test && (!read || row.input.to_string().contains("{{")) {
-            row.outcome = Outcome::Done(
-                serde_json::json!({"skipped":true,"tool": action.tool,"input":row.input}),
-            );
+            row.outcome =
+                Outcome::Planned(serde_json::json!({"tool":action.tool,"input":row.input}));
         } else {
+            row.request = Uuid::new_v4();
             row.outcome = Outcome::Claimed { epoch, read };
             claimed.push(row.clone());
         }

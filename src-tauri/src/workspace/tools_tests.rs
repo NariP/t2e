@@ -1578,3 +1578,40 @@ fn workflows_checkpoint_in_the_workspace_database() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+#[test]
+fn workflows_are_scoped_and_auto_mode_requires_the_user() {
+    let f = fixture();
+    f.db.execute(
+        "UPDATE spaces SET org=? WHERE id=?",
+        rusqlite::params!["outside", f.other],
+    )
+    .unwrap();
+    let org: String =
+        f.db.query_row(
+            "SELECT org FROM spaces WHERE id=(SELECT space FROM threads WHERE id=?)",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let id = uuid::Uuid::new_v4();
+    crate::artifacts::handle(f.profile.path(), json!({"op":"create","requestId":id,"context":{"organization":org},"bundle":{"manifest":{"schemaVersion":1,"kind":"workflow","packageId":id,"name":"Example","version":"1.0.0","steps":[{"id":"list","do":"sessions","input":{}}]}}})).unwrap();
+    let list = call(&f.db, &f.thread, "workflows", &json!({}));
+    assert_eq!(list["workflows"][0]["id"], json!(id), "{list}");
+    assert_eq!(list["workflows"][0]["auto"], false);
+    let foreign = call(&f.db, &f.foreign, "workflow_run", &json!({"id":id}));
+    assert!(foreign["error"].is_string());
+    let started = call(
+        &f.db,
+        &f.thread,
+        "workflow_run",
+        &json!({"id":id,"auto":true,"test":true}),
+    );
+    assert_eq!(started["run"]["auto"], false);
+    let run = started["run"]["id"].clone();
+    let request = json!({"action":"auto","runId":run,"enabled":true});
+    assert!(call(&f.db, &f.thread, "workflow_control", &request)["error"].is_string());
+    let direct =
+        super::workflows::user_call(f.profile.path(), &f.thread, &request, &|_| {}).unwrap();
+    assert_eq!(direct["auto"], true);
+}

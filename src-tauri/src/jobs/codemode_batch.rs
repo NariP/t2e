@@ -109,7 +109,7 @@ pub(crate) fn classify_tool_safety(tool_name: &str) -> ToolSafetyClass {
     }
 }
 
-fn step_safety(name: &str, args: &Value, requested: ToolSafetyClass) -> ToolSafetyClass {
+pub(crate) fn step_safety(name: &str, args: &Value, requested: ToolSafetyClass) -> ToolSafetyClass {
     use ToolSafetyClass::*;
     if name == "codemode_batch" || args.get("confirmToken").is_some() {
         return ApprovalRequired;

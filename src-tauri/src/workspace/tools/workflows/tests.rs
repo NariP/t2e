@@ -117,7 +117,7 @@ fn test_mode_runs_reads_and_skips_all_generation_items() {
     assert_eq!(saved.items["work"].len(), 9);
     assert!(saved.items["work"]
         .iter()
-        .all(|i| matches!(&i.outcome,Outcome::Done(v) if v["skipped"]==true)));
+        .all(|i| matches!(&i.outcome,Outcome::Planned(v) if v["tool"]=="generate")));
 }
 
 #[test]

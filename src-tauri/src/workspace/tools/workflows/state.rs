@@ -47,12 +47,17 @@ pub enum Outcome {
     Done(Value),
     Accepted(Value),
     Skipped,
+    Planned(Value),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Item {
     pub id: Uuid,
     pub input: Value,
+    #[serde(default)]
+    pub approved: bool,
+    #[serde(default)]
+    pub request: Uuid,
     pub outcome: Outcome,
 }
 
@@ -212,6 +217,7 @@ impl Run {
                 self.items.get(&step.id).map(|rows| {
                     json!({"id":step.id,"items":rows.iter().map(|row| match &row.outcome {
                 Outcome::Failed(error) => json!({"id":row.id,"error":error}),
+                Outcome::Planned(value) => json!({"id":row.id,"plan":value}),
                 Outcome::Done(value) if self.test => json!({"id":row.id,"result":value}),
                 Outcome::Uncertain => json!({"id":row.id,"error":"확인이 필요해요"}),
                 _ => json!({"id":row.id}),
@@ -275,6 +281,8 @@ impl Run {
                 env["item"] = value;
                 Ok(Item {
                     id: Uuid::new_v4(),
+                    approved: false,
+                    request: Uuid::nil(),
                     input: render(&input, &env, self.test)?,
                     outcome: Outcome::Pending,
                 })
@@ -305,6 +313,8 @@ impl Run {
                             Ok(items) => items,
                             Err(error) => vec![Item {
                                 id: Uuid::new_v4(),
+                                approved: false,
+                                request: Uuid::nil(),
                                 input: Value::Null,
                                 outcome: Outcome::Failed(error),
                             }],

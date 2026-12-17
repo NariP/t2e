@@ -86,6 +86,7 @@ fn main() {
             storage::creative::start(app.handle(), &root.0);
             t2e::jobs::start_wakes(app.handle(), &root.0);
             t2e::routines::start(app.handle(), &root.0);
+            t2e::workspace::tools::workflows::start(app.handle(), &root.0);
             t2e::changes::start(app.handle(), &root.0);
             {
                 use tauri::Listener;
@@ -156,6 +157,7 @@ fn main() {
                 t2e::external_logs::external_stop,
                 t2e::simulator::simulator_control,
                 t2e::jobs::jobs_control,
+                t2e::workspace::tools::workflows::workflow_card,
                 t2e::p2_commands::custom_providers_list,
                 t2e::p2_commands::custom_provider_register,
                 t2e::p2_commands::custom_provider_delete,

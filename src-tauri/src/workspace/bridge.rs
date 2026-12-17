@@ -960,6 +960,7 @@ enum OwnedEffect {
         options: super::Options,
     },
     Routines,
+    Workflows,
 }
 impl From<super::tools::Effect<'_>> for OwnedEffect {
     fn from(effect: super::tools::Effect<'_>) -> Self {
@@ -977,6 +978,7 @@ impl From<super::tools::Effect<'_>> for OwnedEffect {
                 options,
             },
             super::tools::Effect::Routines => Self::Routines,
+            super::tools::Effect::Workflows => Self::Workflows,
         }
     }
 }
@@ -996,6 +998,7 @@ impl OwnedEffect {
                 options,
             }),
             Self::Routines => notify(super::tools::Effect::Routines),
+            Self::Workflows => notify(super::tools::Effect::Workflows),
         }
     }
 }
