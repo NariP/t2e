@@ -4094,7 +4094,7 @@ dependencies = [
 
 [[package]]
 name = "t2e"
-version = "0.1.0-beta.4"
+version = "0.1.0-beta.5"
 dependencies = [
  "aes",
  "aes-gcm",
