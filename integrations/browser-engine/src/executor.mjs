@@ -7,7 +7,7 @@ import {
 } from "./batch-navigation.mjs";
 import { checkChallenge } from "./challenges.mjs";
 import { validSelector } from "./dom-selectors.mjs";
-import { TargetMismatch, observedTarget, validateDocument } from "./observation.mjs";
+import { PrivateField, TargetMismatch, observedTarget, validateDocument } from "./observation.mjs";
 import { describeTarget } from "./procedure-trace.mjs";
 import { guardRegularAction } from "./publication.mjs";
 import { ValueError, checkpoint, expectContainText, releaseRemote } from "./runtime.mjs";
@@ -212,8 +212,16 @@ export async function executeSteps(
       } else if (op === "click") {
         await loc.click({ timeout });
       } else if (op === "fill") {
-        if ((await loc.getAttribute("type")) === "password")
-          throw new ValueError("Use the native vault login flow for passwords");
+        const [type, hint] = await Promise.all([
+          loc.getAttribute("type", { timeout }),
+          loc.getAttribute("autocomplete", { timeout }),
+        ]);
+        if (type === "password" || /one-time-code|\bcc-(number|csc)/.test(hint ?? "")) {
+          const refused = new PrivateField("This field takes a private value from the user");
+          refused.completed = [...results];
+          refused.step = index;
+          throw refused;
+        }
         await loc.fill(step.text, { timeout });
       } else if (op === "select") {
         await loc.selectOption(step.value, { timeout });

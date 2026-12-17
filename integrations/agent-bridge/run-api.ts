@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
 import {dynamicTool} from './app-tools.ts';
 import {archiveImagesAtCompaction, claudeContent} from './attachments.ts';
-import {toolContent} from './captcha-tools.ts';
-import type {ClaudePart} from './captcha-tools.ts';
+import {toolContent} from './tool-content.ts';
+import type {ClaudePart} from './tool-content.ts';
 import {CompactionGate} from './context-budget.ts';
 import {contextPrompt} from './context.ts';
 import type {Inbound, RunHost} from './run-host.ts';

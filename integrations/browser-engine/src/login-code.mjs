@@ -97,7 +97,9 @@ export function loginCode(request) {
     state.textRestore = [];
     return true;
   }
-  if (!ticket || window !== window.top || location.protocol !== "https:") return fail;
+  const embedded = window !== window.top;
+  const here = embedded ? request.frame === location.origin : !request.frame;
+  if (!ticket || !here || location.protocol !== "https:") return fail;
   const prior = state.cards.get(ticket);
   state.cards.delete(ticket);
   if (action === "code_cancel") return { ok: true, status: "cancelled" };
@@ -139,6 +141,7 @@ export function loginCode(request) {
     !e.matches(":disabled") &&
     visible(e);
   for (const spec of specs) {
+    if (spec.frame) return { ok: true, status: "iframe" };
     let nodes;
     try {
       nodes = Array.from(
@@ -226,7 +229,7 @@ export function loginCode(request) {
   const assigned = new Map();
   for (const [i, { nodes }] of groups.entries()) {
     const value = values[i];
-    state.entries.push({ nodes, value, id: `${ticket}:${i}` });
+    state.entries.push({ nodes, value, id: `${ticket}:${request.ids?.[i] ?? i}` });
     state.timer ??= setInterval(state.refresh, 2000);
     const chars = [...value];
     for (const [j, e] of nodes.entries()) {

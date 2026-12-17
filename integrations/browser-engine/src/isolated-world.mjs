@@ -112,6 +112,56 @@ class World {
   }
 }
 
+export class FrameWorld extends World {
+  constructor(page, frame, selector) {
+    super(page);
+    this.frame = frame;
+    this.selector = selector;
+  }
+  cdp() {
+    this.session ??= this.page
+      .context()
+      .newCDPSession(this.frame)
+      .then((session) => {
+        this.separate = true;
+        return session;
+      })
+      .catch(() => this.page.context().newCDPSession(this.page));
+    return this.session;
+  }
+  async contextId() {
+    const cdp = await this.cdp();
+    if (this.separate) return super.contextId();
+    this.context ??= (async () => {
+      const element = await worldOf(this.page).evaluateHandle(
+        (selector) => document.querySelector(selector),
+        this.selector,
+      );
+      try {
+        const { node } = await element.describe();
+        const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+          frameId: node.frameId,
+          worldName: WORLD,
+        });
+        return executionContextId;
+      } finally {
+        await element.dispose();
+      }
+    })();
+    try {
+      return await this.context;
+    } catch (error) {
+      this.context = null;
+      throw error;
+    }
+  }
+  async close() {
+    try {
+      await (await this.session)?.detach();
+    } catch {}
+  }
+}
+
 export class WorldHandle {
   constructor(world, remote, contextId) {
     this.world = world;
@@ -141,6 +191,10 @@ export class WorldHandle {
   }
   evaluateHandle(fn, arg) {
     return this.#call(fn, arg, false);
+  }
+  async describe() {
+    const cdp = await this.world.cdp();
+    return cdp.send("DOM.describeNode", { objectId: this.objectId });
   }
   async dispose() {
     if (this.disposed) return;

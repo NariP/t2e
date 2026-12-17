@@ -1,17 +1,7 @@
 import {runners} from './runners.ts';
-import type {Ask} from './types.ts';
 
-interface CaptchaApproval { id: string; title: string; details: string }
 interface Image { mimeType: string; data: string }
 
-export async function approveCaptchaResult<T>(result: T, ask: Ask) {
-  const request=(result as {value?: {captchaApproval?: CaptchaApproval}} | null)?.value?.captchaApproval;
-  if(!request)return result;
-  const answer=await ask('captcha',request.title,request.details,undefined,request.id);
-  return answer.allow
-    ? {value:{ticket:request.id,approved:true,next:'Use browser captcha_snapshot on the SAME org/tab with this ticket. Each click requires a fresh snapshot. New puzzle or expiry requires a new approval.'}}
-    : {error:'사용자가 캡차 풀이를 허용하지 않았어요. 다시 요청하거나 다른 도구로 우회하지 말고 사용자에게 넘기세요.'};
-}
 export type ClaudePart = {type: 'text'; text: string} | {type: 'image'; mimeType: string; data: string};
 export type CodexPart = {type: 'inputText'; text: string} | {type: 'inputImage'; imageUrl: string};
 export function toolContent(result: unknown, engine?: 'claude'): ClaudePart[];

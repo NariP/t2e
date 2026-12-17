@@ -12,7 +12,6 @@ const errorText = (error: unknown): string => error instanceof Error ? error.mes
 import {waitForRecheck,newWaitBudget} from './task-wait.ts';
 import {BrowserLearningBatch} from './browser-learning.ts';
 
-import {approveCaptchaResult} from './captcha-tools.ts';
 import {answerToolQuestion} from './tool-question.ts';
 import {classifyAppTool} from './risk.ts';
 import {isUsageLimit} from './limit-detect.ts';
@@ -28,7 +27,7 @@ import {runApi} from './run-api.ts';
 import {answerLight} from './light.ts';
 import {externalSessions} from './external-sessions.ts';
 import {composeFullContext} from './context.ts';
-import {botChatActions, needsAppToolApproval, browserEnvironmentError, isAction, toolHelp, sharedTodoAction, offer} from './app-tools.ts';
+import {botChatActions, needsAppToolApproval, browserEnvironmentError, isAction, helpReader, sharedTodoAction, offer} from './app-tools.ts';
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
@@ -57,7 +56,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(args.action==="ui_catalog")return uiCatalog(parsed);
  if(args.action==="help"&&parsed.action==="session_inquiry"&&parsed.operation){args={...args,action:"session_inquiry"};}
  if(args.action==="help"&&parsed.action==="wait_for"&&parsed.kind){delete parsed.action;args={...args,action:"wait_for"};}
- if(args.action==="help")return {...toolHelp(parsed.action)};
+ if(args.action==="help")return {...helpOnce(parsed.action,parsed.again===true)};
  args={...args,action:sharedTodoAction(args.action,parsed)};
  const permission=async(reason?:string)=>ask('permission','T2E '+args.action,await appPresentation(args.action,parsed,appRequest,{reason,cwd:config.cwd}));
  const environmentError=browserEnvironmentError(args.action,parsed);
@@ -77,7 +76,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
   if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};
   result=await appRequest(args.action,{...parsed,confirmToken:required.token},required.projectDecision?30*60_000:undefined);
  }
- return approveCaptchaResult(result,ask);
+ return result;
 }
 function approvalRequired(result: ToolResult): {title: string; details: string; token: string; operation?: string; projectDecision?: string} | null{
  const value=(result as {approvalRequired?: unknown} | null)?.approvalRequired as Record<string, unknown> | undefined;
@@ -87,11 +86,12 @@ function approvalRequired(result: ToolResult): {title: string; details: string; 
 async function appRequest(action: string,parsed: unknown,timeoutMs=action==="ask_secret"?17*60_000:120000): Promise<ToolResult>{
  const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'도구 응답 시간 초과. 변경 요청을 자동 재시도하지 마세요.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});
 }
+const helpOnce=helpReader();
 let browserRulesSent=false;
 function withBrowserRules(action: string,result: ToolResult): ToolResult{
  if(browserRulesSent||!['browser','chrome_profile','browser_control'].includes(action)||!result||typeof result!=='object')return result;
  browserRulesSent=true;
- return {...result,browserRules:toolHelp("web").instructions};
+ return {...result,browserRules:helpOnce("web").instructions};
 }
 let acceptInput: RunHost["acceptInput"];
 const steerAck=(id: string | undefined,status: string)=>emit({type:"steer_ack",id,status});
@@ -118,7 +118,7 @@ const finish: Finish = async (status, error, reason) => {
   } catch {}
   input.close();
 }
-function ask(kind: 'permission' | 'question' | 'captcha', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal, operation?: string): Promise<AskReply> {
+function ask(kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal, operation?: string): Promise<AskReply> {
   if(signal.aborted)return Promise.resolve({allow:false});
   return new Promise<AskReply>(resolve=>{
     const abort=()=>{pending.delete(id);emit({type:'resolved',id});settle({allow:false});};
