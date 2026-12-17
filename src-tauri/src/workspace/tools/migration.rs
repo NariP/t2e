@@ -1,9 +1,6 @@
-use super::{error, word, Context, Result};
-use rusqlite::{params, OptionalExtension};
+use super::{approval, error, word, Context, Result};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
-
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS migration_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM migration_approvals WHERE expires<unixepoch()";
 
 pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
     match word(args, "action").as_str() {
@@ -69,7 +66,6 @@ fn apply(ctx: &Context, args: &Value) -> Result<Value> {
         .ok_or(
             "Provide organizations as a map of source organization ID to target organization ID.",
         )?;
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
     let call_key = json!({
         "ticket": ticket,
         "organizations": organizations,
@@ -77,18 +73,7 @@ fn apply(ctx: &Context, args: &Value) -> Result<Value> {
     .to_string();
     if let Some(token) = args["confirmToken"].as_str() {
         let guard = crate::storage::maintenance::exclusive_for(ctx.root, Some(ctx.thread))?;
-        let used: Option<String> = ctx
-            .db
-            .query_row(
-                "DELETE FROM migration_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                params![token, ctx.thread, call_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        if used.is_none() {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
+        approval::check(ctx, "migration", token, &call_key)?;
         let added = crate::migration::apply_locked(ctx.root, ticket, &organizations, guard)?;
         return Ok(json!({
             "ticket": ticket,
@@ -96,13 +81,6 @@ fn apply(ctx: &Context, args: &Value) -> Result<Value> {
             "added": added,
         }));
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
-        .execute(
-            "INSERT INTO migration_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, call_key],
-        )
-        .map_err(error)?;
     let mapping = if organizations.is_empty() {
         "(none)".to_owned()
     } else {
@@ -112,14 +90,17 @@ fn apply(ctx: &Context, args: &Value) -> Result<Value> {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    Ok(json!({
-        "approvalRequired": {
-            "title": "백업 마이그레이션 적용",
-            "details": format!("티켓: {ticket}\n조직 매핑:\n{mapping}"),
-            "operation": "create",
-            "token": token,
-        }
-    }))
+    approval::ask(
+        ctx,
+        approval::Ask {
+            tool: "migration",
+            call: &call_key,
+            title: "백업 마이그레이션 적용".into(),
+            details: format!("티켓: {ticket}\n조직 매핑:\n{mapping}"),
+            operation: "create",
+        },
+        None,
+    )
 }
 
 fn cancel(ctx: &Context, args: &Value) -> Result<Value> {

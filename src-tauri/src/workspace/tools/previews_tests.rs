@@ -250,7 +250,7 @@ fn preview_share_and_remove_require_single_use_matching_approval_and_refuse_read
     .is_err());
 
     f.db.execute(
-        "UPDATE preview_approvals SET expires=unixepoch()-5 WHERE token=?",
+        "UPDATE tool_approvals SET expires=unixepoch()-5 WHERE token=?",
         [&token],
     )
     .unwrap();

@@ -1,13 +1,10 @@
-use super::{error, number, page, word, Context, Result, Scope};
+use super::{approval, error, number, page, word, Context, Result, Scope};
 use crate::storage::{
     outputs::{self, checked_path, Output},
     project_host::project_folder,
 };
-use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS project_output_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM project_output_approvals WHERE expires<unixepoch()";
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let isolated = crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some();
@@ -109,7 +106,6 @@ fn trash_output(
         return Err("Finder Trash is disabled in isolated profiles.".into());
     }
     let (item, _) = resolve_output(folder, args)?;
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
     let call_key = json!({
         "project": scope.space,
         "name": item.name,
@@ -119,40 +115,25 @@ fn trash_output(
     })
     .to_string();
     if let Some(token) = args["confirmToken"].as_str() {
-        let used: Option<String> = ctx
-            .db
-            .query_row(
-                "DELETE FROM project_output_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                params![token, ctx.thread, call_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        if used.is_none() {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
+        approval::check(ctx, "deliverables", token, &call_key)?;
         let path = checked_path(folder, &item)?;
         trash_fn(&path)?;
         return Ok(json!({ "trashed": item }));
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
-        .execute(
-            "INSERT INTO project_output_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, call_key],
-        )
-        .map_err(error)?;
-    Ok(json!({
-        "approvalRequired": {
-            "title": format!("프로젝트 산출물 휴지통으로 이동 · {}", item.name),
-            "details": format!(
+    approval::ask(
+        ctx,
+        approval::Ask {
+            tool: "deliverables",
+            call: &call_key,
+            title: format!("프로젝트 산출물 휴지통으로 이동 · {}", item.name),
+            details: format!(
                 "프로젝트: {}\n파일: {}\n종류: {}\n크기: {} bytes\n버전: {}",
                 scope.name, item.name, item.kind, item.bytes, item.version
             ),
-            "operation": "delete",
-            "token": token,
-        }
-    }))
+            operation: "delete",
+        },
+        None,
+    )
 }
 
 #[cfg(test)]

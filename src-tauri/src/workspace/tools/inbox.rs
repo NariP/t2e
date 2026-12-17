@@ -1,4 +1,4 @@
-use super::{connectors, error, number, organization, word, Context, Result, Scope};
+use super::{approval, connectors, error, number, organization, word, Context, Result, Scope};
 use crate::{
     inbox::{
         self, collector,
@@ -6,10 +6,8 @@ use crate::{
     },
     profile::ProfileRoot,
 };
-use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
-const APPROVALS: &str = "CREATE TABLE IF NOT EXISTS inbox_reply_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,ticket TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM inbox_reply_approvals WHERE expires<unixepoch()";
 const READ_ONLY: &str = "This conversation is read-only; it can only read notifications.";
 const DETAILS: usize = 1500;
 
@@ -91,18 +89,8 @@ fn reply(
         return Err("Write the reply text.".into());
     }
     let key = json!({"org": org, "notice": notice, "body": text}).to_string();
-    ctx.db.execute_batch(APPROVALS).map_err(error)?;
     if let Some(token) = args["confirmToken"].as_str() {
-        let ticket: String = ctx
-            .db
-            .query_row(
-                "DELETE FROM inbox_reply_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING ticket",
-                params![token, ctx.thread, key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?
-            .ok_or("This approval expired or does not match the request. Ask again.")?;
+        let ticket = approval::check(ctx, "inbox", token, &key)?.ok_or("Missing reply draft.")?;
         if !sending {
             return Err("Live notification sending is disabled for an isolated profile".into());
         }
@@ -118,25 +106,23 @@ fn reply(
         },
     )?;
     let ticket = draft["ticket"].as_str().ok_or("The reply draft failed.")?;
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
-        .execute(
-            "INSERT INTO inbox_reply_approvals(token,thread,call,ticket,expires) VALUES(?,?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, key, ticket],
-        )
-        .map_err(error)?;
     let body: String = draft["body"]
         .as_str()
         .unwrap_or("")
         .chars()
         .take(DETAILS)
         .collect();
-    Ok(json!({"approvalRequired": {
-        "title": format!("알림 답장 · {}", draft["source"].as_str().unwrap_or("")),
-        "details": format!("받는 곳: {}\n본문: {body}", draft["target"].as_str().unwrap_or("")),
-        "operation": "create",
-        "token": token,
-    }}))
+    let ask = approval::Ask {
+        tool: "inbox",
+        call: &key,
+        title: format!("알림 답장 · {}", draft["source"].as_str().unwrap_or("")),
+        details: format!(
+            "받는 곳: {}\n본문: {body}",
+            draft["target"].as_str().unwrap_or("")
+        ),
+        operation: "create",
+    };
+    approval::ask(ctx, ask, Some(ticket))
 }
 
 fn rules(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {

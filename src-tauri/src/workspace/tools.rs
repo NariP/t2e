@@ -2,7 +2,7 @@ use crate::jobs::codemode_batch as batch;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 pub mod addon_drafts;
-mod approval;
+pub(super) mod approval;
 mod background;
 mod bot_calls;
 mod bot_handoff;

@@ -1,9 +1,6 @@
-use super::{error, Context, Result, Scope};
+use super::{approval, error, Context, Result, Scope};
 use crate::profile::ProfileRoot;
-use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
-
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connector_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM connector_approvals WHERE expires<unixepoch()";
 
 const NO_ORG: &str = "Choose the account tag (org) for this connector.";
 
@@ -213,25 +210,8 @@ pub(super) fn call_with(
         "context": context, "body": input, "account": account,
     })
     .to_string();
-    ctx.db.execute_batch(SCHEMA).map_err(error)?;
     let confirmed = match args["confirmToken"].as_str() {
-        Some(token) => {
-            let used = ctx
-                .db
-                .query_row(
-                    "DELETE FROM connector_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                    params![token, ctx.thread, key],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()
-                .map_err(error)?;
-            if used.is_none() {
-                return Err(
-                    "This approval expired or does not match the request. Ask again.".into(),
-                );
-            }
-            true
-        }
+        Some(token) => approval::check(ctx, "connectors", token, &key).map(|_| true)?,
         None => false,
     };
     let mut request = json!({
@@ -248,13 +228,6 @@ pub(super) fn call_with(
     match run(request) {
         Ok(result) => Ok(json!({"result": result})),
         Err(e) if e == crate::artifacts::NEEDS_CONFIRMATION && !confirmed => {
-            let token = uuid::Uuid::new_v4().to_string();
-            ctx.db
-                .execute(
-                    "INSERT INTO connector_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-                    params![token, ctx.thread, key],
-                )
-                .map_err(error)?;
             let mut details = vec![format!("분류: {operation}")];
             if let Some(body) = &input {
                 details.push(format!(
@@ -269,12 +242,20 @@ pub(super) fn call_with(
                     shown["label"].as_str().unwrap_or(account)
                 ));
             }
-            Ok(json!({"approvalRequired": {
-                "title": format!("{} · {}", manifest["name"].as_str().unwrap_or(""), action["title"].as_str().unwrap_or(action_id)),
-                "details": details.join("\n"),
-                "operation": operation,
-                "token": token,
-            }}))
+            let title = format!(
+                "{} · {}",
+                manifest["name"].as_str().unwrap_or(""),
+                action["title"].as_str().unwrap_or(action_id)
+            );
+            let details = details.join("\n");
+            let ask = approval::Ask {
+                tool: "connectors",
+                call: &key,
+                title,
+                details,
+                operation,
+            };
+            approval::ask(ctx, ask, None)
         }
         Err(e) => Err(e),
     }

@@ -249,7 +249,7 @@ fn trash_rejects_expired_token_and_changed_file() {
         .unwrap()
         .to_owned();
     f.db.execute(
-        "UPDATE project_output_approvals SET expires=unixepoch()-1 WHERE token=?",
+        "UPDATE tool_approvals SET expires=unixepoch()-1 WHERE token=?",
         [&token],
     )
     .unwrap();
