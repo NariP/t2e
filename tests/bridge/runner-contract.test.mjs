@@ -428,3 +428,14 @@ for (const kind of runners) {
     assert.equal(workers().length, 1);
   });
 }
+
+for (const kind of runners) {
+  test(`${kind}: a runner that gives up on its own is a failure, not an interruption`, async (t) => {
+    const run = launch(kind, { env: { FAKE_MODE: "refuse" } });
+    t.after(run.kill);
+    const done = await run.wait((event) => event.type === "done", "failure");
+    assert.equal(done.status, "failed");
+    assert.equal(done.code, undefined, JSON.stringify(done));
+    assert.ok(done.error);
+  });
+}

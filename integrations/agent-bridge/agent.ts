@@ -161,7 +161,7 @@ input.on("line", async (line) => {
     }
   } catch (error) {
     const detail = errorText(error);
-    const interrupted = !stopped && /process (?:terminated by signal|exited with code) /i.test(detail) && !isUsageLimit(detail);
+    const interrupted = !stopped && /process (?:terminated by signal |exited with code (?:12[89]|1[3-9]\d|2\d\d)\b)/i.test(detail) && !isUsageLimit(detail);
     finish(stopped ? "stopped" : "failed", detail, interrupted ? "execution_interrupted" : undefined);
   }
 });

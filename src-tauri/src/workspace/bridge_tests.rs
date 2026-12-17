@@ -1445,3 +1445,15 @@ fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records(
         assert_eq!(ran, ["queued"]);
     }
 }
+
+#[test]
+fn a_result_that_arrives_just_after_the_bridge_exits_is_kept() {
+    let f = fixture();
+    let agent = agent("allow");
+    let cmd = fake(
+        f.profile.path(),
+        "IFS= read -r start\n(sleep 1; printf '%s\\n' '{\"type\":\"message\",\"id\":\"a\",\"text\":\"ready\"}' '{\"type\":\"done\",\"status\":\"completed\"}') &\nexit 0",
+    );
+    let finished = run(cmd, &request(&f, &agent, RunnerId::Claude), |_, _| {});
+    assert_eq!(finished.map(|done| done.reply).as_deref(), Ok("ready"));
+}
