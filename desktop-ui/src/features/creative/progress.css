@@ -43,7 +43,7 @@
 .generation-panel > * {
   flex-shrink: 0;
 }
-.generation-panel li > button {
+.generation-panel li > [data-slot="button"] {
   max-width: 100%;
   height: auto;
   white-space: normal;
