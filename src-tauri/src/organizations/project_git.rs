@@ -190,7 +190,15 @@ pub fn run_directory(
     thread: &str,
     source: Option<String>,
 ) -> Result<Option<String>> {
-    match registered(db, thread)?.as_deref() {
+    resolve_directory(db, thread, source, registered(db, thread)?.as_deref())
+}
+pub(crate) fn resolve_directory(
+    db: &Connection,
+    thread: &str,
+    source: Option<String>,
+    state: Option<&str>,
+) -> Result<Option<String>> {
+    match state {
         Some("active") => {
             usable_thread(thread)?;
             let db_path = Path::new(db.path().ok_or("Missing profile database path.")?);

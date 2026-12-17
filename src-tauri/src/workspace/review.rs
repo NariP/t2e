@@ -62,9 +62,7 @@ fn record(
     role: &str,
     answer: &str,
 ) -> Result<(), String> {
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(error)?;
+    let tx = super::model::completion_transaction(db, "검토 답변과 진행 상태를")?;
     tx.execute("UPDATE peer_reviews SET stage=?1,first_reply=CASE WHEN ?1='peer' THEN ?2 ELSE first_reply END WHERE request=?3",params![next,answer,key]).map_err(error)?;
     tx.execute(
         "INSERT INTO messages(thread,role,body)VALUES(?,?,?)",

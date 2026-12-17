@@ -2,7 +2,7 @@ use super::{err, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 
-const SCHEMA:&str="CREATE TABLE IF NOT EXISTS prompt_observations(
+pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS prompt_observations(
     message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,org TEXT NOT NULL,
     space TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,pattern TEXT NOT NULL,correction INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS repeated_prompts ON prompt_observations(org,space,pattern);
@@ -61,7 +61,6 @@ pub(crate) fn handle(
         TransactionBehavior::Deferred
     };
     let tx = Transaction::new_unchecked(db, behavior).map_err(err)?;
-    tx.execute_batch(SCHEMA).map_err(err)?;
     let scope = Scope {
         db: &tx,
         org,

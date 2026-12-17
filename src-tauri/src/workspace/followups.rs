@@ -147,14 +147,15 @@ fn claim_next(db: &mut Connection, thread: &str, wanted: Option<&str>) -> Result
     Ok(value)
 }
 pub fn finish(db: &Connection, item: &Claim, result: std::result::Result<(), &str>) -> Result<()> {
+    let tx = super::completion_transaction(db, "대기 메시지의 처리 상태를")?;
     match result{
-        Ok(())=>db.execute("DELETE FROM followups WHERE id=? AND request=? AND state='running'",params![item.id,item.request]),
-        Err(reason)=>db.execute("UPDATE followups SET state='failed',error=? WHERE id=? AND request=? AND state='running'",params![reason,item.id,item.request])
+        Ok(())=>tx.execute("DELETE FROM followups WHERE id=? AND request=? AND state='running'",params![item.id,item.request]),
+        Err(reason)=>tx.execute("UPDATE followups SET state='failed',error=? WHERE id=? AND request=? AND state='running'",params![reason,item.id,item.request])
     }.map_err(error)?;
     if result.is_err() {
-        super::delegation::close_revision(db, &item.request, "failed")?;
+        super::delegation::close_revision(&tx, &item.request, "failed")?;
     }
-    Ok(())
+    tx.commit().map_err(error)
 }
 pub fn recover(db: &Connection, thread: &str) -> Result<()> {
     db.execute("DELETE FROM followups WHERE thread=? AND state='running' AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=followups.request AND d.state='done')",[thread]).map_err(error)?;

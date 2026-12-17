@@ -300,9 +300,7 @@ pub(crate) fn respond_started(
         }
         Ok::<_, String>(())
     })();
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
+    let tx = workspace::model::completion_transaction(db, "오늘 대화의 답변과 처리 상태를")?;
     for (name, reply) in outputs {
         record_message(
             &tx,

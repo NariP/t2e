@@ -25,7 +25,6 @@ pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
         }
         return Ok(json!({"bots":bots}));
     }
-    install_profiles(ctx.db)?;
     let tx = rusqlite::Transaction::new_unchecked(ctx.db, rusqlite::TransactionBehavior::Deferred)
         .map_err(error)?;
     let mut stmt = tx
@@ -176,7 +175,7 @@ pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
     Ok(json!({"droppedQueued":dropped,"sessionId":child,"stopped":true}))
 }
 
-pub(super) fn install_profiles(db: &rusqlite::Connection) -> Result<()> {
+pub(in crate::workspace) fn install_profiles(db: &rusqlite::Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS bot_profile_revisions(
         bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,revision INTEGER NOT NULL);

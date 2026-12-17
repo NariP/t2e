@@ -243,8 +243,12 @@ impl ContextUpdate {
         if !history && self.notice.is_none() && self.digests.is_empty() && !self.reset {
             return Ok(());
         }
-        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| e.to_string())?;
+        let tx = super::model::completion_transaction(db, "대화 맥락 수신 상태를")?;
+        self.apply(&tx, request, history)?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn apply(&mut self, tx: &Connection, request: &Request, history: bool) -> Result<(), String> {
         if history {
             tx.execute(
                 "DELETE FROM thread_handoff WHERE thread=?",
@@ -253,7 +257,7 @@ impl ContextUpdate {
             .map_err(|e| e.to_string())?;
         }
         if let Some(through) = self.notice.take() {
-            super::model::relay::received(&tx, request.thread, through)?;
+            super::model::relay::received(tx, request.thread, through)?;
         }
         if std::mem::take(&mut self.reset) {
             tx.execute(
@@ -266,7 +270,7 @@ impl ContextUpdate {
             tx.execute("INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
             params![request.thread,name(request.runner),section,digest]).map_err(|e|e.to_string())?;
         }
-        tx.commit().map_err(|e| e.to_string())
+        Ok(())
     }
 }
 fn prepare_update(
@@ -1245,8 +1249,10 @@ pub(crate) fn run_with_tool(
             }
             "done" => {
                 if event["status"] == "completed" {
-                    update.received(&db, request, false)?;
-                    run_report::save(&db, request, &event["outcome"])?;
+                    let tx = super::model::completion_transaction(&db, "실행 결과를")?;
+                    update.apply(&tx, request, false)?;
+                    run_report::save(&tx, request, &event["outcome"])?;
+                    tx.commit().map_err(|e| e.to_string())?;
                 }
                 return match event["status"].as_str() {
                     Some("completed") => Ok(Finished {
@@ -1272,11 +1278,13 @@ pub(crate) fn run_with_tool(
     if outcome.is_err() {
         let partial = transcript.text();
         if !partial.is_empty() {
-            db.execute(
+            let tx = super::model::completion_transaction(&db, "작성 중이던 답변을")?;
+            tx.execute(
                 "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
                 params![request.thread, partial],
             )
             .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
         }
     }
     outcome
