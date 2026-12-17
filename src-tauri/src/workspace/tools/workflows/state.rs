@@ -179,7 +179,22 @@ impl Run {
     pub fn view(&self) -> Value {
         let current = self.steps.get(self.cursor);
         let rows = current.and_then(|step| self.items.get(&step.id));
-        let successes = rows.map_or(0, |items| outputs(items).len());
+        let completed_items = |items: &[Item]| {
+            items
+                .iter()
+                .filter(|i| matches!(i.outcome, Outcome::Done(_) | Outcome::Accepted(_)))
+                .count()
+        };
+        let (successes, total_items) = if self.status == Status::Done {
+            self.items.values().fold((0, 0), |(done, total), items| {
+                (done + completed_items(items), total + items.len())
+            })
+        } else {
+            (
+                rows.map_or(0, |items| completed_items(items)),
+                rows.map_or(0, Vec::len),
+            )
+        };
         let (items, approvals) = match current.map(|step| &step.action) {
             Some(Action::Check(check)) => (
                 self.items
@@ -229,7 +244,7 @@ impl Run {
             "id":self.id,"workflow":self.artifact,"title":self.title,"thread":self.thread,
             "test":self.test,"auto":self.auto,"state":self.status,"step":current.map(|s| &s.id),
             "completed":self.cursor,"total":self.steps.len(),
-            "count":successes,"itemsTotal":rows.map_or(0,Vec::len),
+            "count":successes,"itemsTotal":total_items,
             "items":items,"approvals":approvals,"steps":summaries,
         })
     }
@@ -239,6 +254,14 @@ impl Run {
             .iter()
             .filter_map(|step| {
                 let items = self.items.get(&step.id)?;
+                if self.test
+                    && items
+                        .iter()
+                        .any(|item| matches!(item.outcome, Outcome::Planned(_)))
+                {
+                    return None;
+                }
+
                 let values = outputs(items);
                 let mut result = items
                     .first()
@@ -290,7 +313,7 @@ impl Run {
             .collect()
     }
 
-    pub fn next(&mut self) -> Result<Option<Do>> {
+    pub fn advance(&mut self) -> Result<Option<Do>> {
         while self.status == Status::Running {
             let Some(step) = self.steps.get(self.cursor) else {
                 self.status = Status::Done;
@@ -330,14 +353,9 @@ impl Run {
                     } else if rows.iter().any(|row| {
                         matches!(
                             row.outcome,
-                            Outcome::Waiting { .. } | Outcome::Claimed { .. }
+                            Outcome::Waiting { .. } | Outcome::Claimed { .. } | Outcome::Pending
                         )
                     }) {
-                        return Ok(Some(action.clone()));
-                    } else if rows
-                        .iter()
-                        .any(|row| matches!(row.outcome, Outcome::Pending))
-                    {
                         return Ok(Some(action.clone()));
                     } else if rows
                         .iter()

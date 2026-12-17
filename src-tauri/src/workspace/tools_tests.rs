@@ -1615,3 +1615,59 @@ fn workflows_are_scoped_and_auto_mode_requires_the_user() {
         super::workflows::user_call(f.profile.path(), &f.thread, &request, &|_| {}).unwrap();
     assert_eq!(direct["auto"], true);
 }
+
+#[test]
+fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
+    let f = fixture();
+    let id = uuid::Uuid::new_v4();
+    crate::artifacts::handle(f.profile.path(), json!({"op":"create","requestId":id,"context":{"organization":"personal"},"bundle":{"manifest":{"schemaVersion":1,"kind":"workflow","packageId":id,"name":"Scheduled","version":"1.0.0","steps":[{"id":"list","do":"sessions","input":{}}]}}})).unwrap();
+    let toggled = crate::artifacts::handle(
+        f.profile.path(),
+        json!({"op":"workflowAuto","id":id,"enabled":true,"context":{"organization":"personal"}}),
+    )
+    .unwrap();
+    assert_eq!(toggled["auto"], true);
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"name":"Scheduled","workflowId":id,"nextRun":"2026-01-02T03:00:00Z","targetSessionId":f.thread}),
+    );
+    assert_eq!(saved["saved"], true, "{saved}");
+    let mut db = database(f.profile.path()).unwrap();
+    assert!(crate::routines::dispatch_due(
+        &mut db,
+        f.profile.path(),
+        || 1_800_000_000,
+        |_| {},
+        |_, _| panic!("runnable workflow must not start a model turn")
+    )
+    .unwrap());
+    let body: String = db
+        .query_row(
+            "SELECT body FROM workflow_runs WHERE thread=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let run: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(run["artifact"], json!(id));
+    assert_eq!(run["auto"], true);
+    assert_eq!(run["status"], "running");
+    crate::routines::model::reconcile(&mut db, 1_800_000_000, true).unwrap();
+    assert_eq!(
+        db.query_row("SELECT status FROM routine_runs", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "waiting"
+    );
+    db.execute("UPDATE workflow_runs SET state='done'", [])
+        .unwrap();
+    crate::routines::model::reconcile(&mut db, 1_800_000_000, false).unwrap();
+    assert_eq!(
+        db.query_row("SELECT status FROM routine_runs", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "succeeded"
+    );
+}

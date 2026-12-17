@@ -1,12 +1,11 @@
 use super::{
-    super::{call, scope, Context, Effect},
+    super::{route, scope, Context, Effect},
     driver::{self, Tools},
     start_run,
     state::{self, Item, Outcome, Result, Run},
 };
 use crate::{
     jobs::{codemode_batch, WaitFor},
-    profile::ProfileRoot,
     workspace::{self, model::database},
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -97,12 +96,17 @@ fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Opt
             if child.parent != Some(run.id) {
                 return Ok(Some(Outcome::Uncertain));
             }
+            if child.status == state::Status::Failed {
+                return Ok(None);
+            }
             (Some(child.status.name().to_owned()), child.view())
         }
         _ => return Ok(Some(Outcome::Uncertain)),
     };
     Ok(match status.as_deref() {
-        Some("done" | "succeeded" | "completed" | "success") => Some(Outcome::Done(value)),
+        Some("done" | "succeeded" | "completed" | "complete" | "success") => {
+            Some(Outcome::Done(value))
+        }
         Some("failed" | "cancelled" | "stopped") => Some(Outcome::Failed(format!(
             "{kind}: {}",
             status.unwrap_or_default()
@@ -152,14 +156,43 @@ pub(crate) fn notify(app: &AppHandle, root: &Path, effect: Effect) {
     }
 }
 
+fn with_permission(
+    permitted: bool,
+    input: &Value,
+    mut invoke: impl FnMut(&Value) -> Value,
+    ticket: impl FnOnce(&str, bool) -> Result<Outcome>,
+) -> Result<Outcome> {
+    let mut input = input.clone();
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("confirmToken");
+    }
+    let mut result = invoke(&input);
+    if let Some(token) = result["approvalRequired"]["token"].as_str() {
+        if !permitted {
+            return Ok(Outcome::Approval(
+                json!({"title":result["approvalRequired"]["title"],"details":result["approvalRequired"]["details"]}),
+            ));
+        }
+        input["confirmToken"] = json!(token);
+        result = invoke(&input);
+    }
+    if let Some(id) = result["ticket"].as_str() {
+        return ticket(id, permitted);
+    }
+    Ok(Outcome::Done(result))
+}
+
 fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -> Result<Outcome> {
     let db = database(root)?;
-    let scope = scope(&db, &run.thread)?;
-    if super::artifact(root, &scope, &run.org, run.artifact).is_err() {
+    let mut scope = scope(&db, &run.thread)?;
+    if super::organization(root, &scope, &json!({"org":run.org})).is_err()
+        || super::artifact(root, &scope, &run.org, run.artifact).is_err()
+    {
         return Ok(Outcome::Failed(
             "Workflow scope is no longer available.".into(),
         ));
     }
+    scope.org.clone_from(&run.org);
     let note = |effect: Effect<'_>| notify(app, root, effect);
     let ctx = Context {
         db: &db,
@@ -206,34 +239,48 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
     if !read && !run.auto && !item.approved && asks.as_deref() != Some("allow") {
         return Ok(Outcome::Approval(json!({"title":action,"details":input})));
     }
-    let mut raw = call(&ctx, action, &input);
-    if let Some(token) = raw["approvalRequired"]["token"].as_str() {
-        if !run.auto && !item.approved {
-            return Ok(Outcome::Approval(
-                json!({"title":raw["approvalRequired"]["title"],"details":raw["approvalRequired"]["details"]}),
-            ));
-        }
-        input["confirmToken"] = json!(token);
-        raw = call(&ctx, action, &input);
-    }
-    if let Some(ticket) = raw["ticket"].as_str() {
-        let review = crate::tickets::review(root, ticket)?;
-        if !run.auto && !item.approved {
+    let dispatch = |tool: &str, args: &Value| {
+        route(&ctx, &scope, tool, args)
+            .unwrap_or_else(|| Err("Workflow tool is unavailable.".into()))
+            .unwrap_or_else(|error| json!({"error":error}))
+    };
+    let portable = |ticket: &str, permitted: bool| {
+        if !permitted {
+            let review = crate::tickets::review(root, ticket)?;
             return Ok(Outcome::Approval(
                 json!({"title":review["title"],"details":review["rows"]}),
             ));
         }
         let processes = app.state::<crate::organizations::process::Processes>();
         crate::tickets::commit(root, &processes, ticket)?;
-        let result = crate::tickets::read_for(&db, &run.thread, ticket)?;
-        if result["state"] != "done" {
+        let report = crate::tickets::read_for(&db, &run.thread, ticket)?;
+        if report["state"] != "done" {
             return Ok(Outcome::Uncertain);
         }
-        raw = result["result"].clone();
-        if action == "generate" && raw["job"].is_null() {
-            raw["job"] = raw["jobId"].clone();
-        }
-    }
+        Ok(Outcome::Done(report["result"].clone()))
+    };
+    let result = if action == "script_run" && run.auto {
+        let raw = super::super::scripts::run_with(&ctx, &scope, &input, |tool, args| {
+            if ["workflow_run", "workflow_save", "workflow_control"].contains(&tool) {
+                return Err("This tool needs a separate workflow step.".into());
+            }
+            match with_permission(true, args, |args| dispatch(tool, args), portable)? {
+                Outcome::Done(value) => Ok(value),
+                _ => Err("The script result needs review.".into()),
+            }
+        })?;
+        Outcome::Done(raw)
+    } else {
+        with_permission(
+            run.auto || item.approved,
+            &input,
+            |args| dispatch(action, args),
+            portable,
+        )?
+    };
+    let Outcome::Done(raw) = result else {
+        return Ok(result);
+    };
     if let Some(failure) = raw["error"].as_str() {
         let safety =
             codemode_batch::step_safety(action, &input, codemode_batch::ToolSafetyClass::ReadOnly);
@@ -258,7 +305,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
 
 impl Tools for Host<'_> {
     fn read_only(&self, action: &str, input: &Value) -> bool {
-        read_only(action, input) || action == "workflow_run"
+        read_only(action, input)
     }
     fn execute(&self, run: &Run, action: &str, items: &[Item]) -> Vec<(Uuid, Outcome)> {
         let (app, root) = (self.app, self.root);
@@ -306,6 +353,9 @@ fn run_due(app: &AppHandle, root: &Path) -> Result<bool> {
             Ok(Some(run)) => {
                 let _ = app.emit("t2e:workflow", run.id);
                 crate::jobs::start_wakes(app, root);
+                if run.status != state::Status::Running {
+                    crate::routines::start(app, root);
+                }
             }
             Ok(None) => (),
             Err(error) => eprintln!("workflow tick: {error}"),
@@ -330,21 +380,85 @@ pub fn start(app: &AppHandle, root: &Path) {
     }
     let (app, root) = (app.clone(), root.to_owned());
     std::thread::spawn(move || {
-        let _lease = lease;
-        while run_due(&app, &root).unwrap_or(false) {
-            std::thread::sleep(Duration::from_millis(500));
+        loop {
+            match run_due(&app, &root) {
+                Ok(false) => break,
+                Ok(true) => std::thread::sleep(Duration::from_millis(500)),
+                Err(error) => {
+                    eprintln!("workflow scheduler: {error}");
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            }
+        }
+        drop(lease);
+        let pending = database(&root).and_then(|db| {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE state='running')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(crate::err)
+        });
+        if pending == Ok(true) {
+            start(&app, &root);
         }
     });
 }
 
-#[tauri::command(async)]
-pub fn workflow_card(
-    app: AppHandle,
-    root: tauri::State<'_, ProfileRoot>,
-    thread: String,
-    request: Value,
-) -> Result<Value> {
-    super::user_call(&root.0, &thread, &request, &|effect| {
-        notify(&app, &root.0, effect)
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_mode_executes_the_exact_prepared_send_without_a_prompt() {
+        for auto in [false, true] {
+            let mut attempts = vec![];
+            let result=with_permission(auto,&json!({"text":"sample","confirmToken":"foreign"}),|input|{
+                attempts.push(input.clone());
+                if input["confirmToken"]=="reviewed" {
+                    json!({"sent":true})
+                } else {
+                    json!({"approvalRequired":{"title":"Send","details":"sample","token":"reviewed"}})
+                }
+            },|_,_|panic!("unexpected ticket")).unwrap();
+            assert_eq!(attempts[0], json!({"text":"sample"}));
+            if auto {
+                assert_eq!(
+                    attempts,
+                    vec![
+                        json!({"text":"sample"}),
+                        json!({"text":"sample","confirmToken":"reviewed"})
+                    ]
+                );
+                assert!(matches!(result,Outcome::Done(v) if v["sent"]==true));
+            } else {
+                assert_eq!(attempts.len(), 1);
+                assert!(matches!(result, Outcome::Approval(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn auto_mode_dispatches_a_prepared_generation_once() {
+        for auto in [false, true] {
+            let mut count = 0;
+            let result = with_permission(
+                auto,
+                &json!({"prompt":"sample"}),
+                |_| json!({"ticket":"prepared"}),
+                |id, permitted| {
+                    assert_eq!(id, "prepared");
+                    if permitted {
+                        count += 1;
+                        Ok(Outcome::Done(json!({"job":"queued"})))
+                    } else {
+                        Ok(Outcome::Approval(json!({"title":"Generate"})))
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(count, usize::from(auto));
+            assert_eq!(matches!(result, Outcome::Approval(_)), !auto);
+        }
+    }
 }

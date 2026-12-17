@@ -40,7 +40,10 @@ impl Tools for Fake {
 }
 
 fn setup(test: bool) -> (Connection, Run, Fake) {
-    let db = Connection::open_in_memory().unwrap();
+    setup_with(Connection::open_in_memory().unwrap(), test)
+}
+
+fn setup_with(db: Connection, test: bool) -> (Connection, Run, Fake) {
     db.execute_batch(state::SCHEMA).unwrap();
     let run = Run {
         id: Uuid::new_v4(),
@@ -122,16 +125,72 @@ fn test_mode_runs_reads_and_skips_all_generation_items() {
 
 #[test]
 fn restart_keeps_completed_receipts_and_never_replays_unknown_writes() {
-    let (db, run, tools) = setup(false);
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("runs.sqlite");
+    let (db, run, tools) = setup_with(Connection::open(&file).unwrap(), false);
     let epoch = Uuid::new_v4();
     tick(&db, run.id, epoch, &tools).unwrap();
     let (before, mut run) = state::load(&db, run.id).unwrap().unwrap();
-    run.next().unwrap();
+    run.advance().unwrap();
     run.current_items().unwrap()[0].outcome = Outcome::Claimed { epoch, read: false };
     assert!(state::save(&db, &before, &run).unwrap());
+    drop(db);
+    let db = Connection::open(file).unwrap();
     tick(&db, run.id, Uuid::new_v4(), &tools).unwrap();
     let (_, saved) = state::load(&db, run.id).unwrap().unwrap();
     assert!(matches!(saved.items["read"][0].outcome, Outcome::Done(_)));
     assert_eq!(saved.status, Status::Uncertain);
     assert_eq!(tools.seen.borrow().len(), 1);
+}
+
+#[test]
+fn test_run_does_not_feed_invented_results_to_the_next_step() {
+    let (db, run, tools) = setup(true);
+    let (before, mut run) = state::load(&db, run.id).unwrap().unwrap();
+    run.steps.push(
+        serde_json::from_value(json!({
+            "id":"join","do":"background_run","input":{"command":"Use {{ steps.work.results }}"}
+        }))
+        .unwrap(),
+    );
+    assert!(state::save(&db, &before, &run).unwrap());
+    for _ in 0..9 {
+        tick(&db, run.id, Uuid::new_v4(), &tools).unwrap();
+    }
+    let (_, saved) = state::load(&db, run.id).unwrap().unwrap();
+    assert_eq!(tools.seen.borrow().len(), 1);
+    let item = &saved.items["join"][0];
+    assert_eq!(item.input["command"], "Use {{ steps.work.results }}");
+    assert!(matches!(item.outcome, Outcome::Planned(_)));
+}
+
+#[test]
+fn check_uses_item_ids_even_when_inputs_are_identical() {
+    let (db, run, tools) = setup(false);
+    let (before, mut run) = state::load(&db, run.id).unwrap().unwrap();
+    run.inputs.insert("items".into(), json!([1, 1]));
+    run.steps.push(
+        serde_json::from_value(json!({"id":"pick","check":"{{steps.work.results}}","redo":"work"}))
+            .unwrap(),
+    );
+    assert!(state::save(&db, &before, &run).unwrap());
+    let epoch = Uuid::new_v4();
+    for _ in 0..4 {
+        tick(&db, run.id, epoch, &tools).unwrap();
+    }
+    let (before, mut run) = state::load(&db, run.id).unwrap().unwrap();
+    let a = run.items["work"][0].id;
+    let b = run.items["work"][1].id;
+    assert_ne!(a, b);
+    assert!(run
+        .answer(
+            "pick",
+            &[(a, "accept".into()), (Uuid::new_v4(), "redo".into())].into()
+        )
+        .is_err());
+    run.answer("pick", &[(a, "accept".into()), (b, "redo".into())].into())
+        .unwrap();
+    assert!(state::save(&db, &before, &run).unwrap());
+    tick(&db, run.id, epoch, &tools).unwrap();
+    assert_eq!(&tools.seen.borrow()[3..], &[b]);
 }

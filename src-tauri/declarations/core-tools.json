@@ -61,7 +61,7 @@
   {
     "name": "routine_save",
     "mutating": true,
-    "description": "routine_save:{purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
+    "description": "routine_save:{workflowId?:UUID,purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
   },
   {
     "name": "journal_list",
@@ -227,7 +227,7 @@
   },
   {
     "name": "workflow_control",
-    "description": "workflow_control:{runId,action,status?,enabled?} reads status, stops or retries failed items. To change auto mode, use action auto and enabled only after the user explicitly named the workflow and asked to change its auto mode. The user answers checks on the card.",
+    "description": "workflow_control:{runId,action,enabled?} reads status, stops or retries failed items. To change auto mode, use action auto and enabled only after the user explicitly named the workflow and asked to change its auto mode. The user answers checks on the card.",
     "botChat": true
   },
   {

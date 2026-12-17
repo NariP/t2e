@@ -108,7 +108,7 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     }
     if spec.name.trim().is_empty()
         || spec.name.chars().count() > 160
-        || spec.prompt.trim().is_empty()
+        || (spec.prompt.trim().is_empty() && spec.artifact_ref.is_none())
         || spec.prompt.len() > 65_536
     {
         return Err("Provide a name and instructions within the supported limits.".into());
@@ -590,6 +590,30 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
         .map_err(err)?;
     drop(stmt);
     for (id, state, resumed) in rows {
+        let workflow: Option<String> = tx
+            .query_row(
+                "SELECT state FROM workflow_runs WHERE id=?1 OR replace(id,'-','')=?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        if let Some(workflow) = workflow {
+            match workflow.as_str() {
+                "done" => complete(&tx, &id, "succeeded", "", at)?,
+                "stopped" => complete(&tx, &id, "cancelled", "", at)?,
+                "failed" => complete(&tx, &id, "failed", "Workflow failed.", at)?,
+                "uncertain" => complete(
+                    &tx,
+                    &id,
+                    "uncertain",
+                    "The workflow result needs review.",
+                    at,
+                )?,
+                _ => complete(&tx, &id, "waiting", "Waiting for workflow.", at)?,
+            }
+            continue;
+        }
         match (state.as_deref(), resumed.as_deref()) {
             (_, Some("ready" | "running" | "held" | "sending")) | (Some("waiting"), _) => {
                 tx.execute("UPDATE routine_runs SET status='waiting' WHERE id=?", [id])

@@ -15,6 +15,15 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
     if run.status != Status::Running {
         return Ok(None);
     }
+    if let Some(parent) = run.parent {
+        match load(db, parent)? {
+            Some((_, parent)) if parent.status != Status::Stopped => (),
+            _ => {
+                run.status = Status::Stopped;
+                return Ok(save(db, &before, &run)?.then_some(run));
+            }
+        }
+    }
     let snapshot = run.clone();
     if let Some(rows) = run.current_items() {
         for row in rows {
@@ -26,7 +35,7 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
             }
         }
     }
-    let Some(action) = run.next()? else {
+    let Some(action) = run.advance()? else {
         return Ok(save(db, &before, &run)?.then_some(run));
     };
     let rows = run.current_items().ok_or("Missing workflow step items")?;
