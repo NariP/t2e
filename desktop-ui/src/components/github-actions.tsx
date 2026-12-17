@@ -3,19 +3,12 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
 import { OrganizationName } from "@/lib/orgs";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
-import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, GitBranch, Play, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
 import { Button } from "./ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "./ui/dialog";
+import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
@@ -283,7 +276,6 @@ export function GitHubActions({
       counter.current++;
     };
   }, [fetchActions, usable, scope]);
-  const clock = useNow(1000, !!prepared);
   const startedRun = outcome?.run;
   const trackedRun = startedRun
     ? data?.runs.find((r) => r.id === startedRun.id) || startedRun
@@ -369,46 +361,29 @@ export function GitHubActions({
       },
     );
   };
-  const confirm = async () => {
-    if (!canExecute || !prepared || lock.current) return;
-    lock.current = true;
-    const gen = version.current;
-    setBusy("commit");
-    setError("");
-    await attempt(
-      async () => {
-        const o = await call<Outcome>("github_actions_commit", {
-          org,
-          accountId,
-          ticket: prepared.ticket,
-        });
-        if (gen === version.current) {
-          setOutcome(o);
-          setWatchUntil(o.accepted ? Date.now() + 120000 : 0);
-          setPrepared(null);
-          await load();
-        }
+  const confirm = () => {
+    if (!canExecute || !prepared) return;
+    void commitDeployment({
+      lock: lock,
+      version,
+      work: () =>
+        call<Outcome>("github_actions_commit", { org, accountId, ticket: prepared.ticket }),
+      complete: (result) => {
+        setOutcome(result);
+        setWatchUntil(result.accepted ? Date.now() + 120000 : 0);
       },
-      async (e) => {
-        if (gen === version.current) {
-          setPrepared(null);
-          await load();
-          setError(errorMessage(e, "GitHub Actions 작업을 마치지 못했어요."));
-        }
-      },
-      () => {
-        lock.current = false;
-        if (gen === version.current) setBusy("");
-      },
-    );
+      setWorking: (v) => setBusy(v ? "commit" : ""),
+      close: () => setPrepared(null),
+      report: setError,
+      failure: "GitHub Actions 작업을 마치지 못했어요.",
+      reload: load,
+    });
   };
-  const remaining = prepared ? Math.max(0, Math.ceil((prepared.expiresAt - clock) / 1000)) : 0;
   const action = prepared?.action;
   const confirmation =
     confirmations[action === "dispatch" || action === "approved" ? action : "rejected"];
   const canLoadSchema = !!workflow && !!reference && !busy;
   const canReview = (environment: Env) => canExecute && !busy && environment.canApprove;
-  const canConfirm = canExecute && !!remaining && !busy;
   const canDispatch = canExecute && !busy && schema?.canDispatch;
   return (
     <section className="github-actions build-approvals" aria-label="GitHub Actions 배포">
@@ -655,96 +630,74 @@ export function GitHubActions({
           )}
         </>
       )}
-      <Dialog
-        open={!!prepared}
-        onOpenChange={(v) => {
-          if (!v && busy !== "commit") setPrepared(null);
-        }}
+      <DeploymentConfirmation
+        expiresAt={prepared?.expiresAt}
+        busy={busy === "commit"}
+        disabled={!canExecute || !!busy}
+        confirmLabel={busy === "commit" ? "처리 중…" : confirmation.confirm}
+        countdown="안에 확인 · 한 번만 전송"
+        keepCloseButton
+        expiredLabel=""
+        onCancel={() => setPrepared(null)}
+        onConfirm={confirm}
       >
-        <DialogContent
-          className="build-approval-dialog"
-          onEscapeKeyDown={(e) => {
-            if (busy === "commit") e.preventDefault();
-          }}
-          onInteractOutside={(e) => {
-            if (busy === "commit") e.preventDefault();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{confirmation.title}</DialogTitle>
-            <DialogDescription>
-              실제 배포 대상은 워크플로와 입력값이 결정해요. 실행하면 변경과 비용이 발생할 수
-              있어요.
-            </DialogDescription>
-          </DialogHeader>
-          {prepared && (
-            <>
-              <p className="build-approval-note">
-                <OrganizationName id={prepared.org} /> · {prepared.account.label}
-                <br />
-                {prepared.account.identity}
-              </p>
-              <dl className="build-approval-details">
-                {preset && (
-                  <div>
-                    <dt>연결 대상</dt>
-                    <dd>
-                      {preset.host} · {preset.label}
-                    </dd>
-                  </div>
-                )}
+        <DialogHeader>
+          <DialogTitle>{confirmation.title}</DialogTitle>
+          <DialogDescription>
+            실제 배포 대상은 워크플로와 입력값이 결정해요. 실행하면 변경과 비용이 발생할 수 있어요.
+          </DialogDescription>
+        </DialogHeader>
+        {prepared && (
+          <>
+            <p className="build-approval-note">
+              <OrganizationName id={prepared.org} /> · {prepared.account.label}
+              <br />
+              {prepared.account.identity}
+            </p>
+            <dl className="build-approval-details">
+              {preset && (
                 <div>
-                  <dt>저장소</dt>
-                  <dd>{prepared.repo}</dd>
+                  <dt>연결 대상</dt>
+                  <dd>
+                    {preset.host} · {preset.label}
+                  </dd>
                 </div>
+              )}
+              <div>
+                <dt>저장소</dt>
+                <dd>{prepared.repo}</dd>
+              </div>
+              <div>
+                <dt>워크플로</dt>
+                <dd>{prepared.preview.schema?.name || prepared.preview.run?.name}</dd>
+              </div>
+              <div>
+                <dt>브랜치·태그</dt>
+                <dd>{prepared.preview.schema?.ref || prepared.preview.run?.branch}</dd>
+              </div>
+              <div>
+                <dt>실행 기준 커밋</dt>
+                <dd>{prepared.preview.schema?.sha || prepared.preview.run?.sha}</dd>
+              </div>
+              {prepared.preview.environment && (
                 <div>
-                  <dt>워크플로</dt>
-                  <dd>{prepared.preview.schema?.name || prepared.preview.run?.name}</dd>
+                  <dt>환경</dt>
+                  <dd>{prepared.preview.environment.name}</dd>
                 </div>
-                <div>
-                  <dt>브랜치·태그</dt>
-                  <dd>{prepared.preview.schema?.ref || prepared.preview.run?.branch}</dd>
+              )}
+              {Object.entries(prepared.preview.inputs || {}).map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{String(v)}</dd>
                 </div>
-                <div>
-                  <dt>실행 기준 커밋</dt>
-                  <dd>{prepared.preview.schema?.sha || prepared.preview.run?.sha}</dd>
-                </div>
-                {prepared.preview.environment && (
-                  <div>
-                    <dt>환경</dt>
-                    <dd>{prepared.preview.environment.name}</dd>
-                  </div>
-                )}
-                {Object.entries(prepared.preview.inputs || {}).map(([k, v]) => (
-                  <div key={k}>
-                    <dt>{k}</dt>
-                    <dd>{String(v)}</dd>
-                  </div>
-                ))}
-              </dl>
-              <Link url={prepared.preview.schema?.url || prepared.preview.run?.url || ""}>
-                GitHub에서 내용 확인
-              </Link>
-              <p className="build-approval-note">
-                {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")} 안에 확인 ·
-                한 번만 전송
-              </p>
-            </>
-          )}
-          <DialogFooter>
-            <Button
-              variant="outline"
-              disabled={busy === "commit"}
-              onClick={() => setPrepared(null)}
-            >
-              취소
-            </Button>
-            <Button disabled={!canConfirm} onClick={() => void confirm()}>
-              {busy === "commit" ? "처리 중…" : confirmation.confirm}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+              ))}
+            </dl>
+            <Link url={prepared.preview.schema?.url || prepared.preview.run?.url || ""}>
+              GitHub에서 내용 확인
+            </Link>
+          </>
+        )}
+      </DeploymentConfirmation>
     </section>
   );
 }

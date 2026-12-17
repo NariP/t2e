@@ -2,19 +2,12 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
 import { OrganizationName } from "@/lib/orgs";
-import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Check, RefreshCw, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
 import { Button } from "./ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "./ui/dialog";
+import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Select } from "./ui/select";
 import { StatusBadge } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
@@ -269,7 +262,6 @@ export function CloudBuildApprovals({
       counter.current++;
     };
   }, [fetchQueue, usable]);
-  const clock = useNow(1000, !!prepared);
   const review = async (build: Build, decision: Prepared["decision"]) => {
     if (!canExecute || preparing.current || submitting.current) return;
     preparing.current = true;
@@ -299,42 +291,21 @@ export function CloudBuildApprovals({
       },
     );
   };
-  const confirm = async () => {
-    if (!canExecute || !prepared || submitting.current) return;
-    submitting.current = true;
-    const gen = version.current;
-    setPending("commit");
-    setError("");
-    await attempt(
-      async () => {
-        const value = await call<Outcome>("cloud_build_commit", {
-          org,
-          accountId,
-          ticket: prepared.ticket,
-        });
-        if (gen === version.current) {
-          setOutcome(value);
-          setPrepared(null);
-          await load();
-        }
-      },
-      async (e) => {
-        if (gen === version.current) {
-          setPrepared(null);
-          setError(errorMessage(e, "Cloud Build 승인을 처리하지 못했어요."));
-          await load();
-          setError(errorMessage(e, "Cloud Build 승인을 처리하지 못했어요."));
-        }
-      },
-      () => {
-        submitting.current = false;
-        if (gen === version.current) setPending("");
-      },
-    );
+  const confirm = () => {
+    if (!canExecute || !prepared) return;
+    void commitDeployment({
+      lock: submitting,
+      version,
+      work: () => call<Outcome>("cloud_build_commit", { org, accountId, ticket: prepared.ticket }),
+      complete: setOutcome,
+      setWorking: (v) => setPending(v ? "commit" : ""),
+      close: () => setPrepared(null),
+      report: setError,
+      failure: "Cloud Build 승인을 처리하지 못했어요.",
+      reload: load,
+    });
   };
-  const remaining = prepared ? Math.max(0, Math.ceil((prepared.expiresAt - clock) / 1000)) : 0;
   const canReview = canExecute && queue?.canApprove && !pending;
-  const canConfirm = canExecute && !pending && remaining !== 0;
   return (
     <section className="build-approvals" aria-label="Cloud Build 승인 대기">
       <header>
@@ -489,60 +460,37 @@ export function CloudBuildApprovals({
           )}
         </>
       )}
-      <Dialog
-        open={!!prepared}
-        onOpenChange={(open) => {
-          if (!open && !submitting.current) setPrepared(null);
-        }}
+      <DeploymentConfirmation
+        expiresAt={prepared?.expiresAt}
+        busy={!!pending}
+        disabled={!canExecute}
+        confirmLabel={confirmationLabel(pending, prepared?.decision)}
+        countdown="안에 확인 · 한 번만 처리"
+        onCancel={() => setPrepared(null)}
+        onConfirm={confirm}
       >
-        <DialogContent
-          className="build-approval-dialog"
-          showCloseButton={!pending}
-          onEscapeKeyDown={(e) => {
-            if (submitting.current) e.preventDefault();
-          }}
-          onInteractOutside={(e) => {
-            if (submitting.current) e.preventDefault();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              {prepared?.decision === "APPROVED"
-                ? "이 빌드를 승인할까요?"
-                : "이 빌드를 거절할까요?"}
-            </DialogTitle>
-            <DialogDescription>
-              {prepared?.decision === "APPROVED"
-                ? "설정된 빌드·배포가 시작될 수 있어요. 프로젝트와 커밋을 확인해 주세요."
-                : "이 빌드는 실행되지 않아요. 되돌리려면 새 빌드가 필요할 수 있어요."}
-            </DialogDescription>
-          </DialogHeader>
-          {prepared && (
-            <>
-              <p className="build-approval-note">
-                <OrganizationName id={prepared.org} /> · {prepared.account.label}
-                <br />
-                {prepared.account.identity}
-              </p>
-              <BuildDetails build={prepared.build} />
-              <ConsoleLink build={prepared.build} />
-              <p className="build-approval-note">
-                {remaining
-                  ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")} 안에 확인 · 한 번만 처리`
-                  : "확인 시간이 지났어요. 닫고 다시 검토해 주세요."}
-              </p>
-            </>
-          )}
-          <DialogFooter>
-            <Button variant="outline" disabled={!!pending} onClick={() => setPrepared(null)}>
-              취소
-            </Button>
-            <Button disabled={!canConfirm} onClick={() => void confirm()}>
-              {confirmationLabel(pending, prepared?.decision)}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        <DialogHeader>
+          <DialogTitle>
+            {prepared?.decision === "APPROVED" ? "이 빌드를 승인할까요?" : "이 빌드를 거절할까요?"}
+          </DialogTitle>
+          <DialogDescription>
+            {prepared?.decision === "APPROVED"
+              ? "설정된 빌드·배포가 시작될 수 있어요. 프로젝트와 커밋을 확인해 주세요."
+              : "이 빌드는 실행되지 않아요. 되돌리려면 새 빌드가 필요할 수 있어요."}
+          </DialogDescription>
+        </DialogHeader>
+        {prepared && (
+          <>
+            <p className="build-approval-note">
+              <OrganizationName id={prepared.org} /> · {prepared.account.label}
+              <br />
+              {prepared.account.identity}
+            </p>
+            <BuildDetails build={prepared.build} />
+            <ConsoleLink build={prepared.build} />
+          </>
+        )}
+      </DeploymentConfirmation>
     </section>
   );
 }
