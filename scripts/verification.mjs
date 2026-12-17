@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { sourceStamp } from "./source-snapshot.mjs";
 const base = ".out/verification";
 const cwd = process.cwd();
-const pathInRepo = (file) => (isAbsolute(file) ? relative(cwd, file) : file);
+const root = process.env.T2E_TEST_REPO_ROOT ?? cwd;
+const pathInRepo = (file) => (isAbsolute(file) ? relative(root, file) : file);
 const shell = (value) =>
   /^[\w./:=+-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -44,16 +45,18 @@ export function nodeObservation({ type, data }) {
     name: data.name,
     status,
     durationMs: data.details?.duration_ms ?? null,
-    replay: [
-      "node",
-      "--import",
-      "./tests/fixtures/network-guard.mjs",
-      "--test",
-      ...(data.nesting > 0 ? [] : ["--test-name-pattern", `^${escapeRegex(data.name)}$`]),
-      file,
-    ]
-      .map(shell)
-      .join(" "),
+    replay:
+      (cwd === root ? "" : `cd ${shell(relative(root, cwd))} && `) +
+      [
+        "node",
+        "--import",
+        cwd === root ? "./tests/fixtures/network-guard.mjs" : "../tests/fixtures/network-guard.mjs",
+        "--test",
+        ...(data.nesting > 0 ? [] : ["--test-name-pattern", `^${escapeRegex(data.name)}$`]),
+        cwd === root ? file : relative(cwd, join(root, file)),
+      ]
+        .map(shell)
+        .join(" "),
   };
   if (data.line) row.line = data.line;
   if (status === "failed") {

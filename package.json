@@ -19,7 +19,7 @@
     "eval:live": "node scripts/eval-live.mjs",
     "eval:bots": "node --import ./tests/fixtures/network-guard.mjs --test tests/onboarding/bot-eval.test.mjs",
     "typecheck": "tsc --noEmit && tsc -p desktop-ui/tsconfig.json --noEmit",
-    "test": "pnpm --filter @t2e/desktop-ui test && node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/browser-engine/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/test.mjs",
+    "test": "node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/browser-engine/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/test.mjs",
     "build": "node scripts/build.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm compiler:report && pnpm test",
     "verify": "node scripts/verification.mjs verify",
