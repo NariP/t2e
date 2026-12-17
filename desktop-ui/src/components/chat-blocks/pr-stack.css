@@ -105,8 +105,8 @@
   font-size: 12.5px;
   white-space: nowrap;
 }
-.markdown .pr-stack-files {
-  padding: 0 14px 8px 46px !important;
+.markdown .pr-stack .pr-stack-files {
+  padding: 0 14px 8px 46px;
 }
 .pr-stack-foot {
   display: flex;
