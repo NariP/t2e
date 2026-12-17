@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { perWorkspace, useWorkspaceSelect } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, useInbox } from "@/lib/inbox-store";
 import { OrganizationName } from "@/lib/orgs";
@@ -11,8 +12,8 @@ import { TelegramConnect } from "./telegram-connect";
 import { NoticeGroups } from "./today-notices";
 export { useInbox } from "@/lib/inbox-store";
 export type { NotificationSource, InboxState } from "@/lib/inbox-store";
-import { type Workspace, call, nativeWorkspace } from "@/lib/workspace";
-import { useWorkspaceSnapshot, workspaceStore } from "@/lib/workspace-store";
+import { type Approval, call, nativeWorkspace } from "@/lib/workspace";
+import { workspaceStore } from "@/lib/workspace-store";
 import { Bell, RefreshCw, Settings2 } from "lucide-react";
 import { LoginCodeCard } from "./chat-blocks/login-code";
 import { Button } from "./ui/button";
@@ -56,23 +57,37 @@ function getVisibleNotices(items: Notice[], filter: string, service: string, sea
       .includes(query);
   });
 }
+type SecretCard = { sessionId: string; org?: string; approval: Approval };
+const secretCards = perWorkspace((data): SecretCard[] =>
+  data.sessions.flatMap((s) =>
+    s.approvals
+      .filter((a) => a.kind === "loginCode")
+      .map((approval) => ({
+        sessionId: s.id,
+        org: data.projects.find((p) => p.id === s.projectId)?.org,
+        approval,
+      })),
+  ),
+);
+function sameCards(a: SecretCard[], b: SecretCard[]) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 export function NotificationInbox({
   org,
   onVault,
   remote = false,
-  snapshot,
   refreshWorkspace,
   readOnly = false,
 }: {
-  snapshot?: Workspace;
   refreshWorkspace?: () => Promise<unknown>;
   org: string;
   onVault?: () => void;
   remote?: boolean;
   readOnly?: boolean;
 }) {
-  const { data } = useWorkspaceSnapshot();
-  const workspace = snapshot ?? data;
+  const cards = useWorkspaceSelect(secretCards, sameCards).filter(
+    (card) => org === "all" || card.org === org,
+  );
   const { state, error, refresh } = useInbox(org);
   const [service, setService] = useState("all");
   const [filter, setFilter] = useState("unread");
@@ -112,27 +127,18 @@ export function NotificationInbox({
   const canSync = !busy && nativeWorkspace && state.sources.some((s) => s.enabled);
   return (
     <section className="notification-inbox tool-pane">
-      {workspace.sessions
-        .filter(
-          (s) =>
-            org === "all" || workspace.projects.some((p) => p.id === s.projectId && p.org === org),
-        )
-        .map((s) =>
-          s.approvals
-            .filter((a) => a.kind === "loginCode")
-            .map((a) => (
-              <LoginCodeCard
-                key={a.id}
-                approval={a}
-                disabled={readOnly}
-                onAnswer={async (allow, answers) => {
-                  await call("answer_work", { sessionId: s.id, approvalId: a.id, allow, answers });
-                  if (refreshWorkspace) await refreshWorkspace();
-                  else await workspaceStore.refresh();
-                }}
-              />
-            )),
-        )}
+      {cards.map(({ sessionId, approval }) => (
+        <LoginCodeCard
+          key={approval.id}
+          approval={approval}
+          disabled={readOnly}
+          onAnswer={async (allow, answers) => {
+            await call("answer_work", { sessionId, approvalId: approval.id, allow, answers });
+            if (refreshWorkspace) await refreshWorkspace();
+            else await workspaceStore.refresh();
+          }}
+        />
+      ))}
       <div className="inbox-heading">
         <div>
           <h2>알림함</h2>

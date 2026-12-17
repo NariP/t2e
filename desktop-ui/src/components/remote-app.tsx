@@ -1102,7 +1102,6 @@ export default function RemoteApp() {
         return (
           <NotificationInbox
             org={org}
-            snapshot={data}
             refreshWorkspace={refresh}
             remote
             readOnly={!identity.execute}
