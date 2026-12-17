@@ -10,9 +10,9 @@ import { HTML, browserTest } from "./fixture.mjs";
 test("pages are kept as route templates without IDs or query values", () => {
   assert.equal(
     routeTemplate(
-      "https://adsmanager.facebook.com/adsmanager/manage/adsets/edit/standalone?act=100000000000001&selected_adset_ids=900000000000005550,900000000000005551",
+      "https://shop.example.test/manage/items/edit/standalone?act=100000000000001&selected_item_ids=900000000000005550,900000000000005551",
     ),
-    "adsmanager.facebook.com/adsmanager/manage/adsets/edit/standalone?act&selected_adset_ids",
+    "shop.example.test/manage/items/edit/standalone?act&selected_item_ids",
   );
   assert.equal(
     routeTemplate("https://example.com/items/1234567/edit"),
