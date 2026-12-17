@@ -1,0 +1,142 @@
+.session-tabbar {
+  display: flex;
+  gap: 6px;
+  overflow: auto;
+  padding-bottom: 12px;
+  flex-shrink: 0;
+}
+.session-tabbar > :is(div, [data-block="div"]) {
+  display: flex;
+  align-items: center;
+  min-width: 155px;
+  max-width: 230px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  flex-shrink: 0;
+}
+.session-tabbar > .selected {
+  border-color: var(--brand-emphasis);
+  background: var(--secondary);
+}
+.session-tabbar :where([role="tab"], [data-slot="button"]) {
+  background: none;
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px;
+  min-width: 0;
+}
+.session-tabbar :is(span, [data-inline="span"]) {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  text-align: left;
+  min-width: 0;
+}
+.session-tabbar strong {
+  font-size: 13px;
+  color: var(--foreground);
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-tabbar i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--session-idle);
+  flex-shrink: 0;
+}
+.session-tabbar i.running {
+  background: var(--session-running);
+}
+.session-tabbar i.waiting {
+  background: var(--session-waiting);
+}
+.session-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.session-actions label {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.app-tabbar {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-group);
+  height: 40px;
+  min-height: 40px;
+  padding: 0 8px;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  flex-shrink: 0;
+}
+.app-tablist,
+.workbench-tabs > .app-tablist {
+  display: flex;
+  align-items: center;
+  gap: var(--icon-gap);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.app-tabbar .app-tab,
+.workbench-tabs > :is(div, [data-block="div"]) > .app-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 220px;
+  height: 30px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  box-shadow: none;
+}
+.app-tabbar .app-tab.selected,
+.workbench-tabs > :is(div, [data-block="div"]) > .app-tab.selected {
+  background: var(--card);
+  border-color: var(--border);
+  box-shadow: none;
+}
+.app-tabbar .app-tab [role="tab"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.app-tabbar .app-tab [role="tab"] {
+  flex: 1;
+  overflow: hidden;
+  color: var(--foreground);
+}
+.app-tabbar .app-tab [role="tab"]:hover {
+  background: var(--secondary);
+}
+.app-tabbar .app-tab :is(span, [data-inline="span"]) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-tabbar .app-tab .lucide,
+.app-tabbar .app-tab img {
+  flex-shrink: 0;
+}

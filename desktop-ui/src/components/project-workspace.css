@@ -1,0 +1,192 @@
+.page-projects {
+  height: calc(100dvh - 64px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.page-projects > .page-header {
+  margin-bottom: 12px;
+}
+.page-projects .project-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page-projects .work-layout,
+.page-projects .work-main {
+  flex: 1;
+  min-height: 0;
+}
+.page-projects .work-transcript {
+  height: auto;
+  min-height: 120px;
+  flex: 1;
+}
+.page-projects .work-compose {
+  flex-shrink: 0;
+  padding-top: 20px;
+  background: linear-gradient(transparent, var(--background) 20%);
+}
+.page-projects .work-diff,
+.page-projects .work-memory {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.work-compose-toolbar {
+  flex-wrap: wrap;
+}
+.project-workspace .session-tabbar {
+  padding: 12px 0 0;
+  border-bottom: 1px solid var(--border);
+  gap: 2px;
+  min-height: 60px;
+}
+.project-workspace .session-tabbar > :is(div, [data-block="div"]) {
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  background: none;
+  min-width: 140px;
+  max-width: 210px;
+  border-bottom: 2px solid transparent;
+}
+.project-workspace .session-tabbar > .selected {
+  background: var(--secondary);
+  border-bottom-color: var(--primary);
+}
+.project-workspace .workspace-toolbar {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.project-workspace .workspace-picker {
+  font-size: 0;
+  gap: 0;
+  flex: 1;
+  min-width: 0;
+}
+.project-workspace .workspace-picker .select-trigger {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  height: 36px;
+}
+.project-workspace .workspace-toolbar > :where([data-slot="button"]) {
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.project-workspace .work-project-heading {
+  padding: 0 0 6px;
+}
+.project-workspace .work-project-heading :is(p, output:not([data-inline], [data-block])) {
+  margin: 0;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-workspace .work-transcript {
+  padding: 24px 0;
+  min-height: 0;
+  scroll-padding-bottom: 24px;
+}
+.project-workspace .chat-start {
+  max-width: 640px;
+  margin: 20px auto;
+  padding: 8px 0 24px;
+}
+.project-greeting-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  background: var(--brand-subtle);
+  margin-bottom: 18px;
+}
+.project-workspace .work-message,
+.project-workspace .work-activities,
+.project-workspace .work-context,
+.project-workspace .work-state {
+  max-width: 780px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.page-projects .work-compose {
+  position: relative;
+  margin: 12px auto 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  width: 100%;
+  max-width: 780px;
+  box-shadow: none;
+}
+.project-workspace .work-compose textarea {
+  min-height: 56px;
+  max-height: 140px;
+  border: 0;
+  border-radius: 0;
+  resize: vertical;
+  padding: 0;
+  font-size: 16px;
+  outline: none;
+}
+.project-workspace .work-compose .engine-tools {
+  display: inline-flex;
+  margin: 0;
+  align-items: center;
+}
+@container (max-width: 560px) {
+  .project-workspace .workspace-toolbar {
+    flex-wrap: wrap;
+  }
+  .project-workspace .workspace-picker {
+    flex: 1 1 40%;
+  }
+  .project-workspace .work-compose-toolbar {
+    flex-wrap: wrap;
+  }
+  .project-workspace .work-compose .model-settings {
+    flex: 1;
+    min-width: 0;
+  }
+}
+.project-workspace .workspace-toolbar {
+  padding-top: 12px;
+}
+.project-workspace .work-project-heading {
+  display: none;
+}
+:root .project-workspace [hidden] {
+  display: none;
+}
+.page-projects .work-compose::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: 28px;
+  bottom: calc(100% + 1px);
+  background: linear-gradient(to bottom, transparent, var(--background));
+  pointer-events: none;
+}
+.terminal-desk .desk-pane.focused > .project-workspace {
+  --pane-focus: var(--primary);
+}
+.terminal-desk .desk-pane.focused .work-compose {
+  border-color: var(--pane-focus-border);
+}
+.terminal-desk .project-panes > .desk-pane {
+  --pane-gutter: 20px;
+}
+.terminal-desk .desk-pane .work-transcript {
+  margin-inline: calc(-1 * var(--pane-gutter));
+  padding-inline: var(--pane-gutter);
+}
+@media (max-width: 800px) {
+  .terminal-desk .project-panes > .desk-pane {
+    --pane-gutter: 14px;
+  }
+}
