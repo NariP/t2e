@@ -317,6 +317,14 @@ test("embedded login inspection identifies the challenge, never the code or a re
     assert.equal(input.value, "7Q4X19");
     w.document.querySelector("h1").textContent = input.value;
     assert.doesNotMatch(JSON.stringify([response, inspect()]), /7Q4X19/);
+    assert.equal(inspect().heading, "[REDACTED]");
+    const heading = w.document.querySelector("h1");
+    heading.textContent = `Retry ${input.value} please`;
+    run(fill, { action: "code_screen" });
+    assert.equal(heading.textContent, "Retry •••••• please");
+    run(fill, { action: "code_restore" });
+    assert.equal(heading.textContent, `Retry ${input.value} please`);
+    assert.equal(inspect().heading, "Retry [REDACTED] please");
     assert.equal(run(fill, { action: "code_fill", ticket, code: "7Q4X19" }).status, "changed");
   } finally {
     dom.window.close();

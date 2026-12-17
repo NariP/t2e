@@ -229,7 +229,15 @@ async function paired(
           kind: "loginCode",
           title: "Example (문자) 인증번호",
           details: "",
-          code: { address: "https://fixture.test", length: 6, expiresAt: Date.now() + 300000 },
+          code: {
+            address: "https://fixture.test",
+            kind: "secret",
+            fields: [
+              { name: "앞", label: "First" },
+              { name: "뒤", label: "Second" },
+            ],
+            expiresAt: Date.now() + 300000,
+          },
         },
       ],
     });
@@ -405,7 +413,7 @@ async function paired(
       if (
         args.approvalId === "login-code:phone" &&
         args.allow &&
-        args.answers.loginCode === "7Q4X19"
+        args.answers.loginCode === JSON.stringify(["7Q4X19", " a-! "])
       ) {
         decisions.push(args.sessionId);
         Object.assign(session, { approvals: [], loginCodeStatus: "filled" });
@@ -459,7 +467,9 @@ test("login card is available on phone and can be answered from notifications", 
     "notification code",
   );
   input.value = "7Q4X19";
-  input.dispatchEvent(
+  const secondInput = doc.querySelectorAll(".notification-inbox .login-code-card input")[1];
+  secondInput.value = " a-! ";
+  secondInput.dispatchEvent(
     new doc.defaultView.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
   );
   await view.find(() => view.decisions.includes("desktop"), "phone answer");

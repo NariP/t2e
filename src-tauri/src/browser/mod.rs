@@ -30,9 +30,7 @@ pub(crate) fn login_code(
         return Err("HTTPS required".into());
     }
     let payload = args.to_string();
-    if let serde_json::Value::String(code) = &mut args["code"] {
-        zeroize::Zeroize::zeroize(code);
-    }
+    crate::workspace::tools::login_code::wipe(&mut args);
     let result = isolated::evaluate(
         &view,
         include_str!("../../../integrations/browser-engine/src/login-code.mjs"),

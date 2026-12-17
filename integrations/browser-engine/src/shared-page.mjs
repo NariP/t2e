@@ -19,9 +19,17 @@ export function pageFunctions(document) {
   const inspect = TEMPLATES.inspect
     .replace("WORKFLOW_RUNTIME", () => workflow)
     .replace("/*SELECTOR_PATH*/", () => TEMPLATES.selector);
+  const challenge = `() => {
+    const result=(${TEMPLATES.challenge})();
+    if(result.kind!=="verification_code")return result;
+    const answered=document[Symbol.for("t2e.loginCode")]?.answered;
+    const fields=document.querySelectorAll('input[autocomplete="one-time-code"]');
+    if(!answered||Array.from(fields).some(e=>answered.get(e)!==location.href))return result;
+    return {requiresUser:false,kind:null,message:null};
+  }`;
   let capture = TEMPLATES.capture;
   for (const [placeholder, value] of [
-    ["SECURITY_CHECK", TEMPLATES.challenge],
+    ["SECURITY_CHECK", challenge],
     ["TARGET_SEARCH", TEMPLATES.search],
     ["SELECTOR_PATH", TEMPLATES.selector],
     ["SCROLLABLE", TEMPLATES.scrollable],
@@ -31,6 +39,7 @@ export function pageFunctions(document) {
   }
   return {
     ...TEMPLATES,
+    challenge,
     workflow,
     entities,
     inspect,

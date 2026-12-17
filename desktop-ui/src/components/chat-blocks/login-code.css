@@ -41,3 +41,17 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
+
+.login-code-card > .private-fields,
+.private-fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.private-fields small {
+  color: var(--muted-foreground);
+}
+.private-fields time {
+  justify-self: end;
+}

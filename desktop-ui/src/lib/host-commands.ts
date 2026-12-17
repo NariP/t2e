@@ -229,7 +229,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       const answers = args.answers as Record<string, string | string[]> | undefined;
       let answer: string;
       if (String(args.approvalId).startsWith("login-code:")) {
-        if (args.allow && typeof answers?.loginCode !== "string") throw Error("인증번호 확인 필요");
+        if (args.allow && typeof answers?.loginCode !== "string") throw Error("입력값 확인 필요");
         answer = args.allow ? String(answers?.loginCode) : "@cancel";
       } else answer = formatDecisionAnswer(Boolean(args.allow), answers);
       const result = await mutate({

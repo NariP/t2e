@@ -27,42 +27,50 @@ export function LoginCodeCard({
   disabled?: boolean;
   onAnswer: (allow: boolean, answers: Record<string, string>) => Promise<void>;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLDivElement>(null);
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const { expiresAt = 0, length, address } = approval.code ?? {};
+  const secret = approval.code?.kind === "secret";
+  const fields = approval.code?.fields ?? [{ name: "로그인 인증번호", label: "", length }];
   const remaining = Math.max(0, Math.ceil((expiresAt - now) / 1000));
   const expired = remaining === 0;
   useInterval(() => setNow(Date.now()), 500, !expired);
   useEffect(() => {
     if (expired) return;
-    const el = input.current;
+    const inputs = Array.from(area.current?.querySelectorAll("input") ?? []);
     const active = document.activeElement;
     if (!active?.matches("input,textarea,[contenteditable=true],[role=textbox]"))
-      el?.focus({ preventScroll: true });
+      inputs[0]?.focus({ preventScroll: true });
     return () => {
-      if (el) el.value = "";
+      for (const el of inputs) el.value = "";
     };
   }, [expired]);
   async function send(allow: boolean) {
     if (sending.current || disabled) return;
-    const el = input.current;
+    const inputs = Array.from(area.current?.querySelectorAll("input") ?? []);
     if (allow && !expired && Date.now() >= expiresAt) {
       setNow(Date.now());
       return;
     }
-    const value = expired ? "@resend" : (el?.value.replace(/[\s-]/g, "") ?? "");
-    if (
-      allow &&
-      !expired &&
-      (!/^[a-zA-Z0-9]{4,12}$/.test(value) || (length && value.length !== length))
-    ) {
+    const values = inputs.map((el) => (secret ? el.value : el.value.replace(/[\s-]/g, "")));
+    const invalid = values.findIndex((v, i) => {
+      const size = Array.from(v).length;
+      const expected = fields[i]?.length;
+      const isInvalid = size < 1 || size > 200 || Boolean(expected && size !== expected);
+      return isInvalid;
+    });
+    const shouldValidate = allow && !expired;
+    if (shouldValidate && (invalid >= 0 || values.length !== fields.length)) {
       setFailed(true);
+      inputs[invalid]?.focus();
       return;
     }
-    if (el) el.value = "";
+    let value = secret ? "@retry" : "@resend";
+    if (shouldValidate) value = approval.code?.fields ? JSON.stringify(values) : (values[0] ?? "");
+    for (const el of inputs) el.value = "";
     sending.current = true;
     setBusy(true);
     setFailed(false);
@@ -85,7 +93,7 @@ export function LoginCodeCard({
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label="인증 취소"
+          aria-label={secret ? "입력 취소" : "인증 취소"}
           disabled={disabled || busy}
           onClick={() => void send(false)}
         >
@@ -103,42 +111,62 @@ export function LoginCodeCard({
             disabled={disabled || busy}
             onClick={() => void send(true)}
           >
-            새 인증번호 요청
+            {secret ? "다시 입력" : "새 인증번호 요청"}
           </Button>
         </div>
       ) : (
-        <div>
-          <Input
-            ref={input}
-            type="password"
-            autoComplete="one-time-code"
-            aria-label="로그인 인증번호"
-            enterKeyHint="send"
-            aria-invalid={failed}
+        <div className="private-fields" ref={area}>
+          {fields.map((field, i) => (
+            <label key={field.name}>
+              <span>{field.name}</span>
+              {field.label && (
+                <small>
+                  실제 입력칸 · <bdi>{field.label}</bdi>
+                </small>
+              )}
+              <Input
+                type="password"
+                autoComplete={secret ? "off" : "one-time-code"}
+                aria-label={field.name}
+                enterKeyHint={i === fields.length - 1 ? "send" : "next"}
+                aria-invalid={failed}
+                disabled={disabled || busy}
+                onPaste={(e) => {
+                  if (secret) return;
+                  e.preventDefault();
+                  e.currentTarget.setRangeText(
+                    e.clipboardData.getData("text").replace(/[\s-]/g, ""),
+                    e.currentTarget.selectionStart ?? 0,
+                    e.currentTarget.selectionEnd ?? 0,
+                    "end",
+                  );
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    const next = area.current?.querySelectorAll("input")[i + 1];
+                    if (next) next.focus();
+                    else void send(true);
+                  }
+                }}
+              />
+            </label>
+          ))}
+          <Button
+            type="button"
+            size="sm"
             disabled={disabled || busy}
-            onPaste={(e) => {
-              e.preventDefault();
-              e.currentTarget.setRangeText(
-                e.clipboardData.getData("text").replace(/[\s-]/g, ""),
-                e.currentTarget.selectionStart ?? 0,
-                e.currentTarget.selectionEnd ?? 0,
-                "end",
-              );
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void send(true);
-              }
-            }}
-          />
+            onClick={() => void send(true)}
+          >
+            입력하기
+          </Button>
           <time>
             {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}
           </time>
         </div>
       )}
-      {failed && <span role="alert">인증번호 확인 필요</span>}
+      {failed && <span role="alert">입력값 확인 필요</span>}
     </div>
   );
 }

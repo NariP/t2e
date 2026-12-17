@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { build } from "esbuild";
 import { browserTest } from "./fixture.mjs";
@@ -8,7 +9,7 @@ const secret = "7Q4X19";
 const field = '<input autocomplete="one-time-code" aria-label="Login code">';
 async function start(f, html = field) {
   await f.page.route("https://fixture.test/**", (r) =>
-    r.fulfill({ contentType: "text/html", body: html }),
+    r.fulfill({ contentType: "text/html; charset=utf-8", body: html }),
   );
   await f.page.goto(url);
   await f.snapshot();
@@ -80,7 +81,7 @@ browserTest(
   },
 );
 browserTest(
-  "login card rejects a changed page, a recycled field, forbidden prompts and foreign sessions",
+  "login card rejects a changed page, a recycled field, changed labels and foreign sessions",
   async (f) => {
     const run = await start(f);
     await run("code_prepare");
@@ -105,7 +106,7 @@ browserTest(
       await f.page
         .locator("input")
         .evaluate((e, text) => e.setAttribute("aria-label", text), label);
-      assert.equal((await run("code_prepare")).status, "changed");
+      assert.equal((await run("code_prepare")).status, "ready");
     }
     await f.page.setContent(field);
     await run("code_prepare");
@@ -121,7 +122,7 @@ browserTest("login code remains masked on subsequent observation and capture", a
   const response = await run("code_fill", { code: secret });
   assert.equal(response.status, "filled");
   assert.equal(await f.page.locator("input").inputValue(), secret);
-  await assert.rejects(run("screen"), /protected/);
+  assert.ok((await run("screen")).image.data);
   const observed = await f.snapshot();
   assert.doesNotMatch(JSON.stringify(observed), new RegExp(secret));
   assert.equal(
@@ -161,12 +162,188 @@ browserTest("a refused code is wiped so the page can be read and asked again", a
   assert.match(JSON.stringify(await f.snapshot()), /Verify/);
   assert.equal((await run("code_prepare")).status, "ready");
 });
-browserTest("links to other sign-in ways do not block the card, payment text does", async (f) => {
+browserTest(
+  "links to other sign-in ways and payment text allow input without approving payment",
+  async (f) => {
+    const run = await start(
+      f,
+      signIn('<a href="/r">Use a recovery code</a><button type="button">비밀번호 찾기</button>'),
+    );
+    assert.equal((await run("code_prepare")).status, "ready");
+    await f.page.locator("form").evaluate((e) => e.append("결제 승인 번호"));
+    assert.equal((await run("code_prepare")).status, "ready");
+    await run("code_fill", { code: secret });
+    assert.equal(await f.page.evaluate(() => window.sent), undefined);
+  },
+);
+
+for (const [title, labels, values, button] of [
+  ["password", ["비밀번호"], ["  a$&'?!-9 "], "Log in"],
+  ["identity", ["주민번호 앞", "주민번호 뒤"], ["921725", "8139274"], "Continue"],
+  ["payment", ["카드 번호", "만료일", "CVC"], ["4111222233334444", "09/39", "823"], "Pay"],
+  ["transfer", ["계좌번호", "PIN"], ["872943927182", "4718"], "송금하기"],
+])
+  browserTest(`private ${title} fields leave the rest of the page usable`, async (f) => {
+    const records = resolve(f.dir, "app-records");
+    mkdirSync(records);
+    f.req.publicationRoot = records;
+    f.req.browserSkillsRoot = records;
+    const controls = labels
+      .map(
+        (label, i) =>
+          `<label>${label}<input id=f${i} type=${title === "password" ? "password" : "text"}></label>`,
+      )
+      .join("");
+    const run = await start(
+      f,
+      `<form onsubmit="event.preventDefault();window.sent=true;document.body.textContent='Complete'">${controls}<p>Test checkout</p><input id=other><button id=go>${button}</button><p id=state></p></form><script>document.oninput=()=>document.querySelector("#state").textContent="Retry "+Array.from(document.querySelectorAll("input[id^=f]"),e=>e.value).join(" | ")</script>`,
+    );
+    const fields = labels.map((_, i) => ({ name: `Requested ${i}`, selector: `#f${i}` }));
+    const ready = await run("code_prepare", { kind: "secret", fields });
+    assert.deepEqual(
+      ready.fields.map((x) => x.label),
+      labels,
+    );
+    const result = await run("code_fill", { values });
+    assert.equal(result.status, "filled");
+    assert.equal(await f.page.evaluate(() => window.sent), undefined);
+    for (const [i, v] of values.entries())
+      assert.ok((await f.page.locator(`#f${i}`).inputValue()) === v);
+    const snap = await f.snapshot();
+    const read = await run("read", { steps: [{ op: "text", selector: "#state" }] });
+    assert.equal(read.results[0].text, `Retry ${values.map(() => "[REDACTED]").join(" | ")}`);
+    const inspect = await run("inspect", { selector: "#state" });
+    const edited = await f.execute(snap, [{ op: "fill", selector: "#other", text: "OK" }]);
+    assert.equal(await f.page.locator("#other").inputValue(), "OK");
+    await assert.rejects(
+      run("evaluate", { revision: edited.revision, script: "return 1" }),
+      /protected/,
+    );
+    const output = [ready, result, snap, read, inspect, edited];
+    const check = async (promise) => {
+      try {
+        return await promise;
+      } catch (error) {
+        output.push(error.message);
+        throw error;
+      }
+    };
+    const click = () => check(f.execute(edited, [{ op: "click", selector: "#go" }]));
+    if (title === "payment" || title === "transfer") {
+      await assert.rejects(click(), /publish/);
+      assert.equal(await f.page.evaluate(() => window.sent), undefined);
+      const fresh = await f.snapshot();
+      await assert.rejects(
+        check(
+          f.service.handle({
+            ...f.req,
+            args: {
+              action: "publish",
+              revision: fresh.revision,
+              selector: "#go",
+              expectedText: ["Wrong checkout"],
+            },
+          }),
+        ),
+        /Not shown/,
+      );
+      assert.equal(await f.page.evaluate(() => window.sent), undefined);
+      const reviewed = await f.snapshot();
+      const approved = await check(
+        f.service.handle({
+          ...f.req,
+          args: {
+            action: "publish",
+            revision: reviewed.revision,
+            selector: "#go",
+            expectedText: ["Test checkout"],
+          },
+        }),
+      );
+      output.push(fresh, reviewed, approved);
+    } else output.push(await click());
+    assert.equal(await f.page.locator("body").innerText(), "Complete");
+    output.push(await f.snapshot());
+    assert.equal(f.service.codeTabs.has(f.target), false);
+    const log = JSON.stringify(output, (key, v) =>
+      [
+        "revision",
+        "targetId",
+        "selectedTabId",
+        "metrics",
+        "ticket",
+        "browserContextId",
+        "urlId",
+        "attemptId",
+      ].includes(key) || typeof v === "number"
+        ? undefined
+        : v,
+    );
+    for (const value of values) {
+      assert.ok(!log.includes(value.trim()));
+      assert.ok(!log.includes(`Retry ${value.trim()}`));
+    }
+    for (const file of readdirSync(records, { recursive: true, withFileTypes: true })) {
+      if (!file.isFile()) continue;
+      const data = readFileSync(resolve(file.parentPath, file.name), "utf8");
+      for (const value of values) assert.ok(!data.includes(JSON.stringify(value)));
+    }
+  });
+
+browserTest(
+  "an answered verification input allows ordinary actions without bypassing a new challenge",
+  async (f) => {
+    const run = await start(
+      f,
+      `${field}<input id=other><button id=more type=button onclick="window.clicked=true">Details</button>`,
+    );
+    const startPage = await f.snapshot();
+    assert.equal(startPage.userAttention.kind, "verification_code");
+    await run("code_prepare", { selector: 'input[autocomplete="one-time-code"]' });
+    await run("code_fill", { values: [secret] });
+    const next = await f.snapshot();
+    assert.ok(!next.userAttention);
+    await f.execute(next, [
+      { op: "fill", selector: "#other", text: "OK" },
+      { op: "click", selector: "#more" },
+    ]);
+    assert.equal(await f.page.evaluate(() => window.clicked), true);
+    await f.page.evaluate(() => document.body.append(document.querySelector("input").cloneNode()));
+    assert.equal((await f.snapshot()).userAttention.kind, "verification_code");
+  },
+);
+
+browserTest("split private inputs are obscured until navigation", async (f) => {
   const run = await start(
     f,
-    signIn('<a href="/r">Use a recovery code</a><button type="button">비밀번호 찾기</button>'),
+    `<form>${field.replace("input", "input maxlength=1").repeat(6)}</form>`,
   );
-  assert.equal((await run("code_prepare")).status, "ready");
-  await f.page.locator("form").evaluate((e) => e.append("결제 승인 번호"));
-  assert.equal((await run("code_prepare")).status, "changed");
+  await run("code_prepare", { kind: "secret" });
+  await run("code_fill", { values: [secret] });
+  const inputs = f.page.locator("input");
+  assert.deepEqual(
+    await inputs.evaluateAll((nodes) => nodes.map((e) => getComputedStyle(e).webkitTextSecurity)),
+    Array(6).fill("disc"),
+  );
+  const observed = await f.snapshot();
+  assert.doesNotMatch(JSON.stringify(observed), new RegExp(secret));
+  await f.page.goto("https://fixture.test/next");
+  await f.snapshot();
+  assert.equal(f.service.codeTabs.has(f.target), false);
 });
+
+browserTest(
+  "a changed label invalidates the entire card and an iframe needs manual entry",
+  async (f) => {
+    const run = await start(
+      f,
+      "<label>A<input id=a></label><label>B<input id=b></label><iframe></iframe>",
+    );
+    const fields = [{ selector: "#a" }, { selector: "#b" }];
+    assert.equal((await run("code_prepare", { kind: "secret", fields })).status, "ready");
+    await f.page.locator("#b").evaluate((e) => e.setAttribute("aria-label", "Other"));
+    assert.equal((await run("code_fill", { values: ["one", "two"] })).status, "changed");
+    assert.equal(await f.page.locator("#a").inputValue(), "");
+    assert.equal((await run("code_prepare", { selector: "#missing" })).status, "iframe");
+  },
+);

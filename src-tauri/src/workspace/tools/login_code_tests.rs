@@ -19,21 +19,21 @@ fn request(db: &Connection, root: &Path, args: Value) -> Value {
             notify: &|_| {},
             read_only: false,
         },
-        "ask_code",
+        "ask_secret",
         &args,
     )
 }
 #[test]
-fn login_code_rejects_secrets_and_unsafe_targets_before_opening_a_card() {
+fn login_code_rejects_raw_values_before_opening_a_card() {
     let root = setup();
     let db = database(root.path()).unwrap();
     let result = request(
         &db,
         root.path(),
-        json!({"service":"Password","destination":"SMS","target":{"kind":"terminal","id":"missing"}}),
+        json!({"service":"Password","kind":"secret","name":"비밀번호","value":"invalid","target":{"kind":"terminal","id":"missing"}}),
     );
     assert!(
-        result["error"].as_str().unwrap().contains("금고"),
+        result["error"].as_str().unwrap().contains("입력"),
         "{result}"
     );
     assert_eq!(decisions::pending(&db, None, None).unwrap(), json!([]));
@@ -148,7 +148,7 @@ fn login_code_expires_resends_once_and_does_not_survive_restart() {
     assert!(decisions::answer(&db, "one", id, "@resend").is_err());
     let count: i64 = db
         .query_row(
-            "SELECT count(*) FROM followups WHERE text LIKE '%ask_code%'",
+            "SELECT count(*) FROM followups WHERE text LIKE '%ask_secret%'",
             [],
             |r| r.get(0),
         )
@@ -207,4 +207,142 @@ fn login_code_cancel_and_changed_target_are_final() {
         });
         no_secret(root.path(), "7Q4X19");
     }
+}
+
+#[test]
+fn private_fields_preserve_special_characters_and_leave_no_records() {
+    for values in [
+        vec!["  a$&'?!-9 "],
+        vec!["@cancel", "@retry", "@resend"],
+        vec!["921725", "8139274"],
+        vec!["4111222233334444", "09/39", "823"],
+        vec!["872943927182", "4718"],
+    ] {
+        let root = setup();
+        let db = database(root.path()).unwrap();
+        let fields: Vec<_> = values
+            .iter()
+            .enumerate()
+            .map(|(i, _)| json!({"name":format!("Requested {i}"),"label":format!("Actual {i}"),"length":null}))
+            .collect();
+        let id = format!("login-code:{}", uuid::Uuid::new_v4());
+        let opts =
+            serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+        let notify = |_: Effect<'_>| {
+            let card = decisions::pending(&db, None, Some("one")).unwrap();
+            if card[0]["state"] == "pending" {
+                assert_eq!(card[0]["options"]["code"]["fields"], json!(fields));
+                assert!(decisions::answer(&db, "one", &id, "[]").is_err());
+                decisions::answer(&db, "one", &id, &json!(values).to_string()).unwrap();
+            }
+        };
+        let ctx = Context {
+            db: &db,
+            root: root.path(),
+            thread: "one",
+            options: &opts,
+            notify: &notify,
+            read_only: false,
+        };
+        let specs: Vec<_> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| json!({"name":f["name"],"selector":format!("#f{i}")}))
+            .collect();
+        let request=serde_json::from_value(json!({"service":"Example","name":"Private","kind":"secret","target":{"kind":"chrome","tabId":"one"},"fields":specs})).unwrap();
+        let result = login_code::browser(&ctx, "mint", &request, &id, "Example", 5, |mut args| {
+            assert_eq!(args["ticket"], id);
+            match args["action"].as_str() {
+                Some("code_prepare") => {
+                    assert_eq!(args["fields"].as_array().unwrap().len(), values.len());
+                    Ok(json!({"status":"ready","address":"https://fixture.test","fields":fields}))
+                }
+                Some("code_fill") => {
+                    assert!(args["values"] == json!(values));
+                    login_code::wipe(&mut args);
+                    assert!(args["values"].as_array().unwrap().iter().all(|v| v == ""));
+                    Ok(json!({"status":"filled"}))
+                }
+                _ => panic!("unexpected browser action"),
+            }
+        })
+        .unwrap();
+        assert_eq!(result, json!({"status":"filled"}));
+        for value in values {
+            assert!(!result.to_string().contains(value));
+            if value.len() <= 4 {
+                no_secret(root.path(), &json!(value).to_string());
+                let saved:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE instr(answer,?1) OR instr(prompt,?1))",[value],|r|r.get(0)).unwrap();
+                assert!(!saved);
+            } else {
+                no_secret(root.path(), value);
+            }
+        }
+    }
+}
+
+#[test]
+fn private_fields_retry_expired_secret_without_resending_a_code() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &db,
+        root: root.path(),
+        thread: "one",
+        options: &opts,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let id = "login-code:retry";
+    let card = json!({"address":"https://fixture.test","kind":"secret","fields":[{"name":"Password","label":"Password"}]});
+    let result = login_code::wait_fields(&ctx, id, "Password", card, 0, |input| {
+        assert!(input.is_none());
+        false
+    })
+    .unwrap();
+    assert_eq!(result["status"], "expired");
+    assert!(decisions::answer(&db, "one", id, "@resend").is_err());
+    decisions::answer(&db, "one", id, "@retry").unwrap();
+    assert!(decisions::answer(&db, "one", id, "@retry").is_err());
+    let text: String = db
+        .query_row("SELECT text FROM followups", [], |r| r.get(0))
+        .unwrap();
+    assert!(text.contains("ask_secret") && !text.contains("재전송"));
+}
+
+#[test]
+fn private_fields_prefer_vault_and_cancel_the_site_ticket() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    let vault = Connection::open(root.path().join("vault.sqlite")).unwrap();
+    vault.execute_batch("CREATE TABLE browser_logins(id TEXT,org TEXT,origin TEXT,label TEXT);INSERT INTO browser_logins VALUES('test','mint','https://fixture.test','Saved');").unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &db,
+        root: root.path(),
+        thread: "one",
+        options: &opts,
+        notify: &|_| panic!("unexpected card"),
+        read_only: false,
+    };
+    let request=serde_json::from_value(json!({"service":"Example","name":"Password","kind":"secret","target":{"kind":"chrome","tabId":"one","selector":"#pass"}})).unwrap();
+    let mut actions = Vec::new();
+    let result = login_code::browser(
+        &ctx,
+        "mint",
+        &request,
+        "login-code:vault",
+        "Login",
+        5,
+        |args| {
+            actions.push(args["action"].clone());
+            Ok(
+                json!({"status":"ready","address":"https://fixture.test","fields":[{"label":"Password","password":true}]}),
+            )
+        },
+    );
+    assert!(result.unwrap_err().contains("login_fill"));
+    assert_eq!(actions, vec!["code_prepare", "code_cancel"]);
+    assert_eq!(decisions::pending(&db, None, None).unwrap(), json!([]));
 }

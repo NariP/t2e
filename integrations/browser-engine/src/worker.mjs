@@ -91,6 +91,38 @@ function tabArguments(given) {
   return args;
 }
 
+function redactResult(value, patterns) {
+  if (!patterns?.length) return value;
+  if (typeof value === "string") {
+    return patterns.reduce((text, secret) => text.replaceAll(secret, "[REDACTED]"), value);
+  }
+  if (Array.isArray(value)) return value.map((v) => redactResult(v, patterns));
+  if (value && typeof value === "object") {
+    const clean = {};
+    for (const [key, v] of Object.entries(value)) {
+      if (
+        [
+          "image",
+          "revision",
+          "targetId",
+          "selectedTabId",
+          "metrics",
+          "status",
+          "ticket",
+          "mimeType",
+          "type",
+          "op",
+          "role",
+        ].includes(key)
+      )
+        clean[key] = v;
+      else clean[key] = redactResult(v, patterns);
+    }
+    return clean;
+  }
+  return value;
+}
+
 export class Service {
   constructor(playwright) {
     this.pw = playwright;
@@ -105,7 +137,8 @@ export class Service {
     this.extensionBrowsers = new WeakSet();
     this.selectorMemory = new SelectorMemory();
     this.workTabs = new WorkTabs();
-    this.codeTabs = new Set();
+    this.codeTabs = new Map();
+    this.codeWatchers = new Map();
   }
 
   async connection(endpoint, req = null) {
@@ -189,6 +222,7 @@ export class Service {
   }
 
   async close() {
+    for (const clear of this.codeWatchers.values()) clear();
     const tasks = [...this.connectTasks.values()];
     this.connectTasks.clear();
     for (const task of tasks) task.cancel?.();
@@ -287,7 +321,8 @@ export class Service {
   async snapshot(key, page, target, wanted = null, { req = null, baseRevision = null } = {}) {
     const options = wanted || snapshotOptions({});
     await this.fitViewport(page);
-    const [state, fingerprint, guard] = await measured("snapshotMs", capture(page, options));
+    const [raw, fingerprint, guard] = await measured("snapshotMs", capture(page, options));
+    const state = redactResult(raw, this.protectedValues(target));
     const previous = this.snapshots.get(key);
     if (previous) await releaseRemote(previous[3].dispose());
     const revision = randomUUID();
@@ -356,9 +391,13 @@ export class Service {
     result.screen = await guard.evaluate((g) => g.initScreen());
     const cdp = await page.context().newCDPSession(page);
     let png;
+    const masked = this.codeTabs.has(target);
     try {
+      if (masked) await worldOf(page).evaluate(loginCode, { action: "code_screen" });
       png = await boundedPng((method, params) => cdp.send(method, params));
     } finally {
+      if (masked)
+        await releaseRemote(worldOf(page).evaluate(loginCode, { action: "code_restore" }));
       await releaseRemote(cdp.detach());
     }
     const [width, height] = pngSize(png);
@@ -396,7 +435,66 @@ export class Service {
     }
   }
 
+  protectedValues(target) {
+    return this.codeTabs
+      .get(target)
+      ?.flatMap((entry) => entry.patterns)
+      .sort((a, b) => b.length - a.length);
+  }
+
+  async refreshSecrets(page, target) {
+    const saved = this.codeTabs.get(target);
+    if (!saved) return false;
+    const ids = await worldOf(page).evaluate(loginCode, { action: "code_guard" });
+    if (saved !== this.codeTabs.get(target)) return this.codeTabs.has(target);
+    const remaining = saved.filter((entry) => ids.includes(entry.id));
+    if (!remaining.length) this.codeWatchers.get(target)?.();
+    else if (remaining.length !== saved.length) this.codeTabs.set(target, remaining);
+    return remaining.length > 0;
+  }
+
+  watchSecrets(page, target) {
+    if (this.codeWatchers.has(target)) return;
+    const refresh = () => releaseRemote(this.refreshSecrets(page, target));
+    const changed = (frame) => {
+      if (frame === page.mainFrame()) void refresh();
+    };
+    const timer = setInterval(refresh, 3000);
+    timer.unref();
+    const clear = () => {
+      clearInterval(timer);
+      this.codeTabs.delete(target);
+      this.codeWatchers.delete(target);
+      page.off("close", clear);
+      page.off("framenavigated", changed);
+    };
+    this.codeWatchers.set(target, clear);
+    page.once("close", clear);
+    page.on("framenavigated", changed);
+  }
+
   async handle(request) {
+    const args = request.args ?? {};
+    const selected = this.selected.get(
+      keyOf(request.endpoint, request.browserContextId, request.sid),
+    )?.[0];
+    const target = String(args.tabId ?? args.target ?? selected);
+    const before = this.protectedValues(target);
+    const patterns = () =>
+      args.action === "tabs"
+        ? [...this.codeTabs.keys()].flatMap((id) => this.protectedValues(id))
+        : (before ?? this.protectedValues(target));
+    try {
+      const result = await this.dispatch(request);
+      return redactResult(result, patterns());
+    } catch (error) {
+      const secrets = patterns();
+      if (secrets) throw new ValueError(redactResult(String(error.message), secrets));
+      throw error;
+    }
+  }
+
+  async dispatch(request) {
     const req = request.extensionTransport
       ? { ...request, args: tabArguments(request.args) }
       : request;
@@ -867,7 +965,8 @@ export class Service {
     );
   }
 
-  async #onPage(req, browser, tabs, key, given, mode, page, target) {
+  async #onPage(request, browser, tabs, key, given, mode, page, target) {
+    let req = request;
     let args = given;
     const endpoint = req.endpoint;
     const action = args.action;
@@ -875,7 +974,17 @@ export class Service {
       if (this.selected.get(key)?.[0] !== target || this.workTabs.usedElsewhere(req, target))
         throw new ValueError("Select this conversation's login tab first.");
       const world = worldOf(page);
-      if (action === "code_fill") this.codeTabs.add(target);
+      if (action === "code_fill") {
+        const values = (args.values ?? [args.code]).filter((v) => typeof v === "string" && v);
+        const entries = values.map((v, i) => ({
+          id: `${args.ticket}:${i}`,
+          patterns: [
+            ...new Set([v, v.trim().replace(/\s+/g, " "), encodeURIComponent(v)].filter(Boolean)),
+          ],
+        }));
+        this.codeTabs.set(target, [...(this.codeTabs.get(target) ?? []), ...entries]);
+        this.watchSecrets(page, target);
+      }
       const binding = await world.evaluateHandle("()=>document");
       try {
         return await binding.evaluate(`(_,arg)=>(${loginCode})(arg)`, args);
@@ -885,13 +994,12 @@ export class Service {
         await releaseRemote(binding.dispose());
       }
     }
-    if (this.codeTabs.has(target)) {
-      const active = await worldOf(page).evaluate(loginCode, { action: "code_guard" });
-      if (!active) this.codeTabs.delete(target);
-      else if (action === "snapshot" || action === "find")
-        return { targetId: target, page: { text: "인증번호 입력됨", controls: [] }, masked: true };
-      else if (!["finish_tab", "close", "navigate"].includes(action))
-        throw new ValueError("Login input protected. Call snapshot after the login finishes.");
+    if (this.codeTabs.has(target) && (await this.refreshSecrets(page, target))) {
+      if (action === "evaluate")
+        throw new ValueError(
+          "Login input protected. Use ordinary actions until the protected fields are gone.",
+        );
+      req = { ...req, browserSkillsRoot: null };
     }
     if (action === "find" && !args.query) throw new ValueError("find requires query");
     if (["open", "reopen", "snapshot", "find"].includes(action)) {

@@ -22,6 +22,7 @@ struct Output {
 #[derive(PartialEq, Eq)]
 pub(crate) struct CodeTarget {
     owner: String,
+    pub(crate) prompt: String,
     foreground: i32,
     position: u64,
     writes: u64,
@@ -29,7 +30,7 @@ pub(crate) struct CodeTarget {
 struct Terminal {
     owner: std::sync::OnceLock<String>,
     writes: std::sync::atomic::AtomicU64,
-    private_group: std::sync::atomic::AtomicI32,
+    mask: Mutex<Mask>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
@@ -56,7 +57,7 @@ impl Terminals {
         project: String,
         provider: String,
         routing: Option<Routing>,
-        mut mask: Mask,
+        mask: Mask,
     ) -> Result<String, String> {
         let mut items = self.items.lock().map_err(|_| "터미널 상태 오류")?;
         if items.len() >= 20 {
@@ -83,7 +84,7 @@ impl Terminals {
         let terminal = Arc::new(Terminal {
             owner: Default::default(),
             writes: Default::default(),
-            private_group: Default::default(),
+            mask: Mutex::new(mask),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             killer: Mutex::new(child.clone_killer()),
@@ -103,24 +104,16 @@ impl Terminals {
                     Ok(0) | Err(_) => (0, true),
                     Ok(n) => (n, false),
                 };
-                let private = output.private_group.load(Ordering::Acquire);
-                if private != 0 {
-                    let group = output
-                        .master
-                        .lock()
-                        .ok()
-                        .and_then(|m| m.process_group_leader());
-                    zeroize::Zeroize::zeroize(&mut buf[..n]);
-                    if group.is_some_and(|current| current != private) {
-                        output.private_group.store(0, Ordering::Release);
-                    }
-                    if eof {
-                        break;
-                    }
-                    continue;
-                }
+                let Ok(mut mask) = output.mask.lock() else {
+                    break;
+                };
                 let mut safe = Vec::with_capacity(n);
                 mask.append(&buf[..n], &mut |bytes| safe.extend_from_slice(bytes));
+                zeroize::Zeroize::zeroize(&mut buf[..n]);
+                if eof {
+                    *mask = Mask::new(Vec::new());
+                }
+                drop(mask);
                 if let Ok(mut out) = output.output.lock() {
                     out.bytes.extend(safe);
                     while out.bytes.len() > MAX_BUFFER {
@@ -177,7 +170,7 @@ impl Terminals {
             .process_group_leader()
             .filter(|g| *g > 0)
             .ok_or(fail)?;
-        if flags.contains(LocalFlags::ECHO) || t.private_group.load(Ordering::Acquire) != 0 {
+        if flags.contains(LocalFlags::ECHO) {
             return Err(fail.into());
         }
         let out = t.output.lock().map_err(|_| fail)?;
@@ -187,44 +180,30 @@ impl Terminals {
             .skip(out.bytes.len().saturating_sub(512))
             .copied()
             .collect::<Vec<_>>();
-        let text = String::from_utf8_lossy(&tail).to_lowercase();
+        let text = String::from_utf8_lossy(&tail);
         let prompt = text.trim_end().lines().last().unwrap_or("");
-        if ![
-            "verification code",
-            "login code",
-            "one-time code",
-            "otp",
-            "인증번호",
-            "인증 코드",
-        ]
-        .iter()
-        .any(|name| prompt.contains(name))
-            || [
-                "password",
-                "recovery",
-                "backup",
-                "card",
-                "payment",
-                "transfer",
-                "비밀번호",
-                "카드",
-                "복구",
-                "결제",
-                "송금",
-            ]
-            .iter()
-            .any(|s| prompt.contains(s))
-        {
+        if prompt.is_empty() {
             return Err(fail.into());
         }
         Ok(CodeTarget {
+            prompt: prompt.to_owned(),
             owner: thread.into(),
             foreground,
             position: out.offset + out.bytes.len() as u64,
             writes: t.writes.load(Ordering::SeqCst),
         })
     }
+    #[cfg(test)]
     pub(crate) fn fill_code(&self, id: &str, bound: &CodeTarget, code: &str) -> Result<(), String> {
+        self.fill_secret(id, bound, code, true)
+    }
+    pub(crate) fn fill_secret(
+        &self,
+        id: &str,
+        bound: &CodeTarget,
+        code: &str,
+        submit: bool,
+    ) -> Result<(), String> {
         let t = self.get(id)?;
         let fail = "Login prompt changed";
         let mut writer = t.writer.lock().map_err(|_| fail)?;
@@ -232,8 +211,8 @@ impl Terminals {
             return Err(fail.into());
         }
         t.writes.fetch_add(1, Ordering::SeqCst);
-        t.private_group.store(bound.foreground, Ordering::Release);
-        let line = zeroize::Zeroizing::new(format!("{code}\n"));
+        t.mask.lock().map_err(|_| fail)?.protect(code);
+        let line = zeroize::Zeroizing::new(format!("{code}{}", if submit { "\n" } else { "" }));
         writer
             .write_all(line.as_bytes())
             .and_then(|_| writer.flush())

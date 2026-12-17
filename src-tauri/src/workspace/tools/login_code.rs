@@ -12,18 +12,28 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const UNAVAILABLE: &str = "인증번호 요청이 만료되었거나 입력칸이 바뀌었어요. 새로 요청해 주세요.";
-const INVALID: &str = "로그인 인증번호만 입력할 수 있어요. 비밀번호는 금고 로그인을 사용하세요.";
+const UNAVAILABLE: &str = "입력 요청이 만료되었거나 입력칸이 바뀌었어요. 새로 요청해 주세요.";
+const INVALID: &str = "입력칸과 값의 길이를 확인해 주세요.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Request {
+pub(super) struct Request {
     service: String,
-    destination: String,
+    name: String,
+    kind: String,
+    #[serde(default)]
+    fields: Vec<Field>,
     length: Option<usize>,
     ttl_seconds: Option<u64>,
     target: Target,
     org: Option<String>,
+}
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Field {
+    name: String,
+    selector: String,
+    length: Option<usize>,
 }
 #[derive(Deserialize)]
 #[serde(
@@ -48,8 +58,9 @@ enum Target {
 }
 struct Pending {
     until: Instant,
-    length: Option<usize>,
-    sender: mpsc::Sender<Option<Zeroizing<String>>>,
+    lengths: Vec<Option<usize>>,
+    secret: bool,
+    sender: mpsc::Sender<Option<Vec<Zeroizing<String>>>>,
 }
 static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Mutex::default);
 
@@ -68,10 +79,13 @@ pub(crate) fn answer(db: &Connection, thread: &str, id: &str, text: &str) -> Res
     }
     let mut waiting = PENDING.lock().map_err(|_| UNAVAILABLE)?;
     let active = waiting.get(id).filter(|p| p.until > Instant::now());
-    if text == "@resend" || active.is_none() {
+    if matches!(text, "@resend" | "@retry") || active.is_none() {
+        let mut info: Value = serde_json::from_str(&options).map_err(|_| UNAVAILABLE)?;
+        let secret = info["code"]["kind"] == "secret";
+        let action = if secret { "@retry" } else { "@resend" };
         if active.is_some()
             || (state == "pending" && !waiting.contains_key(id))
-            || !matches!(text, "@resend" | "@cancel")
+            || (text != action && text != "@cancel")
         {
             return Err(UNAVAILABLE.into());
         }
@@ -83,10 +97,13 @@ pub(crate) fn answer(db: &Connection, thread: &str, id: &str, text: &str) -> Res
         if changed != 1 {
             return Err(UNAVAILABLE.into());
         }
-        if text == "@resend" {
-            let mut info: Value = serde_json::from_str(&options).map_err(|_| UNAVAILABLE)?;
+        if text == action {
             let opts = serde_json::from_value(info["resume"].take()).map_err(|_| UNAVAILABLE)?;
-            let prompt = "로그인 화면에서 인증번호 재전송을 한 번 요청한 뒤 ask_code로 새 인증번호 카드를 열어 주세요. 결제나 송금은 승인하지 않습니다.";
+            let prompt = if secret {
+                "같은 입력칸을 확인하고 ask_secret으로 일회용 입력 카드를 다시 열어 주세요."
+            } else {
+                "인증번호 재전송을 한 번 요청한 뒤 ask_secret으로 새 인증번호 카드를 열어 주세요. 결제나 송금은 승인하지 않습니다."
+            };
             crate::workspace::model::followups::add(db, thread, prompt, opts)?;
         }
         return Ok(json!({"state":"expired"}));
@@ -95,24 +112,35 @@ pub(crate) fn answer(db: &Connection, thread: &str, id: &str, text: &str) -> Res
     let code = if text == "@cancel" {
         None
     } else {
-        let code = Zeroizing::new(
-            text.chars()
-                .filter(|c| !c.is_whitespace() && *c != '-')
-                .collect::<String>(),
-        );
-        if !(4..=12).contains(&code.len())
-            || entry.length.is_some_and(|n| n != code.len())
-            || !code.bytes().all(|b| b.is_ascii_alphanumeric())
-        {
+        let raw = if !entry.secret && !text.starts_with('[') && entry.lengths.len() == 1 {
+            vec![text.to_owned()]
+        } else {
+            serde_json::from_str::<Vec<String>>(text).map_err(|_| INVALID)?
+        };
+        let mut values: Vec<_> = raw.into_iter().map(Zeroizing::new).collect();
+        if values.len() != entry.lengths.len() {
             return Err(INVALID.into());
         }
-        Some(code)
+        for (value, length) in values.iter_mut().zip(&entry.lengths) {
+            if !entry.secret {
+                value.retain(|c| !c.is_whitespace() && c != '-');
+            }
+            let n = value.chars().count();
+            if !(1..=200).contains(&n)
+                || length.is_some_and(|len| len != n)
+                || value.chars().any(char::is_control)
+            {
+                return Err(INVALID.into());
+            }
+        }
+        Some(values)
     };
     let pending = waiting.remove(id).ok_or(UNAVAILABLE)?;
     pending.sender.send(code).map_err(|_| UNAVAILABLE)?;
     Ok(json!({"state":"received"}))
 }
 
+#[cfg(test)]
 pub(crate) fn wait(
     ctx: &Context,
     id: &str,
@@ -122,13 +150,38 @@ pub(crate) fn wait(
     ttl: u64,
     finish: impl FnOnce(Option<&str>) -> bool,
 ) -> Result<Value> {
+    wait_fields(
+        ctx,
+        id,
+        title,
+        json!({"address":address,"kind":"code","fields":[{"name":"code","label":"Code","length":length}]}),
+        ttl,
+        |values| finish(values.map(|v| v[0].as_str())),
+    )
+}
+pub(crate) fn wait_fields(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    mut card: Value,
+    ttl: u64,
+    finish: impl FnOnce(Option<&[Zeroizing<String>]>) -> bool,
+) -> Result<Value> {
     let (tx, rx) = mpsc::channel();
+    let secret = card["kind"] == "secret";
+    let lengths = card["fields"]
+        .as_array()
+        .ok_or(INVALID)?
+        .iter()
+        .map(|f| f["length"].as_u64().map(|v| v as usize))
+        .collect();
     let until = Instant::now() + Duration::from_secs(ttl);
     let mut resume = ctx.options.clone();
     resume.attachments.clear();
     let expires_at = Utc::now().timestamp_millis() + ttl as i64 * 1000;
+    card["expiresAt"] = json!(expires_at);
     let meta = json!({
-        "code": {"address":address, "expiresAt":expires_at, "length":length},
+        "code": card,
         "resume":resume
     });
     let run: String = ctx
@@ -152,7 +205,8 @@ pub(crate) fn wait(
         id.into(),
         Pending {
             until,
-            length,
+            lengths,
+            secret,
             sender: tx,
         },
     );
@@ -165,7 +219,7 @@ pub(crate) fn wait(
     if !matches!(result, Ok(1)) {
         PENDING.lock().map_err(|_| UNAVAILABLE)?.remove(id);
         finish(None);
-        return Err("인증번호 요청을 열 수 없어요. 기존 카드가 있는지 확인하세요.".into());
+        return Err("입력 요청을 열 수 없어요. 기존 카드가 있는지 확인하세요.".into());
     }
     crate::jobs::awaiting_user(&run, true);
     (ctx.notify)(Effect::Routines);
@@ -190,7 +244,7 @@ pub(crate) fn wait(
                     finish(None);
                     break "cancelled";
                 }
-                break if finish(Some(value.as_str())) {
+                break if finish(Some(&value)) {
                     "filled"
                 } else {
                     "changed"
@@ -225,28 +279,17 @@ pub(crate) fn wait(
 }
 
 fn safe_label(text: &str) -> bool {
-    let text = text.trim().to_lowercase();
-    !text.is_empty()
-        && text.len() <= 96
-        && !text.chars().any(char::is_control)
-        && ![
-            "password",
-            "recovery",
-            "backup",
-            "card number",
-            "credit",
-            "payment",
-            "transfer",
-            "비밀번호",
-            "복구",
-            "백업",
-            "카드",
-            "결제",
-            "송금",
-            "이체",
-        ]
-        .iter()
-        .any(|s| text.contains(s))
+    !text.trim().is_empty() && text.chars().count() <= 96 && !text.chars().any(char::is_control)
+}
+
+pub(crate) fn wipe(args: &mut Value) {
+    if let Some(values) = args.get_mut("values").and_then(Value::as_array_mut) {
+        for value in values {
+            if let Value::String(value) = value {
+                zeroize::Zeroize::zeroize(value);
+            }
+        }
+    }
 }
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
@@ -254,21 +297,29 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         return Err("읽기 전용 대화에서는 로그인할 수 없어요.".into());
     }
     let request: Request = serde_json::from_value(args.clone()).map_err(|_| INVALID)?;
-    if !safe_label(&request.service)
-        || !safe_label(&request.destination)
-        || request.length.is_some_and(|n| !(4..=12).contains(&n))
+    let mut names = std::collections::HashSet::new();
+    let invalid_length = |length: Option<usize>| length.is_some_and(|n| !(1..=200).contains(&n));
+    let invalid_fields = request.fields.len() > 20
+        || request.fields.iter().any(|f| {
+            !safe_label(&f.name)
+                || !names.insert(&f.name)
+                || f.selector.trim().is_empty()
+                || invalid_length(f.length)
+        });
+    if invalid_fields
+        || !matches!(request.kind.as_str(), "code" | "secret")
+        || !safe_label(&request.service)
+        || !safe_label(&request.name)
+        || invalid_length(request.length)
     {
         return Err(INVALID.into());
     }
     let org = super::organization(ctx.root, scope, &json!({"org":request.org}))?;
     let ttl = request.ttl_seconds.unwrap_or(300).clamp(1, 900);
     let ticket = format!("login-code:{}", Uuid::new_v4());
-    let title = format!(
-        "{} ({}) 인증번호",
-        request.service.trim(),
-        request.destination.trim()
-    );
-    let mut send: Box<dyn FnMut(Value) -> Result<Value> + '_> = match request.target {
+    let title = format!("{} · {}", request.service.trim(), request.name.trim());
+    let vault_org = org.clone();
+    let send: Box<dyn FnMut(Value) -> Result<Value> + '_> = match &request.target {
         Target::Chrome {
             tab_id,
             profile_id,
@@ -298,38 +349,55 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
                 });
                 request["args"] = args;
                 let result = crate::chrome::engine::run(&org, &request);
-                if let Value::String(code) = &mut request["args"]["code"] {
-                    zeroize::Zeroize::zeroize(code);
-                }
+                wipe(&mut request["args"]);
                 result
             })
         }
         Target::Browser { tab_id, selector } => Box::new(move |mut args| {
             args["selector"] = json!(selector);
-            crate::browser::login_code(&org, tab_id, args)
+            crate::browser::login_code(&org, *tab_id, args)
         }),
         Target::Terminal { id } => {
-            if !scope.project {
+            if !scope.project || !request.fields.is_empty() {
                 return Err(INVALID.into());
             }
             let terminals = Terminals::shared();
             let target = terminals
-                .code_target(&id, &scope.space, ctx.thread)
+                .code_target(id, &scope.space, ctx.thread)
                 .map_err(|_| UNAVAILABLE)?;
-            return wait(
-                ctx,
-                &ticket,
-                &title,
-                "터미널",
-                request.length,
-                ttl,
-                |value| value.is_some_and(|code| terminals.fill_code(&id, &target, code).is_ok()),
-            );
+            let card = json!({"address":"터미널","kind":request.kind,"fields":[{"name":request.name,"label":target.prompt,"length":request.length}]});
+            return wait_fields(ctx, &ticket, &title, card, ttl, |values| {
+                values.is_some_and(|v| {
+                    terminals
+                        .fill_secret(id, &target, &v[0], request.kind == "code")
+                        .is_ok()
+                })
+            });
         }
     };
-    let ready =
-        send(json!({"ticket":ticket,"action":"code_prepare","ttl":ttl,"length":request.length}))
-            .map_err(|_| UNAVAILABLE)?;
+    browser(ctx, &vault_org, &request, &ticket, &title, ttl, send)
+}
+
+pub(super) fn browser(
+    ctx: &Context,
+    org: &str,
+    request: &Request,
+    ticket: &str,
+    title: &str,
+    ttl: u64,
+    mut send: impl FnMut(Value) -> Result<Value>,
+) -> Result<Value> {
+    let mut prepare = json!({"ticket":ticket,"action":"code_prepare","ttl":ttl,"length":request.length,"kind":request.kind});
+    if !request.fields.is_empty() {
+        prepare["fields"] = json!(request.fields);
+    }
+    let ready = send(prepare).map_err(|_| UNAVAILABLE)?;
+    if ready["status"] == "iframe" {
+        return Err(
+            "다른 페이지가 삽입된 입력칸은 주소를 확인할 수 없어요. 사이트에서 직접 입력해 주세요."
+                .into(),
+        );
+    }
     if ready["status"] != "ready" {
         return Err(UNAVAILABLE.into());
     }
@@ -337,17 +405,42 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         .as_str()
         .filter(|url| url.starts_with("https://"))
         .ok_or(UNAVAILABLE)?;
-    let length = ready["length"]
-        .as_u64()
-        .map(|v| v as usize)
-        .or(request.length);
-    wait(ctx, &ticket, &title, address, length, ttl, |value| {
-        let action = if value.is_some() {
-            "code_fill"
-        } else {
-            "code_cancel"
-        };
-        send(json!({"ticket":ticket,"action":action,"code":value}))
-            .is_ok_and(|v| v["status"] == "filled")
+    let fields = ready["fields"]
+        .as_array()
+        .filter(|f| f.len() == request.fields.len().max(1))
+        .ok_or(UNAVAILABLE)?;
+    if request.kind == "secret"
+        && fields.iter().any(|f| f["password"] == true)
+        && crate::browser::login::labels(ctx.root, org, address)?
+            .as_array()
+            .is_some_and(|l| !l.is_empty())
+    {
+        send(json!({"ticket":ticket,"action":"code_cancel"})).map_err(|_| UNAVAILABLE)?;
+        return Err("이 사이트에는 저장된 계정이 있어요. 먼저 login_accounts와 login_fill로 금고 로그인을 사용하세요.".into());
+    }
+    let fields: Vec<_> = fields
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let name = request
+                .fields
+                .get(i)
+                .map_or(&request.name, |spec| &spec.name);
+            json!({"name":name,"label":f["label"],"length":f["length"]})
+        })
+        .collect();
+    let card = json!({"address":address,"kind":request.kind,"fields":fields});
+    wait_fields(ctx, ticket, title, card, ttl, |values| {
+        let mut args = json!({"ticket":ticket,"action":"code_cancel"});
+        if let Some(values) = values {
+            args["action"] = json!("code_fill");
+            args["values"] = Value::Array(
+                values
+                    .iter()
+                    .map(|v| Value::String(v.to_string()))
+                    .collect(),
+            );
+        }
+        send(args).is_ok_and(|v| v["status"] == "filled")
     })
 }

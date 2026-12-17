@@ -20,7 +20,13 @@ export type Memory = {
   updatedAt: string;
 };
 export type Approval = {
-  code?: { address: string; length?: number | null; expiresAt: number };
+  code?: {
+    address: string;
+    length?: number | null;
+    expiresAt: number;
+    kind?: "secret" | "code";
+    fields?: { name: string; label: string; length?: number | null }[];
+  };
   id: string;
   kind: string;
   title: string;

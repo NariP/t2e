@@ -100,8 +100,8 @@ impl Worker {
         request["id"] = json!(id);
         let mut line =
             zeroize::Zeroizing::new(serde_json::to_vec(&request).map_err(|e| e.to_string())?);
-        if let Some(Value::String(code)) = request.pointer_mut("/args/code") {
-            zeroize::Zeroize::zeroize(code);
+        if let Some(args) = request.get_mut("args") {
+            crate::workspace::tools::login_code::wipe(args);
         }
         if line.len() > 1_000_000 {
             return Err("브라우저 요청이 너무 커요. 단계를 나눠 주세요.".into());

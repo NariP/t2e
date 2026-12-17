@@ -16,7 +16,7 @@ import {ApprovalCard} from "./components/approval-card";
 const root=createRoot(document.querySelector("#root"));
 window.IS_REACT_ACT_ENVIRONMENT=true;
 window.sent=[];
-window.draw=(id,expiresAt)=>act(async()=>root.render(<ApprovalCard key={id} approval={{id,kind:"loginCode",title:"Example (문자) 인증번호",details:"",code:{address:"https://fixture.test",length:6,expiresAt}}} onAnswer={async(allow,a)=>window.sent.push([allow,a])}/>));
+window.draw=(id,expiresAt,extra={})=>act(async()=>root.render(<ApprovalCard key={id} approval={{id,kind:"loginCode",title:"Example (문자) 인증번호",details:"",code:{address:"https://fixture.test",length:6,expiresAt,...extra}}} onAnswer={async(allow,a)=>window.sent.push([allow,a])}/>));
 window.act=act;
 `,
     },
@@ -72,4 +72,33 @@ window.act=act;
       .click(),
   );
   assert.equal(w.sent[2][1].loginCode, "@resend");
+  const fields = [
+    { name: "앞자리", label: "본인확인 앞" },
+    { name: "뒷자리", label: "본인확인 뒤" },
+  ];
+  await w.draw("four", Date.now() + 30000, { kind: "secret", fields });
+  for (const { name, label } of fields) {
+    assert.ok(doc.body.textContent.includes(name));
+    assert.ok(doc.body.textContent.includes(label));
+  }
+  const inputs = Array.from(doc.querySelectorAll(".login-code-card input"));
+  assert.equal(inputs.length, 2);
+  assert.ok(inputs.every((e) => e.type === "password" && e.autocomplete === "off"));
+  const values = ["  $&! - 한 ", "@cancel"];
+  inputs.forEach((e, i) => {
+    e.value = values[i];
+  });
+  await w.act(async () =>
+    inputs[1].dispatchEvent(new w.KeyboardEvent("keydown", { bubbles: true, key: "Enter" })),
+  );
+  assert.equal(w.sent[3][1].loginCode, JSON.stringify(values));
+  assert.ok(inputs.every((e) => !e.value));
+  await w.draw("five", Date.now() - 1, { kind: "secret", fields });
+  assert.doesNotMatch(doc.body.textContent, /새 인증번호 요청/);
+  await w.act(async () =>
+    Array.from(doc.querySelectorAll("button"))
+      .find((e) => e.textContent.includes("다시 입력"))
+      .click(),
+  );
+  assert.equal(w.sent[4][1].loginCode, "@retry");
 });

@@ -1487,7 +1487,7 @@ fn login_code_fake_runner_receives_only_status_and_no_record_contains_the_value(
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let tool = json!({"type":"app_tool","id":"challenge","action":"ask_code","args":{"service":"Example","destination":"문자","length":6,"ttlSeconds":6,"target":{"kind":"terminal","id":id}}});
+    let tool = json!({"type":"app_tool","id":"challenge","action":"ask_secret","args":{"service":"Example","kind":"code","name":"문자","length":6,"ttlSeconds":6,"target":{"kind":"terminal","id":id}}});
     let cmd = fake(
         out.path(),
         &format!(

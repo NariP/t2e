@@ -1196,14 +1196,16 @@ async fn login_code_phone_only_a_writable_device_can_answer_and_only_status_is_r
             notify: &notify,
             read_only: false,
         };
-        login_code::wait(
+        let card = json!({"kind":"secret","address":"https://fixture.test","fields":[{"name":"앞","label":"First"},{"name":"뒤","label":"Last"}]});
+        login_code::wait_fields(
             &ctx,
             "login-code:phone",
-            "Example (문자) 인증번호",
-            "https://fixture.test",
-            Some(6),
-            5,
-            |code| code == Some("7Q4X19"),
+            "Example · 본인 확인",
+            card,
+            10,
+            |values| {
+                values.is_some_and(|v| v.len() == 2 && *v[0] == " 7Q4X19!" && *v[1] == "A-@$&")
+            },
         )
         .unwrap()
     });
@@ -1212,7 +1214,9 @@ async fn login_code_phone_only_a_writable_device_can_answer_and_only_status_is_r
     let card = &snapshot["sessions"][0]["approvals"][0];
     assert_eq!(card["kind"], "loginCode");
     assert_eq!(card["code"]["address"], "https://fixture.test");
-    let args = json!({"sessionId":"conversation","approvalId":card["id"],"allow":true,"answers":{"loginCode":"7Q4X19"}});
+    assert_eq!(card["code"]["fields"][1]["label"], "Last");
+    let private = json!([" 7Q4X19!", "A-@$&"]).to_string();
+    let args = json!({"sessionId":"conversation","approvalId":card["id"],"allow":true,"answers":{"loginCode":private}});
     rpc(&router, &reader, "answer_work", args.clone(), 403).await;
     let response = rpc(&router, &writer, "answer_work", args, 200).await;
     assert!(!response.to_string().contains("7Q4X19"));

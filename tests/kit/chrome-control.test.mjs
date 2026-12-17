@@ -318,7 +318,10 @@ test(
     const url = "https://fixture.test/login";
     try {
       await tab.route(url, (r) =>
-        r.fulfill({ contentType: "text/html", body: '<input autocomplete="one-time-code">' }),
+        r.fulfill({
+          contentType: "text/html",
+          body: '<input autocomplete="one-time-code"><h1>Ready</h1>',
+        }),
       );
       await tab.goto(url);
       const { tabs } = await world.call("login", { action: "tabs" });
@@ -328,12 +331,25 @@ test(
       const target = { tabId, ticket: "fixture-paired", selector: "input" };
       const ready = await world.call("login", { ...target, action: "code_prepare" });
       assert.equal(ready.address, "https://fixture.test");
-      const result = await world.call("login", { ...target, action: "code_fill", code: "7Q4X19" });
+      const result = await world.call("login", {
+        ...target,
+        action: "code_fill",
+        values: ["7Q4X19"],
+      });
       assert.equal(result.status, "filled");
       assert.equal(await tab.locator("input").inputValue(), "7Q4X19");
+      await tab.locator("input").evaluate((e) => {
+        document.querySelector("h1").textContent = `Check ${e.value}`;
+      });
       const masked = await world.call("login", { action: "snapshot", tabId });
-      assert.equal(masked.masked, true);
-      assert.doesNotMatch(JSON.stringify([result, masked]), /7Q4X19/);
+      assert.ok(masked.revision);
+      const heading = await world.call("login", {
+        action: "read",
+        tabId,
+        steps: [{ op: "text", selector: "h1" }],
+      });
+      assert.equal(heading.results[0].text, "Check [REDACTED]");
+      assert.doesNotMatch(JSON.stringify([result, masked, heading]), /7Q4X19/);
     } finally {
       await tab.close();
     }
