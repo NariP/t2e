@@ -184,7 +184,7 @@ export function usePageLinks(
     if (target === "studio") {
       setPage("home");
       history.replaceState(history.state, "", "#today");
-      openPanel("create");
+      window.setTimeout(() => openPanel("create"), 0);
     } else if (target === "browser") openPanel("browser");
     else if (target === "today" || target === "home") setPage("home");
     else if (target === "connections") setPage("connections");

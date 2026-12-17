@@ -213,3 +213,15 @@ test("revisiting the project menu from before the first selection never opens an
   assert.equal(ui.all(".desk-pane").length, 1);
   assert.equal((await ui.composer()).value, "pending");
 });
+
+test("an old creative link opens the generation panel on Today from another page", async (t) => {
+  const app = await conversationApp(t);
+  const ui = dom(app.view);
+  const panel = () =>
+    ui.all('#workbench-panel [role="tab"]').some((tab) => tab.textContent.includes("생성 현황"));
+  ui.w.location.hash = "skills";
+  await until(() => app.view.doc.querySelector("main.page-skills"), "skills page");
+  ui.w.location.hash = "studio";
+  await until(() => app.view.doc.querySelector("main.page-home"), "Today");
+  await until(panel, "generation panel", 5000);
+});

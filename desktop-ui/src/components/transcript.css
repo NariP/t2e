@@ -20,10 +20,14 @@
   border-radius: 18px;
   background: var(--secondary);
 }
-:is(.virtual-message .work-message.user, .work-message.user[data-submitted-message]) .markdown > :first-child {
+:is(.virtual-message .work-message.user, .work-message.user[data-submitted-message])
+  .markdown
+  > :first-child {
   margin-top: 0;
 }
-:is(.virtual-message .work-message.user, .work-message.user[data-submitted-message]) .markdown > :last-child {
+:is(.virtual-message .work-message.user, .work-message.user[data-submitted-message])
+  .markdown
+  > :last-child {
   margin-bottom: 0;
 }
 .virtual-message .work-message.assistant > strong {

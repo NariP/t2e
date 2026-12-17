@@ -312,7 +312,7 @@ function DesktopApp() {
   signals.navigate.useOn((id) => {
     if (id === "studio") {
       navigate("home");
-      openPanel("create");
+      window.setTimeout(() => openPanel("create"), 0);
       return;
     }
     if (nav.some((n) => n.id === id)) navigate(id as Page);
