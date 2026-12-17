@@ -154,6 +154,9 @@ export function ProjectDesk(route: ProjectRoute) {
       d.tabs.some((t) => t.id === visibleTabId) ? fn(layout.select(d, visibleTabId)) : d,
     );
   }
+  function closeActive() {
+    if (!closesPanel()) mutateVisibleTab(layout.closePane);
+  }
   useWindowEvent("keydown", (e) => {
     if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.isComposing || e.repeat) return;
     if (e.key.toLowerCase() === "d") {
@@ -164,9 +167,6 @@ export function ProjectDesk(route: ProjectRoute) {
       closeActive();
     }
   });
-  function closeActive() {
-    if (!closesPanel()) mutateVisibleTab(layout.closePane);
-  }
   signals.closeActiveTab.useOn(closeActive);
   function identity(id: string, change: Partial<layout.Pane>) {
     const value = change.projectId
