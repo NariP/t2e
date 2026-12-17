@@ -255,8 +255,7 @@ pub(crate) fn record_app(
     raw: &str,
     at: i64,
 ) -> Result<()> {
-    let tx =
-        rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
+    let tx = crate::workspace::model::completion_transaction(db, "실행 사용량을")?;
     runner.adapter().record_receipt(&tx, model, raw, at)?;
     tx.commit().map_err(err)
 }

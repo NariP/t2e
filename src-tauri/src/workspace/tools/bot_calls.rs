@@ -197,7 +197,7 @@ fn soul_diff(before: &str, after: &str) -> String {
 }
 
 fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
-    use super::bots::{install_profiles, notices, revision, Profile};
+    use super::bots::{notices, revision, Profile};
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     let (bot, org) = calls::remembering_bot(&tx, thread)?
@@ -205,7 +205,6 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     if args["id"].as_str() != Some(bot.as_str()) {
         return Err(format!("id must be this conversation's bot ({bot})."));
     }
-    install_profiles(&tx)?;
     if let Some(id) = args.get("acknowledge") {
         own_bot(&tx, thread, args)?;
         user_turn(&tx, thread)?;

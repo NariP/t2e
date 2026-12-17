@@ -28,13 +28,31 @@ pub(crate) fn connect(
     path: &str,
     imported: Option<&str>,
 ) -> Result<Value> {
-    let org = required(org, 256)?;
+    let folder = validate_folder(path)?;
+    let tx =
+        rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(error)?;
+    let connected = connect_folder(&tx, org, &folder, imported)?;
+    tx.commit().map_err(error)?;
+    Ok(connected)
+}
+
+pub(super) fn validate_folder(path: &str) -> Result<PathBuf> {
     let folder = PathBuf::from(path.trim())
         .canonicalize()
         .map_err(|_| "Choose an existing folder.")?;
     if !folder.is_dir() {
         return Err("Choose a folder.".into());
     }
+    Ok(folder)
+}
+
+pub(crate) fn connect_folder(
+    db: &Connection,
+    org: &str,
+    folder: &std::path::Path,
+    imported: Option<&str>,
+) -> Result<Value> {
+    let org = required(org, 256)?;
     let name = folder
         .file_name()
         .and_then(|n| n.to_str())
