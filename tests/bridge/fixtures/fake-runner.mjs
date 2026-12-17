@@ -196,7 +196,22 @@ async function gemini() {
     },
   });
   if (process.env.FAKE_DENY && !argv.join(" ").includes("command(make film)")) {
+    step({
+      step_type: "tool",
+      step_index: 9,
+      state: "ACTIVE",
+      tool_info: { parameters: { CommandLine: "serve in background" } },
+    });
     tool("ACTIVE");
+    step({
+      step_type: "tool",
+      step_index: 1,
+      state: "ERROR",
+      tool_info: {
+        parameters: { CommandLine: "make film" },
+        error: { message: "permission check failed: user denied permission to run command" },
+      },
+    });
     process.stderr.write(
       'no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.',
     );
