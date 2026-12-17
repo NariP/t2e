@@ -1256,8 +1256,8 @@ pub(super) fn wake(db: &mut Connection, time: i64) -> Result<usize> {
         };
         kit::finish(&record, &job, State::Succeeded, json!({"wake":content}), 0)?;
         tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![job.scope, content],
+            "INSERT INTO messages(thread,role,body,internal,request) VALUES(?1,'system',?2,EXISTS(SELECT 1 FROM wait_resumes WHERE job=?3),?3)",
+            params![job.scope, content, id],
         )
         .map_err(err)?;
         super::resume::queue(&tx, &id, &job.scope, &content)?;

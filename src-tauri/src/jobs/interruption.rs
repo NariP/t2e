@@ -39,12 +39,14 @@ pub(crate) fn finish(tx: &Connection, thread: &str, request: &str) -> Result<boo
             0,
         )?;
     }
-    tx.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-        params![thread, NOTICE],
-    )
-    .map_err(err)?;
     let original = model::decisions::root_request(tx, thread, request)?;
+    if !crate::today::bots::autonomy::results::is_report(tx, &original)? {
+        tx.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
+            params![thread, NOTICE],
+        )
+        .map_err(err)?;
+    }
     crate::today::bots::autonomy::settle(tx, &original, "failed", false)?;
     model::relay::report(tx, thread, &original, REASON, "failed")?;
     model::delegation::report(tx, thread, &original, REASON, "failed")?;

@@ -8,7 +8,7 @@ pub(super) fn user_message(db: &Connection, thread: &str) -> Result<(i64, String
         bot_calls::current_request(db, thread)?.ok_or("A direct user request is required.")?;
     let client = followups::client_request(db, thread, &root)?;
     db.query_row("SELECT m.id,m.body FROM messages m
-        WHERE m.thread=?1 AND m.role='user' AND m.request=?3
+        WHERE m.thread=?1 AND m.internal=0 AND m.role='user' AND m.request=?3
         AND NOT EXISTS(SELECT 1 FROM bot_auto WHERE id=?2)
         AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=?2)
         AND NOT EXISTS(SELECT 1 FROM conversation_mail WHERE queue_request=?2)

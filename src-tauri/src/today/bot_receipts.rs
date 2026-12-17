@@ -45,7 +45,7 @@ pub(super) fn record(
     .map_err(err)?;
     if !watched(db, parent, child, key)? {
         db.execute(
-            "INSERT OR IGNORE INTO bot_receipts VALUES(?,?,?,?,?,substr(?,1,1200),unixepoch()+5)",
+            "INSERT OR IGNORE INTO bot_receipts VALUES(?,?,?,?,?,?,unixepoch()+5)",
             params![parent, child, key, status, phase, body],
         )
         .map_err(err)?;
@@ -99,13 +99,15 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
     if crate::today::dialogue::privacy(root, &org)?.contains(&bot) {
         return Ok(());
     }
-    let mut stmt=db.prepare("SELECT r.child,r.request,r.status,r.phase,r.body,c.space,c.title FROM bot_receipts r
+    let mut stmt=db.prepare("SELECT r.child,r.request,r.status,r.phase,
+        CASE WHEN r.status='waiting' THEN (SELECT prompt FROM thread_decisions WHERE thread=r.child AND root=r.request AND state='pending' LIMIT 1) ELSE r.body END,c.space,c.title FROM bot_receipts r
         JOIN threads c ON c.id=r.child JOIN spaces s ON s.id=c.space AND s.connected=1 AND s.org=?1
         JOIN threads p ON p.id=r.parent AND p.space=?2
         WHERE r.status<>'waiting' OR (r.due<=?3 AND EXISTS(SELECT 1 FROM thread_decisions WHERE root=r.request AND thread=r.child AND state='pending'))
         ORDER BY r.rowid").map_err(err)?;
     let mut rows = stmt.query(params![org, bot, now]).map_err(err)?;
     let mut lines = Vec::new();
+    let mut originals = Vec::new();
     let mut project = String::new();
     let mut phase = "review";
     let mut choose = false;
@@ -117,9 +119,6 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
         let body: String = row.get(4).map_err(err)?;
         let space: String = row.get(5).map_err(err)?;
         let title: String = row.get(6).map_err(err)?;
-        if quiet && status != "waiting" {
-            continue;
-        }
         if !covers(db, &bot, &org, &space)? || watched(db, parent, &child, &key)? {
             continue;
         }
@@ -138,7 +137,21 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
         if project.is_empty() {
             project = space.clone();
         }
-        lines.push(format!("{label} · {title} ({space}, {child})\n{body}"));
+        let branch = if status == "done" {
+            project_git::active_branch(db, &child).ok().flatten()
+        } else {
+            None
+        };
+        let handoff = branch
+            .as_ref()
+            .map(|b| format!("\nWorktree branch: {b} (ready for review and user-approved merge)"))
+            .unwrap_or_default();
+        let excerpt: String = body.chars().take(1200).collect();
+        lines.push(format!(
+            "{label} · {title} ({space}, {child})\n{excerpt}{handoff}"
+        ));
+        originals
+            .push(json!({"title":title,"body":body,"branch":branch,"child":child,"status":label}));
     }
     if lines.is_empty() {
         return Ok(());
@@ -146,7 +159,7 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
     if quiet {
         db.execute(
             "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![parent, lines.join("\n")],
+            params![parent, results::fallback(&originals)],
         )
         .map_err(err)?;
         return Ok(());
@@ -163,5 +176,10 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
     );
     let id = uuid::Uuid::new_v4().to_string();
     db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target) VALUES(?1,?1,?2,?3,?4,?5,?6,?7,'','ready',?3)",params![id,bot,parent,project,kind,phase,text]).map_err(err)?;
+    db.execute(
+        "INSERT INTO bot_report_batches(request,items) VALUES(?,?)",
+        params![id, Value::Array(originals).to_string()],
+    )
+    .map_err(err)?;
     Ok(())
 }

@@ -730,14 +730,24 @@ fn bot_run_isolates_only_build_and_reuses_the_original_delegation() {
         })
         .unwrap();
     assert_eq!(draft, "");
-    let report: String =
-        f.db.query_row(
-            "SELECT body FROM messages WHERE thread='chat' ORDER BY id DESC LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(report.contains(&format!("Worktree branch: {branch}")));
+    let report = autonomy::claim(&mut f.db).unwrap().unwrap();
+    assert!(report
+        .turn
+        .text
+        .contains(&format!("Worktree branch: {branch}")));
+    model::turn(&mut f.db, &report.turn, |_| Ok("Summary".into())).unwrap();
+    let page = model::feed::page(&f.db, "chat", None, None, None).unwrap();
+    let summary = page["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(summary["reports"][0]["body"], "Verified");
+    let result = call(
+        &f.db,
+        "chat",
+        "conversation_history",
+        json!({"reportMessage":summary["id"],"reportIndex":0}),
+    );
+    assert_eq!(result["text"], "Verified", "{result}");
+    let history = call(&f.db, "chat", "conversation_history", json!({}));
+    assert!(!history.to_string().contains("Verified"));
 }
 
 #[test]

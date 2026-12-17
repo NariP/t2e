@@ -96,10 +96,13 @@ test("a handed task that cannot start frees its place at once, and stopping a ta
     "released tasks finish",
   );
   await until(
-    async () =>
-      (await replies()).filter((m) => m.text.startsWith("done\nFixture long run")).length === 3,
+    async () => (await tasks()).filter((task) => task.detail === "done").length === 3,
     "finished tasks report to the bot chat",
   );
+  assert.ok(await app.backend.invoke("fixture_bot_tick", { reply: "Batch summary", tools: [] }));
+  const batch = (await replies()).filter((m) => m.text === "Batch summary");
+  assert.equal(batch.length, 1);
+  assert.equal(batch[0].reports.filter((r) => r.title.startsWith("Fixture long run")).length, 3);
   assert.equal((await task("Fixture long run two")).detail, "cancelled");
   assert.ok(!(await replies()).some((m) => m.text.includes("Fixture long run two")));
   await until(
