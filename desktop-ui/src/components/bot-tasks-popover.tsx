@@ -12,13 +12,14 @@ export function BotTasksPopover({
   } = useBotTaskRows(data);
   const count = warn + running + waiting;
   const items: StripItem[] = [];
-  if (data.bot && count) {
+  if (data.bot) {
     const counts = [
       { label: "진행", count: running },
       { label: "대기", count: waiting },
       { label: "확인 필요", count: warn },
     ].filter((row) => row.count);
-    const summary = counts.map((row) => `${row.label} ${row.count}`).join(", ");
+    const summary =
+      counts.map((row) => `${row.label} ${row.count}`).join(", ") || "진행 중인 task 없음";
     items.push({
       name: "task",
       counts,

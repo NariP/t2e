@@ -156,7 +156,7 @@ test("the button opens the live board despite the stored hide setting and closes
   assert.equal(view.w.target, "bot");
 });
 
-test("history alone hides the task trigger and large open counts are capped", async (t) => {
+test("history alone keeps the task button without a badge and large open counts are capped", async (t) => {
   const view = await taskButton(t);
   view.render(Array.from({ length: 101 }, () => ({ status: "queued" })));
   await view.find(
@@ -164,7 +164,11 @@ test("history alone hides the task trigger and large open counts are capped", as
     "large count",
   );
   view.render([{ status: "completed" }]);
-  await view.find(() => !view.doc.querySelector(".composer-strip"), "no open tasks");
+  const quiet = await view.find(
+    () => view.doc.querySelector('button[aria-label="task, 진행 중인 task 없음"]'),
+    "quiet task button",
+  );
+  assert.ok(!quiet.querySelector(".count-badge"));
 });
 
 test("a task message shows one summary, no task rows, and opens the full board", async (t) => {

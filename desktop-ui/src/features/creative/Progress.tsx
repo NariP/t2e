@@ -195,7 +195,7 @@ export function ConversationStrip({
         counts: parts(rows),
         triggerLabel: `제작, ${summary(rows)}`,
         badge: {
-          count: rows.filter((row) => row.state !== "failed").length,
+          count: rows.length,
           warning: rows.some((row) => phase(row) >= 2),
         },
         panelLabel: "제작 현황",

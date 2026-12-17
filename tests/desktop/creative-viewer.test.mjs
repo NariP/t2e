@@ -164,7 +164,7 @@ test("the active bot can ask for progress and sees only its own jobs first", asy
     () => view.doc.querySelector('button[aria-label="제작, 실패 1"]'),
     "unacknowledged failure",
   );
-  assert.ok(!failed.querySelector(".count-badge"));
+  assert.equal(failed.querySelector(".count-badge").dataset.tone, "warning");
   const h = ui(view);
   h.type(box, "지금 만드는 거 보여 줘");
   h.key(box, "Enter");
