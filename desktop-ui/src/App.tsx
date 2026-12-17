@@ -39,7 +39,6 @@ import { readStored, writeStored, writeStoredJson } from "@/lib/stored";
 import { useDocumentEvent, useWindowEvent } from "@/lib/use-event";
 import { usePetOpen } from "@/lib/use-pet-open";
 import { workspaceStore } from "@/lib/workspace-store";
-import { ConnectionGuideLabel } from "./components/connection-guide";
 import { Timed } from "./components/render-probe";
 import { Pressable } from "./components/ui/rows";
 import { MenuButton } from "./components/ui/rows";
@@ -68,8 +67,6 @@ import {
   Puzzle,
   Search,
   Settings,
-  Settings2,
-  Smartphone,
   X,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
@@ -673,27 +670,9 @@ export default function App() {
                   sideOffset={6}
                   collisionPadding={8}
                 >
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      navigate("connections");
-                      setSettingsTab("remote");
-                    }}
-                  >
-                    <Smartphone />
-                    <span>원격 연결</span>
-                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => openPanel("agents")}>
                     <AudioLines />
                     <span>실행 현황</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      navigate("connections");
-                      setSettingsTab("addons");
-                    }}
-                  >
-                    <Puzzle />
-                    <span>애드온</span>
                   </DropdownMenuItem>
                   {headerItems
                     .filter((item) => item.placement === "menu")
@@ -703,16 +682,6 @@ export default function App() {
                         <span>{item.title}</span>
                       </DropdownMenuItem>
                     ))}
-                  <DropdownMenuItem onSelect={() => navigate("connections")}>
-                    <Settings />
-                    <span>연결 및 설정</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => signals.openGuide.send()}>
-                    <Settings2 />
-                    <span>
-                      <ConnectionGuideLabel />
-                    </span>
-                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>

@@ -87,6 +87,33 @@ const trigger = (view, label) =>
     label,
   );
 
+test("settings opened from chat can reopen the completed guide in the saved language", async (t) => {
+  const app = await openApp(t, { language: "ko", visible: true });
+  const { view } = app;
+  const request = "설정 열어줘";
+  await writeFile(
+    join(app.root, "fixture-runner-tools.json"),
+    JSON.stringify({ [request]: [{ action: "open_panel", args: { panel: "settings" } }] }),
+  );
+  await send(view, request);
+  const settings = await view.find(
+    () => view.doc.querySelector("#workbench-panel .settings-panel"),
+    "settings opened in the conversation",
+  );
+  assert.ok(!view.doc.querySelector(".connection-guide"));
+  const guide = await view.button("티투이 연결 가이드");
+  assert.ok(settings.contains(guide));
+  guide.click();
+  const dialog = await view.find(
+    () => view.doc.querySelector('[role="dialog"].connection-guide'),
+    "reopened guide",
+  );
+  assert.equal(dialog.lang, "ko");
+  await view.click("닫기");
+  await view.find(() => !view.doc.contains(dialog), "guide closed");
+  assert.ok(view.doc.contains(settings));
+});
+
 test("chat reports every user setting, changes each one, and the settings screen and a reopened app show the saved values", async (t) => {
   const app = await openApp(t, { language: "ko", visible: true });
   await writeFile(
