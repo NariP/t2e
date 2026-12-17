@@ -11,7 +11,7 @@ const keptKeys = 400;
 const active = new Set(["running", "waiting", "queued"]);
 const unfinished = new Set(["failed", "stopped"]);
 
-export const isLive = (message: Messages[number]) => message.id.startsWith("live:");
+export const isLiveId = (id: string) => String(id).startsWith("live:");
 export const rowKey = (message: Messages[number]) => liveKeys.get(message.id) ?? message.id;
 
 function upsert(base: Messages, changes: Messages) {
@@ -54,7 +54,7 @@ export function visibleMessages(session: Session, live: ReplyUpdate | null) {
   if (!live || live.sessionId !== session.id || live.runId !== session.runId)
     return session.messages;
   const saved = savedReply(session.messages, live.runId);
-  const draft = live.messages.find(isLive);
+  const draft = live.messages.find((m) => isLiveId(m.id));
   if (saved && draft) {
     keepPlace(saved.id, draft.id);
     return session.messages;

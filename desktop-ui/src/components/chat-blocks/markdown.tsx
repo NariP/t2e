@@ -3,6 +3,7 @@ import { attemptSync } from "@/lib/attempt";
 import { blockLanguage } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
 import { mediaReference, writtenMedia } from "@/lib/creative-media";
+import { isLiveId } from "@/lib/live-reply";
 import { Children, Component, type ReactNode, isValidElement, useCallback, useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -175,7 +176,7 @@ export function ChatMarkdown({
       <ReactMarkdown urlTransform={linkUrl} remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>
-      {assistant && !messageId.startsWith("live:") && (
+      {assistant && !isLiveId(messageId) && (
         <MediaGallery text={text} projectId={projectId} sessionId={sessionId} />
       )}
     </>
