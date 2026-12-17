@@ -1,4 +1,5 @@
 import { useAutoGrow } from "@/lib/use-auto-grow";
+import { useHeldSubmit } from "@/lib/use-held-submit";
 import type { Session } from "@/lib/workspace";
 import { ArrowUp, Plus, Square } from "lucide-react";
 import type { ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react";
@@ -160,11 +161,16 @@ export function ChatComposer({
   useAutoGrow(inputRef, draft);
   const hasDraft = !!value.trim() || attachment.files.length > 0;
   const blocked = !!readOnly || voiceActive || actions.busy || attachment.loading;
+  const holdSubmit = useHeldSubmit(actions.busy, value);
   const canDrop = !editor.editing && !ignoreDrop && !readOnly;
   function submit(form: HTMLFormElement) {
     if (voiceActive || readOnly) return;
     if (editor.editing) return void editor.save();
-    if (!hasDraft || blocked) return;
+    if (!hasDraft) return;
+    if (blocked) {
+      if (!attachment.loading) holdSubmit(form);
+      return;
+    }
     if (!actions.running && deferSend) return deferSend(form);
     onSend();
   }
