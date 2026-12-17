@@ -363,3 +363,47 @@ fn interrupted_conversations_are_recovered_independently_of_silent_live_work() {
         .unwrap();
     assert_eq!(notices, 4);
 }
+
+#[test]
+fn an_unconfirmed_review_does_not_resume_a_waiting_bot_as_a_success() {
+    let mut desk = desk();
+    let design = desk.task("plan");
+    let at = core::now();
+    core::park(
+        &mut desk.db,
+        "parent",
+        &WaitFor::Conversation { id: design.clone() },
+        Some(60),
+        &options(),
+        at,
+    )
+    .unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"fixture","tier":"design"}))
+        .unwrap();
+    let turn = Turn {
+        id: design.clone(),
+        request: "plan".into(),
+        text: "Plan".into(),
+    };
+    turn_with_options(&mut desk.db, &turn, &opts, |_| Ok("Finished design".into())).unwrap();
+    assert_eq!(core::wake(&mut desk.db, at + 1).unwrap(), 0);
+    let options =
+        serde_json::from_value(json!({"runner":"codex","model":"fixture","tier":"review"}))
+            .unwrap();
+    for _ in 0..2 {
+        let check=desk.db.query_row("SELECT review,active,text FROM bot_design_reviews JOIN bot_auto ON active=id WHERE design=?",[&design],|r|Ok(Turn{id:r.get(0)?,request:r.get(1)?,text:r.get(2)?})).unwrap();
+        turn_with_options(&mut desk.db, &check, &options, |_| Ok("No verdict".into())).unwrap();
+        assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 0);
+    }
+    assert_eq!(desk.reports(), 1);
+    assert_eq!(
+        desk.db
+            .query_row(
+                "SELECT count(*) FROM followups WHERE thread='parent'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+}

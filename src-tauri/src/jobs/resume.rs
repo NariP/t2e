@@ -171,7 +171,18 @@ pub(super) fn review_pending(db: &Connection, thread: &str) -> Result<bool> {
     if !exists(db, "bot_design_reviews")? {
         return Ok(false);
     }
-    db.query_row("SELECT EXISTS(SELECT 1 FROM bot_design_reviews WHERE design=? AND state IN ('checking','fixing'))",[thread],|r|r.get(0)).map_err(err)
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_design_reviews r WHERE r.design=? AND (
+            r.state IN ('checking','fixing') OR
+            (r.state IN ('unclear','decide') AND EXISTS(
+                SELECT 1 FROM tasks t JOIN messages card ON card.thread=t.parent AND card.request=r.active
+                WHERE t.child=r.design AND card.role='assistant' AND NOT EXISTS(
+                    SELECT 1 FROM messages m WHERE m.thread=r.design AND m.role='user' AND m.id>card.id
+                )
+            ))
+        ))",
+        [thread], |r|r.get(0),
+    ).map_err(err)
 }
 pub(super) fn conversation_result(db: &Connection, thread: &str) -> Result<Option<String>> {
     if review_pending(db, thread)? {

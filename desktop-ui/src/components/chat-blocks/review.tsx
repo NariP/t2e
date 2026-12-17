@@ -3,11 +3,12 @@ import { modelLabel } from "@/lib/model-tiers";
 import { z } from "zod";
 import { Button } from "../ui/button";
 import { ChatNext } from "./next";
+import type { Option } from "./next-actions";
 import "../bots.css";
 import { withKeys } from "@/lib/keys";
 
 export const reviewSchema = z.object({
-  verdict: z.enum(["pass", "fix"]),
+  verdict: z.enum(["pass", "fix", "unclear"]),
   summary: z.string().max(400).optional().default(""),
   issues: z
     .array(
@@ -25,17 +26,50 @@ export const reviewSchema = z.object({
 type Review = z.infer<typeof reviewSchema>;
 
 function reviewChip(review: Review) {
+  if (review.verdict === "unclear") return { tone: "warn", label: "점검 미확인" };
   if (review.verdict === "pass") return { tone: "ok", label: "통과" };
   if (review.state === "decide") return { tone: "err", label: "결정 필요" };
   return { tone: "warn", label: `고칠 것 ${review.issues.length}` };
 }
+function reviewChoices(review: Review): Option[] {
+  const stop: Option = {
+    type: "reply",
+    label: "여기서 멈추기",
+    prompt: `이 설계는 여기서 멈춰 줘. 구현은 맡기지 마. (설계 작업 ${review.design})`,
+  };
+  if (review.verdict === "unclear" && review.state === "unclear") {
+    return [
+      {
+        type: "reply",
+        label: "점검 없이 진행",
+        prompt: `이번 설계는 점검 없이 진행해 줘. 완성된 설계에 따라 구현을 맡겨 줘. (설계 작업 ${review.design})`,
+      },
+      stop,
+    ];
+  }
+  if (review.state !== "decide" || review.verdict !== "fix") return [];
+  return [
+    {
+      type: "reply",
+      label: "남은 것도 반영해서 진행",
+      prompt: `설계 점검에서 남은 것도 반영해서 구현을 맡겨 줘. (설계 작업 ${review.design})`,
+    },
+    {
+      type: "reply",
+      label: "이번엔 빼고 진행",
+      prompt: `설계 점검에서 남은 것은 이번엔 빼고 설계대로 구현을 맡겨 줘. (설계 작업 ${review.design})`,
+    },
+    stop,
+  ];
+}
+
 export function ChatReview({
   review,
   sessionId,
   messageId,
   canExecute,
 }: { review: Review; sessionId: string; messageId: string; canExecute: boolean }) {
-  const decide = review.state === "decide";
+  const choices = reviewChoices(review);
   const chip = reviewChip(review);
   const title = review.title.replace(/^.*? · /, "");
   return (
@@ -57,29 +91,13 @@ export function ChatReview({
           ))}
         </ol>
       )}
-      {decide && (
+      {choices.length > 0 && (
         <ChatNext
           exclusive
           sessionId={sessionId}
           messageId={messageId}
           canExecute={canExecute}
-          options={[
-            {
-              type: "reply",
-              label: "남은 것도 반영해서 진행",
-              prompt: `설계 점검에서 남은 것도 반영해서 구현을 맡겨 줘. (설계 작업 ${review.design})`,
-            },
-            {
-              type: "reply",
-              label: "이번엔 빼고 진행",
-              prompt: `설계 점검에서 남은 것은 이번엔 빼고 설계대로 구현을 맡겨 줘. (설계 작업 ${review.design})`,
-            },
-            {
-              type: "reply",
-              label: "여기서 멈추기",
-              prompt: `이 설계는 여기서 멈춰 줘. 구현은 맡기지 마. (설계 작업 ${review.design})`,
-            },
-          ]}
+          options={choices}
         />
       )}
       <div className="review-actions">
