@@ -28,9 +28,7 @@ const TOKEN_VARIABLES: [&str; 4] = [
     "GITHUB_ENTERPRISE_TOKEN",
 ];
 
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 pub struct Routing {
     variables: Vec<(String, Option<OsString>)>,

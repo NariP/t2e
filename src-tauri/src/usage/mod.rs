@@ -16,9 +16,7 @@ use std::path::Path;
 use tauri::State;
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl ToString) -> String {
-    e.to_string()
-}
+use crate::err;
 fn open(root: &Path) -> Result<Connection> {
     crate::workspace::model::database(root)
 }

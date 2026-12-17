@@ -6,7 +6,6 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{io::Read, sync::OnceLock, time::Duration};
 
 const OCI: &str = "oci";
@@ -34,9 +33,6 @@ pub enum Action {
 }
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
-}
-fn hash(v: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(v))
 }
 fn segment(v: &str) -> bool {
     !v.is_empty()
@@ -312,7 +308,7 @@ fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, Strin
                 displayed["commit"] = Value::Null;
             }
             let summary = json!({"deployment":displayed,"sourceMode":if latest{"선택한 브랜치의 실행 시점 최신 커밋"}else{"선택한 기존 배포의 소스"},"operation":if matches!(action,Action::VercelPromote{..}){"운영 반영 승인"}else{"재배포"},"environment":match action{Action::VercelRedeploy{production:false,..}=>"preview",_=>"production"},"rebuild":!matches!(action,Action::VercelPromote{..})||s(&row,"target")!="production","note":if latest{"확인 후에도 브랜치가 바뀔 수 있으며, 전송 시점의 최신 커밋을 빌드합니다. 운영 배포는 도메인 트래픽을 변경할 수 있어요."}else{"선택한 배포의 소스를 사용합니다. 운영 반영은 도메인 트래픽을 변경할 수 있어요."}});
-            let fingerprint = hash(json!([row, project]).to_string());
+            let fingerprint = crate::sha256_hex(json!([row, project]).to_string());
             Ok((summary, fingerprint))
         }
         Action::OracleRun { pipeline } => {
@@ -333,7 +329,7 @@ fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, Strin
                 return Err("단계가 100개를 초과해 전체 확인할 수 없어요.".into());
             }
             let summary = json!({"pipeline":oracle_row(&p),"operation":"파이프라인 실행","note":"Oracle에 등록된 아티팩트와 기본 인자로 실행합니다. 서버·트래픽이 변경될 수 있어요.","stages":st["data"]["items"].as_array().into_iter().flatten().map(|v|json!({"name":v["display-name"],"type":v["deploy-stage-type"]})).collect::<Vec<_>>()});
-            Ok((summary, hash(json!([p, st]).to_string())))
+            Ok((summary, crate::sha256_hex(json!([p, st]).to_string())))
         }
         Action::OracleApprove {
             deployment,
@@ -355,7 +351,7 @@ fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, Strin
                 return Err("승인 단계가 배포 파이프라인과 일치하지 않아요.".into());
             }
             let summary = json!({"deployment":oracle_row(&v),"stage":stage,"reason":reason,"operation":if *approve{"배포 승인"}else{"배포 거절"}});
-            Ok((summary, hash(json!([v, st]).to_string())))
+            Ok((summary, crate::sha256_hex(json!([v, st]).to_string())))
         }
     }
 }
@@ -516,7 +512,7 @@ fn audit_key(a: &Account, action: &Action) -> String {
     };
     format!(
         "cloud-release-{}",
-        hash(json!([a.service, a.identity, a.scope, target]).to_string())
+        crate::sha256_hex(json!([a.service, a.identity, a.scope, target]).to_string())
     )
 }
 fn blocks(prior: &Value, action: &Action) -> bool {

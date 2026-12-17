@@ -2,7 +2,6 @@ use super::attachments::copy_checked;
 use crate::storage::media;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -84,7 +83,7 @@ pub(super) fn stage(
                 return Err("Unsupported generated filename or media format.".into());
             }
             if let Some(url) = item["url"].as_str() {
-                if format!("{:x}", Sha256::digest(url.as_bytes())) != stem {
+                if crate::sha256_hex(url.as_bytes()) != stem {
                     return Err("A generated file does not match its original result ID.".into());
                 }
             }

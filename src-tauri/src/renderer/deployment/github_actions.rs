@@ -7,7 +7,6 @@ use super::{
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{sync::OnceLock, time::Duration};
 const SERVICE: &str = "github";
 fn text(v: &Value, k: &str) -> String {
@@ -19,7 +18,7 @@ fn text(v: &Value, k: &str) -> String {
         .collect()
 }
 fn hash(v: &Value) -> String {
-    format!("{:x}", Sha256::digest(v.to_string()))
+    crate::sha256_hex(v.to_string())
 }
 fn component(s: &str) -> bool {
     !s.is_empty()
@@ -309,10 +308,7 @@ fn workflow_content(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw.replace('\n', ""))
         .map_err(|_| "워크플로 읽기 오류")?;
-    Ok((
-        yaml_inputs(&bytes)?,
-        format!("{:x}", Sha256::digest(&bytes)),
-    ))
+    Ok((yaml_inputs(&bytes)?, crate::sha256_hex(&bytes)))
 }
 fn schema_api(api: &impl Api, repo: &str, wid: u64, reference: &str) -> Result<Value, String> {
     number(wid)?;

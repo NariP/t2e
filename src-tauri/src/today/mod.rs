@@ -16,9 +16,7 @@ use serde_json::{json, Value};
 use tauri::State;
 
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl ToString) -> String {
-    e.to_string()
-}
+use crate::err;
 pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS today_dialogues(request TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS today_balances(org TEXT NOT NULL,service TEXT NOT NULL,value TEXT NOT NULL,unit TEXT NOT NULL,PRIMARY KEY(org,service)); CREATE TABLE IF NOT EXISTS today_proposals(id INTEGER PRIMARY KEY,org TEXT NOT NULL,title TEXT NOT NULL,state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS saved_requests(id INTEGER PRIMARY KEY,org TEXT NOT NULL,text TEXT NOT NULL,runner TEXT NOT NULL,done INTEGER NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch())); CREATE INDEX IF NOT EXISTS saved_requests_org ON saved_requests(org,id); CREATE TABLE IF NOT EXISTS bot_report(bot TEXT PRIMARY KEY REFERENCES spaces(id),hm TEXT NOT NULL,enabled INTEGER NOT NULL,language TEXT NOT NULL,last_day TEXT); CREATE TABLE IF NOT EXISTS bot_daily_received(bot TEXT NOT NULL REFERENCES spaces(id),day TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id),PRIMARY KEY(bot,day));").map_err(err)?;
     db.execute_batch(

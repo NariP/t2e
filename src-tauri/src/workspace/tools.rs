@@ -73,9 +73,7 @@ pub struct Context<'a> {
 }
 pub(super) const TEXT_PAGE: usize = 4000;
 pub(super) const SUMMARY: usize = 200;
-pub(super) fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+pub(super) use crate::err as error;
 pub(super) struct Scope {
     pub space: String,
     pub name: String,

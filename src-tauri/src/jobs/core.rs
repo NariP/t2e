@@ -7,16 +7,13 @@ use agent_kit_task_queue::{self as kit, Job, State, Store};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     sync::{Condvar, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 pub type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -93,11 +90,8 @@ pub(super) fn enroll(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(
-            serde_json::to_vec(&(&turn.id, &turn.text, runner, delegated)).map_err(err)?
-        )
+    let fingerprint = crate::sha256_hex(
+        serde_json::to_vec(&(&turn.id, &turn.text, runner, delegated)).map_err(err)?,
     );
     let kind = if delegated { "delegated" } else { "chat" };
     let job = kit::enqueue(

@@ -10,9 +10,7 @@ use std::{
 };
 use tauri::State;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 #[tauri::command(async)]
 pub fn project_artifacts(

@@ -3,7 +3,6 @@ use chrono::{DateTime, Local};
 use rusqlite::{params, Transaction};
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
@@ -82,7 +81,7 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
                 &group.location,
             ])
             .map_err(error)?;
-            let id = format!("error:{day}:{:x}", Sha256::digest(key));
+            let id = format!("error:{day}:{}", crate::sha256_hex(key));
             tx.execute("INSERT INTO inbox_error_members(source,peer,message,group_id) VALUES(?,?,?,?) ON CONFLICT(source,peer,message) DO NOTHING",params![source,e.peer,e.id,id]).map_err(error)?;
             errors.insert(id, (group, place));
         } else {

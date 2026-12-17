@@ -2,9 +2,7 @@ use crate::workspace::{model::followups, Options};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::json;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 const READY:&str="SELECT j.id,coalesce(nullif(a.summary,''),'Generation '||g.state) AS summary FROM run_jobs j JOIN creative_jobs g ON g.id=json_extract(j.subject,'$.id') LEFT JOIN async_results a ON a.kind='generation' AND a.thread=g.thread AND a.target=g.id JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space AND g.org=s.org WHERE j.subject IS NOT NULL AND json_extract(j.subject,'$.kind')='generation' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND g.state IN ('done','failed','cancelled','uncertain','blocked')";
 const BACKGROUND:&str="SELECT j.id,b.state,b.code,substr(b.output,-2000) AS tail FROM run_jobs j JOIN background_commands b ON b.id=json_extract(j.subject,'$.id') JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space JOIN threads target ON target.id=b.thread JOIN spaces p ON p.id=target.space AND p.org=s.org WHERE j.subject IS NOT NULL AND json_extract(j.subject,'$.kind')='background' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND p.connected=1";
 const PENDING:&str="SELECT w.followup,w.lease,f.thread FROM (SELECT followup,lease FROM wait_resumes UNION ALL SELECT followup,lease FROM async_results WHERE followup IS NOT NULL) w JOIN followups f ON f.id=w.followup JOIN threads t ON t.id=f.thread JOIN spaces s ON s.id=t.space WHERE f.state IN ('ready','running') AND t.archived=0 AND s.connected=1";

@@ -16,8 +16,7 @@ pub struct Keychain;
 impl WrappingKey for Keychain {
     fn load(&self, root: &Path, create: bool) -> Result<Zeroizing<Vec<u8>>, String> {
         use security_framework::passwords::{get_generic_password, set_generic_password};
-        use sha2::{Digest, Sha256};
-        let account = format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()));
+        let account = crate::sha256_hex(root.as_os_str().as_encoded_bytes());
         let service = "app.t2e.vault.wrapping-key";
         match get_generic_password(service, &account) {
             Ok(key) => Ok(Zeroizing::new(key)),

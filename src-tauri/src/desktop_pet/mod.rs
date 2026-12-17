@@ -4,9 +4,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeSet, sync::Mutex};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 const LABEL: &str = "desktop-pet";
 pub fn permits(label: &str, command: &str, url: &url::Url, development: bool) -> bool {
     crate::browser::shell_navigation(url, development)

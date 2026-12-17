@@ -2,9 +2,7 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::path::Path;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS automatic_run_records(memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,origin TEXT NOT NULL CHECK(origin='automatic'),request TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS automatic_run_date ON automatic_run_records(created_at);CREATE TABLE IF NOT EXISTS automatic_prune(id INTEGER PRIMARY KEY CHECK(id=1),day INTEGER NOT NULL);";
 fn days(value: Option<&Value>) -> i64 {
     value

@@ -6,7 +6,6 @@ use super::{
 use crate::profile::ProfileRoot;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::OpenOptions, io::Write, path::Path};
 use uuid::Uuid;
 
@@ -144,7 +143,7 @@ pub fn handle(
         &rows
     ]))
     .map_err(|e| e.to_string())?;
-    let digest = format!("{:x}", Sha256::digest(bytes));
+    let digest = crate::sha256_hex(bytes);
     if matches!(req.op, Phase::Review) {
         return Ok(json!({"ticket":digest,"runId":Uuid::new_v4(),"steps":rows}));
     }

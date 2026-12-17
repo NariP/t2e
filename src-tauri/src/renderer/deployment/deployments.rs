@@ -4,7 +4,6 @@ use super::{
     vault::{Account, Vault},
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     io::Read,
@@ -29,8 +28,8 @@ fn supported(a: &Account) -> bool {
 }
 fn cache_key(a: &Account, target: &str) -> String {
     format!(
-        "deployments-{:x}",
-        Sha256::digest(format!(
+        "deployments-{}",
+        crate::sha256_hex(format!(
             "{}:{}:{}:{}:{}:{}",
             a.org, a.id, a.service, a.identity, a.scope, target
         ))

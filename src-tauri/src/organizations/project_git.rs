@@ -11,9 +11,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, String>;
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS project_worktrees(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, state TEXT NOT NULL CHECK(state IN ('active','source','removing')))";
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 const FILE_LIMIT: usize = 256 * 1024;
 fn git_process(cwd: &Path) -> Command {
     let mut cmd = crate::git_pool::command();

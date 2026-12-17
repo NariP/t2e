@@ -124,7 +124,6 @@ pub(crate) fn conversation_group(
     org: &str,
     thread: &str,
 ) -> Result<(String, String), String> {
-    use sha2::{Digest, Sha256};
     crate::workspace::tools::validate_org(root, org)?;
     let hidden = crate::today::dialogue::privacy(root, org)?;
     let db = crate::workspace::model::database(root)?;
@@ -136,10 +135,7 @@ pub(crate) fn conversation_group(
     if hidden.contains(&space) {
         return Err("Choose a visible conversation.".into());
     }
-    let key = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&(org, thread)).map_err(|e| e.to_string())?)
-    );
+    let key = crate::sha256_hex(serde_json::to_vec(&(org, thread)).map_err(|e| e.to_string())?);
     Ok((key, title))
 }
 

@@ -5,7 +5,6 @@ use super::{
     vault::{Account, Vault},
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{sync::OnceLock, time::Duration};
 
 const SERVICE: &str = "gcp";
@@ -60,12 +59,12 @@ fn decision(value: &str) -> Result<(), String> {
 }
 fn key(project: &str, region: &str, id: &str) -> String {
     format!(
-        "cloud-build-decision-{:x}",
-        Sha256::digest(format!("{project}/{region}/{id}"))
+        "cloud-build-decision-{}",
+        crate::sha256_hex(format!("{project}/{region}/{id}"))
     )
 }
 fn fingerprint(v: &Value) -> String {
-    format!("{:x}", Sha256::digest(v.to_string()))
+    crate::sha256_hex(v.to_string())
 }
 fn normalized(v: &Value, project: &str, region: &str) -> Value {
     let id = string(v, "/id");

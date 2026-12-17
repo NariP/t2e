@@ -17,9 +17,7 @@ use std::{
 use url::Url;
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -395,8 +393,8 @@ impl Cards {
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )?;
         let lock = root.join(format!(
-            "git-action-{:x}.lock",
-            Sha256::digest(common.as_bytes())
+            "git-action-{}.lock",
+            crate::sha256_hex(common.as_bytes())
         ));
         let file = fs::OpenOptions::new()
             .create(true)
