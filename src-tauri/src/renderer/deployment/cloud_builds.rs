@@ -1,15 +1,12 @@
 use super::{
     connectors,
     local_data::LocalData,
+    tickets::Tickets,
     vault::{Account, Vault},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    sync::{Mutex, OnceLock},
-    time::Duration,
-};
+use std::{sync::OnceLock, time::Duration};
 
 const SERVICE: &str = "gcp";
 const FIELDS: &str = "id,projectId,name,status,createTime,buildTriggerId,approval,sourceProvenance.resolvedRepoSource,sourceProvenance.resolvedGitSource,substitutions";
@@ -296,23 +293,16 @@ pub fn list(
         json!({"kind":"cloud-builds","org":org,"account":{"id":a.id,"label":a.label,"identity":a.identity},"project":project,"region":region,"rows":rows,"canApprove":allowed,"permissionError":permission.err(),"checkedAt":chrono::Utc::now().to_rfc3339(),"limited":v["nextPageToken"].as_str().is_some_and(|s|!s.is_empty())}),
     )
 }
-#[derive(Clone)]
 struct Ticket {
-    org: String,
-    account_id: String,
-    identity: String,
-    scope: String,
     project: String,
     region: String,
     id: String,
     decision: String,
     fingerprint: String,
-    expires: i64,
 }
 #[derive(Default)]
 struct Decisions {
-    tickets: Mutex<HashMap<String, Ticket>>,
-    serial: Mutex<()>,
+    tickets: Tickets<Ticket>,
 }
 static DECISIONS: OnceLock<Decisions> = OnceLock::new();
 impl Decisions {
@@ -350,29 +340,16 @@ impl Decisions {
                     .into(),
             );
         }
-        let now = chrono::Utc::now().timestamp();
-        let expires = now + 120;
-        let ticket_id = uuid::Uuid::new_v4().to_string();
         let t = Ticket {
-            org: org.into(),
-            account_id: a.id.clone(),
-            identity: a.identity.clone(),
-            scope: a.scope.clone(),
             project: p.into(),
             region: r.into(),
             id: id.into(),
             decision: d.into(),
             fingerprint: fingerprint(&v),
-            expires,
         };
-        let mut tickets = self.tickets.lock().map_err(|_| "확인창 상태 오류")?;
-        tickets.retain(|_, t| t.expires > now);
-        if tickets.len() > 100 {
-            return Err("열린 확인 요청이 너무 많아요.".into());
-        }
-        tickets.insert(ticket_id.clone(), t);
+        let (ticket_id, expires) = self.tickets.hold(a, org, t)?;
         Ok(
-            json!({"ticket":ticket_id,"expiresAt":expires*1000,"decision":d,"build":normalized(&v,p,r),"account":{"id":a.id,"label":a.label,"identity":a.identity},"org":org}),
+            json!({"ticket":ticket_id,"expiresAt":expires,"decision":d,"build":normalized(&v,p,r),"account":{"id":a.id,"label":a.label,"identity":a.identity},"org":org}),
         )
     }
     fn commit(
@@ -383,22 +360,8 @@ impl Decisions {
         org: &str,
         ticket: &str,
     ) -> Result<Value, String> {
-        let t = self
-            .tickets
-            .lock()
-            .map_err(|_| "확인창 상태 오류")?
-            .remove(ticket)
-            .ok_or("이미 사용했거나 만료된 확인창이에요. 다시 열어 주세요.")?;
-        if t.org != org
-            || t.account_id != a.id
-            || t.identity != a.identity
-            || t.scope != a.scope
-            || t.expires <= chrono::Utc::now().timestamp()
-        {
-            return Err("계정·권한 범위가 바뀌었거나 확인 시간이 지났어요.".into());
-        }
+        let (t, _serial) = self.tickets.take(a, org, ticket)?;
         validate(a, &t.project, &t.region)?;
-        let _serial = self.serial.lock().map_err(|_| "승인 처리 잠금 오류")?;
         if !data.read(&key(&t.project, &t.region, &t.id))?.is_null() {
             return Err("이미 처리 시도한 빌드예요. 콘솔에서 결과를 확인해 주세요.".into());
         }
@@ -580,7 +543,7 @@ mod tests {
                 a.identity = "another@example.com".into()
             }
             if change == 2 {
-                e.tickets.lock().unwrap().get_mut(&t).unwrap().expires = 0
+                e.tickets.expire(&t)
             }
             assert!(e.commit(&data, &api, &a, org, &t).is_err());
             assert_eq!(api.sent.get(), 0);

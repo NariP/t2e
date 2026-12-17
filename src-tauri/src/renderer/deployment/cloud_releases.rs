@@ -1,3 +1,4 @@
+use super::tickets::Tickets;
 use super::{
     connectors,
     local_data::LocalData,
@@ -6,12 +7,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    io::Read,
-    sync::{Mutex, OnceLock},
-    time::Duration,
-};
+use std::{io::Read, sync::OnceLock, time::Duration};
 
 const OCI: &str = "oci";
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -502,19 +498,13 @@ pub fn list(vault: &Vault, org: &str, id: &str, deployment: Option<&str>) -> Res
 }
 #[derive(Clone)]
 struct Ticket {
-    org: String,
-    account: String,
-    identity: String,
-    scope: String,
     action: Action,
     summary: Value,
     fingerprint: String,
-    expires: i64,
 }
 #[derive(Default)]
 struct Decisions {
-    tickets: Mutex<HashMap<String, Ticket>>,
-    serial: Mutex<()>,
+    tickets: Tickets<Ticket>,
 }
 static DECISIONS: OnceLock<Decisions> = OnceLock::new();
 fn audit_key(a: &Account, action: &Action) -> String {
@@ -555,27 +545,12 @@ impl Decisions {
         if blocks(&prior, &action) {
             return Err("이 대상은 이미 실행을 요청했어요. 새 배포를 선택하거나 콘솔에서 결과를 확인해 주세요.".into());
         }
-        let now = chrono::Utc::now().timestamp_millis();
-        let id = uuid::Uuid::new_v4().to_string();
-        let expires = now + 120000;
-        let mut tickets = self.tickets.lock().map_err(|_| "확인 상태 오류")?;
-        tickets.retain(|_, t| t.expires > now);
-        if tickets.len() >= 100 {
-            return Err("열린 확인 요청이 많아요.".into());
-        }
-        tickets.insert(
-            id.clone(),
-            Ticket {
-                org: org.into(),
-                account: a.id.clone(),
-                identity: a.identity.clone(),
-                scope: a.scope.clone(),
-                action,
-                summary: summary.clone(),
-                fingerprint,
-                expires,
-            },
-        );
+        let ticket = Ticket {
+            action,
+            summary: summary.clone(),
+            fingerprint,
+        };
+        let (id, expires) = self.tickets.hold(a, org, ticket)?;
         Ok(
             json!({"ticket":id,"expiresAt":expires,"org":org,"account":{"id":a.id,"label":a.label},"summary":summary}),
         )
@@ -588,21 +563,7 @@ impl Decisions {
         org: &str,
         id: &str,
     ) -> Result<Value, String> {
-        let t = self
-            .tickets
-            .lock()
-            .map_err(|_| "확인 상태 오류")?
-            .remove(id)
-            .ok_or("확인 시간이 지났거나 이미 사용한 요청이에요.")?;
-        if t.org != org
-            || t.account != a.id
-            || t.identity != a.identity
-            || t.scope != a.scope
-            || t.expires <= chrono::Utc::now().timestamp_millis()
-        {
-            return Err("계정·조직 범위가 바뀌었거나 확인 시간이 지났어요.".into());
-        }
-        let _lock = self.serial.lock().map_err(|_| "실행 잠금 오류")?;
+        let (t, _lock) = self.tickets.take(a, org, id)?;
         let key = audit_key(a, &t.action);
         if blocks(&data.read(&key)?, &t.action) {
             return Err("이미 처리 시도한 요청이에요. 중복 전송하지 않습니다.".into());

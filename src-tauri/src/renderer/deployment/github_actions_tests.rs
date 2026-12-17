@@ -170,7 +170,7 @@ fn expired_wrong_org_identity_scope_archived_never_sends() {
         let mut a = a();
         let t = ticket(&e, &d, &m, &a, req("dispatch"));
         match change {
-            0 => e.tickets.lock().unwrap().get_mut(&t).unwrap().expires = 0,
+            0 => e.tickets.expire(&t),
             1 => a.identity = "other@github.com".into(),
             2 => a.scope = "other".into(),
             3 => a.archived = true,

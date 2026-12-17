@@ -1,17 +1,14 @@
 use super::{
     connectors,
     local_data::LocalData,
+    tickets::Tickets,
     vault::{Account, Vault},
 };
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    sync::{Mutex, OnceLock},
-    time::Duration,
-};
+use std::{sync::OnceLock, time::Duration};
 const SERVICE: &str = "github";
 fn text(v: &Value, k: &str) -> String {
     v.pointer(k)
@@ -478,20 +475,13 @@ fn attempt_key(req: &Action, p: &Value) -> String {
     };
     format!("github-action-attempt-{}", hash(&identity))
 }
-#[derive(Clone)]
 struct Ticket {
-    org: String,
-    account: String,
-    identity: String,
-    scope: String,
-    expires: i64,
     request: Action,
     preview: Value,
 }
 #[derive(Default)]
 struct Decisions {
-    tickets: Mutex<HashMap<String, Ticket>>,
-    serial: Mutex<()>,
+    tickets: Tickets<Ticket>,
 }
 static DECISIONS: OnceLock<Decisions> = OnceLock::new();
 impl Decisions {
@@ -507,28 +497,13 @@ impl Decisions {
         if !data.read(&attempt_key(&req, &p))?.is_null() {
             return Err("이미 같은 작업을 전송했거나 결과를 확인 중이에요. GitHub 실행 기록을 확인해 주세요.".into());
         }
-        let now = chrono::Utc::now().timestamp();
-        let expires = now + 120;
-        let ticket = uuid::Uuid::new_v4().to_string();
-        let mut ts = self.tickets.lock().map_err(|_| "확인창 상태 오류")?;
-        ts.retain(|_, t| t.expires > now);
-        if ts.len() >= 100 {
-            return Err("확인 요청이 너무 많아요.".into());
-        }
-        ts.insert(
-            ticket.clone(),
-            Ticket {
-                org: org.into(),
-                account: a.id.clone(),
-                identity: a.identity.clone(),
-                scope: a.scope.clone(),
-                expires,
-                request: req.clone(),
-                preview: p.clone(),
-            },
-        );
+        let held = Ticket {
+            request: req.clone(),
+            preview: p.clone(),
+        };
+        let (ticket, expires) = self.tickets.hold(a, org, held)?;
         Ok(
-            json!({"ticket":ticket,"expiresAt":expires*1000,"account":account_info(a),"org":org,"repo":req.repo,"action":req.action,"preview":p}),
+            json!({"ticket":ticket,"expiresAt":expires,"account":account_info(a),"org":org,"repo":req.repo,"action":req.action,"preview":p}),
         )
     }
     fn commit(
@@ -539,21 +514,7 @@ impl Decisions {
         org: &str,
         ticket: &str,
     ) -> Result<Value, String> {
-        let t = self
-            .tickets
-            .lock()
-            .map_err(|_| "확인창 상태 오류")?
-            .remove(ticket)
-            .ok_or("사용했거나 만료된 확인창이에요.")?;
-        if t.org != org
-            || t.account != a.id
-            || t.identity != a.identity
-            || t.scope != a.scope
-            || t.expires <= chrono::Utc::now().timestamp()
-        {
-            return Err("계정·범위가 변경됐거나 확인 시간이 지났어요.".into());
-        }
-        let _lock = self.serial.lock().map_err(|_| "실행 잠금 오류")?;
+        let (t, _lock) = self.tickets.take(a, org, ticket)?;
         let p = preview(api, a, &t.request)?;
         if p != t.preview {
             return Err("브랜치·커밋·입력 정의·승인 대상이 변경됐어요. 다시 검토해 주세요.".into());
