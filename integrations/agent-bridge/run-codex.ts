@@ -1,3 +1,4 @@
+import {pathToFileURL} from 'node:url';
 
 import {toolContent} from './captcha-tools.ts';
 import {executionApproval} from './execution-approval.ts';
@@ -11,6 +12,8 @@ import {attachmentText, codexImages} from "./attachments.ts";
 import {spawn} from "node:child_process";
 import { createInterface } from "node:readline";
 import type {EngineMessage, RunHost} from './run-host.ts';
+const imageLink = (path: string) => pathToFileURL(path).href.replaceAll("(", "%28").replaceAll(")", "%29");
+
 export async function runCodex(host: RunHost) {
   const {emit,appTool,steerAck,finish,ask,fullContext,cleanEnv}=host;
   const config=host.config;
@@ -165,6 +168,8 @@ export async function runCodex(host: RunHost) {
       const i = p.item;
       if (i?.type === "agentMessage")
         emit({ type: "message", id: i.id, text: i.text });
+      else if (i?.type === "imageGeneration" && typeof i.savedPath === "string")
+        emit({ type: "message", id: i.id, text: `![이미지](${imageLink(i.savedPath)})` });
       else if (i?.type === "contextCompaction") {emit({type:"activity",text:"대화 최적화 완료",detail:"t2e:compaction:end"});emit({type:"compaction",data:{provider:"codex"}});emit({type:"activity",text:"대화 압축 완료",detail:"Codex contextCompaction"});}
       else if (i?.type === "commandExecution")
         emit({

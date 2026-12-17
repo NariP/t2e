@@ -101,6 +101,7 @@ function codex() {
     "account/read": () => ({ account: { type: "chatgpt" } }),
     "thread/start": (params) => {
       record({
+        instructions: [params.baseInstructions, params.developerInstructions].join("\n"),
         threadTools: (params.dynamicTools ?? []).map((tool) => tool.name),
         threadActions: params.dynamicTools?.[0]?.inputSchema?.properties?.action?.enum ?? [],
       });
@@ -113,6 +114,10 @@ function codex() {
         notify("item/completed", {
           item: { type: "agentMessage", id: "codex-message", text: "fake reply" },
         });
+        if (process.env.FAKE_IMAGE)
+          notify("item/completed", {
+            item: { type: "imageGeneration", id: "img", savedPath: process.env.FAKE_IMAGE },
+          });
         notify("thread/tokenUsage/updated", {
           tokenUsage: { total: { inputTokens: 3, outputTokens: 2 } },
         });

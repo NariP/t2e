@@ -364,3 +364,21 @@ test("gemini: a message sent before the reply starts never cuts off the first re
     ["received"],
   );
 });
+
+test("codex: a generated image is shown in the reply by its file", async (t) => {
+  const saved = "/tmp/fixture images/apple (1).png";
+  const run = launch("codex", { env: { FAKE_IMAGE: saved } });
+  t.after(run.kill);
+  await run.wait((event) => event.type === "done", "done");
+  const shown = run.events.filter((event) => event.type === "message").map((event) => event.text);
+  assert.deepEqual(shown.at(-1), "![이미지](file:///tmp/fixture%20images/apple%20%281%29.png)");
+  assert.ok(shown.includes("fake reply"));
+});
+
+for (const kind of runners)
+  test(`${kind}: a run is told to look up a named skill or AI before calling it missing`, async (t) => {
+    const run = launch(kind, { actions: ["skills", "sessions"] });
+    t.after(run.kill);
+    await run.wait((event) => event.type === "done", "done");
+    assert.ok(JSON.stringify(run.records()).includes("before saying it is missing"));
+  });
