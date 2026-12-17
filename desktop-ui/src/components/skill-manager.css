@@ -66,3 +66,9 @@
 .skill-list :is(span, [data-inline="span"]) {
   font-size: 12px;
 }
+
+@media (max-width: 700px) {
+  .utility-page .skill-filters {
+    align-items: stretch;
+  }
+}

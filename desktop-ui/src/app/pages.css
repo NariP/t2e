@@ -240,3 +240,17 @@
   margin-bottom: 16px;
   color: var(--foreground);
 }
+
+.utility-page .task-page {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.utility-page .empty-tasks {
+  border-bottom: 0;
+  padding: 36px 0;
+}
+.utility-page .page-footnote {
+  margin-top: 16px;
+}

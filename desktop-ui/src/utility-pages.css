@@ -34,34 +34,6 @@
 .settings-row > :is(label, .settings-label) {
   font-size: 14px;
 }
-.utility-page .settings-panel .remote-settings {
-  padding: 20px 0;
-  border: 0;
-  border-radius: 0;
-  margin: 0;
-}
-.utility-page .tool-pane .journal-filters input[type="date"] {
-  width: 180px;
-  flex: 0 1 180px;
-}
-.utility-page .journal-filters {
-  --select-width: 160px;
-}
-.utility-page .inbox-settings .tool-card {
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  box-shadow: none;
-  padding: 18px 0;
-  margin: 0;
-  background: transparent;
-}
-.utility-page .inbox-list {
-  gap: 12px;
-}
-.utility-page .inbox-heading {
-  margin-bottom: 0;
-}
 .utility-page .routine-filters input {
   flex: 1 1 200px;
   width: auto;
@@ -98,41 +70,9 @@
 .routine-dialog .routine-editor {
   margin: 0;
 }
-.utility-page .task-page {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  padding: 0;
-}
-.utility-page .empty-tasks {
-  border-bottom: 0;
-  padding: 36px 0;
-}
-.utility-page .page-footnote {
-  margin-top: 16px;
-}
-.utility-page .skill-list {
-  gap: 0;
-}
-.utility-page .skill-list > button {
-  padding: 16px 0;
-  border: 0;
-  border-radius: 0;
-  border-bottom: 1px solid var(--border);
-  background: transparent;
-}
-.utility-page .skill-list > button:hover {
-  background: var(--secondary);
-}
 @media (max-width: 700px) {
   .utility-page .settings-row {
     gap: 10px;
-  }
-  .utility-page .inbox-settings {
-    padding: 16px;
-  }
-  .utility-page .skill-filters {
-    align-items: stretch;
   }
 }
 .utility-page .connector-filters .connector-search {
@@ -272,13 +212,8 @@
   gap: 12px;
   justify-content: start;
 }
-.utility-page .inbox-list .tool-card:last-child,
-.utility-page .inbox-settings .tool-card:last-child,
 .utility-page .routine-list > article:last-child,
-.utility-page .skill-list > button:last-child,
-.connector-rows > article:last-child,
-.credential-import .password-preview label:last-child,
-.credential-import .env-import-list label:last-child {
+.connector-rows > article:last-child {
   border-bottom: 0;
 }
 @media (max-width: 520px) {
@@ -292,28 +227,6 @@
 }
 .generation-inputs {
   margin: 16px 0;
-}
-.generation-options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 12px;
-  margin: 12px 0;
-}
-.generation-options label {
-  display: grid;
-  gap: 6px;
-  font-size: 13px;
-}
-.generation-media-controls,
-.generation-media-url {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 0;
-}
-.generation-media-url input {
-  min-width: 0;
-  flex: 1;
 }
 .generation-inputs li {
   display: flex;

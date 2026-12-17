@@ -331,3 +331,11 @@
   font-size: 13px;
   color: var(--muted-foreground);
 }
+
+.utility-page .tool-pane .journal-filters input[type="date"] {
+  width: 180px;
+  flex: 0 1 180px;
+}
+.utility-page .journal-filters {
+  --select-width: 160px;
+}
