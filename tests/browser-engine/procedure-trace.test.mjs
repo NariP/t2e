@@ -39,10 +39,6 @@ test("steps keep what was acted on, never the values", () => {
   );
   assert.equal(semanticStep({ op: "choose_files", selector: "#f" }, null), null);
   assert.equal(semanticStep({ op: "wait", selector: "#a" }, null), undefined);
-  assert.deepEqual(semanticStep({ op: "select_rows", names: ["광고 A"] }, null), {
-    op: "select_rows",
-    input: "rows",
-  });
 });
 
 browserTest(

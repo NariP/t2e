@@ -1,10 +1,9 @@
 import { validSelector } from "./dom-selectors.mjs";
 import { worldOf } from "./isolated-world.mjs";
 import { ValueError } from "./runtime.mjs";
-import { pageFunctions } from "./shared-page.mjs";
-import { DOCUMENT } from "./workflow-knowledge.mjs";
+import { EMPTY } from "./shared-page.mjs";
 
-export const INSPECT = pageFunctions(DOCUMENT).inspect;
+export const INSPECT = EMPTY.inspect;
 
 export async function inspectDom(page, args) {
   const selector = args.selector;

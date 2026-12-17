@@ -22,14 +22,7 @@ import {
 } from "./observation.mjs";
 import { procedureStore, semanticStep } from "./procedure-trace.mjs";
 import { createProfileTab } from "./profile-tabs.mjs";
-import {
-  PublicationBlocked,
-  publicationStatus,
-  publishChecked,
-  releaseBlocked,
-  reserve,
-  review,
-} from "./publication.mjs";
+import { publicationStatus, publishOnce } from "./publication.mjs";
 import {
   AssertionError,
   Cancelled,
@@ -55,7 +48,6 @@ import {
 import { MAX_BYTES, MAX_SIDE, boundedPng, pngSize } from "./screenshot.mjs";
 import { SelectorMemory } from "./selector-memory.mjs";
 import { WorkTabs } from "./work-tabs.mjs";
-import { accountId, ledgerScope, workflow } from "./workflow-knowledge.mjs";
 
 export const CONNECT_TIMEOUT_MS = 300000;
 export const CONNECT_WAIT_SECONDS = 8;
@@ -319,18 +311,7 @@ export class Service {
         skills = store.list(SkillStore.scope(req, page.url()));
       } catch {}
     }
-    const rule = workflow(page.url());
-    const contract = rule
-      ? {
-          id: rule.id,
-          version: rule.version,
-          entityTypes: rule.entities.types.map((item) => item.type),
-          accountQuery: rule.commit.scopeQuery,
-          execution: "structured-only",
-        }
-      : null;
     return {
-      publicationWorkflow: contract,
       learnedSkills: skills,
       revision,
       targetId: target,
@@ -887,14 +868,9 @@ export class Service {
       };
     }
     if (action === "publication_status") {
-      workflow(page.url(), true);
       await checkChallenge(page);
-      return publicationStatus(page, args, req.publicationRoot);
+      return publicationStatus(page, args, req.publicationRoot, req.sid);
     }
-    if (action === "evaluate" && workflow(page.url()))
-      throw new ValueError(
-        "Unrestricted scripts cannot constrain this registered commit workflow. Use inspect/find for reads, execute for edits, and publish with expectedItems for the final commit.",
-      );
     if (action === "inspect" && !has(args, "x") && !has(args, "y")) {
       const state = await inspectDom(page, args);
       const challenge = await readChallenge(page);
@@ -962,7 +938,6 @@ export class Service {
     );
     if (has(args, "observe")) options = snapshotOptions(args.observe);
     if (action === "publish") {
-      workflow(page.url(), true);
       await validateTarget(page, saved[3], args.selector ?? "");
     }
     if (action === "execute") {
@@ -994,7 +969,7 @@ export class Service {
       validateSteps(args.steps);
       const selectors = new Map();
       for (const step of args.steps)
-        if (!READ_OPS.has(step.op) && !NAV_OPS.has(step.op) && step.op !== "select_rows")
+        if (!READ_OPS.has(step.op) && !NAV_OPS.has(step.op))
           selectors.set(JSON.stringify([step.selector, step.op === "scroll"]), [
             step.selector,
             step.op === "scroll",
@@ -1039,43 +1014,9 @@ export class Service {
           procedureStore(req)?.breakAt(req);
         } catch {}
         const button = await observedTarget(page, saved[3], args.selector);
-        let proof = null;
         try {
-          const label = await button.innerText();
-          const rule = workflow(page.url(), true);
-          if (!new RegExp(`^(?:${rule.commit.labelPattern})$`, "i").test(label.trim()))
-            throw new ValueError("Select the final Publish button in the review dialog");
-          proof = await review(page, args, button);
-          const intended = proof.items;
-          const count = label.match(/\((\d+)\)/);
-          if (count && Number(count[1]) !== intended.length)
-            throw new ValueError(
-              "Publish button count differs from the intended item count; nothing published",
-            );
-          const account = accountId(page.url(), rule);
-          if (!account || account !== args.accountId)
-            throw new ValueError(
-              "Observed workflow account does not match accountId; nothing published",
-            );
-          const scope = ledgerScope(page.url(), rule);
-          reserve(req.publicationRoot, req.sid, account, intended, scope);
-          try {
-            await publishChecked(page, button, proof, account, label);
-          } catch (error) {
-            if (error instanceof PublicationBlocked)
-              releaseBlocked(req.publicationRoot, req.sid, account, intended, scope);
-            throw error;
-          }
-          results = [
-            {
-              state: "attempted_unverified",
-              published: false,
-              items: intended,
-              next: "Use publication_status with the same typed expectedItems on the matching table (expectedText for budget edits). A click or success toast alone is not publication evidence.",
-            },
-          ];
+          results = [await publishOnce(page, button, args, req.publicationRoot, req.sid)];
         } finally {
-          if (proof !== null) await proof.dispose();
           await releaseRemote(button.dispose());
         }
       } else if (action === "navigate") {
