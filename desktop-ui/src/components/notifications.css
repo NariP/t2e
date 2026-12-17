@@ -82,13 +82,6 @@
     padding: 16px;
   }
 }
-.notification-inbox > .tool-controls {
-  gap: 12px;
-}
-.notification-inbox > .tool-controls > :is(span, [data-inline="span"]) {
-  font-size: 14px;
-  color: var(--muted-foreground);
-}
 .google-connect {
   display: grid;
   gap: 14px;
@@ -105,16 +98,14 @@
 .google-connect :is(p, output:not([data-inline], [data-block])) {
   line-height: 1.6;
 }
-.google-connect .tool-controls {
-  flex-wrap: wrap;
-}
-.google-connect .tool-controls > :is(div, [data-block="div"]):first-child {
-  flex: 1;
-  min-width: 180px;
-}
 .google-connect details :is(p, output:not([data-inline], [data-block])) {
   margin: 10px 0;
 }
 .google-connect :is([role="status"], output) {
   font-size: 13px;
+}
+.utility-page > .notification-inbox > .inbox-heading h2 {
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.3;
 }

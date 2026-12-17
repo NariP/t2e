@@ -190,9 +190,6 @@
 .account-overview {
   padding: 0;
 }
-.account-overview .tool-controls {
-  flex-wrap: wrap;
-}
 .account-rows article > :is(div, [data-block="div"]) {
   min-width: 0;
 }

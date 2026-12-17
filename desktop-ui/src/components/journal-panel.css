@@ -179,9 +179,6 @@
   padding: 0;
   background: transparent;
 }
-.journal-brief > .tool-controls > h2 {
-  font-size: 16px;
-}
 .journal-brief-sections {
   display: flex;
   flex-direction: column;

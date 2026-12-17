@@ -93,9 +93,6 @@
   border: 1px solid var(--border);
   border-radius: 12px;
 }
-.remote-session-tools .tool-controls {
-  margin: 12px 0;
-}
 .remote-messages,
 .remote-memories {
   padding: 24px 20px;
@@ -214,10 +211,6 @@
 .remote-preview-stage pre {
   max-height: 60dvh;
   overflow: auto;
-}
-.remote-preview .tool-controls {
-  margin: 12px 0;
-  font-size: 13px;
 }
 .remote-preview a {
   color: var(--primary);
