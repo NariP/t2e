@@ -142,7 +142,7 @@ test("menu items outside a group keep the same gap at every window width", () =>
     ".compact-shell .sidebar-navigation > .nav-item",
     ".compact-shell .sidebar-bottom > .nav-item + .nav-item",
   ])
-    assert.equal(style(selector).marginTop, "var(--icon-gap)", selector);
+    assert.equal(style(selector).marginTop, "4px", selector);
 });
 
 test("narrow windows clear the traffic lights and use the remaining height for the panel", () => {

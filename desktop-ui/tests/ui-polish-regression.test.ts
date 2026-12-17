@@ -38,6 +38,7 @@ async function bundleButton() {
     },
     alias: { "@": src },
     bundle: true,
+    loader: { ".css": "empty" },
     write: false,
     jsx: "automatic",
     define: { "process.env.NODE_ENV": '"development"' },
