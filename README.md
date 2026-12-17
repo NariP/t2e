@@ -138,7 +138,7 @@ flowchart LR
 | `pnpm package:release` | Build the release `.app`, `.dmg`, and updater artifacts with signing configured |
 | `pnpm release:macos --repo NariP/t2e` | Prepare a signed, notarized macOS release and updater metadata with release credentials |
 
-The GitHub Actions workflow [`release.yml`](.github/workflows/release.yml) starts on a `v*` tag push or a manual run.
+The GitHub Actions workflow [`release.yml`](.github/workflows/release.yml) builds, signs, and notarizes the app when a `release/*` branch is pushed. Pushing a `v*` tag on the same commit publishes those files once the build and checks have passed.
 
 </details>
 

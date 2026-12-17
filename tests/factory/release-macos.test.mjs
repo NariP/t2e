@@ -256,7 +256,7 @@ test("missing inputs fail before any build command and report only missing setti
   assert.ok(!result.stderr.includes(marker) && !result.stdout.includes(marker));
 });
 
-test("mac release workflow validates tags, gates secrets and publication, and cleans up on failure", async () => {
+test("mac release workflow validates versions, gates secrets and publication, and cleans up on failure", async () => {
   const yaml = await readFile(".github/workflows/release.yml", "utf8");
   for (const pattern of [
     /tags:\s*\[\s*['"]v\*['"]\s*\]/,

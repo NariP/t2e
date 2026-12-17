@@ -8,6 +8,7 @@ export function installHostDouble() {
   document.addEventListener("securitypolicyviolation", (event) => {
     void globalThis.recordUnexpected(`CSP.${event.effectiveDirective}`);
   });
+  globalThis.__zod_globalConfig = { jitless: true };
   const calls = [];
   const callbacks = new Map();
   const listeners = new Map();
@@ -16,8 +17,8 @@ export function installHostDouble() {
   globalThis.__T2E_TEST_CALLS__ = calls;
   async function unexpected(label) {
     const name = /^[a-zA-Z0-9_.:|-]{1,160}$/.test(label) ? label : "invalid-operation";
-    await globalThis.recordUnexpected(name);
-    throw new Error(`Unexpected host command: ${name}`);
+    await globalThis.recordUnmocked(name);
+    throw new Error(`Unmocked host command: ${name}`);
   }
   const operations = (command, accepted) => (args) => {
     const op = args.request?.op ?? args.request?.kind ?? args.action?.kind;
@@ -25,6 +26,20 @@ export function installHostDouble() {
   };
   const builtin = {
     release_status: null,
+    read_app_data: ({ key }) => JSON.parse(localStorage.getItem(`data:${key}`)),
+    save_app_data: ({ key, value }) =>
+      localStorage.setItem(`data:${key}`, JSON.stringify(value ?? null)),
+    change_events_active: false,
+    model_catalog: [],
+    get_usage: null,
+    runner_profiles_status: null,
+    engines_status: {
+      nodeFound: true,
+      claude: { installed: true, subscription: true },
+      codex: { installed: true, subscription: false },
+      gemini: { installed: false, subscription: false },
+    },
+    pet_status: { enabled: false, waiting: [], working: 0 },
     storage_notice: null,
     read_profile_section: ({ section }) => JSON.parse(localStorage.getItem(`profile:${section}`)),
     write_profile_section: ({ section, value }) =>
@@ -42,6 +57,10 @@ export function installHostDouble() {
       threads: [],
       pendingDecisions: [],
       importedProjects: [],
+      rendererIndex: {
+        revision: "1",
+        rows: { projects: [], sessions: [], approvals: [], bots: [] },
+      },
     }),
     inbox_action: operations("inbox_action", {
       summary: [],
@@ -124,11 +143,20 @@ const mime = {
 };
 export async function launchServer(dir, { injectHost = false } = {}) {
   const violations = [];
-  const reportPath = `/fixture-violation/${randomUUID()}`;
-  const record = `globalThis.recordUnexpected = (label) => {
-    document.documentElement.setAttribute("data-fixture-violation",label);
-    return fetch(${JSON.stringify(reportPath)},{method:"POST",mode:"same-origin",keepalive:true,headers:{"content-type":"text/plain"},body:label});
-  };`;
+  const unmocked = [];
+  const reports = new Map([
+    [`/fixture-violation/${randomUUID()}`, violations],
+    [`/fixture-unmocked/${randomUUID()}`, unmocked],
+  ]);
+  const [violationPath, unmockedPath] = [...reports.keys()];
+  const record = `{
+    const report = (path, label) => fetch(path,{method:"POST",mode:"same-origin",keepalive:true,headers:{"content-type":"text/plain"},body:label});
+    globalThis.recordUnexpected = (label) => {
+      document.documentElement.setAttribute("data-fixture-violation",label);
+      return report(${JSON.stringify(violationPath)},label);
+    };
+    globalThis.recordUnmocked = (label) => report(${JSON.stringify(unmockedPath)},label);
+  }`;
   const server = createServer(async (request, response) => {
     try {
       if (request.headers.host !== new URL(origin).host) {
@@ -136,7 +164,8 @@ export async function launchServer(dir, { injectHost = false } = {}) {
         return;
       }
       const path = new URL(request.url, origin).pathname;
-      if (injectHost && path === reportPath) {
+      const report = reports.get(path);
+      if (injectHost && report) {
         if (request.method !== "POST" || request.headers.origin !== origin) {
           response.writeHead(403).end();
           return;
@@ -153,7 +182,7 @@ export async function launchServer(dir, { injectHost = false } = {}) {
           response.writeHead(400).end();
           return;
         }
-        if (!violations.includes(body)) violations.push(body);
+        if (!report.includes(body)) report.push(body);
         response.writeHead(204).end();
         return;
       }
@@ -190,5 +219,5 @@ export async function launchServer(dir, { injectHost = false } = {}) {
   });
   await new Promise((done, reject) => server.once("error", reject).listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  return { server, origin, violations };
+  return { server, origin, violations, unmocked };
 }
