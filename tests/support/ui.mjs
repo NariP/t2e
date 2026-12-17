@@ -55,10 +55,14 @@ export async function renderComponent(t, { component, invoke, setup = "" }) {
   const view = mountDesktop(bundle.outputFiles[0].text, { invoke });
   t.after(() => view.close());
   await view.doc.defaultView.ready;
+  let user;
   return {
     ...view,
     screen: within(view.doc.body),
-    user: userEvent.setup({ document: view.doc, delay: null }),
+    get user() {
+      user ??= userEvent.setup({ document: view.doc, delay: null });
+      return user;
+    },
   };
 }
 

@@ -69,16 +69,12 @@ For Gmail OAuth use open_panel:{panel:"gmail",org:"requested tag"}; for Calendar
 };
 const guideFor: Record<string,string>={desktop:'computer',browser:'web',chrome_profile:'web',browser_control:'web',wait:'waiting',wait_for:'waiting',open_panel:'accounts',connectors:'accounts',task_result:'outcome',ui_catalog:'visuals',journal_list:'visuals',routines:'visuals'};
 const toolSummary=`T2E app tools, scoped to this project's organization. Pass action (from the enum) and input (a JSON string).
-Before the first use of an action not listed under Quick calls, call help {"action":"name"} for its arguments and rules. Help already given in this run stays valid; do not read it again. The same call returns the longer guides: visuals (cards, charts, task boards), web (browser work), computer (native Mac apps), accounts (sign-in, keys, organizations), waiting, outcome, recovery.
-Quick calls (no help needed for these forms):
-task_result {"status":"completed","summary":"","evidence":[""],"remaining":[]}.
+Before the first use of an action not under Quick calls, call help {"action":"name"} once for its arguments and rules. The same call returns the longer guides: visuals (cards, charts, task boards), web (browser work), computer (native Mac apps), accounts (sign-in, keys, organizations), waiting, outcome, recovery.
+Quick calls:
 bots {}.
 sessions {"query":""}.
-session_messages {}.
 conversation_history {"latest":true}.
-memory_list {"query":""}.
 bot_remember {"id":"BOT","add":["line"]}.
-briefing {}.
 Cards: a fenced t2e-ui block, plus mermaid, t2e-chart, t2e-journal and t2e-routine blocks, renders in chat. Use one when the answer has structure (a comparison, several numbers, steps, a timeline, choices) and keep short answers as prose. Read the visuals guide before your first card. Cards save and run nothing; use real IDs and numbers only and keep raw IDs out of visible text.
 Show a saved proposal only with the show block its tool returned; T2E does nothing with t2e-bot or t2e-flow JSON you write yourself.
 Repeated procedures use skills. Scheduled runs use routines. Persistent responsibilities use bots. Read bot_propose help before proposing a bot.
