@@ -6,6 +6,7 @@ export interface GitProfile {
   name: string;
   email: string;
   account?: string;
+  cliLogin?: string;
 }
 export interface GitBinding {
   org: string;
@@ -17,7 +18,13 @@ export interface GitSettings {
   bindings: GitBinding[];
 }
 
+export function isCliLogin(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(value);
+}
+
 function validate(s: Directory, profile: GitProfile): GitProfile {
+  if (profile.cliLogin !== undefined && (profile.account || !isCliLogin(profile.cliLogin)))
+    throw Error("Invalid GitHub login.");
   const name = profile.name.trim();
   const email = profile.email.trim();
   if (
@@ -131,7 +138,12 @@ export type GitHubIdentity = {
   email: string;
 };
 
-export function connectGitHub(s: Directory, org: string, identity: GitHubIdentity): Directory {
+export function connectGitHub(
+  s: Directory,
+  org: string,
+  identity: GitHubIdentity,
+  repository?: string | null,
+): Directory {
   const { accountId, service, handle, name, email } = identity;
   if (!accountId || service !== `https://${identity.host}` || !isGitService(service))
     throw Error("Invalid GitHub account.");
@@ -157,7 +169,47 @@ export function connectGitHub(s: Directory, org: string, identity: GitHubIdentit
     needsReconnect: false,
   });
   const profile = next.git?.profiles.find((p) => p.org === org && p.account === account);
+  if (repository !== undefined) {
+    const linked = profile
+      ? next
+      : addGitProfile(next, { id: accountId, org, name, email, account });
+    return bindGitProfile(linked, org, repository, profile?.id ?? accountId);
+  }
   if (!profile) return addAuthor(next, { id: accountId, org, name, email, account });
   if (routeGitProfile(next, org, null)) return next;
   return bindGitProfile(next, org, null, profile.id);
+}
+
+export function connectCli(
+  s: Directory,
+  org: string,
+  login: string,
+  repository: string | null = null,
+) {
+  const saved = s.git?.profiles.find((p) => p.org === org && p.cliLogin === login);
+  if (saved) return bindGitProfile(s, org, repository, saved.id);
+  const id = crypto.randomUUID();
+  const next = addGitProfile(s, {
+    id,
+    org,
+    cliLogin: login,
+    name: login,
+    email: `${login}@users.noreply.github.com`,
+  });
+  return bindGitProfile(next, org, repository, id);
+}
+
+export function gitLogin(s: Directory, profile: GitProfile | null) {
+  if (profile?.cliLogin) return profile.cliLogin;
+  if (!profile) return "";
+  const account = s.accounts.find(
+    (a) =>
+      a.id === profile.account &&
+      !a.archived &&
+      !a.needsReconnect &&
+      a.scope.includes(profile.org) &&
+      a.service === "https://github.com",
+  );
+  const login = account?.identity?.replace(/^@/, "");
+  return isCliLogin(login) ? login : "";
 }

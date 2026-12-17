@@ -111,7 +111,7 @@ pub(super) fn record_card(
     Ok(Some(card.prompt))
 }
 pub fn pending(db: &Connection, org: Option<&str>, thread: Option<&str>) -> Result<Value> {
-    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(CASE WHEN d.kind='loginCode' THEN json_remove(d.options,'$.resume') ELSE d.options END),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space LEFT JOIN live_decisions l ON l.decision=d.id WHERE (d.state='pending' OR (d.kind='loginCode' AND d.state='expired')) AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(CASE WHEN d.kind='gitConnection' THEN json_object('repository',s.path) WHEN d.kind='loginCode' THEN json_remove(d.options,'$.resume') ELSE d.options END),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space LEFT JOIN live_decisions l ON l.decision=d.id WHERE (d.state='pending' OR (d.kind='loginCode' AND d.state='expired')) AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
 }
 #[derive(Deserialize)]
 struct Stored {
@@ -138,7 +138,13 @@ pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Res
         return crate::workspace::tools::login_code::answer(db, thread, id, input)
             .map(Resolution::Done);
     }
-    let result = required(input, 4000)?;
+    let verified;
+    let result = if id.starts_with("git-connect:") && input != "deny" {
+        verified = crate::workspace::tools::github_connection::answer(db, thread, input)?;
+        verified.as_str()
+    } else {
+        required(input, 4000)?
+    };
     match crate::workspace::bridge::answer(db, thread, id, result)? {
         crate::workspace::bridge::Answer::Done(done) => return Ok(Resolution::Done(done)),
         crate::workspace::bridge::Answer::Expired(message) => {
@@ -158,9 +164,13 @@ pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Res
     if !card.choices.is_empty() && !card.choices.iter().any(|v| v == result) {
         return Err("Choose one of the displayed answers.".into());
     }
-    let denied = card.kind == "approval" && result == "deny";
+    let denied = matches!(card.kind.as_str(), "approval" | "gitConnection") && result == "deny";
     let state = if denied { "denied" } else { "answered" };
-    let text = format!("{}\n{}", card.prompt, result);
+    let text = if card.kind == "gitConnection" && !denied {
+        result.to_owned()
+    } else {
+        format!("{}\n{}", card.prompt, result)
+    };
     let mut resume = None::<String>;
     if denied {
         crate::jobs::decision_denied(db, thread, &card.root)?;

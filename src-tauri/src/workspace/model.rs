@@ -1357,7 +1357,12 @@ pub fn turn_with_options(
         let internal = followups::is_internal(&tx, &request.id, &request.request)?;
         tx.execute(
             "INSERT INTO messages(thread,role,body,request,internal)VALUES(?,'user',?,?,?)",
-            params![request.id, text, client, internal],
+            params![
+                request.id,
+                super::tools::github_connection::transcript(&tx, request, text)?,
+                client,
+                internal
+            ],
         )
         .map_err(error)?;
         sent = Some(tx.last_insert_rowid());
@@ -1386,7 +1391,16 @@ pub fn turn_with_options(
     };
     link_attachments(&tx, &request.id, sent, &options.attachments, true)?;
     tx.commit().map_err(error)?;
-    let result = run(RunContext { prompt, cwd, agent }).and_then(|s| {
+    use super::tools::github_connection;
+    let git_card = agent.as_ref().is_some_and(|a| !a.read_only)
+        && options.attachments.is_empty()
+        && github_connection::requested(text);
+    let response = if git_card {
+        Ok(github_connection::TITLE.to_owned())
+    } else {
+        run(RunContext { prompt, cwd, agent })
+    };
+    let result = response.and_then(|s| {
         if native {
             Ok(if s.trim().is_empty() {
                 "대화 맥락을 압축했어요.".to_owned()
@@ -1463,7 +1477,11 @@ pub fn turn_with_options(
         .as_ref()
         .map(|r| r.body.as_str())
         .unwrap_or(body);
-    let pending = if memory_reply.as_ref().is_some_and(|r| r.pending) {
+    if git_card {
+        github_connection::show(&tx, &request.id, &root, github_connection::TITLE, options)?;
+    }
+    let awaiting_git:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND root=? AND kind='gitConnection' AND state='pending')",params![request.id,root],|r|r.get(0)).map_err(error)?;
+    let pending = if awaiting_git || memory_reply.as_ref().is_some_and(|r| r.pending) {
         Some(body.to_owned())
     } else if memory_reply.is_none() && !compact && role == "assistant" {
         decisions::from_reply(&tx, &request.id, &request.request, &root, body, options)?

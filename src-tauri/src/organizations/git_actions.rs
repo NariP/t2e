@@ -285,7 +285,10 @@ fn remote_transfer(
     Ok(Some(sha))
 }
 fn send(root: &ProfileRoot, r: RemoteTransfer) -> Result<()> {
-    let cred = clone::bound_header(root, r.org, r.source, &r.url)?;
+    use clone::TransferAuth;
+    let cred = clone::transfer_auth(root, r.org, r.source, &r.url, |id| {
+        super::vault::read_secret(&root.0, &super::vault::Keychain, id)
+    })?;
     let mut cmd = Command::new("/usr/bin/git");
     cmd.env_clear()
         .env("PATH", "/bin:/usr/bin")
@@ -293,20 +296,40 @@ fn send(root: &ProfileRoot, r: RemoteTransfer) -> Result<()> {
         .env("GIT_ALLOW_PROTOCOL", "https")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null");
-    if let Some(header) = cred {
-        cmd.env("GIT_CONFIG_COUNT", "1")
-            .env(
-                "GIT_CONFIG_KEY_0",
-                format!("http.{}/.extraHeader", r.url.origin().ascii_serialization()),
-            )
-            .env("GIT_CONFIG_VALUE_0", header.as_str());
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "credential.helper="]);
+    match cred {
+        TransferAuth::Header(header) => {
+            cmd.env("GIT_CONFIG_COUNT", "1")
+                .env(
+                    "GIT_CONFIG_KEY_0",
+                    format!("http.{}/.extraHeader", r.url.origin().ascii_serialization()),
+                )
+                .env("GIT_CONFIG_VALUE_0", header.as_str());
+        }
+        TransferAuth::GitHubCli => {
+            cmd.env("PATH","/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin")
+               .env("GH_PROMPT_DISABLED","1")
+               .env("GH_NO_UPDATE_NOTIFIER","1")
+               .args(["-c",r#"credential.helper=!f() { test "$1" = get && gh auth git-credential get; }; f"#]);
+            let config = std::env::var_os("GH_CONFIG_DIR")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("XDG_CONFIG_HOME").map(|p| PathBuf::from(p).join("gh"))
+                })
+                .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config/gh")));
+            if let Some(dir) = config {
+                cmd.env("GH_CONFIG_DIR", dir);
+            }
+        }
+        TransferAuth::Keychain => {
+            cmd.args(["-c",r#"credential.helper=!f() { test "$1" = get && git credential-osxkeychain get; }; f"#]);
+        }
+        TransferAuth::Anonymous => {}
     }
     cmd.current_dir(r.stage).args([
         "-c",
         "http.followRedirects=false",
-        "-c",
-        "credential.helper=",
         "-c",
         "core.hooksPath=/dev/null",
         "-c",
@@ -416,7 +439,7 @@ impl Cards {
         let bound = clone::bound_profile(&ProfileRoot(root.to_owned()), &loc.org, &loc.source)
             .ok()
             .flatten();
-        let who = bound.as_ref().map(|b| b.identity());
+        let who = bound.as_ref().and_then(|b| b.identity());
         let command = |cwd: &Path, args: &[&str], limit| command_as(cwd, args, limit, who);
         let outcome = match op {
             Operation::Push | Operation::Pull => match remote_transfer(&loc, &plan, send)? {

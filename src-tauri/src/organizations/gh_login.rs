@@ -79,7 +79,7 @@ fn register(org: &str, host: &str) -> Result<Arc<Session>, String> {
     Ok(session)
 }
 
-fn find_gh(path: &OsStr) -> Result<PathBuf, String> {
+pub(super) fn find_gh(path: &OsStr) -> Result<PathBuf, String> {
     std::env::split_paths(path)
         .filter(|p| p.is_absolute())
         .map(|p| p.join("gh"))

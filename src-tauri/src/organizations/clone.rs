@@ -25,6 +25,8 @@ struct Profile {
     name: String,
     email: String,
     account: Option<String>,
+    #[serde(rename = "cliLogin")]
+    cli_login: Option<String>,
 }
 #[derive(Deserialize)]
 struct Account {
@@ -103,14 +105,18 @@ fn http_header(key: &[u8]) -> Zeroizing<String> {
 pub(super) struct BoundProfile {
     settings: Settings,
     profile: usize,
+    local_author: bool,
+    local_auth: bool,
+    pub(super) explicit: bool,
 }
 impl BoundProfile {
-    pub(super) fn identity(&self) -> (&str, &str) {
+    pub(super) fn identity(&self) -> Option<(&str, &str)> {
         let profile = &self.settings.git.profiles[self.profile];
-        (&profile.name, &profile.email)
+        (!self.local_author).then_some((&profile.name, &profile.email))
     }
     pub(super) fn linked(&self) -> bool {
-        self.settings.git.profiles[self.profile].account.is_some()
+        let profile = &self.settings.git.profiles[self.profile];
+        !self.local_auth && (profile.account.is_some() || profile.cli_login.is_some())
     }
     pub(super) fn key(
         &self,
@@ -118,7 +124,14 @@ impl BoundProfile {
         url: &Url,
         secret: impl FnOnce(&str) -> Result<Zeroizing<Vec<u8>>, String>,
     ) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        self.settings.git.profiles[self.profile]
+        if self.local_auth {
+            return Ok(None);
+        }
+        let profile = &self.settings.git.profiles[self.profile];
+        if let Some(login) = &profile.cli_login {
+            return super::gh_accounts::token(url, login).map(Some);
+        }
+        profile
             .account
             .as_deref()
             .map(|id| credential(&self.settings, org, id, url, secret))
@@ -165,7 +178,38 @@ pub(super) fn bound_profile(
         .iter()
         .position(|p| p.org == org && binding["profile"] == p.id)
         .ok_or("The selected Git profile is unavailable.")?;
-    Ok(Some(BoundProfile { settings, profile }))
+    let explicit = !binding["repository"].is_null();
+    let mut local_author = false;
+    let mut local_auth = false;
+    if !explicit && repository_root.is_some() {
+        let keys = super::project_git::command(
+            path,
+            &["config", "--local", "--includes", "--name-only", "--list"],
+            256 * 1024,
+        )?;
+        for key in String::from_utf8_lossy(&keys).lines() {
+            let name = key.to_ascii_lowercase();
+            local_author |= matches!(
+                name.as_str(),
+                "user.name"
+                    | "user.email"
+                    | "author.name"
+                    | "author.email"
+                    | "committer.name"
+                    | "committer.email"
+            );
+            local_auth |= name.starts_with("credential.")
+                || (name.starts_with("http.") && name.ends_with(".extraheader"))
+                || name == "core.sshcommand";
+        }
+    }
+    Ok(Some(BoundProfile {
+        settings,
+        profile,
+        local_author,
+        local_auth,
+        explicit,
+    }))
 }
 pub(super) fn bound_key(
     root: &crate::profile::ProfileRoot,
@@ -179,15 +223,83 @@ pub(super) fn bound_key(
         None => Ok(None),
     }
 }
-pub(super) fn bound_header(
+pub(super) enum TransferAuth {
+    Header(Zeroizing<String>),
+    GitHubCli,
+    Keychain,
+    Anonymous,
+}
+
+pub(super) fn pinned_login(helper: &str) -> Option<&str> {
+    let (before, rest) = helper.split_once("gh auth token --user ")?;
+    let (argument, _) = rest.split_once(')')?;
+    let word = argument
+        .strip_prefix('\'')
+        .and_then(|quoted| quoted.strip_suffix('\''))
+        .unwrap_or(argument);
+    let delegates = rest.matches("gh auth git-credential").count() == 1;
+    (before.starts_with('!')
+        && delegates
+        && !rest.contains("gh auth token")
+        && super::gh_accounts::valid_login(word))
+    .then_some(word)
+}
+
+pub(super) fn transfer_auth(
     root: &crate::profile::ProfileRoot,
     org: &str,
     path: &Path,
     url: &Url,
-) -> Result<Option<Zeroizing<String>>, String> {
-    bound_header_with(root, org, path, url, |id| {
-        super::vault::read_secret(&root.0, &super::vault::Keychain, id)
-    })
+    secret: impl FnOnce(&str) -> Result<Zeroizing<Vec<u8>>, String>,
+) -> Result<TransferAuth, String> {
+    if let Some(bound) = bound_profile(root, org, path)? {
+        if !bound.local_auth {
+            return Ok(match bound.key(org, url, secret)? {
+                Some(key) => TransferAuth::Header(http_header(&key)),
+                None => TransferAuth::Anonymous,
+            });
+        }
+    }
+    let setting = |key: &str| {
+        super::project_git::line(
+            path,
+            &[
+                "config",
+                "--local",
+                "--includes",
+                "--get-urlmatch",
+                key,
+                url.as_str(),
+            ],
+        )
+        .ok()
+        .map(Zeroizing::new)
+    };
+    if let Some(header) = setting("http.extraheader").filter(|h| {
+        h.split_once(':')
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            && !h.contains(['\r', '\n'])
+    }) {
+        return Ok(TransferAuth::Header(header));
+    }
+    let helper = setting("credential.helper");
+    match helper.as_ref().map(|h| h.trim()) {
+        None | Some("") => Ok(TransferAuth::Anonymous),
+        Some("osxkeychain") => Ok(TransferAuth::Keychain),
+        Some(
+            "!gh auth git-credential"
+            | "!/usr/local/bin/gh auth git-credential"
+            | "!/opt/homebrew/bin/gh auth git-credential",
+        ) if url.origin().ascii_serialization() == "https://github.com" => {
+            Ok(TransferAuth::GitHubCli)
+        }
+        Some(helper) => match pinned_login(helper) {
+            Some(login) => Ok(TransferAuth::Header(http_header(
+                &super::gh_accounts::token(url, login)?,
+            ))),
+            None => Err("이 저장소는 자체 인증 방식을 써요. 프로젝트 터미널에서 실행하거나 대화에서 저장소별 GitHub 계정을 지정해 주세요.".into()),
+        },
+    }
 }
 pub fn bound_header_with(
     root: &crate::profile::ProfileRoot,
@@ -196,7 +308,10 @@ pub fn bound_header_with(
     url: &Url,
     secret: impl FnOnce(&str) -> Result<Zeroizing<Vec<u8>>, String>,
 ) -> Result<Option<Zeroizing<String>>, String> {
-    bound_key(root, org, path, url, secret).map(|key| key.map(|k| http_header(&k)))
+    Ok(match transfer_auth(root, org, path, url, secret)? {
+        TransferAuth::Header(header) => Some(header),
+        _ => None,
+    })
 }
 pub fn clone_with(
     root: &Path,
@@ -216,10 +331,6 @@ pub fn clone_with(
         .iter()
         .find(|p| p.id == profile_id && p.org == org)
         .ok_or("Choose a Git profile in this organization.")?;
-    let id = profile
-        .account
-        .as_deref()
-        .ok_or("Link an HTTPS service account to the Git profile.")?;
     let origin = url.origin().ascii_serialization();
     let dest = root.join(leaf);
     if dest.try_exists().map_err(|e| e.to_string())? {
@@ -232,7 +343,16 @@ pub fn clone_with(
     let work = stage.path().join("repo");
     let empty = stage.path().join("template");
     std::fs::create_dir(&empty).map_err(|e| e.to_string())?;
-    let header = http_header(&credential(&settings, org, id, &url, secret)?);
+    let key = if let Some(login) = &profile.cli_login {
+        super::gh_accounts::token(&url, login)?
+    } else {
+        let id = profile
+            .account
+            .as_deref()
+            .ok_or("Link an HTTPS service account to the Git profile.")?;
+        credential(&settings, org, id, &url, secret)?
+    };
+    let header = http_header(&key);
     let mut cmd = Command::new("/usr/bin/git");
     cmd.env_clear()
         .env("PATH", "/usr/bin:/bin")
