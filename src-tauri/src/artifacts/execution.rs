@@ -62,6 +62,10 @@ pub struct Call {
     #[serde(default)]
     body: Option<Value>,
 }
+pub const UNCONFIRMED: &str = " Delivery is unconfirmed.";
+pub fn unconfirmed(reason: impl std::fmt::Display) -> String {
+    format!("{reason}{UNCONFIRMED}")
+}
 pub const NEEDS_CONFIRMATION: &str = "This action needs confirmation in the current conversation";
 #[derive(Clone)]
 pub struct HttpAction {
@@ -685,12 +689,17 @@ pub fn send_authenticated(
     let read = stdout.by_ref().take(1_000_011).read_to_end(&mut bytes);
     drop(stdout);
     if read.is_err() || bytes.len() > 1_000_010 {
-        return Err("Connector response exceeded the size limit or could not be read".into());
+        return Err(unconfirmed(
+            "Connector response exceeded the size limit or could not be read.",
+        ));
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     let _ = child.disarm();
     if !status.success() {
-        return Err("Connector request failed or exceeded its deadline".into());
+        return Err(match status.code() {
+            Some(5 | 6 | 7 | 35 | 60) => "Could not connect to the service".into(),
+            _ => unconfirmed("Connector request failed or exceeded its deadline."),
+        });
     }
     let response = std::str::from_utf8(&bytes).map_err(|_| "Expected a JSON response")?;
     let (body, code) = response.rsplit_once('\n').ok_or("Missing HTTP status")?;
@@ -702,15 +711,22 @@ pub fn send_authenticated(
             "429" => "The service rate limit was reached",
             _ => "The service rejected the request",
         };
-        return Err(format!("{reason} (HTTP {code})"));
+        let error = format!("{reason} (HTTP {code})");
+        return Err(if code.starts_with('4') {
+            error
+        } else {
+            unconfirmed(format!("{error}."))
+        });
     }
     if body.trim().is_empty() {
         return Ok(Value::Null);
     }
     if let Some(token) = bearer {
         if body.contains(token) || sensitive.iter().any(|s| body.contains(s)) {
-            return Err("The service echoed a credential; its response was discarded".into());
+            return Err(unconfirmed(
+                "The service echoed a credential; its response was discarded.",
+            ));
         }
     }
-    parse(&action.response, body)
+    parse(&action.response, body).map_err(|error| unconfirmed(format!("{error}.")))
 }

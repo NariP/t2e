@@ -312,7 +312,7 @@ export function WorkflowCard({
           if (item.uncertain)
             return (
               <div key={item.id} className="flex flex-wrap items-center gap-2">
-                <span>{step.id} · 보냈는지 확인하지 못했어요</span>
+                <span>{step.id} · 응답을 받지 못했어요. 됐는지 봐 주세요</span>
                 <Button
                   size="sm"
                   variant="outline"

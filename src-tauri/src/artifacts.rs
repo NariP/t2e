@@ -4,7 +4,9 @@ pub mod oci;
 mod store;
 pub mod telegram;
 pub mod templates;
-pub use store::execution::{public_host, send_http, HttpAction, NEEDS_CONFIRMATION};
+pub use store::execution::{
+    public_host, send_http, unconfirmed, HttpAction, NEEDS_CONFIRMATION, UNCONFIRMED,
+};
 pub use store::git::{at_commit, at_commit_at, InstallPreview};
 pub use store::weather;
 pub(crate) use store::workflow_definition;
@@ -120,7 +122,7 @@ pub fn run_local_action(
         )?;
         if action.method.starts_with("CLI-") {
             let (_, bytes) = credential.ok_or("Bind the selected service account first.")?;
-            return store::resources::cli(action, &bytes);
+            return store::resources::cli(action, &bytes).map_err(store::execution::unconfirmed);
         }
         if action.auth == store::manifest::Auth::Basic {
             let (_, raw) = credential.ok_or("Connect the service account first.")?;
@@ -138,7 +140,7 @@ pub fn run_local_action(
         }
         if action.oracle_cli {
             let (_, profile) = credential.ok_or("Connect an Oracle CLI profile.")?;
-            return oci::invoke(action, &profile);
+            return oci::invoke(action, &profile).map_err(store::execution::unconfirmed);
         }
         let bearer = credential
             .map(|(id, bytes)| {

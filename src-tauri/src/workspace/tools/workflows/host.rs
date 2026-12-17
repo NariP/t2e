@@ -110,13 +110,31 @@ fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Opt
         Some("done" | "succeeded" | "completed" | "complete" | "success") => {
             Some(Outcome::Done(value))
         }
-        Some("failed" | "cancelled" | "stopped") => Some(Outcome::Failed(format!(
+        Some("failed" | "cancelled" | "stopped" | "interrupted") => Some(Outcome::Failed(format!(
             "{kind}: {}",
             status.unwrap_or_default()
         ))),
         Some("uncertain") | None => Some(Outcome::Uncertain),
         _ => None,
     })
+}
+
+fn failed(action: &str, read: bool, input: &Value, reason: String) -> Outcome {
+    use codemode_batch::ToolSafetyClass::{ApprovalRequired, ExternalSend, ReadOnly};
+    let unknown = if ["connector", "inbox_reply", "generate"].contains(&action) {
+        reason.contains(crate::artifacts::UNCONFIRMED)
+    } else {
+        action == "script_run"
+            || matches!(
+                codemode_batch::step_safety(action, input, ReadOnly),
+                ExternalSend | ApprovalRequired
+            )
+    };
+    if unknown && !read {
+        Outcome::Uncertain
+    } else {
+        Outcome::Failed(reason)
+    }
 }
 
 struct Host<'a> {
@@ -258,8 +276,14 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
             ));
         }
         let processes = app.state::<crate::organizations::process::Processes>();
-        crate::tickets::commit(root, &processes, ticket)?;
+        if let Err(reason) = crate::tickets::commit(root, &processes, ticket) {
+            return Ok(Outcome::Failed(reason));
+        }
         let report = crate::tickets::read_for(&db, &run.thread, ticket)?;
+        if report["state"] == "failed" {
+            let reason = report["error"].as_str().unwrap_or_default().to_owned();
+            return Ok(failed(action, read, &input, reason));
+        }
         if report["state"] != "done" {
             return Ok(Outcome::Uncertain);
         }
@@ -288,18 +312,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
         return Ok(result);
     };
     if let Some(failure) = raw["error"].as_str() {
-        let safety =
-            codemode_batch::step_safety(action, &input, codemode_batch::ToolSafetyClass::ReadOnly);
-        if !read
-            && (matches!(
-                safety,
-                codemode_batch::ToolSafetyClass::ExternalSend
-                    | codemode_batch::ToolSafetyClass::ApprovalRequired
-            ) || ["generate", "script_run", "connector", "inbox_reply"].contains(&action))
-        {
-            return Ok(Outcome::Uncertain);
-        }
-        return Ok(Outcome::Failed(failure.to_owned()));
+        return Ok(failed(action, read, &input, failure.to_owned()));
     }
     if raw.get("approvalRequired").is_some() {
         return Ok(Outcome::Failed(
@@ -454,6 +467,29 @@ mod tests {
                 assert!(matches!(result, Outcome::Approval(_)));
             }
         }
+    }
+
+    #[test]
+    fn a_refused_send_is_a_failure_and_only_a_lost_answer_needs_a_look() {
+        let send = |reason: &str| failed("connector", false, &json!({}), reason.into());
+        assert!(matches!(
+            send("The service rejected the request (HTTP 400)"),
+            Outcome::Failed(_)
+        ));
+        assert!(matches!(
+            send("Could not connect to the service"),
+            Outcome::Failed(_)
+        ));
+        let lost = crate::artifacts::unconfirmed("Connector request failed.");
+        assert!(matches!(send(&lost), Outcome::Uncertain));
+        assert!(matches!(
+            failed("connector", true, &json!({}), lost),
+            Outcome::Failed(_)
+        ));
+        assert!(matches!(
+            failed("script_run", false, &json!({}), "step 2".into()),
+            Outcome::Uncertain
+        ));
     }
 
     #[test]
