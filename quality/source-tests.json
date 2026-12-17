@@ -8,6 +8,14 @@
     ]
   },
   {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "test_support::workspace_fixture_keeps_seeded_records_in_its_own_profile",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
     "suite": "check",
     "file": "integrations/chrome-host/Cargo.toml",
     "name": "cargo clippy --locked --all-targets --manifest-path integrations/chrome-host/Cargo.toml -- -D warnings",

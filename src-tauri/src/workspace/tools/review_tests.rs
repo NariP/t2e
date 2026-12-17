@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, profile_database, project as create_project};
 use rusqlite::Connection;
 use std::{cell::RefCell, process::Command};
 
@@ -35,29 +35,16 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let repo = tempfile::tempdir().unwrap();
     git(repo.path(), &["init", "-q", "-b", "main"]);
     std::fs::write(repo.path().join("app.txt"), "v1\n").unwrap();
     git(repo.path(), &["add", "app.txt"]);
     git(repo.path(), &["commit", "-q", "-m", "Init"]);
-    let mut db = database(profile.path()).unwrap();
-    let mut act =
-        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
-    let project = act(json!({"kind":"connectProject","path":repo.path(),"org":"personal"}));
-    let thread = act(json!({"kind":"newThread","space":project["id"],"title":"Review"}))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let other_thread = act(json!({"kind":"newThread","space":project["id"],"title":"Sibling"}))
-        ["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let today = act(json!({"kind":"newThread","space":"today","title":"Today"}))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let project = create_project(&mut db, repo.path(), "personal");
+    let thread = conversation(&mut db, &project, "Review");
+    let other_thread = conversation(&mut db, &project, "Sibling");
+    let today = conversation(&mut db, "today", "Today");
     Fixture {
         profile,
         repo,

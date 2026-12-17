@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{conversation, folders, profile_database, project as create_project};
 use crate::workspace::model::{self, database};
 use tempfile::tempdir;
 
@@ -56,28 +57,13 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap().to_owned()
 }
 fn fixture() -> Fixture {
-    let profile = tempdir().unwrap();
-    let folders = vec![tempdir().unwrap(), tempdir().unwrap()];
-    let mut db = database(profile.path()).unwrap();
-    let project = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}),
-    );
-    let other = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[1].path(),"org":"personal"}),
-    );
-    let new = |db: &mut Connection, space: &Value, title: &str| {
-        text(
-            &act(
-                db,
-                json!({"kind":"newThread","space":space["id"],"title":title}),
-            )["id"],
-        )
-    };
-    let thread = new(&mut db, &project, "Release plan");
-    let sibling = new(&mut db, &project, "Contract review");
-    let foreign = new(&mut db, &other, "Private notes");
+    let (profile, mut db) = profile_database();
+    let folders = folders(2);
+    let project = create_project(&mut db, folders[0].path(), "personal");
+    let other = create_project(&mut db, folders[1].path(), "personal");
+    let thread = conversation(&mut db, &project, "Release plan");
+    let sibling = conversation(&mut db, &project, "Contract review");
+    let foreign = conversation(&mut db, &other, "Private notes");
     for (id, role, body) in [
         (&thread, "user", "Plan the release"),
         (&thread, "assistant", "Drafted the plan"),
@@ -98,7 +84,7 @@ fn fixture() -> Fixture {
         thread,
         sibling,
         foreign,
-        other: text(&other["id"]),
+        other: other,
     }
 }
 #[test]

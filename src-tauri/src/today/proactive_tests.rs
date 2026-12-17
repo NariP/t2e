@@ -1,9 +1,9 @@
 use super::*;
+use crate::test_support::profile_database;
 
 fn fixture() -> (tempfile::TempDir, ProfileRoot, Connection) {
-    let tmp = tempfile::tempdir().unwrap();
+    let (tmp, db) = profile_database();
     let root = ProfileRoot::open(tmp.path().to_owned()).unwrap();
-    let db = database(&root.0).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES
         ('ta','today','Today','a'),('p','project','Target','a'),
         ('q','project','Sibling','a'),('b','project','Foreign','b'),

@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, folders, profile_database, project as create_project};
 
 struct Fixture {
     profile: tempfile::TempDir,
@@ -11,23 +11,14 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
-    let folders = vec![tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let mut db = database(profile.path()).unwrap();
-    let mut act =
-        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
-    let project = act(json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}));
-    let other = act(json!({"kind":"connectProject","path":folders[1].path(),"org":"company"}));
-    let thread = act(json!({"kind":"newThread","space":project["id"],"title":"Muse"}))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let foreign = act(json!({"kind":"newThread","space":other["id"],"title":"Elsewhere"}))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (profile, mut db) = profile_database();
+    let folders = folders(2);
+    let project = create_project(&mut db, folders[0].path(), "personal");
+    let other = create_project(&mut db, folders[1].path(), "company");
+    let thread = conversation(&mut db, &project, "Muse");
+    let foreign = conversation(&mut db, &other, "Elsewhere");
     Fixture {
-        space: project["id"].as_str().unwrap().to_owned(),
+        space: project,
         profile,
         _folders: folders,
         db,

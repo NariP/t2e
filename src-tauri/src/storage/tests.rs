@@ -6,11 +6,8 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-use tempfile::{tempdir, TempDir};
+use tempfile::tempdir;
 
-fn fixture() -> TempDir {
-    tempdir().unwrap()
-}
 fn put(root: &Path, group: &str, name: &str, bytes: &[u8]) -> PathBuf {
     let dir = root.join("managed").join(group);
     fs::create_dir_all(&dir).unwrap();
@@ -20,7 +17,7 @@ fn put(root: &Path, group: &str, name: &str, bytes: &[u8]) -> PathBuf {
 }
 #[test]
 fn only_selected_idle_files_can_be_cleaned() {
-    let profile = fixture();
+    let profile = tempdir().unwrap();
     let root = profile.path();
     let cache = put(root, "cache", "safe", b"abc");
     let active = put(root, "cache", "active", b"12345");
@@ -39,7 +36,7 @@ fn only_selected_idle_files_can_be_cleaned() {
 }
 #[test]
 fn linked_attachments_are_previewed_and_only_exclusive_ones_removed() {
-    let profile = fixture();
+    let profile = tempdir().unwrap();
     let root = profile.path();
     let archived = put(
         root,
@@ -66,7 +63,7 @@ fn linked_attachments_are_previewed_and_only_exclusive_ones_removed() {
 }
 #[test]
 fn notice_is_persistent_and_counts_idle_cache_plus_temp_only() {
-    let profile = fixture();
+    let profile = tempdir().unwrap();
     let root = profile.path();
     let cache = put(root, "cache", "sparse", b"");
     fs::File::create(&cache)
@@ -89,9 +86,9 @@ fn notice_is_persistent_and_counts_idle_cache_plus_temp_only() {
 }
 #[test]
 fn refuses_foreign_paths_stale_confirmations_and_unknown_session_references() {
-    let profile = fixture();
+    let profile = tempdir().unwrap();
     let root = profile.path();
-    let outside = fixture();
+    let outside = tempdir().unwrap();
     let other = outside.path().join("project");
     fs::write(&other, b"original").unwrap();
     let selected = put(root, "cache", "selected", b"1");
@@ -165,7 +162,7 @@ fn update_feed_requires_https_without_credentials_or_ambiguous_hosts() {
 
 #[test]
 fn confirmed_cleanup_rearms_notice_even_if_today_was_closed() {
-    let p = fixture();
+    let p = tempdir().unwrap();
     let root = p.path();
     let cache = put(root, "cache", "fill", b"");
     fs::File::create(&cache)
@@ -185,7 +182,7 @@ fn confirmed_cleanup_rearms_notice_even_if_today_was_closed() {
 fn cleaning_temp_and_cache_preserves_all_studio_and_exported_artifacts() {
     use serde_json::json;
     use uuid::Uuid;
-    let dir = fixture();
+    let dir = tempdir().unwrap();
     let root = dir.path();
     let personal = json!({"organization":"personal"});
     let secret = "fixture-vault-secret-do-not-export";

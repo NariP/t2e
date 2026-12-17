@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, folders, profile_database, project as create_project};
 use rusqlite::Connection;
 use std::cell::RefCell;
 
@@ -11,36 +11,13 @@ struct Fixture {
     foreign: String,
 }
 
-fn act(db: &mut Connection, data: Value) -> Value {
-    model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
-}
-
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
-    let folders = vec![tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let mut db = database(profile.path()).unwrap();
-    let p1 = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}),
-    );
-    let p2 = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[1].path(),"org":"company"}),
-    );
-    let thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":p1["id"],"title":"Previews"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let foreign = act(
-        &mut db,
-        json!({"kind":"newThread","space":p2["id"],"title":"Foreign"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (profile, mut db) = profile_database();
+    let folders = folders(2);
+    let p1 = create_project(&mut db, folders[0].path(), "personal");
+    let p2 = create_project(&mut db, folders[1].path(), "company");
+    let thread = conversation(&mut db, &p1, "Previews");
+    let foreign = conversation(&mut db, &p2, "Foreign");
     Fixture {
         profile,
         folders,

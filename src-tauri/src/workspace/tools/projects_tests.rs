@@ -1,6 +1,7 @@
 use super::*;
 use crate::profile::ProfileRoot;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, project as create_project};
+use crate::workspace::model;
 use rusqlite::Connection;
 use std::cell::RefCell;
 
@@ -34,42 +35,12 @@ fn fixture() -> Fixture {
     let proj_a = tempfile::tempdir().unwrap();
     let proj_b = tempfile::tempdir().unwrap();
     let proj_hidden = tempfile::tempdir().unwrap();
-    let mut db = database(dir.path()).unwrap();
-    let today_thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":"today","title":"Today"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let proj_a_id = act(
-        &mut db,
-        json!({"kind":"connectProject","path":proj_a.path(),"org":"work"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let proj_b_id = act(
-        &mut db,
-        json!({"kind":"connectProject","path":proj_b.path(),"org":"personal"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let proj_hidden_id = act(
-        &mut db,
-        json!({"kind":"connectProject","path":proj_hidden.path(),"org":"secret"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let proj_a_thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":proj_a_id,"title":"Work chat"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let mut db = crate::test_support::database_at(dir.path());
+    let today_thread = conversation(&mut db, "today", "Today");
+    let proj_a_id = create_project(&mut db, proj_a.path(), "work");
+    let proj_b_id = create_project(&mut db, proj_b.path(), "personal");
+    let proj_hidden_id = create_project(&mut db, proj_hidden.path(), "secret");
+    let proj_a_thread = conversation(&mut db, &proj_a_id, "Work chat");
     Fixture {
         dir,
         home,

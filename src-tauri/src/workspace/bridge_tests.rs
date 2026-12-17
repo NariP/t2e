@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{conversation, profile_database, project as create_project};
 use crate::workspace::model::{self, database};
 use rusqlite::OptionalExtension;
 use std::{fs, os::unix::fs::PermissionsExt};
@@ -21,23 +22,10 @@ struct Fixture {
     options: crate::workspace::Options,
 }
 fn fixture() -> Fixture {
-    let profile = tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let folder = tempdir().unwrap();
-    let mut db = database(profile.path()).unwrap();
-    let act = |db: &mut Connection, data: Value| {
-        model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
-    };
-    let project = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folder.path(),"org":"personal"}),
-    );
-    let thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":project["id"],"title":"Bridge"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let project = create_project(&mut db, folder.path(), "personal");
+    let thread = conversation(&mut db, &project, "Bridge");
     Fixture {
         profile,
         folder,

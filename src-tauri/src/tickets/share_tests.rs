@@ -1,7 +1,7 @@
 use super::super::{commit, review};
 use crate::organizations::process::Processes;
 use crate::profile::ProfileRoot;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, profile_database, project as create_project};
 use crate::workspace::tools::{self, Context};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -18,20 +18,12 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let folders: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
-    let mut db = database(profile.path()).unwrap();
-    let mut act =
-        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
-    let personal = act(json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}));
-    let marketing = act(json!({"kind":"connectProject","path":folders[1].path(),"org":"company"}));
-    let sales = act(json!({"kind":"connectProject","path":folders[2].path(),"org":"company"}));
-    let mut thread = |space: &Value| {
-        act(json!({"kind":"newThread","space":space["id"],"title":"Work"}))["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
+    let personal = create_project(&mut db, folders[0].path(), "personal");
+    let marketing = create_project(&mut db, folders[1].path(), "company");
+    let sales = create_project(&mut db, folders[2].path(), "company");
+    let mut thread = |space: &str| conversation(&mut db, space, "Work");
     let mine = thread(&personal);
     let marketing_thread = thread(&marketing);
     let sales_thread = thread(&sales);
@@ -42,8 +34,8 @@ fn fixture() -> Fixture {
         )
         .unwrap();
     Fixture {
-        space: personal["id"].as_str().unwrap().to_owned(),
-        marketing: marketing["id"].as_str().unwrap().to_owned(),
+        space: personal,
+        marketing,
         profile,
         _folders: folders,
         db,

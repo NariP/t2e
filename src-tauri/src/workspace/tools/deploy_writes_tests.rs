@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, profile_database, project as create_project};
 use std::cell::RefCell;
 
 struct Fixture {
@@ -11,18 +11,10 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let folder = tempfile::tempdir().unwrap();
-    let mut db = database(profile.path()).unwrap();
-    let mut act =
-        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
-    let project = act(json!({"kind":"connectProject","path":folder.path(),"org":"personal"}));
-    let mut thread = |title: &str| {
-        act(json!({"kind":"newThread","space":project["id"],"title":title}))["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
+    let project = create_project(&mut db, folder.path(), "personal");
+    let mut thread = |title: &str| conversation(&mut db, &project, title);
     let main = thread("Release");
     let other = thread("Elsewhere");
     Fixture {

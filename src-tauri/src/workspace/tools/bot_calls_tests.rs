@@ -1,4 +1,5 @@
 use super::super::{call as tool, Context};
+use crate::test_support::{folders, profile_database, project as create_project};
 use crate::today::bots::{autonomy, control, roster};
 use crate::workspace::model::{self, database, delegation};
 use rusqlite::{params, Connection};
@@ -39,26 +40,11 @@ fn act(db: &mut Connection, org: &str, operation: Value) -> Result<Value, String
     control(db, org, serde_json::from_value(operation).unwrap(), &[])
 }
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
-    let folders = vec![
-        tempfile::tempdir().unwrap(),
-        tempfile::tempdir().unwrap(),
-        tempfile::tempdir().unwrap(),
-    ];
-    let mut db = database(profile.path()).unwrap();
-    let mut connect = |path: &std::path::Path, org: &str| -> String {
-        model::mutate(
-            &mut db,
-            serde_json::from_value(json!({"kind":"connectProject","path":path,"org":org})).unwrap(),
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let project = connect(folders[0].path(), "one");
-    let outside = connect(folders[1].path(), "one");
-    let foreign = connect(folders[2].path(), "two");
+    let (profile, mut db) = profile_database();
+    let folders = folders(3);
+    let project = create_project(&mut db, folders[0].path(), "one");
+    let outside = create_project(&mut db, folders[1].path(), "one");
+    let foreign = create_project(&mut db, folders[2].path(), "two");
     db.execute_batch(&format!("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Planner','one'),('x','bot','Outsider','two');
 INSERT INTO bot_config(bot,definition,revision) VALUES('b','{{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[\"{project}\"],\"runner\":null}}',1);
 INSERT INTO threads(id,space,title) VALUES('chat','b','Plan'),('elsewhere','x','Other'),('work','{project}','Release'),('today-t','today','Today'),('review','{project}','Review'),('old','b','Old');

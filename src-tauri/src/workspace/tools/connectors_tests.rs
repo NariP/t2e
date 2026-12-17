@@ -1,5 +1,6 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, folders, profile_database, project as create_project};
+use crate::workspace::model;
 use rusqlite::Connection;
 use std::cell::RefCell;
 
@@ -17,31 +18,12 @@ fn act(db: &mut Connection, data: Value) -> Value {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
-    let folders = vec![tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let mut db = database(profile.path()).unwrap();
-    let project = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}),
-    );
-    let other = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[1].path(),"org":"company"}),
-    );
-    let thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":project["id"],"title":"Orders"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let foreign = act(
-        &mut db,
-        json!({"kind":"newThread","space":other["id"],"title":"Elsewhere"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (profile, mut db) = profile_database();
+    let folders = folders(2);
+    let project = create_project(&mut db, folders[0].path(), "personal");
+    let other = create_project(&mut db, folders[1].path(), "company");
+    let thread = conversation(&mut db, &project, "Orders");
+    let foreign = conversation(&mut db, &other, "Elsewhere");
     let manifest = json!({
         "schemaVersion":1,"packageId":"orders","name":"Orders","version":"1.0.0","kind":"connector",
         "baseUrl":"https://orders.example.invalid",
@@ -54,7 +36,7 @@ fn fixture() -> Fixture {
     let created = crate::artifacts::handle(
         profile.path(),
         json!({"op":"create","requestId":uuid::Uuid::new_v4(),"bundle":{"manifest":manifest},
-               "context":{"organization":"personal","project":project["id"]}}),
+               "context":{"organization":"personal","project":project}}),
     )
     .unwrap();
     Fixture {

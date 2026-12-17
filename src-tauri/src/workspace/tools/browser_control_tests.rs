@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model;
+use crate::test_support::profile_database;
 use std::{cell::RefCell, fs};
 
 #[derive(Default)]
@@ -45,8 +45,7 @@ struct Fixture {
     db: rusqlite::Connection,
 }
 fn fixture(paired: &str) -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
-    let db = model::database(dir.path()).unwrap();
+    let (dir, db) = profile_database();
     let project = dir.path().join("project");
     fs::create_dir_all(project.join(".private")).unwrap();
     for name in ["photo.png", ".private/key.txt", ".env"] {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, profile_database, project as create_project};
 use rusqlite::Connection;
 use std::{fs::OpenOptions, io::Write};
 
@@ -15,10 +15,6 @@ struct Fixture {
     proj_b_thread: String,
 }
 
-fn act(db: &mut Connection, data: Value) -> Value {
-    model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
-}
-
 fn write_jsonl(path: &Path, rows: &[Value]) {
     let mut file = OpenOptions::new()
         .create(true)
@@ -31,46 +27,15 @@ fn write_jsonl(path: &Path, rows: &[Value]) {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let repo_a = tempfile::tempdir().unwrap();
     let repo_b = tempfile::tempdir().unwrap();
     let logs_dir = tempfile::tempdir().unwrap();
-    let mut db = database(profile.path()).unwrap();
-    let today_thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":"today","title":"Today"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let proj_a_id = act(
-        &mut db,
-        json!({"kind":"connectProject","path":repo_a.path(),"org":"personal"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let proj_b_id = act(
-        &mut db,
-        json!({"kind":"connectProject","path":repo_b.path(),"org":"personal"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let proj_a_thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":proj_a_id,"title":"Project A"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let proj_b_thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":proj_b_id,"title":"Project B"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let today_thread = conversation(&mut db, "today", "Today");
+    let proj_a_id = create_project(&mut db, repo_a.path(), "personal");
+    let proj_b_id = create_project(&mut db, repo_b.path(), "personal");
+    let proj_a_thread = conversation(&mut db, &proj_a_id, "Project A");
+    let proj_b_thread = conversation(&mut db, &proj_b_id, "Project B");
     Fixture {
         profile,
         repo_a,
