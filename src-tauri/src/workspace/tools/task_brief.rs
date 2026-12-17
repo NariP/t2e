@@ -1,0 +1,130 @@
+use super::Result;
+use serde::Deserialize;
+use serde_json::Value;
+
+const PLAIN: usize = 400;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Brief {
+    title: String,
+    goal: String,
+    steps: Vec<String>,
+    #[serde(default)]
+    background: Vec<String>,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    avoid: Vec<String>,
+    #[serde(default)]
+    done_when: Vec<String>,
+    #[serde(default)]
+    report: Vec<String>,
+}
+
+#[derive(Debug)]
+pub(super) struct Task {
+    pub title: Option<String>,
+    pub text: String,
+}
+
+fn one_line(text: &str, limit: usize, name: &str) -> Result<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() || text.chars().count() > limit {
+        return Err(format!("brief.{name} needs 1 to {limit} characters."));
+    }
+    Ok(text)
+}
+
+fn section(out: &mut String, heading: &str, items: &[String], numbered: bool) {
+    let items = items.iter().map(|i| i.trim()).filter(|i| !i.is_empty());
+    for (index, item) in items.enumerate() {
+        if index == 0 {
+            out.push_str(&format!("\n\n## {heading}"));
+        }
+        let mark = if numbered {
+            format!("{}.", index + 1)
+        } else {
+            "-".to_owned()
+        };
+        out.push_str(&format!("\n{mark} {}", item.replace('\n', "\n  ")));
+    }
+}
+
+pub(super) fn read(args: &Value) -> Result<Task> {
+    if args["brief"].is_null() {
+        let text = args["prompt"].as_str().unwrap_or("").to_owned();
+        if text.chars().count() > PLAIN {
+            return Err(format!("Nothing was started. prompt is only for up to {PLAIN} characters. Send the same work as brief:{{title,goal,steps,background?,files?,avoid?,doneWhen?,report?}} with the same requestId."));
+        }
+        return Ok(Task { title: None, text });
+    }
+    let brief: Brief = serde_json::from_value(args["brief"].clone()).map_err(|e| {
+        format!("Nothing was started. brief is {{title,goal,steps}} plus optional lists background, files, avoid, doneWhen and report: {e}")
+    })?;
+    if brief.steps.iter().all(|step| step.trim().is_empty()) {
+        return Err("brief.steps needs at least one action.".into());
+    }
+    let mut text = one_line(&brief.goal, 300, "goal")?;
+    let korean = text.chars().any(|c| ('가'..='힣').contains(&c));
+    let names = if korean {
+        ["배경", "할 일", "파일", "하지 말 것", "완료 기준", "보고"]
+    } else {
+        [
+            "Background",
+            "Steps",
+            "Files",
+            "Do not",
+            "Done when",
+            "Report",
+        ]
+    };
+    for (heading, items, numbered) in [
+        (names[0], &brief.background, false),
+        (names[1], &brief.steps, true),
+        (names[2], &brief.files, false),
+        (names[3], &brief.avoid, false),
+        (names[4], &brief.done_when, false),
+        (names[5], &brief.report, false),
+    ] {
+        section(&mut text, heading, items, numbered);
+    }
+    Ok(Task {
+        title: Some(one_line(&brief.title, 60, "title")?),
+        text,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read;
+    use serde_json::json;
+
+    #[test]
+    fn a_brief_becomes_a_titled_message_with_sections() {
+        let task = read(&json!({"brief":{
+            "title":"컷 재구성","goal":"스토리보드를 85컷으로 고친다.",
+            "steps":["표를 나눈다","길이를 적는다"],"avoid":["렌더 실행"],"files":[]
+        }}))
+        .unwrap();
+        assert_eq!(task.title.as_deref(), Some("컷 재구성"));
+        assert_eq!(
+            task.text,
+            "스토리보드를 85컷으로 고친다.\n\n## 할 일\n1. 표를 나눈다\n2. 길이를 적는다\n\n## 하지 말 것\n- 렌더 실행"
+        );
+    }
+
+    #[test]
+    fn long_plain_text_and_incomplete_briefs_do_not_start() {
+        assert!(read(&json!({"prompt":"Fix the typo"})).is_ok());
+        assert!(read(&json!({"prompt":"a".repeat(401)})).is_err());
+        for brief in [
+            json!({"title":"a","goal":"b"}),
+            json!({"title":"a","goal":"b","steps":[" "]}),
+            json!({"title":"","goal":"b","steps":["c"]}),
+            json!({"title":"a","goal":"b","steps":["c"],"notes":"d"}),
+        ] {
+            assert!(read(&json!({"brief":brief})).is_err());
+        }
+    }
+}
