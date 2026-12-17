@@ -91,9 +91,6 @@
   font-size: 13px;
   line-height: 1.6;
 }
-.voice-input-preview[role="alert"] {
-  color: var(--status-error);
-}
 form:has(.voice-input[data-active="true"]) {
   border: 1px solid var(--border);
   border-radius: 28px;

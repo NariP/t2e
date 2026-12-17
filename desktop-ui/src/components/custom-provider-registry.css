@@ -91,11 +91,6 @@
   flex-wrap: wrap;
   gap: 12px;
 }
-.custom-provider-error {
-  margin: 0;
-  color: var(--status-error);
-  font-size: 12px;
-}
 .custom-provider-submit {
   display: flex;
   justify-content: flex-end;

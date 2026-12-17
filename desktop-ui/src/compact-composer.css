@@ -229,12 +229,6 @@
   display: grid;
   place-items: center;
 }
-.attachment-error {
-  display: block;
-  color: var(--error-attachment);
-  font-size: 12px;
-  margin-bottom: 6px;
-}
 .sent-attachments {
   margin-top: 8px;
 }
@@ -491,7 +485,7 @@
   color: var(--muted-foreground);
 }
 .slash-menu :is(p, output:not([data-inline], [data-block])),
-.slash-error {
+.slash-menu .error-line {
   font-size: 12px;
   padding: 8px;
 }
@@ -666,13 +660,6 @@
 .followup-message button:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
-}
-.followup-error {
-  color: var(--status-error);
-  font-size: 13px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 6px 0 0;
 }
 @media (max-width: 640px) {
   .followup-message textarea {

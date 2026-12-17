@@ -58,10 +58,6 @@ html.pet-window #root {
 .pet-caption {
   margin-top: 2px;
 }
-.desktop-pet [role="alert"] {
-  font-size: 10px;
-  color: var(--pet-alert);
-}
 
 .pet-bubble,
 .pet-bubble-space {

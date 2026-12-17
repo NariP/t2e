@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { openCapture } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
@@ -33,7 +34,6 @@ export type ScopedJournalEntry = Entry & {
   namespace?: MemoryNamespace;
   sourceRef?: string;
 };
-
 const SCOPE_LABELS: Record<MemoryScopeKind, string> = {
   personal: "개인",
   org: "조직",
@@ -598,7 +598,7 @@ export function JournalPanel({
           </p>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {view === "all" && <JournalCalendar tag={tag} range={range} />}
       {draft && (
         <form

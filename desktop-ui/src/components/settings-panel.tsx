@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { AddonsManager } from "@/features/addons/AddonsManager";
 import { attemptSync } from "@/lib/attempt";
 import { useBots } from "@/lib/bots";
@@ -271,7 +272,7 @@ export function SettingsPanel({
                   }}
                 />
               </div>
-              {petError && <p role="alert">{petError}</p>}
+              <ErrorLine>{petError}</ErrorLine>
             </section>
           )}
           <p className="utility-note">
@@ -379,7 +380,7 @@ export function SettingsConfirmation({
           {i.label}: {readStored(i.key) || "기본값"} → <strong>{i.value || "자동"}</strong>
         </p>
       ))}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <Button
         onClick={() => {
           attemptSync(

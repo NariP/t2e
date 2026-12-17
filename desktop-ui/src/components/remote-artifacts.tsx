@@ -1,5 +1,7 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatBytes, formatDateTime, localDateKey } from "@/lib/format";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "./ui/button";
@@ -20,9 +22,9 @@ type OpenPreview = { preview: Preview; url: string; expires: number };
 function PreviewImage({ url, name }: { url: string; name: string }) {
   const [failed, setFailed] = useState(false);
   return failed ? (
-    <p role="alert">
+    <ErrorLine>
       이미지를 불러오지 못했어요. 아래 ‘미리보기 새로 열기’를 눌러 다시 시도해 주세요.
-    </p>
+    </ErrorLine>
   ) : (
     <img src={url} alt={name} onError={() => setFailed(true)} />
   );
@@ -53,7 +55,7 @@ function renderPreview(opened: OpenPreview, text: string) {
 }
 
 export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
-  const [date, setDate] = useState(() => new Date().toLocaleDateString("en-CA"));
+  const [date, setDate] = useState(localDateKey);
   const [items, setItems] = useState<Artifact[]>([]);
   const [saved, setSaved] = useState<Preview[]>([]);
   const [opened, setOpened] = useState<OpenPreview | null>(null);
@@ -183,7 +185,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         선택한 날짜에 수정된 프로젝트 파일입니다. 미리보기는 복사본으로 보관하며, 갱신하면 같은
         링크에서 최신 결과를 볼 수 있어요.
       </p>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {opened && (
         <article className="remote-preview">
           <header>
@@ -234,7 +236,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
               <div>
                 <strong>{p.name}</strong>
                 <small>
-                  {p.files.length}개 파일 · {new Date(p.modified * 1000).toLocaleString("ko-KR")}
+                  {p.files.length}개 파일 · {formatDateTime(p.modified * 1000)}
                 </small>
               </div>
               <Button variant="ghost" disabled={busy} onClick={() => void show(p.id)}>
@@ -272,7 +274,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
             <div>
               <strong>{item.name}</strong>
               <small>
-                {item.kind} · {(item.size / 1024).toFixed(0)} KB
+                {item.kind} · {formatBytes(item.size)}
               </small>
             </div>
             {canEdit && (

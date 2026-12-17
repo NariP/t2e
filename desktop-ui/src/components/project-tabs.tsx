@@ -1,3 +1,5 @@
+import { ErrorLine } from "@/components/ui/error-line";
+import { formatDate } from "@/lib/format";
 import type { Memory } from "@/lib/workspace";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "./ui/button";
@@ -60,7 +62,7 @@ export function ProjectMemoryTab({
         <article key={m.id}>
           <div>
             <span className="memory-kind">{m.kind === "note" ? "고정 메모리" : "작업 기록"}</span>
-            <time>{new Date(m.updatedAt).toLocaleDateString("ko-KR")}</time>
+            <time>{formatDate(m.updatedAt)}</time>
           </div>
           <h3>{m.title}</h3>
           <pre>{m.content}</pre>
@@ -143,7 +145,7 @@ export function ProjectMemoryDialog({
               onChange={(e) => onChange({ ...memory, content: e.target.value })}
             />
           </label>
-          {error && <p className="workspace-error">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           <Button
             disabled={busy || !memory?.title?.trim() || !memory?.content?.trim()}
             type="submit"

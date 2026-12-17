@@ -13,7 +13,10 @@ const sensitive =
 function safeText(value: string) {
   return value
     .replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[가림]@")
-    .replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, "$1?[가림]")
+    .replace(
+      /([?&#][\w.-]*(?:key|sig|signature|auth|code|session|credential|password|token|secret)[\w.-]*=)[^&#\s"']+/gi,
+      "$1[가림]",
+    )
     .replace(/(?:Bearer|Basic)\s+[^\s"']+/gi, hidden)
     .replace(
       /((?:password|passwd|token|api[_-]?key|secret|authorization|cookie|otp|pin)["']?\s*(?:[=:]\s*|\s+))("[^"]*"|'[^']*'|[^\s,;]+)/gi,

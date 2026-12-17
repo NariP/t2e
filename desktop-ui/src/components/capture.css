@@ -207,10 +207,6 @@
   align-items: center;
   padding-top: 8px;
 }
-.capture-panel [role="alert"] {
-  color: var(--status-error);
-  overflow-wrap: anywhere;
-}
 .capture-panel :is([role="status"], output) {
   color: var(--muted-foreground);
 }
@@ -244,11 +240,4 @@
   background: var(--card);
   padding-bottom: 8px;
   flex-shrink: 0;
-}
-
-.capture-save-error {
-  width: 100%;
-  font-size: 13px;
-  color: var(--status-error);
-  text-align: right;
 }

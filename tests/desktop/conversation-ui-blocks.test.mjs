@@ -88,8 +88,8 @@ test("a t2e-ui block in a reply draws a card, table and form; its button puts th
   );
 
   await ui.send("Show a script");
-  await until(() => ui.all(".chat-block-error").length === 1, "unknown element refused");
-  assert.match(ui.all(".chat-block-error")[0].textContent, /화면 구성을 확인/);
+  await until(() => ui.all(".error-line").length === 1, "unknown element refused");
+  assert.match(ui.all(".error-line")[0].textContent, /화면 구성을 확인/);
   assert.ok(!ui.text().includes("alert(1)"), "the refused element is not drawn");
   assert.deepEqual(problems(app), []);
 });

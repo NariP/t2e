@@ -1,9 +1,10 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
-import { useRef, useState } from "react";
-import { attempt } from "../attempt";
+import { useState } from "react";
 import { useText } from "../organizations/language";
 type Location = { id: string; name: string };
 type Receipt = {
@@ -26,27 +27,12 @@ export function Compose({
   const [recipes, setRecipes] = useState<string[] | null>(null);
   const [recipe, setRecipe] = useState("");
   const [reply, setReply] = useState<Receipt | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
+  const { busy, error, run: execute } = useAction("");
   async function run(task: () => Promise<void>) {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
-    await attempt(
-      async () => {
-        await task();
-      },
-      async (e) => {
-        setReply(null);
-        setError(String(e));
-      },
-      async () => {
-        lock.current = false;
-        setBusy(false);
-      },
-    );
+    await execute(task, (e) => {
+      setReply(null);
+      return String(e);
+    });
   }
   async function loadRecipes(at: string) {
     setRecipes(null);
@@ -191,11 +177,7 @@ export function Compose({
             )}
           </>
         ))}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attemptSync } from "@/lib/attempt";
 import { blockLanguage } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
@@ -19,9 +20,7 @@ class BlockBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
   render() {
     return this.state.failed ? (
-      <p className="chat-block-error" role="alert">
-        블록을 불러오지 못했어요. 대화를 다시 열어 주세요.
-      </p>
+      <ErrorLine>블록을 불러오지 못했어요. 대화를 다시 열어 주세요.</ErrorLine>
     ) : (
       this.props.children
     );

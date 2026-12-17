@@ -107,11 +107,6 @@
   flex-wrap: wrap;
   justify-content: center;
 }
-.browser-error {
-  padding: 8px 16px;
-  font-size: 14px;
-  color: var(--error-browser);
-}
 @media (max-width: 700px) {
   .browser-toolbar {
     padding: 8px 4px;
@@ -148,8 +143,7 @@
 }
 .browser-session-target,
 .browser-session-help,
-.browser-session-result,
-.browser-session-error {
+.browser-session-result {
   margin: 0;
   font-size: 14px;
   line-height: 1.6;
@@ -162,9 +156,6 @@
 }
 .browser-session-help {
   color: var(--muted-foreground);
-}
-.browser-session-error {
-  color: var(--error-browser);
 }
 .browser-session-result {
   padding: 12px;
@@ -245,12 +236,6 @@
 }
 .browser-autofill-fields label > :is(span, [data-inline="span"]) > :is(span, [data-inline="span"]) {
   color: var(--muted-foreground);
-}
-.browser-autofill-error {
-  color: var(--status-error);
-  font-size: 14px;
-  line-height: 1.6;
-  margin: 0;
 }
 @media (max-width: 420px) {
   .browser-profile-fields {

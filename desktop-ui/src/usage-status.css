@@ -112,16 +112,12 @@
   font-size: 11px;
   line-height: 1.5;
 }
-.subscription-empty,
-.subscription-error {
+.subscription-empty {
   margin: 12px 0 0;
   font-size: 13px;
   line-height: 1.6;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
-}
-.subscription-error {
-  color: var(--error-subscription);
 }
 .provider-balances.tool-pane,
 .utility-page > .provider-balances.tool-pane {

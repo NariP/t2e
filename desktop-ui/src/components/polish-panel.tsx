@@ -1,6 +1,9 @@
-import { attempt } from "@/lib/attempt";
+import { CopyButton } from "@/components/copy-button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
+import { formatNumber } from "@/lib/format";
 import { useKept } from "@/lib/kept-state";
+import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
@@ -15,8 +18,7 @@ type Result = {
 export function PolishPanel({ org, onVault }: { org: string; onVault: () => void }) {
   const [accounts, setAccounts] = useState<{ id: string; label: string; org: string }[]>([]);
   const [account, setAccount] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const [text, setText] = useKept(`polish-draft:${org}`, "");
   const [humanize, setHumanize] = useKept(`polish-humanize:${org}`, false);
   const [result, setResult] = useKept<Result | null>(`polish-result:${org}`, null);
@@ -52,20 +54,13 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
     return () => {
       alive = false;
     };
-  }, [org]);
+  }, [setError, org]);
   async function run() {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         setResult(await call<Result>("polish_text", { org, accountId: account, text, humanize }));
       },
-      (e) => {
-        setError(errorMessage(e, "다듬기 작업을 마치지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "다듬기 작업을 마치지 못했어요."),
     );
   }
   return (
@@ -99,7 +94,7 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
         <Checkbox checked={humanize} disabled={busy} onChange={(on) => setHumanize(on)}>
           AI 휴머니저 적용
         </Checkbox>
-        <small>{text.length.toLocaleString()} / 5,000</small>
+        <small>{formatNumber(text.length)} / 5,000</small>
       </div>
       <small>선택하면 설치된 humanize-korean 스킬과 룰북을 함께 전달합니다.</small>
       <Button
@@ -109,11 +104,7 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
         {busy ? "다듬는 중…" : "Flash로 윤문"}
       </Button>
       {org === "all" && <p>사이드바에서 조직 또는 공용을 선택하세요.</p>}
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {result && (
         <section>
           <label className="tool-field">
@@ -124,18 +115,19 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
               onChange={(e) => setResult({ ...result, text: e.target.value })}
             />
           </label>
-          <Button
+          <CopyButton
             variant="outline"
-            onClick={() =>
-              void navigator.clipboard
-                .writeText(result.text)
-                .catch(() => setError("복사하지 못했습니다. 결과를 직접 선택해 주세요."))
-            }
+            text={result.text}
+            onFailure={() => setError("복사하지 못했습니다. 결과를 직접 선택해 주세요.")}
           >
             복사
-          </Button>
+          </CopyButton>
           <p className="muted">
-            {result.model} · {result.usage?.totalTokenCount?.toLocaleString() || "—"} tokens
+            {result.model} ·{" "}
+            {result.usage?.totalTokenCount == null
+              ? "—"
+              : formatNumber(result.usage.totalTokenCount)}{" "}
+            tokens
           </p>
         </section>
       )}

@@ -167,7 +167,7 @@ test("a message sent first that the runner never confirms is kept as failed with
     "Stop after the build",
   ]);
   const reason = (text) =>
-    [...(item(text)?.querySelectorAll(".followup-error") ?? [])].map((el) => el.textContent);
+    [...(item(text)?.querySelectorAll(".error-line") ?? [])].map((el) => el.textContent);
   await press("Stop after the build", "지금 반영");
   await until(() => heading("Stop after the build")?.startsWith("전달 중"), "passing on");
 

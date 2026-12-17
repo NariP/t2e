@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { library } from "@/features/artifacts/client";
 import {
   MAC,
@@ -13,9 +14,10 @@ import {
   worker,
   workerRun,
 } from "@/features/jobs/worker";
-import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { formatDateTime } from "@/lib/format";
+import { useAction } from "@/lib/use-action";
+import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Radio, RadioGroup } from "./ui/radio-group";
@@ -80,9 +82,7 @@ export function WorkerLocations({ org }: { org: string }) {
   const view = known(viewChoice);
   const [state, setState] = useState<State | null>(null);
   const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
+  const { busy, error, run: execute, setError } = useAction("");
   useEffect(() => {
     let live = true;
     setState(null);
@@ -121,21 +121,10 @@ export function WorkerLocations({ org }: { org: string }) {
     return () => {
       live = false;
     };
-  }, [org, addonPlace]);
+  }, [setError, org, addonPlace]);
   async function act(work: () => Promise<void>) {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
     setStatus("");
-    await attempt(
-      work,
-      (e) => setError(errorMessage(e, "실행 위치를 바꾸지 못했어요.")),
-      () => {
-        lock.current = false;
-        setBusy(false);
-      },
-    );
+    await execute(work, (e) => errorMessage(e, "실행 위치를 바꾸지 못했어요."));
   }
   const nameOf = (id: string) => {
     const place = locations.find((row) => row.id === id);
@@ -190,11 +179,7 @@ export function WorkerLocations({ org }: { org: string }) {
   return (
     <section className="worker-locations" aria-label="AI 없이 도는 루틴과 상시 애드온">
       <h3>AI 없이 도는 루틴과 상시 애드온</h3>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {status && <output>{status}</output>}
       <form className="worker-form" aria-label="예약 루틴 만들기" onSubmit={submit}>
         <Choices
@@ -317,13 +302,13 @@ export function WorkerLocations({ org }: { org: string }) {
             <ul className="worker-results" aria-label="처리 결과">
               {state.results.map((row, index) => (
                 <li key={`${row.id}-${row.at}-${index}`}>
-                  {new Date(row.at * 1000).toLocaleString()} · {row.value}
+                  {formatDateTime(row.at * 1000)} · {row.value}
                 </li>
               ))}
             </ul>
             {state.jobs.map((job) => (
               <div key={job.id} className="worker-row">
-                <span>예약 {new Date(job.due * 1000).toLocaleString()}</span>
+                <span>예약 {formatDateTime(job.due * 1000)}</span>
                 <Button
                   variant="ghost"
                   size="sm"

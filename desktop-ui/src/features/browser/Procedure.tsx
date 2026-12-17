@@ -1,10 +1,10 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { attempt } from "../attempt";
 import type { Project } from "../workspace/api";
 import { documentFor, readDocument, record } from "./procedure-document.mjs";
 type Skill = { name: string; scope: string; folder: string; enabled: boolean };

@@ -1,12 +1,13 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
-import { attempt } from "../attempt";
 import { ConnectorKeySettings } from "./ConnectorKeySettings";
 import type { GitState } from "./GitCards";
 import { selectConnectorKey } from "./connector-keys";
@@ -47,10 +48,8 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
   const [rows, setRows] = useState<Pull[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [reviewBase, setReviewBase] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-  const locked = useRef(false);
   const org = state.organization;
   const project = state.project;
   useEffect(() => {
@@ -75,24 +74,9 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
     return () => {
       live = false;
     };
-  }, [org, project, repo]);
+  }, [setError, org, project, repo]);
   async function work(f: () => Promise<void>) {
-    if (locked.current) return;
-    locked.current = true;
-    setBusy(true);
-    setError("");
-    await attempt(
-      async () => {
-        await f();
-      },
-      async (e) => {
-        setError(errorMessage(e, failed));
-      },
-      async () => {
-        setBusy(false);
-        locked.current = false;
-      },
-    );
+    await execute(f, (e) => errorMessage(e, failed));
   }
   async function request<T>(action: string, body: unknown) {
     if (!item) throw Error(ko ? "GitHub 커넥터를 선택하세요." : "Choose a GitHub connector.");
@@ -252,11 +236,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
         </>
       )}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

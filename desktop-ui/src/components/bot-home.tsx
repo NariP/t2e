@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import {
   type BotRow,
@@ -345,11 +346,7 @@ export function BotSidePanel({
   return (
     <div className="tool-pane bot-side-panel">
       <h2>{bot.name}</h2>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {alerts.length > 0 && (
         <section className="bot-side-alerts" aria-label="새 알림">
           <h3>새 알림 {alerts.length}</h3>

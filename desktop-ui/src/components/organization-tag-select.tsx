@@ -1,7 +1,8 @@
-import { attempt } from "@/lib/attempt";
+import { ErrorLine } from "@/components/ui/error-line";
 import { useHide, visibleOrgs } from "@/lib/hide-mode";
 import { ALL, type OrganizationTag, tagLabel, useOrganizations } from "@/lib/orgs";
-import { useRef, useState } from "react";
+import { useAction } from "@/lib/use-action";
+import { useState } from "react";
 import { createOrganization, organizationSaveError } from "./organization-manager";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -16,22 +17,10 @@ function NewOrganization({
   onCancel: () => void;
 }) {
   const [name, setName] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const saving = useRef(false);
+  const { busy, error, run: execute } = useAction("");
   async function create() {
-    if (!name.trim() || saving.current) return;
-    saving.current = true;
-    setBusy(true);
-    setError("");
-    await attempt(
-      async () => onCreated(await createOrganization(name)),
-      (cause) => setError(organizationSaveError(cause)),
-      () => {
-        saving.current = false;
-        setBusy(false);
-      },
-    );
+    if (!name.trim()) return;
+    await execute(async () => onCreated(await createOrganization(name)), organizationSaveError);
   }
   return (
     <div className="local-tag-new">
@@ -54,7 +43,7 @@ function NewOrganization({
       <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
         취소
       </Button>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

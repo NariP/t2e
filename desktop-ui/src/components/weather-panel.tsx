@@ -1,5 +1,7 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatTime } from "@/lib/format";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
@@ -151,7 +153,7 @@ export function WeatherPanel() {
         />
         <Button disabled={busy || !nativeWorkspace || query.length < 2}>지역 찾기</Button>
       </form>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {places.map((p) => (
         <Button variant="outline" key={p.id} onClick={() => void choose(p)}>
           {p.name} · {p.admin1} · {p.country}
@@ -175,7 +177,7 @@ export function WeatherPanel() {
               </p>
             </div>
           ))}
-          <small>조회 {new Date(data.checkedAt).toLocaleTimeString("ko-KR")}</small>
+          <small>조회 {formatTime(data.checkedAt)}</small>
         </>
       )}
       <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">

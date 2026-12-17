@@ -1,5 +1,7 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { useDocumentEvent, useVisibleInterval, useWindowEvent } from "@/lib/use-event";
 import { call as invoke } from "@/lib/workspace";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
@@ -39,8 +41,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
   const [devices, setDevices] = useState<Device[]>([]);
   const [selected, setSelected] = useState("");
   const [session, setSession] = useState<Session | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const [text, setText] = useState("");
   const [appId, setAppId] = useState("");
   const [apps, setApps] = useState<{ id: string; name?: string }[]>([]);
@@ -71,7 +72,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         setError(errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."));
       },
     );
-  }, [rpc]);
+  }, [setError, rpc]);
   const sessionId = session?.id;
   const shown = `${sid}\n${active}\n${local}`;
   const [shownFor, setShownFor] = useState(shown);
@@ -200,18 +201,12 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
   }, [stageNode]);
   const layout = deviceLayout(appearance, stageSize, session?.geometry || null);
   async function run(fn: () => Promise<void>) {
-    setBusy(true);
-    await attempt(
+    await execute(
       async () => {
         await fn();
         setError("");
       },
-      (e) => {
-        setError(errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."),
     );
   }
   async function connect() {
@@ -261,7 +256,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
           setError(errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."));
         });
     },
-    [rpc],
+    [setError, rpc],
   );
   const cancelTouch = useCallback(() => {
     if (pointer.current) act({ action: "touch", phase: "cancel", ...pointer.current });
@@ -511,11 +506,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         </>
       )}
       {busy && <p className="simulator-message">기기를 준비하고 있어요…</p>}
-      {(error || frameError) && (
-        <p role="alert" className="simulator-error">
-          {error || frameError}
-        </p>
-      )}
+      {(error || frameError) && <ErrorLine>{error || frameError}</ErrorLine>}
     </section>
   );
 }

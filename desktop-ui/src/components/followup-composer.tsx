@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
@@ -148,11 +149,7 @@ export function useFollowupComposer(
       <div className="followup-composer-heading">
         <span>대기 메시지 수정 중</span>
         <MessageAttachments files={edit.files} projectId={edit.projectId} />
-        {edit.error && (
-          <p className="followup-error" role="alert">
-            {edit.error}
-          </p>
-        )}
+        <ErrorLine>{edit.error}</ErrorLine>
       </div>
     ) : null,
     actions: edit ? (

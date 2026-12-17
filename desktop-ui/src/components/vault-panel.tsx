@@ -6,6 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
@@ -356,11 +357,7 @@ export function VaultPanel({
             </div>
           </div>
           {service === "figma" && <FigmaConnectionPanel />}
-          {error && (
-            <p role="alert" className="workspace-error">
-              {error}
-            </p>
-          )}
+          <ErrorLine>{error}</ErrorLine>
           {busy && <output className="vault-note">확인 중…</output>}
           {discoveryNote && (
             <div className="discovered-accounts">
@@ -480,11 +477,7 @@ export function VaultPanel({
         {org === "all" && (
           <p className="vault-note">계정을 추가하려면 이 화면에서 계정 태그를 선택하세요.</p>
         )}
-        {error && (
-          <p role="alert" className="workspace-error">
-            {error}
-          </p>
-        )}
+        <ErrorLine>{error}</ErrorLine>
         <div className="connector-rows account-rows">
           {accountRows.map((account) => (
             <article key={account.id}>
@@ -662,11 +655,7 @@ export function VaultPanel({
                   않습니다.
                 </p>
               )}
-              {error && (
-                <p role="alert" className="workspace-error">
-                  {error}
-                </p>
-              )}
+              <ErrorLine>{error}</ErrorLine>
               <Button type="submit" disabled={busy || !draft.label.trim()}>
                 {busy ? "저장 중…" : "저장"}
               </Button>

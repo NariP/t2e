@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { attempt } from "@/lib/attempt";
 import { useState } from "react";
-import { attempt } from "../attempt";
 import { defaults } from "../organizations/preferences";
 import { updatePreferences, usePreferences } from "../organizations/preferences-store";
 import { preferenceValue, setPreferenceValue } from "../organizations/settings-catalog";

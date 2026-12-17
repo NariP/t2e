@@ -1,6 +1,7 @@
 import { CountBadge } from "@/components/count-badge";
 import { CreativeLibrary } from "@/components/creative-library";
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -101,7 +102,7 @@ function ConversationResults({ thread, writable = true, close }: PanelProps) {
           ]}
         />
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <Progress rows={all ? rows : here} writable={writable} close={close} />
       <strong>완성된 결과</strong>
       <Label className="flex flex-col gap-1">
@@ -181,7 +182,7 @@ function Results({
   }, [reload, search, revision]);
   return (
     <>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {data?.unavailable.map((name) => (
         <p key={name}>열 수 없는 프로젝트 · {name}</p>
       ))}

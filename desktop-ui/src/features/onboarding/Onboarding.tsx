@@ -5,13 +5,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
+import { attempt } from "@/lib/attempt";
 import { type Copy, errorMessage, ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import type { RunnerProfilesStatus } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
+import { useAction } from "@/lib/use-action";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { attempt } from "../attempt";
 import { useDirectory } from "../organizations/store";
 import { GitStep } from "./GitStep";
 import { GuideActions, type GuideStep, GuideStepper } from "./GuideStepper";
@@ -88,28 +89,22 @@ function useProviders(active: boolean) {
 }
 
 function useTask(failureId: string, fallback: Copy) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const running = useRef(false);
-  async function run(task: () => Promise<void>) {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setError(null);
-    clearFailure(failureId);
-    await attempt(
-      task,
-      async (cause) => {
-        setError(cause);
-        notifyFailure(failureId, cause, fallback);
-      },
-      async () => {
-        running.current = false;
-        setBusy(false);
-      },
-    );
-  }
-  return { busy, error, run };
+  const { busy, error, run } = useAction<unknown>(null);
+  return {
+    busy,
+    error,
+    run: (task: () => Promise<void>) =>
+      run(
+        () => {
+          clearFailure(failureId);
+          return task();
+        },
+        (cause) => {
+          notifyFailure(failureId, cause, fallback);
+          return cause;
+        },
+      ),
+  };
 }
 
 type PendingPair = { organization: string; profile: ChromeProfile; ticket: PairTicket };

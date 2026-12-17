@@ -1,4 +1,5 @@
 import { type ChatChartData, chartDomain } from "@/lib/chat-blocks";
+import { formatNumber } from "@/lib/format";
 import { withKeys } from "@/lib/keys";
 import { useId } from "react";
 
@@ -7,7 +8,7 @@ export function ChatChart({ chart }: { chart: ChatChartData }) {
   const { min, max } = chartDomain(chart.data);
   const scale = (n: number) => ((n - min) / (max - min)) * 100;
   const format = (n: number) =>
-    `${new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 }).format(n)}${chart.unit || ""}`;
+    `${formatNumber(n, { maximumFractionDigits: 2 })}${chart.unit || ""}`;
   const points = chart.data
     .map(
       (p, i) =>

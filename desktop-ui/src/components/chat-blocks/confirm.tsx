@@ -6,6 +6,7 @@ import {
   applyTicketOutcome,
 } from "@/lib/confirm-ticket";
 import { errorMessage } from "@/lib/error-text";
+import { formatTime } from "@/lib/format";
 import { call } from "@/lib/workspace";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
@@ -47,7 +48,7 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
     actionError ??
     (review?.state === "failed" ? errorMessage(review.error, "작업을 완료하지 못했어요.") : null);
   const until = review
-    ? new Date(review.expires * 1000).toLocaleTimeString("ko-KR", {
+    ? formatTime(review.expires * 1000, {
         hour: "2-digit",
         minute: "2-digit",
       })

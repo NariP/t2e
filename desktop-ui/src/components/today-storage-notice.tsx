@@ -1,5 +1,5 @@
+import { formatBytes } from "@/lib/format";
 import { STORAGE_REQUEST } from "@/lib/slash-commands";
-import { storageSize } from "@/lib/storage";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { HardDrive } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -45,7 +45,7 @@ export function StorageNotice({ onCleanup }: { onCleanup: (request: string) => v
         </span>
       </header>
       <p className="notice-chat-body">
-        정리할 수 있는 임시 파일·캐시가 {storageSize(bytes)} 쌓였어요. 대화에서 유형별 용량을 보고
+        정리할 수 있는 임시 파일·캐시가 {formatBytes(bytes)} 쌓였어요. 대화에서 유형별 용량을 보고
         고른 것만 정리할 수 있어요.
       </p>
       <footer>

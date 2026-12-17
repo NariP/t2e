@@ -1,10 +1,10 @@
 import { LinkProfiles } from "@/components/link-profiles";
 import { Button } from "@/components/ui/button";
+import { attempt } from "@/lib/attempt";
 import { profilePrompt } from "@/lib/chat-link";
 import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { attempt } from "../attempt";
 
 export function PairedChrome({
   org,

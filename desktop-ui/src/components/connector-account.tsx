@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { useEffect, useState } from "react";
 import { GoogleAccount } from "../features/artifacts/GoogleAccount";
@@ -71,11 +72,7 @@ export function ConnectorAccount({
       <Button disabled={busy} onClick={() => void add()}>
         {serviceBundle(service).manifest.name} 커넥터 연결
       </Button>
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

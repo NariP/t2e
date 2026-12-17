@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { ALL, ORGS, PERSONAL, currentOrg, isShared, tagLabel } from "@/lib/orgs";
 import { GoogleConnect } from "./google-connect";
@@ -198,7 +199,7 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
                 {busy ? "저장 중…" : "금고에 저장"}
               </Button>
             </div>
-            {error && <p role="alert">{error}</p>}
+            <ErrorLine>{error}</ErrorLine>
           </>
         )}
       </form>

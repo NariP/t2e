@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { ALL, PERSONAL, currentOrg, isTag, orgName } from "@/lib/orgs";
 import { useState } from "react";
 import type { ArtifactContext } from "../artifacts/author";
@@ -78,9 +79,7 @@ export function AddonTabView({ tab, scope }: { tab: AddonTab; scope: string }) {
       {isAddonView(view) ? (
         <AddonFrame title={tab.title} view={view} onRequest={request} />
       ) : (
-        <p role="alert" className="text-[13px] text-destructive">
-          이 애드온의 화면 파일을 열 수 없어요: {tab.panel.entry}
-        </p>
+        <ErrorLine>이 애드온의 화면 파일을 열 수 없어요: {tab.panel.entry}</ErrorLine>
       )}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
       {scripts.length > 0 && (

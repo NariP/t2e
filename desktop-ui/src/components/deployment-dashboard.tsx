@@ -1,8 +1,10 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { useSession, useSyncedProjects } from "@/lib/bots";
 import { isDeploymentActivity } from "@/lib/deployment-activity";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage, optionalSync } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { organizationName, useOrganizations } from "@/lib/orgs";
 import { signals } from "@/lib/signals";
 import { useNow } from "@/lib/use-now";
@@ -100,7 +102,7 @@ const states: Record<string, string> = {
 };
 const when = (at: string | null) =>
   at
-    ? new Date(at).toLocaleString("ko-KR", {
+    ? formatDateTime(at, {
         month: "numeric",
         day: "numeric",
         hour: "2-digit",
@@ -238,24 +240,24 @@ function SnapshotBody({
         {snapshot.error && snapshot.checkedAt && <StatusBadge>이전 조회 결과</StatusBadge>}
       </div>
       {snapshot.error && (
-        <p className="deployment-error" role="alert">
+        <ErrorLine>
           <TriangleAlert size={15} />
           <span>
             {snapshot.error}
             {snapshot.attemptedAt && <small>조회 시도 {when(snapshot.attemptedAt)}</small>}
           </span>
-        </p>
+        </ErrorLine>
       )}
       <Rows snapshot={snapshot} onProject={onProject} compact={compact} />
       {snapshot.groups
         ?.filter((g) => g.error)
         .map((g) => (
-          <p className="deployment-error" key={g.kind}>
+          <ErrorLine key={g.kind}>
             <TriangleAlert size={14} />
             <span>
               {kinds[g.kind] || g.kind}: {g.error}
             </span>
-          </p>
+          </ErrorLine>
         ))}
       {snapshot.note && (
         <details className="deployment-explanation">
@@ -576,11 +578,7 @@ export function DeploymentDashboard({
               확인 필요만
             </Checkbox>
           </div>
-          {error && (
-            <p role="alert" className="deployment-error">
-              {error}
-            </p>
-          )}
+          <ErrorLine>{error}</ErrorLine>
           {loading && <output>저장된 상태를 불러오는 중…</output>}
           {active && !detail && usable && org !== "all" && (
             <ServerDeployment key={org} org={org} canExecute={canExecute} />

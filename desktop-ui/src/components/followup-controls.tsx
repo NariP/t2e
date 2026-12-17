@@ -1,5 +1,5 @@
-import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { type Session, call } from "@/lib/workspace";
 import { ArrowUp, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -92,29 +92,20 @@ function FollowupMessage({
 }) {
   const composer = useFollowupComposerContext();
   const saved = composer?.saved[`${session.id}:${q.message.id}`];
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [deleted, setDeleted] = useState(false);
-  const [error, setError] = useState("");
   const text = saved?.before.includes(q.message.text) ? saved.text : q.message.text;
   const held = q.state === "editing";
   const pending = q.state === "pending" || held;
   const editing = composer?.messageId === q.message.id;
   const act = async (command: string, args: Record<string, unknown>) => {
     if (busy) return;
-    setBusy(true);
-    setError("");
-    return await attempt(
+    return await execute(
       async () => {
         await call(command, { sessionId: session.id, messageId: q.message.id, ...args });
         return true;
       },
-      (e) => {
-        setError(errorMessage(e, "대기 메시지를 바꾸지 못했어요."));
-        return false;
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "대기 메시지를 바꾸지 못했어요."),
     );
   };
   if (deleted) return null;
@@ -167,13 +158,8 @@ function FollowupMessage({
         </div>
         {editing && <small>입력창에서 수정 중</small>}
       </article>
-      {error && (
-        <p className="followup-error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <ErrorLine
-        className="followup-error"
         error={q.error}
         failed="메시지를 보내지 못했어요. 대화를 확인한 뒤 다시 보내 주세요."
       />

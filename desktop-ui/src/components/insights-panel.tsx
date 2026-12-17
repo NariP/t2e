@@ -1,5 +1,6 @@
 import { useBots } from "@/lib/bots";
 import { cacheRate, contextUsage } from "@/lib/context-usage";
+import { formatNumber } from "@/lib/format";
 import { visibleIn } from "@/lib/orgs";
 import { providerName } from "@/lib/providers";
 import {
@@ -235,7 +236,7 @@ export function InsightsPanel({
         <div className="insights-kpi">
           <span>현재 컨텍스트 합계</span>
           <strong>{shortNumber(computed.totalTokens)}</strong>
-          <small>{computed.totalTokens.toLocaleString("en-US")} tok</small>
+          <small>{formatNumber(computed.totalTokens)} tok</small>
         </div>
         <div className="insights-kpi">
           <span>평균 캐시 히트율</span>
@@ -253,7 +254,7 @@ export function InsightsPanel({
           <div className="insights-meta-row">
             <span>총 토큰 {shortNumber(reportTotals.total)}</span>
             <span>캐시 읽기 {shortNumber(reportTotals.cached)}</span>
-            <span>요청 {reportTotals.requests.toLocaleString("en-US")}회</span>
+            <span>요청 {formatNumber(reportTotals.requests)}회</span>
             <span>
               추정 비용{" "}
               {estimateLabel(

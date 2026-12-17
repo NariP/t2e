@@ -50,10 +50,6 @@
   line-height: 1.6;
   color: var(--muted-foreground);
 }
-.notice-todo-dialog [role="alert"] {
-  color: var(--status-error);
-  font-size: 14px;
-}
 .notice-reply-dialog {
   max-height: calc(100dvh - 40px);
   overflow-y: auto;

@@ -1,6 +1,8 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { perWorkspace, useWorkspaceSelect } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { type Notice, useInbox } from "@/lib/inbox-store";
 import { OrganizationName } from "@/lib/orgs";
 import { useState } from "react";
@@ -197,7 +199,7 @@ export function NotificationInbox({
         />
         <span>{rows.length}개</span>
       </div>
-      {(error || message) && <p role="alert">{message || error}</p>}
+      {(error || message) && <ErrorLine>{message || error}</ErrorLine>}
       {!remote && settings && (
         <div className="inbox-settings">
           <h3>수집 계정</h3>
@@ -230,8 +232,8 @@ export function NotificationInbox({
           )}
           {state.collector && (
             <output>
-              백그라운드 수집기 확인: {new Date(state.collector.checkedAt).toLocaleString("ko-KR")}{" "}
-              · 활성 계정 {state.collector.enabledSources}개
+              백그라운드 수집기 확인: {formatDateTime(state.collector.checkedAt)} · 활성 계정{" "}
+              {state.collector.enabledSources}개
               {state.collector.errors > 0 ? ` · 연결 확인 필요 ${state.collector.errors}개` : ""}
             </output>
           )}
@@ -257,10 +259,12 @@ export function NotificationInbox({
               </span>
               <p>
                 {s.lastChecked
-                  ? `마지막 확인 ${new Date(s.lastChecked).toLocaleString("ko-KR")}`
+                  ? `마지막 확인 ${formatDateTime(s.lastChecked)}`
                   : "아직 수집하지 않았어요"}
               </p>
-              {s.error && <p role="alert">{errorMessage(s.error, "알림을 가져오지 못했어요.")}</p>}
+              {s.error && (
+                <ErrorLine>{errorMessage(s.error, "알림을 가져오지 못했어요.")}</ErrorLine>
+              )}
               <Button
                 variant="outline"
                 disabled={busy}

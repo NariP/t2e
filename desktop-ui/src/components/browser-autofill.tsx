@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { PERSONAL, orgName, tagLabel } from "@/lib/orgs";
@@ -219,11 +220,7 @@ export function BrowserAutofill({
           {busy && <output>확인 중…</output>}
           {renderFields()}
           {result && <output>{result}</output>}
-          {error && (
-            <p role="alert" className="browser-autofill-error">
-              {error}
-            </p>
-          )}
+          <ErrorLine>{error}</ErrorLine>
           <div className="browser-session-actions">
             <Button variant="outline" disabled={busy} onClick={onClose}>
               {result ? "웹페이지 확인" : "닫기"}

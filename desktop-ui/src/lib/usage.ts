@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { formatNumber } from "./format.ts";
 
 import type { Provider } from "./providers";
 export type { Provider };
@@ -85,11 +86,12 @@ export const shortNumber = (n: number) =>
     maximumFractionDigits: 1,
   }).format(n);
 export const dollars = (n: number) =>
-  new Intl.NumberFormat("en-US", {
+  formatNumber(n, {
     style: "currency",
     currency: "USD",
+    currencyDisplay: "narrowSymbol",
     maximumFractionDigits: 2,
-  }).format(n);
+  });
 export function estimateLabel(cost: number | null, partial = false) {
   if (cost === null) return "단가 미등록";
   return partial ? `${dollars(cost)} · 가격 확인 모델만` : dollars(cost);

@@ -36,9 +36,6 @@
   overflow-wrap: anywhere;
   font-size: 12px;
 }
-.chat-block-error {
-  color: var(--status-error);
-}
 .chat-diagram .chat-diagram-open {
   display: block;
   width: 100%;

@@ -1,14 +1,15 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
+import { formatDateTime } from "@/lib/format";
+import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
-import { attempt } from "../attempt";
 import type { Language } from "../onboarding/model";
 
 type Status = { enabled: boolean; lastAttempt: number | null; failed: number };
 export function Collector({ org, language }: { org: string; language: Language }) {
   const [status, setStatus] = useState<Status | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const t = (en: string, ko: string) => (language === "ko" ? ko : en);
   useEffect(() => {
     let live = true;
@@ -22,24 +23,14 @@ export function Collector({ org, language }: { org: string; language: Language }
     return () => {
       live = false;
     };
-  }, [org]);
+  }, [setError, org]);
   const set = async () => {
     if (!status || busy) return;
-    setBusy(true);
-    setError("");
-    await attempt(
-      async () => {
-        setStatus(
-          await invoke<Status>("collector_set", { organization: org, enabled: !status.enabled }),
-        );
-      },
-      async (e) => {
-        setError(String(e));
-      },
-      async () => {
-        setBusy(false);
-      },
-    );
+    await execute(async () => {
+      setStatus(
+        await invoke<Status>("collector_set", { organization: org, enabled: !status.enabled }),
+      );
+    }, String);
   };
   return (
     <section className="flex flex-col items-start justify-items-start gap-3">
@@ -59,8 +50,7 @@ export function Collector({ org, language }: { org: string; language: Language }
           </Button>
           {status.lastAttempt !== null && (
             <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {t("Last checked", "마지막 확인")} ·{" "}
-              {new Date(status.lastAttempt * 1000).toLocaleString(language)}
+              {t("Last checked", "마지막 확인")} · {formatDateTime(status.lastAttempt * 1000)}
             </p>
           )}
           {status.failed > 0 && (
@@ -70,11 +60,7 @@ export function Collector({ org, language }: { org: string; language: Language }
           )}
         </>
       )}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

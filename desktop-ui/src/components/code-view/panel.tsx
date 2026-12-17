@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { type CodePlace, type CodeScope, codePlaces, samePlaces } from "@/lib/code-places";
 import {
@@ -348,7 +349,7 @@ function CodeBrowser({
             </>
           )}
         </header>
-        {error && <p role="alert">{error}</p>}
+        <ErrorLine>{error}</ErrorLine>
         {renderEditor()}
       </section>
     </div>

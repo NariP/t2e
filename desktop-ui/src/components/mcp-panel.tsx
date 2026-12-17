@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
@@ -165,7 +166,7 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
         options={data.allProjects.map((p) => ({ value: p.id, label: p.name }))}
       />
       {!local && <p>인증은 설치된 T2E Mac 앱에서 진행해 주세요.</p>}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {terminal ? (
         <div className="mcp-auth">
           <h3>{authName} 로그인</h3>

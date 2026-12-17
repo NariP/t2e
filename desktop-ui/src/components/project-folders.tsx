@@ -1,6 +1,9 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { pickFolder, projectFolder } from "@/features/workspace/api";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatBytes } from "@/lib/format";
+import { useAction } from "@/lib/use-action";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { Folder } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -38,29 +41,22 @@ export function OpenProjectFolder({
       >
         {name ? <Folder /> : "Finder에서 열기"}
       </Button>
-      {error && <span role="alert">{error}</span>}
+      <ErrorLine>{error}</ErrorLine>
     </>
   );
 }
 
 export function DefaultProjectFolder({ org }: { org: string }) {
   const [path, setPath] = useState("");
-  const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute } = useAction("");
   function update(change: boolean) {
-    setBusy(true);
-    setError("");
-    void attempt(
-      async () => {
-        const parent = change ? await pickFolder() : undefined;
-        if (parent === null) return;
-        const info = await projectFolder<{ path: string }>({ org, parent });
-        setPath(info.path);
-      },
-      (reason) => setError(folderError(reason)),
-      () => setBusy(false),
-    );
+    void execute(async () => {
+      const parent = change ? await pickFolder() : undefined;
+      if (parent === null) return;
+      const info = await projectFolder<{ path: string }>({ org, parent });
+      setPath(info.path);
+    }, folderError);
   }
   if (!localFolders) return null;
   return (
@@ -89,7 +85,7 @@ export function DefaultProjectFolder({ org }: { org: string }) {
           >
             폴더 변경
           </Button>
-          {error && <span role="alert">{error}</span>}
+          <ErrorLine>{error}</ErrorLine>
         </div>
       )}
     </div>
@@ -107,16 +103,6 @@ type Preview = {
   org: string;
   warning?: string;
 };
-function size(bytes: number) {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  let value = bytes;
-  while (value >= 1024 && i < units.length - 1) {
-    value /= 1024;
-    i++;
-  }
-  return `${value.toLocaleString("ko-KR", { maximumFractionDigits: 1 })} ${units[i]}`;
-}
 export function ProjectCreationCard({
   decision,
   title,
@@ -189,7 +175,7 @@ export function ProjectCreationCard({
           {preview.names.length > 0 && (
             <>
               <p className="break-all">
-                {preview.names.join(", ")} · 파일 {preview.count}개 · {size(preview.bytes)}
+                {preview.names.join(", ")} · 파일 {preview.count}개 · {formatBytes(preview.bytes)}
               </p>
               <Checkbox
                 checked={moveFiles}
@@ -200,10 +186,10 @@ export function ProjectCreationCard({
               </Checkbox>
             </>
           )}
-          {preview.warning && <p role="alert">{preview.warning}</p>}
+          <ErrorLine>{preview.warning}</ErrorLine>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <div>
         <Button type="button" variant="outline" disabled={pending} onClick={() => answer(false)}>
           거절
