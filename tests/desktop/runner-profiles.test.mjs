@@ -234,6 +234,12 @@ test("input-bar switcher shows active profile, switches manually, invalidates mo
       () => claudeCatalogCalls > beforeSwitchCalls,
       "model catalog invalidated and refetched after profile switch",
     );
+    await view.find(
+      () =>
+        !view.doc.querySelector('[aria-label="실행기 및 프로필"]') &&
+        view.doc.activeElement === trigger,
+      "runner picker closed and gave focus back",
+    );
     model.click();
     const popover = await view.find(
       () => view.doc.querySelector('[aria-label="모델 및 에포트 설정"]'),
