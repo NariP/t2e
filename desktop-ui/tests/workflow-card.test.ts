@@ -28,22 +28,32 @@ test("workflow auto mode updates immediately and keeps the same card after the r
       {
         name: "workflow-fixture",
         setup(builder) {
-          builder.onResolve({ filter: /^@\/lib\/workspace$|^\.\.\/media-thumbs$/ }, ({ path }) => ({
-            path,
-            namespace: "fixture",
-          }));
-          builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({
-            contents: path.endsWith("media-thumbs")
-              ? "export const MediaThumb = () => null;"
-              : `
+          builder.onResolve(
+            { filter: /^@\/lib\/workspace$|^\.\.\/media-thumbs$|^\.\/markdown$/ },
+            ({ path }) => ({
+              path,
+              namespace: "fixture",
+            }),
+          );
+          const fixtures: Record<string, string> = {
+            "../media-thumbs":
+              "export const MediaThumb = ({item}) => <i className='thumb'>{item.name}</i>;",
+            "./markdown": "export const ChatMarkdown = ({text}) => <p>{text}</p>;",
+            "@/lib/workspace": `
           const initial={id:"run",title:"예제",state:"done",completed:1,total:1,count:0,
-            itemsTotal:0,auto:false,canToggle:true,items:[],approvals:[],risks:[],steps:[]};
+            itemsTotal:0,auto:false,canToggle:true,items:[],approvals:[],risks:[],steps:[],
+            results:[{id:"r",outputs:[{digest:"d",name:"film.png"}]},{id:"s",output:"rendered"}]};
           export function call(_,args) {
             if(args.request.action==="status")return Promise.resolve(initial);
             window.requested=args.request;
             return new Promise(resolve => window.confirmWorkflow=()=>resolve({...initial,auto:true}));
           }
         `,
+          };
+          builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({
+            resolveDir: src,
+            loader: "tsx",
+            contents: fixtures[path],
           }));
         },
       },
@@ -57,6 +67,8 @@ test("workflow auto mode updates immediately and keeps the same card after the r
     "switch",
   );
   const card = control.closest("section");
+  assert.equal(view.doc.querySelector('[aria-label="결과"] .thumb')?.textContent, "film.png");
+  assert.match(view.doc.querySelector('[aria-label="결과"]')?.textContent ?? "", /rendered/u);
   control.click();
   await view.find(() => control.getAttribute("aria-checked") === "true", "optimistic switch");
   assert.equal(control.disabled, true);

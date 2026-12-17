@@ -20,6 +20,21 @@ const DIRECT_REQUEST: &str = "m.internal=0 AND m.role='user'
     AND NOT EXISTS(SELECT 1 FROM runner_switches WHERE target=m.request)
     AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=m.thread AND request=m.request)";
 
+pub(crate) fn last_words(db: &Connection, thread: &str) -> Result<Option<String>> {
+    let last: Option<(String, bool)> = db
+        .query_row(
+            &format!(
+                "SELECT m.body,({DIRECT_REQUEST}) FROM messages m
+                 WHERE m.thread=? AND m.role='user' ORDER BY m.id DESC LIMIT 1"
+            ),
+            [thread],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    Ok(last.filter(|(_, direct)| *direct).map(|(text, _)| text))
+}
+
 pub fn note(db: &Connection, id: i64, at: i64) -> Result<()> {
     db.execute(
         &format!("INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),

@@ -1,13 +1,19 @@
 import { attempt } from "@/lib/attempt";
-import { mediaKind } from "@/lib/creative-media";
 import { useInterval } from "@/lib/use-event";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MediaThumb } from "../media-thumbs";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
+import {
+  AutoSwitch,
+  type Output,
+  OutputThumb,
+  type Result,
+  Results,
+  lines,
+} from "./workflow-parts";
 
-type CheckItem = { id: string; thumbnail?: { digest: string; name: string } };
+type CheckItem = { id: string; thumbnail?: Output };
 export type Risk = { id: string; tool: string };
 type Choice = "accept" | "redo" | "skip";
 export type Run = {
@@ -27,9 +33,17 @@ export type Run = {
   approvals: { id: string; review: { title: string; details: unknown } }[];
   steps: {
     id: string;
-    items: { id: string; error?: string; plan?: unknown; result?: unknown }[];
+    items: {
+      id: string;
+      error?: string;
+      uncertain?: boolean;
+      plan?: { tool: string; input: unknown };
+      result?: unknown;
+    }[];
   }[];
+  results?: Result[];
 };
+const watching = new Set(["running", "check", "approval", "failed", "uncertain"]);
 const states: Record<string, string> = {
   running: "실행 중",
   check: "확인 대기",
@@ -46,6 +60,7 @@ export const riskText = (risks: Risk[]) =>
 
 function ChoiceItem({
   item,
+  position,
   thread,
   projectId,
   value,
@@ -53,6 +68,7 @@ function ChoiceItem({
   disabled,
 }: {
   item: CheckItem;
+  position: number;
   thread: string;
   projectId: string;
   value?: Choice;
@@ -60,7 +76,6 @@ function ChoiceItem({
   disabled: boolean;
 }) {
   const thumb = item.thumbnail;
-  const kind = thumb && mediaKind(thumb.name);
   const choices: [Choice, string][] = [
     ["accept", "맞음"],
     ["redo", "다시"],
@@ -68,25 +83,16 @@ function ChoiceItem({
   ];
   return (
     <li className="flex flex-wrap items-center gap-2">
-      {thumb && kind ? (
-        <MediaThumb
-          item={{
-            id: item.id,
-            kind,
-            name: thumb.name,
-            projectId,
-            sessionId: thread,
-            attachmentId: thumb.digest,
-          }}
-        />
+      {thumb ? (
+        <OutputThumb id={item.id} file={thumb} thread={thread} projectId={projectId} />
       ) : (
-        <span>{item.id.slice(0, 8)}</span>
+        <span>{position}번</span>
       )}
       {choices.map(([choice, label]) => (
         <Button
           key={choice}
           size="sm"
-          variant="outline"
+          variant={value === choice ? "default" : "outline"}
           aria-pressed={value === choice}
           disabled={disabled}
           onClick={() => choose(choice)}
@@ -115,11 +121,12 @@ function CheckPanel({
   const complete = run.items.every((item) => choices[item.id]);
   return (
     <div className="flex flex-col gap-2">
-      <ul aria-label="확인할 항목">
-        {run.items.map((item) => (
+      <ul aria-label="확인할 항목" className="m-0 flex list-none flex-col gap-2 p-0">
+        {run.items.map((item, index) => (
           <ChoiceItem
             key={item.id}
             item={item}
+            position={index + 1}
             projectId={projectId}
             thread={thread}
             value={choices[item.id]}
@@ -130,6 +137,7 @@ function CheckPanel({
       </ul>
       <Button
         size="sm"
+        className="self-start"
         disabled={disabled || !complete}
         onClick={() =>
           answer(
@@ -191,7 +199,7 @@ export function WorkflowCard({
       gate.current += 1;
     };
   }, [refresh]);
-  useInterval(() => void refresh(), 1200, !!run && run.state !== "stopped");
+  useInterval(() => void refresh(), 1200, !!run && watching.has(run.state));
   if (!run) return <ErrorLine failed="워크플로우를 읽지 못했어요." error={problem} />;
   const update = (args: Record<string, unknown>, patch: Partial<Run>) => {
     if (!canExecute || pending.current) return;
@@ -219,14 +227,17 @@ export function WorkflowCard({
     });
   };
   const disabled = !canExecute || busy;
-  const canStop = ["running", "failed", "approval", "check"].includes(run.state);
+  const canStop = watching.has(run.state);
   return (
-    <section className="chat-block flex flex-col gap-2" aria-label={run.title}>
+    <section
+      className="chat-block flex flex-col gap-2 rounded-xl border p-3 text-sm [&_p]:m-0!"
+      aria-label={run.title}
+    >
       <strong>
         {run.title}
         {run.test ? " · 시험" : ""}
       </strong>
-      <output>
+      <output className="text-muted-foreground">
         {states[run.state] ?? run.state} · {run.completed}/{run.total} 단계
         {run.step && <> · {run.step}</>}
         {run.itemsTotal > 0 && (
@@ -236,20 +247,17 @@ export function WorkflowCard({
           </>
         )}
       </output>
-      {run.risks?.length > 0 && (
-        <p>외부 전송 또는 비용이 발생할 수 있는 단계 {riskText(run.risks)}</p>
+      {run.risks?.length > 0 && watching.has(run.state) && (
+        <p className="text-muted-foreground">
+          전송·비용이 생길 수 있는 단계: {riskText(run.risks)}
+        </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          role="switch"
-          aria-checked={run.auto}
+      <div className="flex flex-wrap items-center gap-2">
+        <AutoSwitch
+          auto={run.auto}
           disabled={disabled || !run.canToggle}
-          onClick={() => update({ action: "auto", enabled: !run.auto }, { auto: !run.auto })}
-        >
-          오토모드
-        </Button>
+          onChange={(auto) => update({ action: "auto", enabled: auto }, { auto })}
+        />
         {canStop && (
           <Button
             size="sm"
@@ -286,7 +294,7 @@ export function WorkflowCard({
         run.approvals.map(({ id, review }) => (
           <div key={id}>
             <strong>{review.title}</strong>
-            <pre className="whitespace-pre-wrap">{JSON.stringify(review.details, null, 2)}</pre>
+            <pre className="my-1 whitespace-pre-wrap font-sans">{lines(review.details)}</pre>
             <Button
               size="sm"
               disabled={disabled}
@@ -296,8 +304,33 @@ export function WorkflowCard({
             </Button>
           </div>
         ))}
+      {run.state === "done" && !!run.results?.length && (
+        <Results rows={run.results} thread={thread} projectId={projectId} />
+      )}
       {run.steps.map((step) =>
         step.items.map((item) => {
+          if (item.uncertain)
+            return (
+              <div key={item.id} className="flex flex-wrap items-center gap-2">
+                <span>{step.id} · 보냈는지 확인하지 못했어요</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={() => update({ action: "resolve", itemId: item.id }, {})}
+                >
+                  됐어요
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={() => update({ action: "resolve", itemId: item.id, again: true }, {})}
+                >
+                  다시 하기
+                </Button>
+              </div>
+            );
           if (item.error)
             return (
               <p key={item.id}>
@@ -307,13 +340,13 @@ export function WorkflowCard({
           if (item.plan)
             return (
               <p key={item.id}>
-                {step.id} · 건너뜀 · {JSON.stringify(item.plan)}
+                {step.id} · 건너뜀 · {item.plan.tool} {lines(item.plan.input)}
               </p>
             );
           if (run.test && item.result)
             return (
               <p key={item.id}>
-                {step.id} · {JSON.stringify(item.result)}
+                {step.id} · {lines(item.result)}
               </p>
             );
           return null;

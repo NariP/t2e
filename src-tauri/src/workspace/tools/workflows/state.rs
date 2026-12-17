@@ -130,6 +130,18 @@ pub fn save(db: &Connection, before: &str, run: &Run) -> Result<bool> {
         == 1)
 }
 
+pub(crate) fn owns(db: &Connection, thread: &str, child: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workflow_runs r,json_each(r.body,'$.items') s,json_each(s.value) i
+         WHERE r.thread=?1 AND r.state NOT IN ('done','stopped')
+         AND json_extract(i.value,'$.outcome.Waiting.kind')='conversation'
+         AND json_extract(i.value,'$.outcome.Waiting.id')=?2)",
+        [thread, child],
+        |r| r.get(0),
+    )
+    .map_err(err)
+}
+
 fn render(value: &Value, env: &Value, test: bool) -> Result<Value> {
     super::super::scripts::render(value, env, test)
 }
@@ -234,13 +246,23 @@ impl Run {
                 Outcome::Failed(error) => json!({"id":row.id,"error":error}),
                 Outcome::Planned(value) => json!({"id":row.id,"plan":value}),
                 Outcome::Done(value) if self.test => json!({"id":row.id,"result":value}),
-                Outcome::Uncertain => json!({"id":row.id,"error":"확인이 필요해요"}),
+                Outcome::Uncertain => json!({"id":row.id,"uncertain":true}),
                 _ => json!({"id":row.id}),
             }).collect::<Vec<_>>()})
                 })
             })
             .collect();
+        let results = self
+            .steps
+            .iter()
+            .rev()
+            .filter(|_| self.status == Status::Done && !self.test)
+            .filter_map(|step| self.items.get(&step.id))
+            .map(|items| outputs(items))
+            .find(|rows| !rows.is_empty())
+            .unwrap_or_default();
         json!({
+            "results":results,
             "id":self.id,"workflow":self.artifact,"title":self.title,"thread":self.thread,
             "test":self.test,"auto":self.auto,"state":self.status,"step":current.map(|s| &s.id),
             "completed":self.cursor,"total":self.steps.len(),
@@ -380,6 +402,42 @@ impl Run {
         self.steps
             .get(self.cursor)
             .and_then(|s| self.items.get_mut(&s.id))
+    }
+
+    pub fn set_auto(&mut self, enabled: bool) {
+        self.auto = enabled;
+        if !enabled || self.status != Status::Approval {
+            return;
+        }
+        for item in self.current_items().into_iter().flatten() {
+            if matches!(item.outcome, Outcome::Approval(_)) {
+                item.outcome = Outcome::Pending;
+            }
+        }
+        self.status = Status::Running;
+    }
+
+    pub fn resolve(&mut self, id: Uuid, again: bool) -> Result<()> {
+        if self.status != Status::Uncertain {
+            return Err("Nothing needs review.".into());
+        }
+        let items = self.current_items().ok_or("No step to review")?;
+        let item = items
+            .iter_mut()
+            .find(|i| i.id == id && matches!(i.outcome, Outcome::Uncertain))
+            .ok_or("Unknown item")?;
+        item.outcome = if again {
+            Outcome::Pending
+        } else {
+            Outcome::Done(json!({}))
+        };
+        if !items
+            .iter()
+            .any(|i| matches!(i.outcome, Outcome::Uncertain))
+        {
+            self.status = Status::Running;
+        }
+        Ok(())
     }
 
     pub fn retry(&mut self) -> Result<()> {

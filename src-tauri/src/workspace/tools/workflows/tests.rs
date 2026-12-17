@@ -194,3 +194,95 @@ fn check_uses_item_ids_even_when_inputs_are_identical() {
     tick(&db, run.id, epoch, &tools).unwrap();
     assert_eq!(&tools.seen.borrow()[3..], &[b]);
 }
+
+#[test]
+fn only_a_plain_request_turns_auto_mode_on() {
+    for text in [
+        "오토모드로 해줘",
+        "Daily 오토 모드 켜줘",
+        "turn on auto mode",
+    ] {
+        assert!(super::auto_words(text, true), "{text}");
+    }
+    for text in [
+        "오토모드가 뭐야",
+        "오토모드 켜면 어떻게 돼?",
+        "오토모드 말고 하나씩 해줘",
+        "오토모드 꺼줘",
+        "실행해줘",
+    ] {
+        assert!(!super::auto_words(text, true), "{text}");
+    }
+    assert!(super::auto_words("오토모드 꺼줘", false));
+}
+
+fn at_work(run: &mut Run, outcomes: Vec<Outcome>) {
+    run.cursor = 1;
+    let rows = outcomes.into_iter().map(|outcome| Item {
+        id: Uuid::new_v4(),
+        input: json!({}),
+        approved: false,
+        request: Uuid::nil(),
+        outcome,
+    });
+    run.items.insert("work".into(), rows.collect());
+}
+
+#[test]
+fn a_task_a_workflow_waits_for_belongs_to_it_until_the_run_ends() {
+    let (db, mut run, _) = setup(false);
+    let (before, _) = state::load(&db, run.id).unwrap().unwrap();
+    at_work(
+        &mut run,
+        vec![Outcome::Waiting {
+            kind: "conversation".into(),
+            id: "child".into(),
+        }],
+    );
+    assert!(state::save(&db, &before, &run).unwrap());
+    assert!(state::owns(&db, "thread", "child").unwrap());
+    assert!(!state::owns(&db, "thread", "other").unwrap());
+    assert!(!state::owns(&db, "elsewhere", "child").unwrap());
+    let (before, mut run) = state::load(&db, run.id).unwrap().unwrap();
+    run.status = Status::Stopped;
+    assert!(state::save(&db, &before, &run).unwrap());
+    assert!(!state::owns(&db, "thread", "child").unwrap());
+}
+
+#[test]
+fn turning_auto_mode_on_releases_a_run_that_is_waiting_for_approval() {
+    let (_, mut run, _) = setup(false);
+    at_work(&mut run, vec![Outcome::Approval(json!({}))]);
+    run.status = Status::Approval;
+    run.set_auto(false);
+    assert_eq!(run.status, Status::Approval);
+    run.set_auto(true);
+    assert!(run.auto);
+    assert_eq!(run.status, Status::Running);
+    assert!(matches!(run.items["work"][0].outcome, Outcome::Pending));
+}
+
+#[test]
+fn an_unknown_send_continues_only_after_every_item_is_answered() {
+    let (_, mut run, _) = setup(false);
+    at_work(&mut run, vec![Outcome::Uncertain, Outcome::Uncertain]);
+    run.status = Status::Uncertain;
+    let ids: Vec<_> = run.items["work"].iter().map(|i| i.id).collect();
+    assert!(run.resolve(Uuid::new_v4(), true).is_err());
+    run.resolve(ids[0], false).unwrap();
+    assert_eq!(run.status, Status::Uncertain);
+    run.resolve(ids[1], true).unwrap();
+    assert_eq!(run.status, Status::Running);
+    assert!(matches!(run.items["work"][0].outcome, Outcome::Done(_)));
+    assert!(matches!(run.items["work"][1].outcome, Outcome::Pending));
+}
+
+#[test]
+fn a_finished_run_shows_the_results_of_its_last_step() {
+    let (_, mut run, _) = setup(false);
+    at_work(&mut run, vec![Outcome::Done(json!({"output":"film.mp4"}))]);
+    assert_eq!(run.view()["results"], json!([]));
+    run.cursor = run.steps.len();
+    run.status = Status::Done;
+    assert_eq!(run.view()["results"][0]["output"], "film.mp4");
+}

@@ -96,7 +96,10 @@ fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Opt
             if child.parent != Some(run.id) {
                 return Ok(Some(Outcome::Uncertain));
             }
-            if child.status == state::Status::Failed {
+            if matches!(
+                child.status,
+                state::Status::Failed | state::Status::Uncertain
+            ) {
                 return Ok(None);
             }
             (Some(child.status.name().to_owned()), child.view())
@@ -221,7 +224,10 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
             }
             return Ok(Outcome::Uncertain);
         }
-        let child = start_run(&ctx, &scope, &input, child_id, Some(run))?;
+        let child = match start_run(&ctx, &scope, &input, child_id, Some(run)) {
+            Ok(child) => child,
+            Err(reason) => return Ok(Outcome::Failed(reason)),
+        };
         return Ok(Outcome::Waiting {
             kind: "workflow".into(),
             id: child.id.to_string(),
@@ -300,7 +306,13 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
             "This tool requires an interactive confirmation.".into(),
         ));
     }
-    Ok(await_result(action, raw))
+    let outcome = await_result(action, raw);
+    if let Outcome::Waiting { kind, id } = &outcome {
+        if matches!(kind.as_str(), "background" | "generation") {
+            crate::jobs::reserve(&db, &run.thread, kind, id)?;
+        }
+    }
+    Ok(outcome)
 }
 
 impl Tools for Host<'_> {
@@ -337,7 +349,7 @@ impl Tools for Host<'_> {
     }
 }
 
-fn run_due(app: &AppHandle, root: &Path) -> Result<bool> {
+fn run_due(app: &AppHandle, root: &Path) -> Result<Option<bool>> {
     let db = database(root)?;
     let mut stmt = db
         .prepare("SELECT id FROM workflow_runs WHERE state='running' ORDER BY updated,id")
@@ -348,9 +360,11 @@ fn run_due(app: &AppHandle, root: &Path) -> Result<bool> {
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(crate::err)?;
     let host = Host { root, db: &db, app };
+    let mut moved = false;
     for id in &ids {
         match driver::tick(&db, id.parse().map_err(crate::err)?, *EPOCH, &host) {
             Ok(Some(run)) => {
+                moved = true;
                 let _ = app.emit("t2e:workflow", run.id);
                 crate::jobs::start_wakes(app, root);
                 if run.status != state::Status::Running {
@@ -361,7 +375,7 @@ fn run_due(app: &AppHandle, root: &Path) -> Result<bool> {
             Err(error) => eprintln!("workflow tick: {error}"),
         }
     }
-    Ok(!ids.is_empty())
+    Ok((!ids.is_empty()).then_some(moved))
 }
 
 pub fn start(app: &AppHandle, root: &Path) {
@@ -380,10 +394,14 @@ pub fn start(app: &AppHandle, root: &Path) {
     }
     let (app, root) = (app.clone(), root.to_owned());
     std::thread::spawn(move || {
+        let mut pause = 200;
         loop {
             match run_due(&app, &root) {
-                Ok(false) => break,
-                Ok(true) => std::thread::sleep(Duration::from_millis(500)),
+                Ok(None) => break,
+                Ok(Some(moved)) => {
+                    pause = if moved { 200 } else { (pause * 2).min(3000) };
+                    std::thread::sleep(Duration::from_millis(pause));
+                }
                 Err(error) => {
                     eprintln!("workflow scheduler: {error}");
                     std::thread::sleep(Duration::from_secs(3));

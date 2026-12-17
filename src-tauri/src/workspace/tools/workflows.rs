@@ -82,7 +82,7 @@ fn attention(db: &rusqlite::Connection, run: &Run) -> Result<Option<(String, Run
     for (before, child) in children(db, run)? {
         if matches!(
             child.status,
-            Status::Check | Status::Approval | Status::Failed
+            Status::Check | Status::Approval | Status::Failed | Status::Uncertain
         ) {
             return Ok(Some((before, child)));
         }
@@ -98,10 +98,27 @@ fn stop_children(db: &rusqlite::Connection, run: &Run) -> Result<()> {
         stop_children(db, &child)?;
         if matches!(
             child.status,
-            Status::Running | Status::Check | Status::Approval | Status::Failed
+            Status::Running | Status::Check | Status::Approval | Status::Failed | Status::Uncertain
         ) {
             child.status = Status::Stopped;
             state::save(db, &before, &child)?;
+        }
+    }
+    Ok(())
+}
+
+fn switch_auto(db: &rusqlite::Connection, id: Uuid, enabled: bool) -> Result<()> {
+    while let Some((before, mut run)) = state::load(db, id)? {
+        if matches!(run.status, Status::Done | Status::Stopped) {
+            break;
+        }
+        run.set_auto(enabled);
+        let stored = state::save(db, &before, &run)?;
+        if stored || state::load(db, id)?.is_some_and(|(now, _)| now == before) {
+            for (_, child) in children(db, &run)? {
+                switch_auto(db, child.id, enabled)?;
+            }
+            break;
         }
     }
     Ok(())
@@ -301,30 +318,80 @@ pub(super) fn begin(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value>
     )
 }
 
-fn authorized_auto(ctx: &Context, run: &Run, enabled: bool) -> Result<bool> {
-    let text:Option<(String,bool)>=ctx.db.query_row(
-        "SELECT body,internal FROM messages WHERE thread=? AND role='user' ORDER BY id DESC LIMIT 1",[ctx.thread],
-        |r|Ok((r.get(0)?,r.get(1)?))
-    ).optional().map_err(error)?;
-    let Some((text, false)) = text else {
+fn compact(text: &str) -> String {
+    text.to_lowercase().replace(char::is_whitespace, "")
+}
+
+fn auto_words(text: &str, enabled: bool) -> bool {
+    let words = compact(text);
+    let has = |list: &[&str]| list.iter().any(|word| words.contains(word));
+    let named = has(&["오토모드", "자동모드", "automode"]);
+    let refuses = has(&["끄", "꺼", "해제", "말고", "하지마", "off", "don't", "?"]);
+    let asks = has(&["켜", "해줘", "로해", "바꿔", "돌려", "turnon", "enable"]);
+    named && (!enabled || (asks && !refuses))
+}
+
+fn asked_for_auto(ctx: &Context, scope: &Scope, args: &Value) -> Result<bool> {
+    let Some(text) = crate::today::proposals::last_words(ctx.db, ctx.thread)? else {
         return Ok(false);
     };
-    let phrase = if enabled {
-        "오토모드로 해줘"
-    } else {
-        "오토모드를 꺼줘"
-    };
-    if text.trim() != phrase && text.trim() != format!("{} {phrase}", run.title) {
+    if !auto_words(&text, args["enabled"] == true) {
         return Ok(false);
     }
-    let latest:Option<String>=ctx.db.query_row(
-        "SELECT id FROM workflow_runs WHERE thread=? AND json_extract(body,'$.parent') IS NULL ORDER BY rowid DESC LIMIT 1",
-        [ctx.thread],|r|r.get(0)
-    ).optional().map_err(error)?;
-    Ok(latest.as_deref() == Some(&run.id.to_string()))
+    let latest: Option<String> = ctx
+        .db
+        .query_row(
+            "SELECT id FROM workflow_runs WHERE thread=? AND json_extract(body,'$.parent') IS NULL ORDER BY rowid DESC LIMIT 1",
+            [ctx.thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    let title = if args["runId"].is_null() {
+        let org = organization(ctx.root, scope, args)?;
+        let item = artifact(ctx.root, scope, &org, uuid(args, "id")?)?;
+        item["bundle"]["manifest"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        if latest.as_deref() == args["runId"].as_str() {
+            return Ok(true);
+        }
+        state::load(ctx.db, uuid(args, "runId")?)?
+            .map(|(_, run)| run.title)
+            .unwrap_or_default()
+    };
+    let title = compact(&title);
+    Ok(!title.is_empty() && compact(&text).contains(&title))
+}
+
+fn set_auto(ctx: &Context, scope: &Scope, org: &str, id: Uuid, args: &Value) -> Result<bool> {
+    let enabled = args["enabled"]
+        .as_bool()
+        .ok_or("Choose whether to enable auto mode.")?;
+    artifacts::handle(
+        ctx.root,
+        json!({"op":"workflowAuto","id":id,"context":artifact_context(org,scope),"enabled":enabled}),
+    )?;
+    Ok(enabled)
 }
 
 pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool) -> Result<Value> {
+    if args["action"] == "auto" {
+        if ctx.read_only {
+            return Err("This conversation is read-only.".into());
+        }
+        if !trusted && !asked_for_auto(ctx, scope, args)? {
+            return Err("Auto mode was not changed. Only the user can turn it on: ask them to use the switch on the workflow card, or to name the workflow and ask for auto mode themselves.".into());
+        }
+        if args["runId"].is_null() {
+            let org = organization(ctx.root, scope, args)?;
+            let id = uuid(args, "id")?;
+            let enabled = set_auto(ctx, scope, &org, id, args)?;
+            return Ok(json!({"id":id,"auto":enabled}));
+        }
+    }
     let id = uuid(args, "runId")?;
     let (before, run) = state::load(ctx.db, id)?.ok_or("Workflow run unavailable")?;
     if run.thread != ctx.thread
@@ -341,20 +408,14 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
         return Err("This conversation is read-only.".into());
     }
     if action == "auto" {
-        let enabled = args["enabled"]
-            .as_bool()
-            .ok_or("Choose whether to enable auto mode.")?;
-        if !trusted && !authorized_auto(ctx, &run, enabled)? {
-            return Err("Only the user can change auto mode.".into());
-        }
-        artifacts::handle(
-            ctx.root,
-            json!({"op":"workflowAuto","id":run.artifact,"context":artifact_context(&run.org,scope),"enabled":enabled}),
-        )?;
+        let enabled = set_auto(ctx, scope, &run.org, run.artifact, args)?;
+        switch_auto(ctx.db, run.id, enabled)?;
+        (ctx.notify)(Effect::Workflows);
+        let (_, run) = state::load(ctx.db, id)?.ok_or("Workflow run unavailable")?;
         return Ok(view(ctx, scope, &run));
     }
     let root = run.clone();
-    let target = if matches!(action, "retry" | "answer" | "approve") {
+    let target = if matches!(action, "retry" | "answer" | "approve" | "resolve") {
         attention(ctx.db, &run)?
     } else {
         None
@@ -364,7 +425,11 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
         "stop"
             if matches!(
                 run.status,
-                Status::Running | Status::Check | Status::Approval | Status::Failed
+                Status::Running
+                    | Status::Check
+                    | Status::Approval
+                    | Status::Failed
+                    | Status::Uncertain
             ) =>
         {
             run.status = Status::Stopped
@@ -374,6 +439,7 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
             args["step"].as_str().ok_or("Missing check step")?,
             &serde_json::from_value(args["choices"].clone()).map_err(error)?,
         )?,
+        "resolve" if trusted => run.resolve(uuid(args, "itemId")?, args["again"] == true)?,
         "approve" if trusted && run.status == Status::Approval => {
             let id = uuid(args, "itemId")?;
             let item = run
@@ -428,18 +494,6 @@ pub fn user_call(
     match args["action"].as_str() {
         Some("list") => list(&ctx, &scope, args),
         Some("run") => begin(&ctx, &scope, args),
-        Some("auto") if args.get("runId").is_none() => {
-            let org = organization(root, &scope, args)?;
-            let id = uuid(args, "id")?;
-            let enabled = args["enabled"]
-                .as_bool()
-                .ok_or("Choose whether to enable auto mode.")?;
-            artifacts::handle(
-                root,
-                json!({"op":"workflowAuto","id":id,"context":artifact_context(&org,&scope),"enabled":enabled}),
-            )?;
-            Ok(json!({"id":id,"auto":enabled}))
-        }
         _ => control(&ctx, &scope, args, true),
     }
 }

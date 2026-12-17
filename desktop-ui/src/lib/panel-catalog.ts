@@ -35,7 +35,7 @@ export const panelCatalog = {
   weather: { title: "날씨", agent: true },
   changes: { title: "변경 파일", agent: true },
   memory: { title: "메모리", agent: true },
-  workflow: { title: "워크플로우", agent: false },
+  workflow: { title: "워크플로우", agent: true },
   artifacts: { title: "결과물", agent: true },
   settings: { title: "설정", agent: true },
   bot: { title: "봇 일", agent: true },

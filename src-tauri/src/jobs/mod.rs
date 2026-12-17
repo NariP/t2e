@@ -155,7 +155,7 @@ pub(crate) fn park_conversation_until(
     notify_wakes(root);
     Ok(())
 }
-pub(crate) use resume::conversation_result;
+pub(crate) use resume::{conversation_result, reserve};
 pub(crate) fn clock() -> i64 {
     now()
 }

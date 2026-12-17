@@ -445,7 +445,7 @@ pub(super) fn dispatchable(db: &mut Connection, now: i64) -> Result<Vec<String>>
     Ok(threads)
 }
 
-pub(super) fn reserve(db: &Connection, thread: &str, kind: &str, target: &str) -> Result<()> {
+pub(crate) fn reserve(db: &Connection, thread: &str, kind: &str, target: &str) -> Result<()> {
     db.execute("DELETE FROM followups WHERE state='ready' AND id=(SELECT followup FROM async_results WHERE thread=? AND kind=? AND target=?)",params![thread,kind,target]).map_err(err)?;
     db.execute("INSERT INTO async_results(thread,kind,target,handled) VALUES(?,?,?,1) ON CONFLICT(thread,kind,target) DO UPDATE SET handled=1",params![thread,kind,target]).map_err(err)?;
     Ok(())

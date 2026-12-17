@@ -266,6 +266,9 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
     if let Some((parent, prompt)) = target {
         db.execute("UPDATE tasks SET state='ready',finished=NULL WHERE child=?1 AND EXISTS(
             SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery WHERE k.child=?1 AND f.state IN ('ready','sending','held'))",[child]).map_err(error)?;
+        if super::super::tools::workflows::state::owns(db, &parent, child)? {
+            return Ok(());
+        }
         let managed: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=?)",

@@ -1614,6 +1614,35 @@ fn workflows_are_scoped_and_auto_mode_requires_the_user() {
     let direct =
         super::workflows::user_call(f.profile.path(), &f.thread, &request, &|_| {}).unwrap();
     assert_eq!(direct["auto"], true);
+    let say = |text: &str, request: Option<&str>| {
+        f.db.execute(
+            "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
+            rusqlite::params![f.thread, text, request],
+        )
+        .unwrap();
+    };
+    let off = json!({"action":"auto","id":id,"enabled":false});
+    let on = json!({"action":"auto","id":id,"enabled":true});
+    say("Example 오토모드 꺼줘", None);
+    assert_eq!(
+        call(&f.db, &f.thread, "workflow_control", &off)["auto"],
+        false
+    );
+    assert!(call(&f.db, &f.thread, "workflow_control", &on)["error"].is_string());
+    say("다른 것도 오토모드로 해줘", None);
+    assert!(call(&f.db, &f.thread, "workflow_control", &on)["error"].is_string());
+    say("Example 오토모드로 해줘", Some("delegated"));
+    f.db.execute(
+        "INSERT INTO followups(thread,text,options,rank,state,request) VALUES(?,'x','{}',0,'running','delegated')",
+        [&f.thread],
+    )
+    .unwrap();
+    assert!(call(&f.db, &f.thread, "workflow_control", &on)["error"].is_string());
+    say("Example 오토모드로 해줘", None);
+    assert_eq!(
+        call(&f.db, &f.thread, "workflow_control", &on)["auto"],
+        true
+    );
 }
 
 #[test]

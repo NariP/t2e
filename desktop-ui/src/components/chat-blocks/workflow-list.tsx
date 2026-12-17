@@ -1,10 +1,10 @@
 import { attempt } from "@/lib/attempt";
 import { useOrganizations } from "@/lib/orgs";
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
 import { Select } from "../ui/select";
 import { type Risk, type Run, WorkflowCard, request, riskText } from "./workflow";
+import { AutoSwitch } from "./workflow-parts";
 type Item = {
   id: string;
   title: string;
@@ -68,13 +68,10 @@ export function WorkflowList({
           ) : (
             <>
               <strong>{item.title}</strong>
-              <Button
-                size="sm"
-                variant="outline"
-                role="switch"
-                aria-checked={item.auto}
+              <AutoSwitch
+                auto={item.auto}
                 disabled={!canExecute || !item.canToggle || busy}
-                onClick={() => {
+                onChange={() => {
                   const flip = (auto: boolean) =>
                     setItems((current) =>
                       current.map((row) => (row.id === item.id ? { ...row, auto } : row)),
@@ -97,9 +94,7 @@ export function WorkflowList({
                     },
                   ).finally(() => setBusy(false));
                 }}
-              >
-                오토모드
-              </Button>
+              />
               {item.risks.length > 0 && <p>{riskText(item.risks)}</p>}
             </>
           )}
