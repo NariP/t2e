@@ -140,6 +140,14 @@ fn parity_notification_once_then_resume_asking_thread() {
     }
     let first = capture(&f, RunnerId::Claude, "next", "next", RECEIVED);
     assert_eq!(first["resume"], "remote");
+    let runs: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE thread=? AND role<>'user' AND run='next'",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(runs, 1);
     let data = first["contextUpdate"].as_str().unwrap();
     assert!(
         !data.contains("news-0") && data.contains("news-3") && data.matches("news-").count() == 3

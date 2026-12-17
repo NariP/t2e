@@ -88,6 +88,14 @@ fn chosen_runner(ctx: &Context, args: &Value) -> Result<Option<RunnerId>> {
         },
     ))
 }
+fn structured(prompt: &str) -> Result<()> {
+    let sections = prompt.lines().filter(|l| l.starts_with("## ")).count();
+    let opening = prompt.trim_start().lines().next().unwrap_or("");
+    if prompt.chars().count() <= 400 || (sections >= 3 && !opening.starts_with('#')) {
+        return Ok(());
+    }
+    Err("Nothing was started. Rewrite this long prompt so the worker and the user can scan it, then call again with the same requestId. First line: the goal in one plain sentence. Then Markdown sections that start with \"## \", in the user's language: background, what to do as a numbered list with one action per item, files, what not to do, done when, what to report. Leave out sections with nothing to say.".into())
+}
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start bot tasks.".into());
@@ -95,6 +103,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     let request = args["requestId"].as_str().unwrap_or("");
     let project = args["projectId"].as_str().unwrap_or("");
     let prompt = args["prompt"].as_str().unwrap_or("");
+    structured(prompt)?;
     super::write_paths::check(ctx.db, project, prompt)?;
     let tier = args["tier"].as_str().unwrap_or("build");
     if !["design", "review", "build"].contains(&tier) {
@@ -298,5 +307,23 @@ impl Profile {
             return Err("Do not include profile section headings in a layer.".into());
         }
         Ok(updated)
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use super::structured;
+
+    #[test]
+    fn a_long_handoff_needs_a_goal_and_sections() {
+        assert!(structured("Fix the typo in README").is_ok());
+        let dense = format!("Update the plan. 1) {} 2) more", "detail ".repeat(80));
+        assert!(structured(&dense).is_err());
+        let body = "detail ".repeat(80);
+        let tidy = format!(
+            "Update the plan.\n## Do\n1. {body}\n## Do not\n- Render\n## Done when\n- Saved"
+        );
+        assert!(structured(&tidy).is_ok());
+        assert!(structured(&format!("## Goal\n{tidy}")).is_err());
     }
 }

@@ -1,9 +1,10 @@
 import { type BotRow, useBotView, useSyncedProjects } from "@/lib/bots";
 import type { Plan } from "@/lib/plan-view";
-import { type TaskRow, dayBucket, taskRows } from "@/lib/task-list";
+import { type TaskRow, dayBucket, noTasks, taskRows } from "@/lib/task-list";
 import { useTaskPanelTarget } from "@/lib/task-panel";
 import { useMemo, useState } from "react";
 import { TaskLine } from "../bot-flows-live";
+import { FailedTasks } from "../failed-tasks";
 import { Input } from "../ui/input";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 type Filter = "open" | "done" | "all";
@@ -28,9 +29,8 @@ export function TaskPanel() {
   const data = useBotView(target.botId || "");
   const bot = data.bot;
   const projects = useSyncedProjects();
-  const { open, done } = useMemo(
-    () =>
-      bot ? taskRows(bot as BotRow & { plans?: Plan[] }, data.sessions) : { open: [], done: [] },
+  const { open, failed, done } = useMemo(
+    () => (bot ? taskRows(bot as BotRow & { plans?: Plan[] }, data.sessions) : noTasks),
     [bot, data.sessions],
   );
   const [filter, setFilter] = useState<Filter>("open");
@@ -42,7 +42,7 @@ export function TaskPanel() {
         봇 대화의 task 목록에서 "크게 보기"를 누르면 여기에 나와요.
       </p>
     );
-  const all = [...open, ...done];
+  const all = [...open, ...failed, ...done];
   const q = query.trim().toLowerCase();
   const match = (r: TaskRow) =>
     !q ||
@@ -50,6 +50,7 @@ export function TaskPanel() {
       .toLowerCase()
       .includes(q);
   const shownOpen = filter === "done" ? [] : open.filter(match);
+  const shownFailed = filter === "done" ? [] : failed.filter(match);
   const shownDone = filter === "open" ? [] : done.filter(match);
   const line = (r: TaskRow, flat = false) => (
     <TaskLine
@@ -83,6 +84,7 @@ export function TaskPanel() {
         aria-label="task 찾기"
       />
       <div className="task-panel-body">
+        <FailedTasks rows={shownFailed} bot={bot} />
         {shownOpen.length > 0 && (
           <>
             {filter === "all" && <p className="bot-tasklist-section">진행 중</p>}
@@ -95,7 +97,7 @@ export function TaskPanel() {
             {rows.map((r) => line(r, true))}
           </div>
         ))}
-        {!shownOpen.length && !days.length && (
+        {!shownOpen.length && !shownFailed.length && !days.length && (
           <p className="task-panel-empty">{getEmptyMessage(q, filter)}</p>
         )}
       </div>

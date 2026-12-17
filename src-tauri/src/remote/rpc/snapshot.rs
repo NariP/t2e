@@ -374,7 +374,7 @@ impl Rpc<'_> {
                     index
                 }
             };
-            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"internal":m["internal"],"attachments":m["attachments"],"reports":m["reports"]});
+            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"run":m["run"],"internal":m["internal"],"attachments":m["attachments"],"reports":m["reports"]});
             messages.push(json!({"index":index,"message":message}));
         }
         let queue = model::followups::visible(self.db, id)?;

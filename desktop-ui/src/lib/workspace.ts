@@ -105,6 +105,7 @@ export type Session = {
     role: string;
     text: string;
     request?: string | null;
+    run?: string | null;
     attachments?: { id: string; name: string; mime: string; size: number }[];
   }[];
   activities: { text: string; detail: string }[];

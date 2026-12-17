@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 pub type Result<T> = std::result::Result<T, String>;
-pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'reports',json((SELECT items FROM bot_report_batches WHERE message=m.id AND m.role='assistant')),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
+pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'run',m.run,'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'reports',json((SELECT items FROM bot_report_batches WHERE message=m.id AND m.role='assistant')),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
 pub(crate) fn with_file_types(list: &mut Value) {
     for message in list.as_array_mut().into_iter().flatten() {
         for file in message["attachments"].as_array_mut().into_iter().flatten() {
@@ -229,6 +229,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
 fn add_message_columns(db: &Connection) -> Result<()> {
     for (name, statement) in [
         ("request", "ALTER TABLE messages ADD COLUMN request TEXT"),
+        ("run", "ALTER TABLE messages ADD COLUMN run TEXT"),
         (
             "internal",
             "ALTER TABLE messages ADD COLUMN internal INTEGER NOT NULL DEFAULT 0",
@@ -1447,8 +1448,8 @@ pub fn turn_with_options(
             let tx = interrupted_transaction(db).map_err(|_| reason.clone())?;
             if let Some(partial) = result.as_ref().ok().filter(|_| !report) {
                 tx.execute(
-                    "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-                    params![request.id, partial],
+                    "INSERT INTO messages(thread,role,body,run) VALUES(?,'assistant',?,?)",
+                    params![request.id, partial, request.request],
                 )
                 .map_err(error)?;
             }
@@ -1493,7 +1494,7 @@ pub fn turn_with_options(
         None
     };
     tx.execute(
-        "INSERT INTO messages(thread,role,body,internal)VALUES(?,?,?,?)",
+        "INSERT INTO messages(thread,role,body,internal,run)VALUES(?,?,?,?,?)",
         params![
             request.id,
             if fallback.is_some() || (compact && role == "assistant") {
@@ -1502,7 +1503,8 @@ pub fn turn_with_options(
                 role
             },
             fallback.as_deref().or(pending.as_deref()).unwrap_or(body),
-            report && role == "error" && fallback.is_none()
+            report && role == "error" && fallback.is_none(),
+            request.request
         ],
     )
     .map_err(error)?;

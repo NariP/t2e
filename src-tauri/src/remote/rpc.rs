@@ -9,6 +9,7 @@ mod review;
 mod snapshot;
 mod transcript;
 use super::{previews, store::Device, Host};
+use crate::renderer::replies::{progress, Replies};
 use crate::{
     profile::ProfileRoot,
     workspace::model::{self, Query, Result},
@@ -163,6 +164,18 @@ impl Rpc<'_> {
                     &self.root,
                     ids,
                     args["pr"].as_bool(),
+                )
+            }
+            "task_progress" => {
+                let ids: Vec<String> = parse(args["ids"].clone())?;
+                for id in &ids {
+                    self.session(id)?;
+                }
+                let replies = self.host.app.as_ref().map(|app| app.state::<Replies>());
+                progress(
+                    self.db,
+                    replies.as_deref().unwrap_or(&Replies::default()),
+                    &ids,
                 )
             }
             "organizations" => self.organizations(),

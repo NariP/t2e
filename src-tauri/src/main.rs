@@ -259,6 +259,7 @@ fn main() {
                 t2e::renderer::terminals::terminal_list,
                 t2e::renderer::terminals::mcp_login,
                 t2e::renderer::replies::reply_snapshot,
+                t2e::renderer::replies::task_progress,
                 t2e::renderer::feedback::message_feedback,
                 t2e::renderer::read_app_data,
                 t2e::renderer::save_app_data,

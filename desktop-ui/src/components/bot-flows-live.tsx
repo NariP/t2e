@@ -4,19 +4,22 @@ import { useStored } from "@/lib/stored";
 import {
   type TaskRow,
   dayBucket,
-  isFreshFailure,
   isOpen,
+  noTasks,
   stateLabel,
   stateTone,
   taskRows,
   trail,
 } from "@/lib/task-list";
+import { progressLine } from "@/lib/task-now";
 import { showTaskPanel } from "@/lib/task-panel";
 import { useNow } from "@/lib/use-now";
+import { useTaskProgress } from "@/lib/use-task-progress";
 import type { Session } from "@/lib/workspace";
 import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import { TaskModelChip } from "./bot-task-board";
+import { FailedTasks } from "./failed-tasks";
 import { OpenProjectFolder } from "./project-folders";
 import { Fold } from "./ui/accordion";
 import { Button } from "./ui/button";
@@ -36,9 +39,7 @@ export type BotTaskCounts = {
 
 export function useBotTaskRows({ bot, sessions }: BotView) {
   const rows = useMemo(() => {
-    const { open, done: ended } = bot ? taskRows(bot, sessions) : { open: [], done: [] };
-    const failed = ended.filter(isFreshFailure);
-    const done = ended.filter((row) => !failed.includes(row));
+    const { open, failed, done } = bot ? taskRows(bot, sessions) : noTasks;
     const warn = open.filter((row) => row.state === "warn");
     const busy = open.filter((row) => row.state !== "warn");
     const waiting = busy.filter((row) => row.state === "wait").length;
@@ -127,8 +128,8 @@ export function BotFlowsLive({
           {!open.length && !failed.length && !done.length && (
             <p className="bot-tasklist-empty">열린 task가 없어요.</p>
           )}
+          <FailedTasks rows={failed} bot={bot} />
           {warn.map((r) => row(r, true))}
-          {failed.map((r) => row(r, true))}
           {busy.map((r) => row(r))}
           {done.length > 0 && (
             <Fold
@@ -174,6 +175,8 @@ export function TaskLine({
       ? duration(Math.max(0, end - start))
       : "";
   const flow = open ? trail(row, all) : "";
+  const progress = useTaskProgress(row.sessionId, running);
+  const doing = progressLine(progress) || row.now;
   return (
     <div className={`task-line${open ? " is-open" : ""}`}>
       <Item
@@ -192,7 +195,19 @@ export function TaskLine({
             </span>
           )}
           <b title={row.title}>{row.title}</b>
-          {row.stage && <small>{row.stage}</small>}
+          <span className="flex min-w-0 flex-wrap">
+            {session ? (
+              <TaskModelChip session={session} stage={row.stage} />
+            ) : (
+              <small>{row.stage}</small>
+            )}
+          </span>
+          {running && session && (
+            <small title={doing}>
+              {doing}
+              {!!progress?.steps && ` · ${progress.steps}단계째`}
+            </small>
+          )}
         </span>
         {elapsed && <small className="task-line-time">{elapsed}</small>}
       </Item>
@@ -200,11 +215,10 @@ export function TaskLine({
         <div className="task-line-detail">
           {flow && <p className="task-line-flow">{flow}</p>}
           <p>
-            <b>지금:</b> {row.now}
+            <b>지금:</b> {doing}
           </p>
           {session && (
             <div className="task-line-actions">
-              <TaskModelChip session={session} />
               <OpenProjectFolder project={session.projectId} thread={session.id} />
               <Button
                 size="sm"

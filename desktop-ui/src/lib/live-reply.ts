@@ -7,6 +7,7 @@ export type ReplyUpdate = Pick<Session, "runId" | "updatedAt" | "messages"> & {
 };
 
 const liveKeys = new Map<string, string>();
+const placed = new Set<string>();
 const keptKeys = 400;
 const active = new Set(["running", "waiting", "queued"]);
 const unfinished = new Set(["failed", "stopped"]);
@@ -32,22 +33,18 @@ export function collectReply(previous: ReplyUpdate | null, next: ReplyUpdate): R
 }
 
 function savedReply(messages: Messages, runId: string | undefined) {
-  let saved: Messages[number] | undefined;
-  let isTurn = false;
-  for (const message of messages) {
-    if (message.role === "user") {
-      isTurn = !!runId && message.request === runId;
-      if (isTurn) saved = undefined;
-    } else if (isTurn && message.role === "assistant" && !message.internal) saved = message;
-  }
-  return saved;
+  return runId ? messages.find((m) => m.role === "assistant" && m.run === runId) : undefined;
 }
 
 function keepPlace(saved: string, live: string) {
-  if (liveKeys.has(saved)) return;
+  if (liveKeys.has(saved) || placed.has(live)) return;
   liveKeys.set(saved, live);
-  const [oldest] = liveKeys.keys();
-  if (liveKeys.size > keptKeys && oldest !== undefined) liveKeys.delete(oldest);
+  placed.add(live);
+  const [oldest] = liveKeys;
+  if (liveKeys.size > keptKeys && oldest) {
+    liveKeys.delete(oldest[0]);
+    placed.delete(oldest[1]);
+  }
 }
 
 export function visibleMessages(session: Session, live: ReplyUpdate | null) {

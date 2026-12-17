@@ -1334,8 +1334,8 @@ pub(crate) fn run_with_tool(
         if !partial.is_empty() {
             let tx = super::model::interrupted_transaction(&db)?;
             tx.execute(
-                "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-                params![request.thread, partial],
+                "INSERT INTO messages(thread,role,body,run) VALUES(?,'assistant',?,?)",
+                params![request.thread, partial, request.request],
             )
             .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;

@@ -78,6 +78,7 @@ type Page = {
     role: string;
     text: string;
     request?: string | null;
+    run?: string | null;
     internal?: boolean;
     reports?: Message["reports"];
     attachments?: Session["messages"][number]["attachments"];
@@ -383,6 +384,7 @@ async function readDetail(
         text: row.text,
         internal: row.internal,
         reports: row.reports ?? undefined,
+        ...(row.run ? { run: row.run } : {}),
         request,
         attachments,
       };
