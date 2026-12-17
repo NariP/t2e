@@ -168,7 +168,7 @@ export function CaptureShortcuts({ readOnly = false }: { readOnly?: boolean }) {
         aria-label="메모 모아보기"
         onClick={() => openCapture({ view: "memo", readOnly })}
       >
-        <MoreHorizontal size={18} />
+        <MoreHorizontal />
       </Button>
     </nav>
   );

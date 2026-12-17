@@ -196,7 +196,7 @@ export function ProjectNavigator({
           title="프로젝트 추가"
           onClick={() => (org === "all" ? setAdding(true) : void connect(org))}
         >
-          <FolderPlus size={15} />
+          <FolderPlus />
         </Button>
       }
       after={
@@ -342,10 +342,10 @@ export function ProjectNavigator({
                       });
                     }}
                   >
-                    <Plus size={14} />
+                    <Plus />
                   </Button>
                   <Button
-                    variant="ghost"
+                    variant="destructive"
                     size="icon-xs"
                     aria-label={`${p.name} 프로젝트 제거`}
                     onClick={(e) => {
@@ -354,7 +354,7 @@ export function ProjectNavigator({
                       setRemoving(p);
                     }}
                   >
-                    <Unplug size={14} />
+                    <Unplug />
                   </Button>
                 </summary>
                 {(expanded[p.id] || query
@@ -411,7 +411,7 @@ export function ProjectNavigator({
           aria-label="프로젝트 연결"
           onClick={() => (org === "all" ? setAdding(true) : void connect(org))}
         >
-          <FolderPlus size={16} />
+          <FolderPlus />
         </Button>
       </footer>
     </SideNavigator>

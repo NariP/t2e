@@ -245,7 +245,7 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
             disabled={index === 0}
             onClick={() => pick(index - 1)}
           >
-            <ChevronLeft size={18} />
+            <ChevronLeft />
           </Button>
           <span>
             {index + 1} / {items.length}
@@ -257,7 +257,7 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
             disabled={index === items.length - 1}
             onClick={() => pick(index + 1)}
           >
-            <ChevronRight size={18} />
+            <ChevronRight />
           </Button>
           <span className="media-bar-grow" />
           {isImage && (
@@ -283,12 +283,12 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
             </>
           )}
           <Button
-            variant="ghost"
+            variant="destructive"
             size="icon-sm"
             aria-label={`${current.name} 제거`}
             onClick={() => remove(index)}
           >
-            <X size={16} />
+            <X />
           </Button>
         </div>
       )}
@@ -317,7 +317,7 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
                   disabled={!i}
                   onClick={() => move(i, -1)}
                 >
-                  <ChevronLeft size={13} />
+                  <ChevronLeft />
                 </Button>
                 <Button
                   variant="ghost"
@@ -326,7 +326,7 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
                   disabled={i === items.length - 1}
                   onClick={() => move(i, 1)}
                 >
-                  <ChevronRight size={13} />
+                  <ChevronRight />
                 </Button>
               </div>
             </div>

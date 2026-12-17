@@ -934,32 +934,6 @@
   font-weight: 600;
   flex-shrink: 0;
 }
-.bot-pane-heading .bot-pane-actions {
-  margin-left: auto;
-  display: flex;
-  gap: 4px;
-  flex-shrink: 0;
-}
-.bot-pane-heading .bot-pane-actions button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted-foreground);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.bot-pane-heading .bot-pane-actions button:hover,
-.bot-pane-heading .bot-pane-actions button[aria-pressed="true"] {
-  border-color: var(--border);
-  background: var(--card);
-  color: var(--foreground);
-}
 .bot-tasks-body {
   flex: 1;
   min-height: 0;
@@ -972,21 +946,9 @@
 .bot-navigator .bot-roster section[aria-label="봇"] > h3 {
   display: none;
 }
-.bot-navigator .project-nav-heading {
-  gap: 2px;
-}
 .bot-pane-heading > .bot-pane-actions {
-  opacity: 1;
-  margin-left: auto;
-  display: flex;
-  gap: 4px;
   flex-shrink: 0;
   overflow: visible;
-}
-.bot-pane-heading > .bot-pane-actions button {
-  white-space: nowrap;
-  width: auto;
-  display: inline-flex;
 }
 .terminal-desk .project-panes > .desk-pane.bot-tasks-pane {
   padding: 0;

@@ -202,7 +202,7 @@ export function UsageOverview({
             disabled={loading}
             aria-label="사용량 새로고침"
           >
-            <RefreshCw size={15} className={loading ? "spin" : ""} />
+            <RefreshCw className={loading ? "spin" : ""} />
           </Button>
         </div>
         {error && (

@@ -175,7 +175,7 @@ export function VoiceInput({
             title="취소"
             onClick={dismiss}
           >
-            <X size={20} />
+            <X />
           </Button>
           <span className="voice-input-wave-area">
             <span
@@ -208,7 +208,7 @@ export function VoiceInput({
             disabled={state === "starting" || state === "stopping"}
             onClick={() => run.current?.session?.stop()}
           >
-            <Square size={17} fill="currentColor" />
+            <Square fill="currentColor" />
           </Button>
         </fieldset>
       ) : (
@@ -222,7 +222,7 @@ export function VoiceInput({
           title={microphoneHint(available)}
           onClick={() => void start()}
         >
-          <Mic size={18} />
+          <Mic />
         </Button>
       )}
       {error && (
@@ -266,7 +266,7 @@ export function VoiceInput({
               aria-label="음성 입력 안내 닫기"
               onClick={dismiss}
             >
-              <X size={16} />
+              <X />
             </Button>
           </span>
         </fieldset>

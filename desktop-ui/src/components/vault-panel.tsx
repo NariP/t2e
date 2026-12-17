@@ -24,7 +24,6 @@ import { Input } from "./ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { VaultStorage } from "./vault-storage";
 import "@/vault.css";
-
 import type { Connector } from "@/lib/connector-spec";
 import { type Account, type ResourceResult, VaultAccountCard } from "./vault-account-card";
 type Identity = {
@@ -499,13 +498,14 @@ export function VaultPanel({
               </div>
               <Button
                 variant="ghost"
+                size="icon-xs"
                 aria-label={`${account.label} 관리`}
                 onClick={() => {
                   chooseService(account.service);
                   setManaging(true);
                 }}
               >
-                <ChevronRight size={17} />
+                <ChevronRight />
               </Button>
             </article>
           ))}

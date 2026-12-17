@@ -233,7 +233,7 @@ export function Workbench({
             aria-controls="workbench-panel"
             onClick={() => (active ? change((w) => ({ ...w, active: null })) : reopen())}
           >
-            {active ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
+            {active ? <PanelRightClose /> : <PanelRightOpen />}
           </Button>
         )}
         <aside
@@ -290,11 +290,11 @@ export function Workbench({
                   </Pressable>
                   <Button
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon"
                     aria-label={`${label(id)} 닫기`}
                     onClick={() => close(id)}
                   >
-                    <X size={13} />
+                    <X />
                   </Button>
                 </div>
               ))}
@@ -306,7 +306,7 @@ export function Workbench({
               aria-pressed={expanded}
               onClick={() => setExpanded((v) => !v)}
             >
-              {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+              {expanded ? <Minimize2 /> : <Maximize2 />}
             </Button>
           </div>
           {active && !mounted.includes(active) && tabs.includes(active) && (

@@ -77,7 +77,7 @@ export function useAppHistory(
         title="뒤로 가기 (⌘[)"
         onClick={() => move(back)}
       >
-        <ArrowLeft size={16} />
+        <ArrowLeft />
       </Button>
       <Button
         variant="ghost"
@@ -87,7 +87,7 @@ export function useAppHistory(
         title="앞으로 가기 (⌘])"
         onClick={() => move(forward)}
       >
-        <ArrowRight size={16} />
+        <ArrowRight />
       </Button>
     </div>
   );

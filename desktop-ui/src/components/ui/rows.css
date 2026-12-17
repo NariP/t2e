@@ -3,7 +3,7 @@
   align-items: center;
   width: 100%;
 }
-.ui-menu-button {
+.ui-menu-button:where(:not(.nav-item)) {
   gap: 8px !important;
   min-width: 0;
   height: 32px !important;
@@ -25,13 +25,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ui-menu-button:hover:not(:disabled),
+.ui-menu-button:where(:not(.nav-item)):hover:not(:disabled),
 .ui-menu-button[aria-selected="true"],
-.ui-menu-button[aria-expanded="true"] {
+.ui-menu-button:where(:not(.nav-item))[aria-expanded="true"] {
   background: var(--secondary) !important;
 }
 .ui-menu-button[data-active],
-.ui-menu-button[aria-current] {
+.ui-menu-button:where(:not(.nav-item))[aria-current] {
   background: color-mix(in srgb, var(--brand) 16%, transparent) !important;
   color: var(--foreground);
   font-weight: 500;

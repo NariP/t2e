@@ -202,14 +202,14 @@ export function AttachmentChip({
       <span>{name}</span>
       {remove && (
         <Button
-          variant="ghost"
+          variant="destructive"
           size="icon-xs"
           type="button"
           className="attachment-remove"
           aria-label={`${name} 첨부 제거`}
           onClick={remove}
         >
-          <X size={12} />
+          <X />
         </Button>
       )}
     </div>

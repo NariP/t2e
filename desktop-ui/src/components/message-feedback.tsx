@@ -103,8 +103,8 @@ export function MessageFeedback({
         {!disabled && (
           <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="답변 평가" title="답변 평가">
-                <SmilePlus size={16} />
+              <Button variant="ghost" size="icon-xs" aria-label="답변 평가" title="답변 평가">
+                <SmilePlus />
               </Button>
             </PopoverTrigger>
             <PopoverContent
@@ -148,7 +148,7 @@ export function MessageFeedback({
         )}
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon-xs"
           aria-label={copied ? "복사됨" : "답변 복사"}
           title={copied ? "복사됨" : "답변 복사"}
           onClick={async () => {
@@ -163,7 +163,7 @@ export function MessageFeedback({
             );
           }}
         >
-          {copied ? <Check size={15} /> : <Copy size={15} />}
+          {copied ? <Check /> : <Copy />}
         </Button>
         {actions}
       </div>

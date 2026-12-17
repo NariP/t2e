@@ -125,7 +125,7 @@ function LimitCard({ provider }: { provider: Provider }) {
           disabled={!nativeWorkspace || busy}
           onClick={() => void refresh()}
         >
-          <RefreshCw size={15} className={busy ? "quota-refreshing" : undefined} />
+          <RefreshCw className={busy ? "quota-refreshing" : undefined} />
         </Button>
       </header>
       <p className="subscription-account-note">{accountText}</p>

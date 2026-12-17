@@ -200,9 +200,10 @@ export function ConnectorPanel({
                 variant="ghost"
                 disabled={org === "all"}
                 onClick={() => onOpenBrowser(item.url)}
+                size="icon-xs"
                 aria-label={`${item.name} 열기`}
               >
-                <ArrowUpRight size={17} />
+                <ArrowUpRight />
               </Button>
             ) : (
               <Button

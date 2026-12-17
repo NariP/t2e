@@ -632,18 +632,6 @@ main.remote-app {
   line-height: 1.4;
   margin: 0;
 }
-.remote-menu-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  flex: none;
-  border: 0;
-  background: transparent;
-  border-radius: 8px;
-  color: var(--foreground);
-}
-.remote-menu-icon:hover,
 .remote-drawer button:hover,
 .remote-folder summary:hover {
   background: var(--secondary);

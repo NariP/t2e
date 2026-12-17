@@ -608,7 +608,7 @@ export function DeploymentDashboard({
                     disabled={busy.has(`${detail.account.id}:${detail.target}`)}
                     onClick={() => void refresh(detail, detail.target)}
                   >
-                    <RefreshCw size={15} />
+                    <RefreshCw />
                   </Button>
                 )}
               </div>
@@ -655,7 +655,6 @@ export function DeploymentDashboard({
                       onClick={() => void refresh(s)}
                     >
                       <RefreshCw
-                        size={15}
                         className={busy.has(`${s.account.id}:`) ? "deployment-spin" : ""}
                       />
                     </Button>

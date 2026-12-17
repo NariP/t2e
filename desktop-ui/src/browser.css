@@ -10,7 +10,7 @@
 .browser-tabs {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--icon-gap);
   padding: 8px 10px 0;
   background: var(--secondary);
   overflow-x: auto;
@@ -53,14 +53,15 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 6px;
-  padding: 10px;
+  gap: var(--icon-gap);
+  padding: 10px calc(16px - var(--icon-inset));
   border-bottom: 1px solid var(--border);
 }
 .browser-tabs {
   flex-shrink: 0;
 }
 .browser-toolbar form {
+  margin-inline: calc(var(--icon-group) - var(--icon-gap));
   flex: 1;
   min-width: 0;
 }
@@ -113,7 +114,6 @@
 }
 @media (max-width: 700px) {
   .browser-toolbar {
-    gap: 2px;
     padding: 8px 4px;
   }
   .browser-profile {

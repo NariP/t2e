@@ -153,7 +153,7 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
           disabled={busy || !local || !!terminal}
           onClick={() => void refresh()}
         >
-          <RefreshCw size={16} />
+          <RefreshCw />
         </Button>
       </header>
       <p>Claude Code에서 쓰던 연결을 확인하고 로그인해요.</p>

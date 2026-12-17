@@ -151,7 +151,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
           aria-label="터미널 새로고침"
           onClick={() => void refresh()}
         >
-          <RefreshCw size={15} />
+          <RefreshCw />
         </Button>
         <Button
           variant="ghost"
@@ -160,7 +160,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
           disabled={!pid || !local || busy}
           onClick={() => void start()}
         >
-          <Plus size={17} />
+          <Plus />
         </Button>
       </div>
       <Select

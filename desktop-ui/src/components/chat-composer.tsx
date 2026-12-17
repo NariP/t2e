@@ -31,9 +31,7 @@ type Actions = {
   busy: boolean;
   sendDisabled?: boolean;
   sendLabel: string;
-  sendSize?: number;
   stopDisabled?: boolean;
-  stopSize?: number;
   stopFill?: string;
   className?: string;
   onStop: () => void;
@@ -74,22 +72,26 @@ function SendAction({
     return (
       <Button
         type="button"
+        size="icon"
+        data-icon-primary=""
         className={actions.className}
         disabled={actions.stopDisabled}
         aria-label="작업 중단"
         onClick={actions.onStop}
       >
-        <Square size={actions.stopSize ?? 12} fill={actions.stopFill ?? "none"} />
+        <Square fill={actions.stopFill ?? "none"} />
       </Button>
     );
   return (
     <Button
       type="submit"
+      size="icon"
+      data-icon-primary=""
       className={actions.className}
       aria-label={actions.sendLabel}
       disabled={blocked || !hasDraft || actions.sendDisabled}
     >
-      <ArrowUp size={actions.sendSize ?? 17} />
+      <ArrowUp />
     </Button>
   );
 }
@@ -107,7 +109,7 @@ function ToolRow({ tools, pick }: { tools: Tools; pick: () => void }) {
           disabled={tools.attachmentDisabled}
           onClick={pick}
         >
-          <Plus size={18} />
+          <Plus />
         </Button>
       ) : (
         <ComposerTools onAttach={pick} />

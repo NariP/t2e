@@ -177,17 +177,17 @@ export function SubmittedMessage({
                 disabled={retryDisabled}
                 onClick={() => onRetry?.(item)}
               >
-                <RotateCw size={13} />
+                <RotateCw />
               </Button>
               <Button
-                variant="ghost"
+                variant="destructive"
                 size="icon-xs"
                 type="button"
                 aria-label="전송 취소"
                 title="전송 취소"
                 onClick={() => onDismiss?.(item.id)}
               >
-                <X size={13} />
+                <X />
               </Button>
             </div>
             <DraftBubble draft={item} projectId={projectId} />

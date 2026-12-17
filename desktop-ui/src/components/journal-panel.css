@@ -256,9 +256,6 @@
 }
 .journal-brief-entry .journal-brief-remove {
   margin-left: auto;
-  width: 26px;
-  height: 26px;
-  color: var(--muted-foreground);
 }
 .journal-brief-actions > a:last-child {
   margin-left: auto;
@@ -266,14 +263,6 @@
 .journal-brief-source {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  color: var(--muted-foreground);
-}
-.journal-brief-source:hover {
-  background: var(--secondary);
-  color: var(--foreground);
 }
 .journal-complete-form {
   display: flex;

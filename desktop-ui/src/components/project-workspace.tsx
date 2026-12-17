@@ -791,7 +791,7 @@ export function ProjectWorkspace({
                 </Pressable>
                 <Button
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon"
                   aria-label={`${s.title} 탭 닫기`}
                   onClick={() => {
                     setPinned((old) => old.filter((id) => id !== s.id));
@@ -852,14 +852,14 @@ export function ProjectWorkspace({
             )}
             <Button
               variant="ghost"
+              size="icon"
               aria-label="프로젝트 연결"
-              title="프로젝트 연결"
               disabled={!nativeWorkspace}
               onClick={() => {
                 setConnecting(true);
               }}
             >
-              <FolderPlus size={16} />
+              <FolderPlus />
             </Button>
           </div>
           <details className="session-management" hidden={compact && !settingsOpen}>
