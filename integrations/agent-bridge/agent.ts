@@ -2,7 +2,6 @@ import {answerInquiry} from './session-inquiry.ts';
 import {uiCatalog} from './agent-ui.ts';
 import {recoveryAdvice} from './adaptive-work.ts';
 import {taskOutcome} from './task-outcome.ts';
-import {BrowserSession} from './browser-session.ts';
 import {OutputGuard} from './output-guard.ts';
 import type {AskReply, BridgeEvent, Finish, RunConfig, TaskOutcome} from './types.ts';
 const claudeQuery = query as unknown as Parameters<typeof answerInquiry>[2];
@@ -38,7 +37,6 @@ const runAbort = new AbortController();
 const waitBudget = newWaitBudget();
 let outcome: TaskOutcome | null=null;
 const browserLearning = new BrowserLearningBatch();
-const browserSession = new BrowserSession();
 const outputGuard = new OutputGuard();
 const BOT_CHAT_REFUSAL='봇 대화에서는 이 도구를 쓰지 않아요. 폴더나 외부 작업이 필요하면 bot_run으로 범위 안 프로젝트에 맡기세요.';
 async function appTool(args: {action: string; input: string}): Promise<ToolResult>{
@@ -87,7 +85,7 @@ async function appRequest(action: string,parsed: unknown,timeoutMs=120000): Prom
 }
 let browserRulesSent=false;
 function withBrowserRules(action: string,result: ToolResult): ToolResult{
- if(browserRulesSent||!['browser','chrome_profile'].includes(action)||!result||typeof result!=='object')return result;
+ if(browserRulesSent||!['browser','chrome_profile','browser_control'].includes(action)||!result||typeof result!=='object')return result;
  browserRulesSent=true;
  return {...result,browserRules:toolHelp("web").instructions};
 }
@@ -104,7 +102,7 @@ const finish: Finish = async (status, error) => {
   finished = true;
   runAbort.abort();
   await browserLearning.finish(status, appRequest);
-  await browserSession.finish(status,outcome,appRequest);
+  await browserLearning.closeFinishedTabs(status,outcome,appRequest);
   const exit = () => process.exit(status === "failed" ? 1 : 0);
   process.stdout.write(JSON.stringify({ type: "done", status, error, ...(status==="failed"&&isUsageLimit(error)?{code:"usage_limit"}:{}), outcome: status==="completed"?outcome:null }) + "\n", exit);
   setTimeout(exit, 120000).unref();

@@ -8,6 +8,7 @@ mod bot_handoff;
 mod bots;
 mod briefing;
 mod browser;
+mod browser_control;
 mod chrome;
 pub mod connector_drafts;
 mod connectors;
@@ -274,6 +275,7 @@ dispatch! { ctx, scope, action, args;
     "session_inquiry" => inquiries::call(ctx, scope, args),
     "project_reconnect" => reconnect::call(ctx, scope, args),
     "browser" => browser::call(ctx, scope, args),
+    "browser_control" => browser_control::call(ctx, scope, args),
     "open_links" => chrome::open_links(ctx,scope,args),
     "chrome_profile" => chrome::call(ctx, scope, args),
     "mobile" => mobile::call(ctx, scope, args),

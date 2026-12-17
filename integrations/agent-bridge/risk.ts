@@ -61,7 +61,7 @@ function appTool(action: string | undefined,input: ToolInput={},options: RiskOpt
  if(['playwright_browser','browser_control','agent_browser','browser','chrome_profile'].includes(action)){
   if(op==='publish')return asks(browserHigh.publish,'publish');
   if(browserHigh[op])return high(browserHigh[op]);
-  if(op==='execute'&&Array.isArray(input.steps)&&(input.steps as Array<ScriptStep | null>).some(s=>!!s&&['upload','evaluate'].includes(s.op ?? '')))return high('실행 단계에 파일 내보내기나 스크립트가 있어요');
+  if(op==='execute'&&Array.isArray(input.steps)&&(input.steps as Array<ScriptStep | null>).some(s=>!!s&&['upload','choose_files','evaluate'].includes(s.op ?? '')))return high('실행 단계에 파일 내보내기나 스크립트가 있어요');
   return low;
  }
  if(action==='settings'){
