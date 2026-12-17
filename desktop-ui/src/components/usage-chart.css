@@ -1,0 +1,247 @@
+.chart-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 22px;
+}
+.chart-summary > strong {
+  font-size: 25px;
+  font-weight: 550;
+  letter-spacing: -0.8px;
+  font-variant-numeric: tabular-nums;
+}
+.chart-summary > :is(span, [data-inline="span"]) {
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.chart-legend {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.chart-legend > :is(span, [data-inline="span"]) {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.chart-legend i {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+.legend-claude,
+.bar-claude {
+  background: var(--chart-2);
+}
+.legend-codex,
+.bar-codex {
+  background: var(--chart-3);
+}
+.legend-gemini,
+.bar-gemini {
+  background: var(--agent-gemini-foreground);
+}
+.usage-chart {
+  height: 160px;
+  display: flex;
+  gap: 14px;
+  margin: 23px 22px 7px;
+}
+.chart-y {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 49px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  padding-bottom: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.chart-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.chart-lines {
+  position: absolute;
+  inset: 0 0 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.chart-lines i {
+  border-top: 1px dashed var(--border);
+  width: 100%;
+}
+.chart-bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: space-around;
+  gap: 14px;
+}
+.chart-day {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+}
+.bar-track {
+  flex: 1;
+  width: 100%;
+  max-width: 31px;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+  min-height: 0;
+  transition: height 0.6s ease;
+}
+.stack i {
+  width: 100%;
+  display: block;
+}
+.chart-day > :is(span, [data-inline="span"]) {
+  height: 18px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.chart-day .today-label {
+  font-weight: 600;
+  color: var(--brand);
+}
+.chart-foot {
+  border-top: 1px solid var(--border);
+  padding: 11px 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+@media (max-width: 1150px) {
+  .chart-summary {
+    flex-wrap: wrap;
+  }
+  .chart-legend {
+    margin-left: 0;
+  }
+  .chart-bars {
+    gap: 10px;
+  }
+}
+@media (max-width: 700px) {
+  .chart-summary {
+    padding: 0 17px;
+  }
+  .usage-chart {
+    margin: 20px 15px 8px;
+    height: 150px;
+    gap: 8px;
+  }
+  .chart-y {
+    width: 45px;
+    font-size: 11px;
+  }
+  .chart-bars {
+    gap: 9px;
+  }
+  .chart-day > :is(span, [data-inline="span"]) {
+    font-size: 11px;
+  }
+  .chart-legend {
+    margin-left: auto;
+    font-size: 11px;
+    gap: 8px;
+  }
+  .chart-summary > strong {
+    font-size: 23px;
+  }
+  .chart-summary > :is(span, [data-inline="span"]) {
+    font-size: 11px;
+  }
+  .chart-foot {
+    font-size: 11px;
+    line-height: 1.7;
+    padding: 10px 15px;
+  }
+}
+.chart-summary > :is(span, [data-inline="span"]) {
+  font-size: 12px;
+}
+.chart-legend {
+  font-size: 11px;
+}
+.chart-y {
+  width: 65px;
+  font-size: 11px;
+}
+.chart-day > :is(span, [data-inline="span"]) {
+  font-size: 11px;
+}
+.chart-foot {
+  font-size: 11px;
+}
+.chart-summary {
+  flex-wrap: wrap;
+}
+.chart-legend {
+  flex-basis: auto;
+}
+.chart-summary > strong {
+  font-size: 29px;
+}
+@media (max-width: 1150px) {
+  .chart-legend {
+    width: 100%;
+    margin-top: 6px;
+  }
+}
+@media (max-width: 700px) {
+  .chart-summary > :is(span, [data-inline="span"]) {
+    font-size: 11px;
+  }
+  .chart-legend {
+    font-size: 11px;
+  }
+  .chart-day > :is(span, [data-inline="span"]) {
+    font-size: 10px;
+  }
+  .chart-summary > strong {
+    font-size: 27px;
+  }
+  .usage-chart {
+    height: 175px;
+  }
+}
+.usage-info-popover {
+  z-index: 100;
+  width: 310px;
+  max-width: calc(100vw - 32px);
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 8px 28px var(--shadow-popover);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.usage-info-popover :is(p, output:not([data-inline], [data-block])) {
+  margin: 8px 0 0;
+  color: var(--muted-foreground);
+}

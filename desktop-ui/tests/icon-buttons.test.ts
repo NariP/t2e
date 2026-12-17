@@ -28,7 +28,12 @@ test("icon buttons share exactly two scales and phone targets keep the same glyp
   assert.match(style.textContent, /\.remote-app[^{]*\{[^}]*var\(--icon-touch\)/u);
   assert.match(style.textContent, /:focus-visible[^{]*\{[^}]*outline:/u);
   assert.match(read("components/ui/button.tsx"), /data-icon-button=/u);
-  assert.doesNotMatch(read("dashboard.css"), /\.topbar-right\s*\{[^}]*gap:/u);
+  const dashboard = [...read("dashboard.css").matchAll(/@import "\.\/([^"]+)";/gu)];
+  assert.ok(dashboard.length);
+  assert.doesNotMatch(
+    dashboard.map(([, file]) => read(file)).join("\n"),
+    /\.topbar-right\s*\{[^}]*gap:/u,
+  );
   doc.close();
 });
 

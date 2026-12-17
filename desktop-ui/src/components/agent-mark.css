@@ -1,0 +1,58 @@
+.agent-mark {
+  display: inline-flex;
+  vertical-align: middle;
+  line-height: 0;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.agent-mark.claude {
+  color: var(--agent-claude-foreground);
+}
+.agent-mark.codex {
+  color: var(--agent-codex-foreground);
+}
+.agent-mark.gemini {
+  color: var(--agent-gemini-foreground);
+}
+.agent-mark.neutral {
+  background: var(--agent-neutral);
+  color: var(--agent-neutral-foreground);
+}
+.dark .agent-mark.neutral {
+  background: var(--secondary);
+}
+.model-cell .agent-mark {
+  height: 18px;
+  width: 18px;
+}
+.model-cell .agent-mark img {
+  width: 18px;
+  height: 18px;
+}
+@media (max-width: 700px) {
+  .usage-card-head .agent-mark {
+    height: 23px;
+    width: 23px;
+  }
+}
+.agent-mark.claude,
+.agent-mark.codex,
+.agent-mark.gemini {
+  background: transparent;
+}
+.agent-mark img {
+  display: block;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+.agent-mark.claude img {
+  filter: invert(52%) sepia(34%) saturate(785%) hue-rotate(329deg) brightness(92%) contrast(87%);
+}
+.dark .agent-mark.codex img {
+  filter: invert(1);
+}

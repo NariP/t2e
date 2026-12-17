@@ -1,0 +1,109 @@
+[data-slot="dialog-content"] {
+  font-family: inherit;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 15px;
+  color: var(--foreground);
+}
+[data-slot="dialog-title"] {
+  font-size: 17px;
+  font-weight: 550;
+}
+[data-slot="dialog-description"] {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--muted-foreground);
+}
+.search-dialog {
+  min-height: min(26rem, 75dvh);
+  height: min(30rem, 75dvh);
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.search-input {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  color: var(--muted-foreground);
+}
+.search-input input {
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 14px;
+  color: var(--foreground);
+  width: 100%;
+}
+.search-input:focus-within {
+  border-color: var(--brand);
+}
+.search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.search-results > :where(.ui-item) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: none;
+  padding: 12px;
+  color: var(--foreground);
+  font-size: 14px;
+  text-align: left;
+  border-radius: 7px;
+}
+.search-results > :where(.ui-item):hover {
+  background: var(--secondary);
+}
+.search-results > :where(.ui-item) > .lucide:last-child,
+.search-results [data-slot="badge"] {
+  margin-left: auto;
+}
+.search-results > :where(.ui-item) > :is(span, [data-inline="span"]) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-empty {
+  color: var(--muted-foreground);
+  font-size: 14px;
+  padding: 15px;
+}
+.dialog-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--secondary);
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--muted-foreground);
+}
+.connection-detail :is(p, output:not([data-inline], [data-block])) {
+  font-size: 14px;
+  color: var(--muted-foreground);
+  line-height: 2;
+  margin: 16px 0 22px;
+}
+.detail-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--brand);
+  font-size: 14px;
+}
+@media (max-width: 700px) {
+  .search-dialog {
+    width: calc(100% - 30px);
+  }
+}
+.connection-detail :is(p, output:not([data-inline], [data-block])) {
+  font-size: 14px;
+}
