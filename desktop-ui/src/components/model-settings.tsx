@@ -60,9 +60,20 @@ export function useChatRoute(
     };
   }, [key, id, provider]);
   const current = state?.key === key ? state : undefined;
+  const pending = Boolean(id && !current);
+  const held = useRef<{ key: string; form: HTMLFormElement } | null>(null);
+  useEffect(() => {
+    if (pending) return;
+    const waiting = held.current;
+    held.current = null;
+    if (waiting?.key === key && waiting.form.isConnected) waiting.form.requestSubmit();
+  }, [pending, key]);
   return {
     selection: current?.selection,
-    pending: Boolean(id && !current),
+    pending,
+    submitWhenReady: (form: HTMLFormElement) => {
+      held.current = { key, form };
+    },
     error: current?.error,
     choose: (selection: ModelSelection) => setState({ key, selection }),
   };

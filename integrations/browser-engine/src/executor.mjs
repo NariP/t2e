@@ -8,12 +8,10 @@ import {
 import { checkChallenge } from "./challenges.mjs";
 import { validSelector } from "./dom-selectors.mjs";
 import { observedTarget, validateDocument } from "./observation.mjs";
-import { describeTarget, rowNames, validateRowNames } from "./procedure-trace.mjs";
-import { selectRows } from "./publication-review.mjs";
+import { describeTarget } from "./procedure-trace.mjs";
 import { guardRegularAction } from "./publication.mjs";
 import { ValueError, checkpoint, expectContainText, releaseRemote } from "./runtime.mjs";
 import { scrollContainer, validateScroll } from "./scrolling.mjs";
-import { workflow } from "./workflow-knowledge.mjs";
 
 export const READ_OPS = new Set(["text", "wait", "assert"]);
 export const FIND_OPS = new Set(Object.keys(FIND_ROLES));
@@ -29,7 +27,6 @@ export const OPS = new Set([
   "upload",
   "choose_files",
   "scroll",
-  "select_rows",
 ]);
 export const MAX_STEPS = 40;
 export const MAX_WRITES = 24;
@@ -75,12 +72,6 @@ export function validateSteps(steps, cloud = false) {
       throw new ValueError(
         `Invalid execute step ${index}: use {"op":"click|fill|select|check|press|scroll|upload|choose_files|wait|text|assert|find_click|find_fill|find_select|find_check|find_text|click_point|screenshot",...}, not type/action. fill/assert use text; select uses value. No steps ran; correct this request instead of guessing another format.`,
       );
-    }
-    if (s.op === "select_rows") {
-      validateRowNames(s);
-      if (!allowedFields(s, new Set(["op", "names", "timeoutMs"])))
-        throw new ValueError("select_rows takes names only");
-      return;
     }
     if (NAV_OPS.has(s.op)) {
       validateNavigation(s, cloud);
@@ -156,25 +147,6 @@ export async function executeSteps(
     await checkChallenge(page);
     if (step.op === "screenshot") {
       results.push({ step: index, status: "screenshot_requested" });
-      continue;
-    }
-    if (step.op === "select_rows") {
-      if (guard !== null) await validateDocument(guard);
-      const rule = workflow(page.url(), true);
-      const dialogs = page.locator(`${rule.review.dialogSelector}:visible`);
-      if ((await dialogs.count()) !== 1)
-        throw new ValueError("select_rows needs one open review dialog of the registered workflow");
-      const dialog = await dialogs.elementHandle();
-      try {
-        const done = await selectRows(
-          dialog,
-          rowNames(step).map((name) => ({ name: name.trim() })),
-        );
-        results.push({ step: index, status: "executed", ...done });
-        trace?.push({ step, identity: null });
-      } finally {
-        await releaseRemote(dialog.dispose());
-      }
       continue;
     }
     let element = null;

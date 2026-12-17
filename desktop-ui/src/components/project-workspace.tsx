@@ -1131,7 +1131,8 @@ export function ProjectWorkspace({
                       {...(queueEdit.editing ? {} : attachment.events)}
                       onSubmit={(e) => {
                         e.preventDefault();
-                        void sendDraft();
+                        if (!active && route.pending) route.submitWhenReady(e.currentTarget);
+                        else void sendDraft();
                       }}
                     >
                       {follow.away && (
@@ -1202,7 +1203,7 @@ export function ProjectWorkspace({
                               !attachment.loading &&
                               !busy
                             )
-                              void sendDraft();
+                              e.currentTarget.form?.requestSubmit();
                           }
                         }}
                       />

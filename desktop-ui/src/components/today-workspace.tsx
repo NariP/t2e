@@ -912,6 +912,7 @@ export function TodayWorkspace({
                 void queueEdit.save();
                 return;
               }
+              if (!active && route.pending) return route.submitWhenReady(e.currentTarget);
               if ((prompt.trim() || attachment.files.length) && !attachment.loading) launch(prompt);
             }}
           >
