@@ -781,9 +781,8 @@ fn a_brief_names_the_task_and_is_handed_over_as_sections() {
         json!({"requestId":"brief","projectId":f.project,"brief":brief,"tier":"review"}),
     );
     let child = started["sessionId"].as_str().expect("started task");
-    let (title, prompt): (String, String) = f
-        .db
-        .query_row(
+    let (title, prompt): (String, String) =
+        f.db.query_row(
             "SELECT t.title,k.prompt FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=?",
             [child],
             |r| Ok((r.get(0)?, r.get(1)?)),

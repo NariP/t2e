@@ -8,6 +8,7 @@ import { type ModelChoice, call, nativeWorkspace, remoteWorkspace } from "@/lib/
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
+import { notify } from "./ui/toast";
 
 const runnerOptions = [
   { value: "", label: "봇 기본" },
@@ -88,6 +89,9 @@ export function ModelTierSettings() {
         const next = await call<TierTable>("model_tiers", { operation, input: table });
         setSaved(next);
         setTable(next);
+        notify(
+          "저장했어요. 다음 답과 새로 맡기는 일부터 적용돼요. 진행 중인 일은 원래 모델로 끝내요.",
+        );
       },
       (e) => {
         setError(errorMessage(e, "모델 등급표를 저장하지 못했어요."));

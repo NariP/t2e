@@ -65,7 +65,7 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
     "Codex profile",
   );
   codex.click();
-  await until(() => shown("Codex", "지휘 · gpt-6-sol high"), "chosen AI");
+  await until(() => shown("Codex", "지휘 · GPT-6 Sol high"), "chosen AI");
 
   const count = runs().length;
   await s.say(await s.openBot("Planner"), "Second request");
@@ -73,7 +73,7 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
   assert.equal(runs().at(-1).args.manualRunner, true);
   assert.equal(runs().at(-1).args.options.runner, "codex");
   await until(
-    () => !runner()?.disabled && shown("Codex", "지휘 · gpt-6-sol high"),
+    () => !runner()?.disabled && shown("Codex", "지휘 · GPT-6 Sol high"),
     "choice kept after sending",
   );
 

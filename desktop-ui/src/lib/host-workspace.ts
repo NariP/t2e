@@ -27,6 +27,7 @@ type Thread = {
   botId: string | null;
   status: string | null;
   runId?: string;
+  runModel?: string | null;
   loginCodeStatus?: string;
   settingsHistory?: Session["settingsHistory"];
   updatedAt: string | null;
@@ -79,6 +80,7 @@ type Page = {
     text: string;
     request?: string | null;
     run?: string | null;
+    model?: string | null;
     internal?: boolean;
     reports?: Message["reports"];
     attachments?: Session["messages"][number]["attachments"];
@@ -182,6 +184,7 @@ function session(
     kind: sessionKind(row.spaceKind, botId),
     status: taskStatus[row.status ?? ""] ?? row.status ?? "idle",
     runId: row.runId,
+    runModel: row.runModel,
     loginCodeStatus: row.loginCodeStatus,
     updatedAt: row.updatedAt ?? "",
     permissionMode: permissionMode(row.permission),
@@ -384,7 +387,7 @@ async function readDetail(
         text: row.text,
         internal: row.internal,
         reports: row.reports ?? undefined,
-        ...(row.run ? { run: row.run } : {}),
+        ...(row.run ? { run: row.run, model: row.model } : {}),
         request,
         attachments,
       };

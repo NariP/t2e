@@ -69,7 +69,7 @@ fn summary(t: &Value, approvals: Vec<Value>, owner: Option<&str>) -> Value {
     };
     json!({"id":t["id"],"projectId":t["projectId"],"title":t["title"],"archived":t["archived"],
         "provider":t["runner"].as_str().unwrap_or("claude"),"model":t["model"],"effort":t["effort"],"botId":bot,
-        "kind":kind,"status":status,"runId":t["runId"],"loginCodeStatus":t["loginCodeStatus"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
+        "kind":kind,"status":status,"runId":t["runId"],"runModel":t["runModel"],"loginCodeStatus":t["loginCodeStatus"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
         "permissionMode":mode,"summaryOnly":true,"settingsHistory":[],"messages":[],"activities":[],"approvals":approvals,
         "remoteId":t["remoteId"],"reviewOnly":t["reviewOnly"],"context":"","usage":null,"error":null})
 }
@@ -374,7 +374,7 @@ impl Rpc<'_> {
                     index
                 }
             };
-            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"run":m["run"],"internal":m["internal"],"attachments":m["attachments"],"reports":m["reports"]});
+            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"run":m["run"],"model":m["model"],"internal":m["internal"],"attachments":m["attachments"],"reports":m["reports"]});
             messages.push(json!({"index":index,"message":message}));
         }
         let queue = model::followups::visible(self.db, id)?;

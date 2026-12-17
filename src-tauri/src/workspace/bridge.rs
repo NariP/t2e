@@ -15,6 +15,7 @@ use std::{
 mod run_report;
 
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,digest TEXT NOT NULL);CREATE TABLE IF NOT EXISTS thread_context_sections(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,section TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(thread,runner,section));CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS run_models(run TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,model TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);";
 const LAST_EVENTS: Duration = Duration::from_secs(5);
 const LINE_CAP: u64 = 8 * 1024 * 1024;
@@ -397,6 +398,22 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         start["enableCodeMode"] = json!(true);
     }
     start
+}
+
+fn ran_with(db: &Connection, request: &Request, event: &Value) -> Result<(), String> {
+    let Some(model) = event["model"]
+        .as_str()
+        .filter(|model| !model.is_empty() && *model != "default")
+    else {
+        return Ok(());
+    };
+    db.execute(
+        "INSERT INTO run_models(run,thread,model) VALUES(?,?,?)
+         ON CONFLICT(run) DO UPDATE SET model=excluded.model WHERE model<>excluded.model",
+        params![request.request, request.thread, model],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 fn bot_folder(db: &Connection, root: &Path, thread: &str) -> Result<Vec<PathBuf>, String> {
@@ -1213,6 +1230,7 @@ pub(crate) fn run_with_tool(
             }
             "steer_ack" => steer_ack(&db, request.thread, &event)?,
             "usage" => meter(&event["data"], &mut usage),
+            "configuration" => ran_with(&db, request, &event)?,
             "diagnostic" => {
                 if let Some(text) = event["text"].as_str().filter(|v| !v.trim().is_empty()) {
                     note_fields(

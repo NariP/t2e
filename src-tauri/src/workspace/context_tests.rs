@@ -530,3 +530,28 @@ fn project_folder_scratch_retains_linked_files_and_waits_seven_days() {
     assert!(!discard.exists());
     assert!(keep.is_file());
 }
+
+#[test]
+fn a_saved_reply_names_the_model_that_really_wrote_it() {
+    let f = fixture();
+    let events = format!(
+        "{}\n{}\n{RECEIVED}",
+        r#"{"type":"configuration","model":"default"}"#,
+        r#"{"type":"configuration","model":"claude-opus-5-5","effort":"high"}"#
+    );
+    capture(&f, RunnerId::Claude, "named", "hello", &events);
+    let db = database(f.profile.path()).unwrap();
+    let saved: String = db
+        .query_row(
+            &format!(
+                "SELECT {} FROM messages m WHERE thread=? AND role='assistant'",
+                model::MESSAGE_JSON
+            ),
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["run"], "named");
+    assert_eq!(saved["model"], "claude-opus-5-5");
+}

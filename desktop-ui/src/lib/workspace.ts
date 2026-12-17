@@ -54,6 +54,7 @@ export type Session = {
   loginCodeStatus?: string;
   reporting?: boolean;
   runId?: string;
+  runModel?: string | null;
   followUps?: {
     message: Session["messages"][number];
     immediate: boolean;
@@ -106,6 +107,7 @@ export type Session = {
     text: string;
     request?: string | null;
     run?: string | null;
+    model?: string | null;
     attachments?: { id: string; name: string; mime: string; size: number }[];
   }[];
   activities: { text: string; detail: string }[];

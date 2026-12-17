@@ -287,6 +287,8 @@ export async function runClaude(host: RunHost) {
     if (message.type === "assistant" && !awaiting.has(initialInputId) && !foreignTurn) {
       if (!message.parent_tool_use_id) {
         lastContextMessage = message.message;
+        if (message.message.model && !message.message.model.startsWith("<"))
+          emit({type:"configuration",model:message.message.model,effort:config.effort || "default"});
         emit({type:"usage",data:{context:claudeContext(lastContextMessage,contextModels)}});
       }
       const text = message.message.content
