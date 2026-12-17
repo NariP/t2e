@@ -117,7 +117,9 @@ export const CHAT_CARDS: readonly ChatCard[] = [
       />
     </Suspense>
   )),
-  card("t2e-bot-tasks", routineId, (id) => <ChatBotTasks id={id} />),
+  card("t2e-bot-tasks", routineId, (id, { sessionId }) => (
+    <ChatBotTasks id={id} sessionId={sessionId} />
+  )),
   card("t2e-flow", cardReference, (id, { sessionId, canExecute }) => (
     <ChatFlow thread={sessionId} id={id} canExecute={canExecute} />
   )),

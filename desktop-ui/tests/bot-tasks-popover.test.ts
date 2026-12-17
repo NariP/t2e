@@ -36,7 +36,7 @@ test("the floating task board uses the popover surface and bounded scrolling", (
 const mocks: Record<string, string> = {
   "@/lib/bots": `
     export const useBotView = () => window.fixture;
-    export const useBotViewOfChat = useBotView;
+    export const useBotViewOfChat = id => id === "chat" ? window.fixture : { sessions: [] };
     export const sessionIndex = rows => new Map(rows.map(row => [row.id, row]));
     export const refreshBots = () => window.refreshed = true;
     export const duration = () => "";
@@ -130,7 +130,7 @@ async function taskButton(t: TestContext) {
 async function taskMessage(t: TestContext) {
   message ??= bundle(`
     import { ChatBotTasks } from "./components/chat-blocks/bot-tasks";
-    window.render = () => root.render(<ChatBotTasks id="bot" />);
+    window.render = () => root.render(<ChatBotTasks id="bot" sessionId={window.chat ?? "today"} />);
   `);
   return mount(t, await message);
 }
@@ -209,6 +209,19 @@ test("task messages keep only pending approvals, including those beyond the old 
   await view.click("거절");
   assert.equal(view.w.answer.approvalId, "reject");
   assert.equal(view.w.answer.allow, false);
+});
+
+test("a task message in the bot's own chat leaves approvals to the timeline", async (t) => {
+  const view = await taskMessage(t);
+  const rows = [{ status: "waiting", approvals: [{ id: "pending", title: "확인 요청" }] }];
+  view.w.chat = "chat";
+  view.render(rows);
+  await view.button("크게 보기");
+  assert.match(view.doc.body.textContent, /확인 필요.*1/u);
+  assert.equal(view.doc.querySelectorAll(".approval-card").length, 0);
+  view.w.chat = "today";
+  view.render(rows);
+  await view.find(() => view.doc.querySelector(".approval-card"), "approval outside the bot chat");
 });
 
 test("embedded task rows ignore the saved collapse preference", async (t) => {
