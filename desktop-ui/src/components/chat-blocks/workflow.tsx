@@ -1,21 +1,31 @@
+import type { FlowStep } from "@/features/artifacts/author";
+import { requestFromUi } from "@/lib/agent-ui-catalog";
 import { attempt } from "@/lib/attempt";
 import { useVisibleInterval } from "@/lib/use-event";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
+import { FlowButton, type Mark, SavedFlow } from "./workflow-flow";
+import { Approvals, AskPanel, CheckPanel } from "./workflow-panels";
 import {
   AutoSwitch,
   type Output,
-  OutputThumb,
   type Result,
   Results,
-  lines,
+  type StepItem,
+  StepNote,
 } from "./workflow-parts";
 
-type CheckItem = { id: string; thumbnail?: Output };
+export type CheckItem = { id: string; thumbnail?: Output };
 export type Risk = { id: string; tool: string };
-type Choice = "accept" | "redo" | "skip";
+export type Choice = "accept" | "redo" | "skip";
+export type Question = {
+  key: string;
+  text: string;
+  type: "text" | "number" | "choice" | "file";
+  choices: string[];
+};
 export type Run = {
   id: string;
   title: string;
@@ -31,23 +41,22 @@ export type Run = {
   risks: Risk[];
   items: CheckItem[];
   approvals: { id: string; review: { title: string; details: unknown } }[];
+  rounds?: { id: string; round: number; max: number }[];
+  marks?: Record<string, Mark>;
+  question?: Question | null;
   steps: {
+    key?: string;
     id: string;
-    items: {
-      id: string;
-      error?: string;
-      uncertain?: boolean;
-      reason?: string;
-      plan?: { tool: string; input: unknown };
-      result?: unknown;
-    }[];
+    round?: string | null;
+    items: StepItem[];
   }[];
   results?: Result[];
 };
-const watching = new Set(["running", "check", "approval", "failed", "uncertain"]);
+const watching = new Set(["running", "check", "ask", "approval", "failed", "uncertain"]);
 const states: Record<string, string> = {
   running: "실행 중",
   check: "확인 대기",
+  ask: "입력 대기",
   approval: "승인 대기",
   failed: "실패",
   uncertain: "확인이 필요해요",
@@ -59,133 +68,8 @@ export const request = <T,>(thread: string, args: Record<string, unknown>) =>
 export const riskText = (risks: Risk[]) =>
   risks.map(({ id, tool }) => `${id} (${tool})`).join(", ");
 
-function ChoiceItem({
-  item,
-  position,
-  thread,
-  projectId,
-  value,
-  choose,
-  disabled,
-}: {
-  item: CheckItem;
-  position: number;
-  thread: string;
-  projectId: string;
-  value?: Choice;
-  choose: (choice: Choice) => void;
-  disabled: boolean;
-}) {
-  const thumb = item.thumbnail;
-  const choices: [Choice, string][] = [
-    ["accept", "맞음"],
-    ["redo", "다시"],
-    ["skip", "빼기"],
-  ];
-  return (
-    <li className="flex flex-wrap items-center gap-2">
-      {thumb ? (
-        <OutputThumb id={item.id} file={thumb} thread={thread} projectId={projectId} />
-      ) : (
-        <span>{position}번</span>
-      )}
-      {choices.map(([choice, label]) => (
-        <Button
-          key={choice}
-          size="sm"
-          variant={value === choice ? "default" : "outline"}
-          aria-pressed={value === choice}
-          disabled={disabled}
-          onClick={() => choose(choice)}
-        >
-          {label}
-        </Button>
-      ))}
-    </li>
-  );
-}
-
-function CheckPanel({
-  run,
-  thread,
-  projectId,
-  disabled,
-  answer,
-}: {
-  run: Run;
-  thread: string;
-  projectId: string;
-  disabled: boolean;
-  answer: (picks: Record<string, Choice>) => void;
-}) {
-  const [choices, setChoices] = useState<Record<string, Choice>>({});
-  const complete = run.items.every((item) => choices[item.id]);
-  return (
-    <div className="flex flex-col gap-2">
-      <ul aria-label="확인할 항목" className="m-0 flex list-none flex-col gap-2 p-0">
-        {run.items.map((item, index) => (
-          <ChoiceItem
-            key={item.id}
-            item={item}
-            position={index + 1}
-            projectId={projectId}
-            thread={thread}
-            value={choices[item.id]}
-            disabled={disabled}
-            choose={(choice) => setChoices((old) => ({ ...old, [item.id]: choice }))}
-          />
-        ))}
-      </ul>
-      <Button
-        size="sm"
-        className="self-start"
-        disabled={disabled || !complete}
-        onClick={() =>
-          answer(
-            Object.fromEntries(
-              run.items.flatMap((item) => {
-                const choice = choices[item.id];
-                return choice ? [[item.id, choice]] : [];
-              }),
-            ),
-          )
-        }
-      >
-        선택 저장
-      </Button>
-    </div>
-  );
-}
-
-function Approvals({
-  rows,
-  disabled,
-  approve,
-}: { rows: Run["approvals"]; disabled: boolean; approve: (ids: string[]) => void }) {
-  return (
-    <>
-      {rows.map(({ id, review }) => (
-        <div key={id}>
-          <strong>{review.title}</strong>
-          <pre className="my-1 whitespace-pre-wrap font-sans">{lines(review.details)}</pre>
-          <Button size="sm" disabled={disabled} onClick={() => approve([id])}>
-            승인
-          </Button>
-        </div>
-      ))}
-      {rows.length > 1 && (
-        <Button
-          size="sm"
-          className="self-start"
-          disabled={disabled}
-          onClick={() => approve(rows.map(({ id }) => id))}
-        >
-          {rows.length}개 모두 승인
-        </Button>
-      )}
-    </>
-  );
-}
+const roundMarks = (run: Run) =>
+  Object.fromEntries((run.rounds ?? []).map(({ id, round, max }) => [id, `${round}/${max}`]));
 
 const sameRun = (before: Run | null, after: Run) =>
   JSON.stringify(before) === JSON.stringify(after);
@@ -230,6 +114,16 @@ export function WorkflowCard({
       gate.current += 1;
     };
   }, [refresh]);
+  const readStep = useCallback(
+    (step: string) => request<{ rows: object[] }>(thread, { action: "flow", runId: id, step }),
+    [id, thread],
+  );
+  const askStep = (step: string) =>
+    requestFromUi({
+      projectId,
+      sessionId: thread,
+      text: `워크플로우 ‘${run?.title ?? ""}’의 ${step} 단계를 고쳐 줘: `,
+    });
   useVisibleInterval(() => void refresh(), run?.state === "running" ? 1200 : 5000, {
     on: !!run && watching.has(run.state),
     first: false,
@@ -267,14 +161,30 @@ export function WorkflowCard({
       className="chat-block flex flex-col gap-2 rounded-xl border p-3 text-sm [&_p]:m-0!"
       aria-label={run.title}
     >
-      <strong>
-        {run.title}
-        {run.test ? " · 시험" : ""}
-      </strong>
+      <div className="flex items-center gap-2">
+        <strong className="min-w-0 flex-1 truncate">
+          {run.title}
+          {run.test ? " · 시험" : ""}
+        </strong>
+        <FlowButton
+          title={run.title}
+          load={() => request(thread, { action: "flow", runId: id })}
+          marks={run.marks}
+          rounds={roundMarks(run)}
+          read={readStep}
+          ask={canExecute ? askStep : undefined}
+        />
+      </div>
       <output className="text-muted-foreground">
         {states[run.state] ?? run.state} · {run.completed}/{run.total} 단계
         {run.step && <> · {run.step}</>}
-        {run.itemsTotal > 0 && (
+        {run.rounds?.map(({ id, round, max }) => (
+          <span key={id}>
+            {" "}
+            · {id} {round}/{max}번째
+          </span>
+        ))}
+        {run.itemsTotal > 1 && (
           <>
             {" "}
             · {run.count}/{run.itemsTotal} 항목
@@ -324,6 +234,16 @@ export function WorkflowCard({
           }
         />
       )}
+      {run.state === "ask" && run.question && (
+        <AskPanel
+          key={run.question.key}
+          question={run.question}
+          disabled={disabled}
+          reply={(value) =>
+            update({ action: "reply", key: run.question?.key, value }, { state: "running" })
+          }
+        />
+      )}
       <Approvals
         rows={run.approvals}
         disabled={disabled}
@@ -333,52 +253,44 @@ export function WorkflowCard({
         <Results rows={run.results} thread={thread} projectId={projectId} />
       )}
       {run.steps.map((step) =>
-        step.items.map((item) => {
-          if (item.uncertain)
-            return (
-              <div key={item.id} className="flex flex-wrap items-center gap-2">
-                <span>{step.id} · 응답을 받지 못했어요. 됐는지 봐 주세요</span>
-                {item.reason && <small className="text-muted-foreground">{item.reason}</small>}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={disabled}
-                  onClick={() => update({ action: "resolve", itemId: item.id }, {})}
-                >
-                  됐어요
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={disabled}
-                  onClick={() => update({ action: "resolve", itemId: item.id, again: true }, {})}
-                >
-                  다시 하기
-                </Button>
-              </div>
-            );
-          if (item.error)
-            return (
-              <p key={item.id}>
-                {step.id} · {item.error}
-              </p>
-            );
-          if (item.plan)
-            return (
-              <p key={item.id}>
-                {step.id} · 건너뜀 · {item.plan.tool} {lines(item.plan.input)}
-              </p>
-            );
-          if (run.test && item.result)
-            return (
-              <p key={item.id}>
-                {step.id} · {lines(item.result)}
-              </p>
-            );
-          return null;
-        }),
+        step.items.map((item) => (
+          <StepNote
+            key={item.id}
+            name={step.round ? `${step.id} (${step.round}번째)` : step.id}
+            item={item}
+            test={run.test}
+            disabled={disabled}
+            resolve={(again) =>
+              update({ action: "resolve", itemId: item.id, ...(again && { again }) }, {})
+            }
+          />
+        )),
       )}
       <ErrorLine failed="워크플로우를 갱신하지 못했어요." error={problem} />
     </section>
+  );
+}
+
+export function SavedWorkflow({
+  id,
+  org,
+  thread,
+  projectId,
+}: { id: string; org: string; thread: string; projectId: string }) {
+  const load = useCallback(
+    () => request<{ title: string; steps: FlowStep[] }>(thread, { action: "flow", id, org }),
+    [id, org, thread],
+  );
+  return (
+    <SavedFlow
+      load={load}
+      ask={(step) =>
+        requestFromUi({
+          projectId,
+          sessionId: thread,
+          text: `워크플로우의 ${step} 단계를 고쳐 줘: `,
+        })
+      }
+    />
   );
 }

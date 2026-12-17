@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Bundle, Kind, Manifest } from "../features/artifacts/author";
+import type { Bundle, FlowCondition, FlowStep, Kind, Manifest } from "../features/artifacts/author";
 
 export const addonDraftSchema = z.strictObject({ id: z.string().min(1).max(100) });
 export function addonDraftId(source: string): string | null {
@@ -28,7 +28,51 @@ export const KIND_NAMES: Record<AddonDraftReview["kind"], string> = {
   script: "스크립트",
 };
 
-export type DraftRow = { label: string; value: string };
+export type DraftRow = { label: string; value: string; code?: string };
+
+const OPS: Record<string, string> = {
+  eq: "=",
+  not: "≠",
+  gt: ">",
+  lt: "<",
+  contains: "에 들어 있음:",
+  empty: "비었음",
+};
+const operand = (value: unknown) =>
+  typeof value === "string"
+    ? value.replace(/\{\{(?:inputs|steps|loop)\.([^{}]+)\}\}/gu, "$1")
+    : JSON.stringify(value);
+export const conditionText = ({ left, op, right }: FlowCondition) =>
+  [operand(left), OPS[op] ?? op, right === undefined ? "" : operand(right)].join(" ").trim();
+
+export function stepText(step: FlowStep): string {
+  if (step.if) return `${conditionText(step.if)} 이면`;
+  if (step.repeat)
+    return `${conditionText(step.repeat.while)} 동안 반복 (최대 ${step.repeat.max}번)`;
+  if (step.ask) return `물어보기: ${step.ask}`;
+  if (step.code) return step.code.file ?? `코드 (${step.code.language ?? "node"})`;
+  return step.do ?? "확인";
+}
+
+export const flowSteps = (steps: Manifest["steps"]) =>
+  (steps ?? []).filter((step): step is FlowStep => typeof step !== "string");
+
+function flowRows(steps: (string | FlowStep)[], prefix: string): DraftRow[] {
+  return steps.flatMap((step, index) => {
+    if (typeof step === "string") return [];
+    const label = `${prefix}${index + 1}`;
+    const row: DraftRow = {
+      label: `${label}단계`,
+      value: `${step.id} · ${stepText(step)}`,
+      ...(step.code?.source && { code: step.code.source }),
+    };
+    return [
+      row,
+      ...flowRows(step.then ?? step.steps ?? [], `${label}-`),
+      ...flowRows(step.else ?? [], `${label}-아니면-`),
+    ];
+  });
+}
 const placements = { button: "버튼", menu: "메뉴" };
 export function draftRows({ manifest, files }: Bundle): DraftRow[] {
   const rows: DraftRow[] = [];
@@ -43,11 +87,9 @@ export function draftRows({ manifest, files }: Bundle): DraftRow[] {
     rows.push({ label: "동작", value: doc?.type === "steps" ? doc.steps.join(" → ") : entry });
   }
   (manifest.steps ?? []).forEach((step, index) => {
-    rows.push({
-      label: `${index + 1}단계`,
-      value: typeof step === "string" ? step : `${step.id} · ${step.do ?? "확인"}`,
-    });
+    if (typeof step === "string") rows.push({ label: `${index + 1}단계`, value: step });
   });
+  rows.push(...flowRows(manifest.steps ?? [], ""));
   if (manifest.calls?.length)
     rows.push({ label: "커넥터 동작", value: manifest.calls.map((c) => c.action).join(", ") });
   return rows;

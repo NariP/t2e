@@ -12,7 +12,7 @@ impl Rpc<'_> {
         self.session(thread)?;
         let req = &args["request"];
         let action = req["action"].as_str().unwrap_or("status");
-        if !matches!(action, "status" | "list") {
+        if !matches!(action, "status" | "list" | "flow") {
             self.write()?;
         }
         if let Some(org) = req["org"].as_str() {

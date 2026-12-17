@@ -156,7 +156,7 @@ fn recipes(cwd: &Path) -> Result<BTreeMap<&'static str, String>> {
     }
     Ok(options)
 }
-pub(super) fn directory(root: &Path, thread: &str) -> Result<(PathBuf, String)> {
+pub(crate) fn directory(root: &Path, thread: &str) -> Result<(PathBuf, String)> {
     let db = model::database(root)?;
     let (path,org):(String,String)=db.query_row("SELECT s.path,s.org FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1 AND t.archived=0",[thread],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Choose an active conversation in a connected project.")?;
     Ok((

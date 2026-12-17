@@ -1,4 +1,4 @@
-use super::state::{load, recover, save, Item, Outcome, Result, Run, Status};
+use super::state::{load, recover, save, unresolved, Item, Outcome, Result, Run, Status, CODE};
 use rusqlite::Connection;
 use uuid::Uuid;
 
@@ -50,7 +50,7 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
         .take(3usize.saturating_sub(busy))
     {
         let read = tools.read_only(&snapshot, &action.tool, &row.input);
-        if snapshot.test && (!read || row.input.to_string().contains("{{")) {
+        if snapshot.test && (unresolved(&action.tool, &row.input) || !read && action.tool != CODE) {
             row.outcome =
                 Outcome::Planned(serde_json::json!({"tool":action.tool,"input":row.input}));
         } else {

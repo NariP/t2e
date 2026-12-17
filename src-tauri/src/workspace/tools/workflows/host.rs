@@ -1,19 +1,26 @@
 use super::{
     super::{route, scope, Context, Effect},
+    code,
     driver::{self, Tools},
     start_run,
-    state::{self, Item, Outcome, Result, Run},
+    state::{self, Item, Outcome, Result, Run, CODE},
 };
 use crate::{
+    artifacts::workflow_definition::Source,
     jobs::{codemode_batch, WaitFor},
     workspace::{self, model::database},
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::{path::Path, sync::LazyLock, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::LazyLock,
+    time::Duration,
+};
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+const REPEATABLE: &str = "repeatableCode";
 static EPOCH: LazyLock<Uuid> = LazyLock::new(Uuid::new_v4);
 
 fn reads_connector(root: &Path, context: &Value, input: &Value) -> bool {
@@ -62,7 +69,88 @@ fn await_result(action: &str, raw: Value) -> Outcome {
     Outcome::Done(raw)
 }
 
+fn observe_code(kind: &str, id: &str) -> Option<Outcome> {
+    let progress = id
+        .parse()
+        .map_or(code::Progress::Lost, |id: Uuid| code::progress(id));
+    match progress {
+        code::Progress::Running => None,
+        code::Progress::Finished(outcome) => Some(outcome),
+        code::Progress::Lost if kind == REPEATABLE => Some(Outcome::Pending),
+        code::Progress::Lost => Some(Outcome::Uncertain(state::CLOSED.into())),
+    }
+}
+
+pub(super) fn code_folder(
+    root: &Path,
+    scope: &super::super::Scope,
+    thread: &str,
+) -> Result<PathBuf> {
+    if scope.project {
+        return crate::organizations::process::directory(root, thread).map(|(path, _)| path);
+    }
+    let home = root.join("agent-home").join(thread);
+    std::fs::create_dir_all(&home).map_err(crate::err)?;
+    home.canonicalize().map_err(crate::err)
+}
+
+fn code_review(run: &Run, item: &Item, folder: &Path, asks: bool) -> Result<Option<Outcome>> {
+    let source: Source = serde_json::from_value(item.input["code"].clone()).map_err(crate::err)?;
+    if let Some((hash, text)) = code::changed(folder, &source)? {
+        let mut input = item.input.clone();
+        input["code"]["hash"] = json!(hash);
+        return Ok(Some(Outcome::Approval(json!({
+            "title":format!("바뀐 코드 확인 · {}", source.file.unwrap_or_default()),
+            "details":{"code":text,"input":item.input["input"]},
+            "input":input,
+        }))));
+    }
+    if asks && !run.auto && !item.approved {
+        let shown = source.source.or(source.file);
+        return Ok(Some(Outcome::Approval(
+            json!({"title":"코드 실행","details":{"code":shown,"input":item.input["input"]}}),
+        )));
+    }
+    Ok(None)
+}
+
+fn start_code(
+    root: &Path,
+    scope: &super::super::Scope,
+    run: &Run,
+    item: &Item,
+    asks: bool,
+) -> Result<Outcome> {
+    let folder = code_folder(root, scope, &run.thread)?;
+    if let Some(review) = code_review(run, item, &folder, asks)? {
+        return Ok(review);
+    }
+    let input = &item.input;
+    let repeatable = input["repeatable"] == true;
+    code::start(
+        item.request,
+        code::Job {
+            run: run.id,
+            source: serde_json::from_value(input["code"].clone()).map_err(crate::err)?,
+            input: input["input"].clone(),
+            minutes: input["minutes"].as_u64().unwrap_or(10),
+            folder,
+            scratch: workspace::scratch::folder(root, &run.thread)?,
+            process_home: root.join("process-home"),
+            home: crate::onboarding::profiles::personal_home(),
+            test: run.test,
+        },
+    );
+    Ok(Outcome::Waiting {
+        kind: if repeatable { REPEATABLE } else { CODE }.into(),
+        id: item.request.to_string(),
+    })
+}
+
 fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Option<Outcome>> {
+    if matches!(kind, CODE | REPEATABLE) {
+        return Ok(observe_code(kind, id));
+    }
     let (status, value) = match kind {
         "conversation" => {
             let Some(result) = crate::jobs::conversation_result(db, id)? else {
@@ -120,10 +208,7 @@ fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Opt
                     "The result could not be found.".into(),
                 )));
             }
-            if matches!(
-                child.status,
-                state::Status::Failed | state::Status::Uncertain
-            ) {
+            if child.status.needs_user() {
                 return Ok(None);
             }
             (Some(child.status.name().to_owned()), child.view())
@@ -299,6 +384,10 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
         )
         .optional()
         .map_err(crate::err)?;
+    if action == CODE {
+        let outcome = start_code(root, &scope, run, item, asks.as_deref() == Some("ask"));
+        return Ok(outcome.unwrap_or_else(Outcome::Failed));
+    }
     let asks_itself = ["connector", "inbox_reply", "script_run"].contains(&action);
     if !read && !asks_itself && !run.auto && !item.approved && asks.as_deref() != Some("allow") {
         return Ok(Outcome::Approval(json!({"title":action,"details":input})));

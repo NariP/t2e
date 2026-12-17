@@ -398,6 +398,7 @@ fn main() {
                 t2e::renderer::terminals::Terminals::shared().shutdown();
                 onboarding::login::Logins::shared().shutdown();
                 organizations::gh_login::shutdown();
+                t2e::workspace::tools::workflows::shutdown();
                 t2e::simulator::Simulator::shared().shutdown();
                 t2e::remote::Remote::shared().shutdown();
                 app.state::<organizations::process::Processes>().shutdown();
