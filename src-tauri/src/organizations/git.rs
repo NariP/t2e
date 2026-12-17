@@ -3,16 +3,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 fn git(repo: &Path, args: &[&OsStr]) -> Result<Vec<u8>, String> {
     let _slot = crate::git_pool::acquire();
-    let result = Command::new("/usr/bin/git")
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    let result = crate::git_pool::command()
         .current_dir(repo)
         .args(args)
         .output()

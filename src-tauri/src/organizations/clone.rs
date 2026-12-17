@@ -353,19 +353,13 @@ pub fn clone_with(
         credential(&settings, org, id, &url, secret)?
     };
     let header = http_header(&key);
-    let mut cmd = Command::new("/usr/bin/git");
-    cmd.env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", stage.path())
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    let mut cmd = crate::git_pool::command();
+    cmd.env("HOME", stage.path())
         .env("GIT_ALLOW_PROTOCOL", "https")
-        .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", format!("http.{origin}/.extraHeader"))
         .env("GIT_CONFIG_VALUE_0", header.as_str())
         .env("GIT_TEMPLATE_DIR", &empty)
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .args([
@@ -373,8 +367,6 @@ pub fn clone_with(
             "http.followRedirects=false",
             "-c",
             "credential.helper=",
-            "-c",
-            "core.hooksPath=/dev/null",
             "clone",
             "--no-recurse-submodules",
             "--",

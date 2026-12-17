@@ -4,7 +4,6 @@ use std::{
     collections::BTreeMap,
     net::{IpAddr, ToSocketAddrs},
     path::Path,
-    process::Command,
 };
 use url::Url;
 
@@ -33,25 +32,14 @@ pub fn remote(raw: &str) -> Result<String, String> {
 
 fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let _slot = crate::git_pool::acquire();
-    let out = Command::new("/usr/bin/git")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env_remove("GIT_CONFIG_PARAMETERS")
-        .env_remove("GIT_CONFIG_COUNT")
-        .env_remove("GIT_ASKPASS")
-        .env_remove("SSH_ASKPASS")
-        .env_remove("ALL_PROXY")
-        .env_remove("all_proxy")
-        .env_remove("https_proxy")
-        .env_remove("HTTPS_PROXY")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
+    let mut cmd = crate::git_pool::command();
+    if let Some(home) = std::env::var_os("HOME") {
+        cmd.env("HOME", home);
+    }
+    let out = cmd
         .arg("-C")
         .arg(dir)
         .args([
-            "-c",
-            "core.hooksPath=/dev/null",
             "-c",
             "http.proxy=",
             "-c",
