@@ -24,7 +24,7 @@
   font-size: 12px;
   color: var(--muted-foreground);
 }
-.bot-tier-popover > button {
+.bot-tier-popover > [data-slot="button"][data-variant="link"] {
   height: auto;
   padding: 0;
   font-size: 12px;
