@@ -2,8 +2,10 @@
   display: inline-flex;
   vertical-align: middle;
   line-height: 0;
-  width: 28px;
-  height: 28px;
+  width: var(--mark-size, 28px);
+  min-width: var(--mark-min, auto);
+  flex-basis: var(--mark-basis, auto);
+  height: var(--mark-size, 28px);
   align-items: center;
   justify-content: center;
   border-radius: 8px;
@@ -25,19 +27,8 @@
 .dark .agent-mark.neutral {
   background: var(--secondary);
 }
-.model-cell .agent-mark {
-  height: 18px;
-  width: 18px;
-}
-.model-cell .agent-mark img {
-  width: 18px;
-  height: 18px;
-}
-@media (max-width: 700px) {
-  .usage-card-head .agent-mark {
-    height: 23px;
-    width: 23px;
-  }
+.model-cell {
+  --mark-size: 18px;
 }
 .agent-mark.claude,
 .agent-mark.codex,
@@ -46,8 +37,8 @@
 }
 .agent-mark img {
   display: block;
-  width: 22px;
-  height: 22px;
+  width: var(--mark-image, var(--mark-size, 22px));
+  height: var(--mark-image, var(--mark-size, 22px));
   object-fit: contain;
 }
 .agent-mark.claude img {

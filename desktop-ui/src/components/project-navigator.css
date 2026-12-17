@@ -86,22 +86,19 @@ aside.project-navigator :where([data-slot="button"], .ui-menu-button, .ui-pressa
   padding: 8px 12px;
 }
 .project-nav-session {
+  --mark-size: 15px;
+  --mark-basis: 15px;
   width: 100%;
   text-align: left;
   font-size: 13px;
   min-height: 34px;
   margin: 2px 0;
 }
-.project-nav-session :is(span, [data-inline="span"]) {
+.project-nav-session > :is(span, [data-inline="span"]):not([aria-hidden]) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
-}
-.project-nav-session .agent-mark {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
 }
 .project-nav-session.selected {
   background: var(--secondary);
@@ -142,17 +139,6 @@ aside.project-navigator :where([data-slot="button"], .ui-menu-button, .ui-pressa
     display: none;
   }
 }
-.project-nav-session .agent-mark {
-  flex: 0 0 15px;
-  max-width: 15px;
-  max-height: 15px;
-}
-.project-nav-session .agent-mark .lucide,
-.project-nav-session .agent-mark img {
-  width: 15px;
-  height: 15px;
-}
-
 .project-navigator header strong {
   flex: 1;
 }
