@@ -73,6 +73,10 @@ fn writing(before: &str, after: &str) -> bool {
         "입력",
         "원본",
         "확인",
+        "분석",
+        "비교",
+        "analy",
+        "compare",
     ];
     let last = |words: &[&str]| words.iter().filter_map(|w| before.rfind(w)).max();
     let next = |words: &[&str]| words.iter().filter_map(|w| after.find(w)).min();
@@ -96,7 +100,7 @@ fn writing(before: &str, after: &str) -> bool {
     last(&outputs) > last(&inputs) || before.trim_end().ends_with(" to") && before.contains("copy ")
 }
 
-fn invalid(folder: &Path, line: &str) -> bool {
+fn invalid(folder: &Path, line: &str) -> Option<String> {
     let line = line.replace("file://", "");
     let mut end = 0;
     for (i, c) in line.char_indices() {
@@ -150,10 +154,21 @@ fn invalid(folder: &Path, line: &str) -> bool {
                     &percent_encoding::percent_decode_str(path).decode_utf8_lossy(),
                 ))
         {
-            return true;
+            return Some(path.to_owned());
         }
     }
-    false
+    None
+}
+
+fn find(folder: &Path, prompt: &str) -> Option<String> {
+    prompt
+        .split(['\n', ';'])
+        .find_map(|line| invalid(folder, line))
+}
+
+#[cfg(test)]
+pub(super) fn blocked(folder: &Path, prompt: &str) -> bool {
+    find(folder, prompt).is_some()
 }
 
 pub(super) fn check(db: &Connection, project: &str, prompt: &str) -> Result<()> {
@@ -165,8 +180,8 @@ pub(super) fn check(db: &Connection, project: &str, prompt: &str) -> Result<()> 
         )
         .map_err(error)?;
     if let Some(folder) = path.as_deref().map(Path::new) {
-        if prompt.split(['\n', ';']).any(|line| invalid(folder, line)) {
-            return Err("Write only inside the assigned project. Replace outside destinations with project-relative paths. Keep outside paths only as read-only references.".into());
+        if let Some(found) = find(folder, prompt) {
+            return Err(format!("{found} looks like a write destination outside the assigned project. Replace it with a project-relative path. If it is only an input, write it on its own line as `Read-only reference: {found}`."));
         }
     }
     Ok(())

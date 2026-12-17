@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -17,9 +18,24 @@ pub(crate) fn safe_id(id: &str) -> bool {
     matches!(Path::new(id).components().next(),Some(Component::Normal(name)) if name==id)
 }
 
+fn folder_name(thread: &str) -> String {
+    format!("{:x}", Sha256::digest(thread))[..12].to_owned()
+}
+
+fn base(root: &Path) -> PathBuf {
+    let library = root
+        .parent()
+        .filter(|dir| dir.ends_with("Library/Application Support"))
+        .and_then(Path::parent);
+    match (library, root.file_name()) {
+        (Some(library), Some(app)) => library.join("Caches").join(app).join("run"),
+        _ => root.join("runner-tmp"),
+    }
+}
+
 pub(crate) fn folder(root: &Path, thread: &str) -> Result<PathBuf> {
-    let base = root.join("runner-tmp");
-    let path = base.join(thread);
+    let base = base(root);
+    let path = base.join(folder_name(thread));
     if !safe_id(thread) || base.is_symlink() || path.is_symlink() {
         return Err("안전한 임시 폴더를 찾을 수 없어요.".into());
     }
@@ -91,9 +107,9 @@ pub(crate) fn clean(root: &Path, db: &Connection, at: i64) -> Result<()> {
             let dir = folder(root, &thread)?;
             if dir.try_exists().map_err(error)? {
                 let mut links = String::new();
-                let mut stmt=db.prepare("SELECT body FROM messages WHERE (thread=?1 OR instr(body,?1)>0) AND role IN ('assistant','system') UNION ALL SELECT items FROM bot_report_batches WHERE instr(items,?1)>0").map_err(error)?;
+                let mut stmt=db.prepare("SELECT body FROM messages WHERE (thread=?1 OR instr(body,?2)>0) AND role IN ('assistant','system') UNION ALL SELECT items FROM bot_report_batches WHERE instr(items,?2)>0").map_err(error)?;
                 for row in stmt
-                    .query_map([&thread], |r| r.get::<_, String>(0))
+                    .query_map([&thread, &folder_name(&thread)], |r| r.get::<_, String>(0))
                     .map_err(error)?
                 {
                     let body = row.map_err(error)?;

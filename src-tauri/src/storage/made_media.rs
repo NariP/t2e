@@ -24,6 +24,9 @@ pub(super) fn output_folder(
         let working = crate::organizations::project_git::run_directory(db, thread, Some(source))?
             .ok_or("Project unavailable.")?;
         let base = Path::new(&working);
+        if base.ancestors().any(|dir| dir.join(".git").exists()) {
+            return conversation_folder(root, thread);
+        }
         let media = base.join("media");
         let folder = media.join(thread);
         if !base.is_absolute()
@@ -36,6 +39,10 @@ pub(super) fn output_folder(
         }
         return Ok(folder);
     }
+    conversation_folder(root, thread)
+}
+
+fn conversation_folder(root: &Path, thread: &str) -> Result<PathBuf, String> {
     let base = root.join("agent-home");
     let home = base.join(thread);
     let mut folder = home.join("media");
@@ -188,6 +195,11 @@ mod tests {
         fs::write(&target, b"mine").unwrap();
         assert_eq!(media.keep(input.to_str().unwrap()), input.to_str().unwrap());
         assert_eq!(fs::read(target).unwrap(), b"mine");
+        fs::create_dir(project.join(".git")).unwrap();
+        let media =
+            MadeMedia::new(&root, "task", &root.join("profile"), Some("made".into())).unwrap();
+        let kept = root.join("agent-home/task/media/cover.png");
+        assert_eq!(media.keep(input.to_str().unwrap()), kept.to_str().unwrap());
     }
 
     #[test]

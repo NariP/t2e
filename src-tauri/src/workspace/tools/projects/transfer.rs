@@ -1,11 +1,12 @@
 use super::{error, Result};
 use rusqlite::{params, Connection};
+use rustix::fs::CloneFlags;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     os::unix::fs::{symlink, MetadataExt},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Default)]
@@ -61,6 +62,25 @@ fn busy(root: &Path, db: &Connection, source: &Path) -> Result<Option<String>> {
             }
         }
     }
+    let inside = format!("n{}/", source.display());
+    let open = std::process::Command::new("/usr/sbin/lsof")
+        .args([
+            "-nPw",
+            "-Fn",
+            "-u",
+            &rustix::process::getuid().as_raw().to_string(),
+        ])
+        .args(["-p", &format!("^{}", std::process::id())])
+        .output()
+        .map_err(error)?;
+    if String::from_utf8_lossy(&open.stdout)
+        .lines()
+        .any(|line| line.starts_with(&inside))
+    {
+        return Ok(Some(
+            "이 폴더의 파일을 쓰고 있는 프로그램이 있어요. 끝난 뒤 옮겨 주세요.".into(),
+        ));
+    }
     let path = source.to_str().ok_or("지원하지 않는 경로예요.")?;
     let url = url::Url::from_directory_path(source).map_err(|_| "잘못된 경로예요.")?;
     let scheduled:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM routines WHERE enabled=1 AND (instr(definition,?1)>0 OR instr(definition,?2)>0 OR instr(definition,?3)>0))",params![path,url.as_str().trim_end_matches('/'),path.strip_prefix("/private").unwrap_or(path)],|r|r.get(0)).map_err(error)?;
@@ -70,7 +90,26 @@ fn busy(root: &Path, db: &Connection, source: &Path) -> Result<Option<String>> {
     )
 }
 
-fn scan(path: &Path, files: &mut Files, hash: &mut Sha256) -> Result<()> {
+fn stays_inside(link: &Path, target: &Path, source: &Path) -> bool {
+    if target.is_absolute() {
+        return true;
+    }
+    let mut place = link.parent().unwrap_or(source).to_owned();
+    for part in target.components() {
+        match part {
+            Component::ParentDir => {
+                if place == source || !place.pop() {
+                    return false;
+                }
+            }
+            Component::Normal(name) => place.push(name),
+            _ => {}
+        }
+    }
+    true
+}
+
+fn scan(source: &Path, path: &Path, files: &mut Files, hash: &mut Sha256) -> Result<()> {
     let meta = fs::symlink_metadata(path).map_err(error)?;
     hash.update(path.as_os_str().as_encoded_bytes());
     hash.update(meta.ino().to_le_bytes());
@@ -78,14 +117,21 @@ fn scan(path: &Path, files: &mut Files, hash: &mut Sha256) -> Result<()> {
     hash.update(meta.mtime_nsec().to_le_bytes());
     if meta.is_dir() {
         for child in entries(path)? {
-            scan(&child, files, hash)?;
+            scan(source, &child, files, hash)?;
         }
     } else if meta.is_file() {
         files.bytes += meta.len();
         files.count += 1;
         hash.update(meta.len().to_le_bytes());
+    } else if meta.is_symlink() {
+        let target = fs::read_link(path).map_err(error)?;
+        hash.update(target.as_os_str().as_encoded_bytes());
+        files.count += 1;
+        if !stays_inside(path, &target, source) {
+            files.warning = Some("폴더 밖을 가리키는 링크가 있어 자동으로 옮길 수 없어요.".into());
+        }
     } else {
-        files.warning = Some("링크나 특수 파일이 있어 자동으로 옮길 수 없어요.".into());
+        files.warning = Some("특수 파일이 있어 자동으로 옮길 수 없어요.".into());
     }
     Ok(())
 }
@@ -135,7 +181,7 @@ pub(super) fn inspect(root: &Path, db: &Connection, thread: &str) -> Result<File
             continue;
         }
         files.names.push(name.to_owned());
-        scan(&path, &mut files, &mut hash)?;
+        scan(&source, &path, &mut files, &mut hash)?;
     }
     files.stamp = format!("{:x}", hash.finalize());
     if !files.names.is_empty() && files.warning.is_none() {
@@ -189,15 +235,28 @@ fn copy(from: &Path, to: &Path, copies: &mut Copies) -> Result<()> {
             .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
             .open(from)
             .map_err(error)?;
+        let dir = fs::File::open(to.parent().ok_or("잘못된 파일 경로예요.")?).map_err(error)?;
+        let name = to.file_name().ok_or("잘못된 파일 경로예요.")?;
+        if rustix::fs::fclonefileat(&input, &dir, name, CloneFlags::empty()).is_ok() {
+            let copied = to.symlink_metadata().map_err(error)?;
+            let size = copied.len();
+            copies.remember(to, copied);
+            if size != meta.len() {
+                return Err("파일 크기가 바뀌었어요.".into());
+            }
+            return Ok(());
+        }
         let mut output = fs::File::create_new(to).map_err(error)?;
         copies.remember(to, output.metadata().map_err(error)?);
         if io::copy(&mut input, &mut output).map_err(error)? != meta.len() {
             return Err("파일 크기가 바뀌었어요.".into());
         }
         output.set_permissions(meta.permissions()).map_err(error)?;
-        output.sync_all().map_err(error)?;
+    } else if meta.is_symlink() {
+        symlink(fs::read_link(from).map_err(error)?, to).map_err(error)?;
+        copies.remember(to, to.symlink_metadata().map_err(error)?);
     } else {
-        return Err("링크나 특수 파일을 옮길 수 없어요.".into());
+        return Err("특수 파일을 옮길 수 없어요.".into());
     }
     Ok(())
 }
@@ -222,8 +281,9 @@ pub(super) fn verified_copy(
             copies,
         )?;
     }
+    rustix::fs::sync();
     let mut copied = Files::default();
-    scan(target, &mut copied, &mut Sha256::new())?;
+    scan(target, target, &mut copied, &mut Sha256::new())?;
     if copied.warning.is_some() || (copied.count, copied.bytes) != (files.count, files.bytes) {
         return Err("파일 수나 크기가 일치하지 않아요. 원본을 유지했어요.".into());
     }

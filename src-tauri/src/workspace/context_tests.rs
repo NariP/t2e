@@ -471,9 +471,21 @@ fn project_folder_runner_uses_a_private_temporary_directory() {
     let actual = fs::read_to_string(out.path().join("tmp")).unwrap();
     assert_eq!(
         Path::new(&actual),
-        f.profile.path().join("runner-tmp").join(&f.thread)
+        crate::workspace::scratch::folder(f.profile.path(), &f.thread).unwrap()
     );
     assert!(Path::new(&actual).is_dir());
+}
+
+#[test]
+fn runner_scratch_path_has_no_spaces_and_leaves_room_for_sockets() {
+    let root = Path::new("/Users/someone/Library/Application Support/app.t2e.desktop.dev");
+    let thread = "0123456789abcdef0123456789abcdef";
+    let path = crate::workspace::scratch::folder(root, thread).unwrap();
+    let path = path.to_str().unwrap();
+    assert!(path.starts_with("/Users/someone/Library/Caches/app.t2e.desktop.dev/"));
+    assert!(!path.contains(' ') && path.len() <= 75, "{path}");
+    let other = crate::workspace::scratch::folder(root, "another").unwrap();
+    assert_ne!(other.to_str().unwrap(), path);
 }
 
 #[test]

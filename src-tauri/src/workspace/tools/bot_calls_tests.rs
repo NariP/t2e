@@ -800,7 +800,21 @@ fn project_folder_blocks_outside_writes_before_start_or_resume_but_allows_refere
             "{prompt}"
         );
     }
+    let reason = refused(&run("bad", "Save to /tmp/out.png", None));
+    assert!(
+        reason.contains("/tmp/out.png") && reason.contains("Read-only reference:"),
+        "{reason}"
+    );
     assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 0);
+    for prompt in [
+        "생성된 /tmp/clip.mp4를 분석해",
+        "결과 비교\nRead-only reference: /tmp/output/render.png",
+    ] {
+        assert!(
+            !super::super::write_paths::blocked(f._folders[0].path(), prompt),
+            "{prompt}"
+        );
+    }
     let result = run(
         "good",
         "Read /tmp/input.png as reference and save to ./out.png",

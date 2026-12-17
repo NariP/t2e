@@ -725,6 +725,10 @@ fn project_folder_move_keeps_links_and_thumbnails_and_rolls_back_failures() {
         fs::write(old.join("cut.mp4"), b"clip").unwrap();
         let image = old.parent().unwrap().join("poster.png");
         fs::write(&image, b"poster").unwrap();
+        std::os::unix::fs::symlink("frame.png", old.join("current.png")).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/env", old.join("tool")).unwrap();
+        let escape = old.join("escape");
+        std::os::unix::fs::symlink("../../other", &escape).unwrap();
         let mut args = json!({"action":"create","name":"Film"});
         let card = manage(&f, &thread, args.clone()).unwrap();
         let meta = &card["approvalRequired"];
@@ -740,7 +744,20 @@ fn project_folder_move_keeps_links_and_thumbnails_and_rolls_back_failures() {
         let data = json!({"decision":meta["projectDecision"],"parent":parent});
         let preview = folders::request(f.dir.path(), &f.db, &data).unwrap();
         assert_eq!(preview["target"], json!(parent.join("film-2")));
-        assert_eq!(preview["count"], 3);
+        assert!(preview["warning"].as_str().unwrap().contains("링크"));
+        fs::remove_file(escape).unwrap();
+        let reader = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .current_dir(&old)
+            .spawn();
+        let mut reader = reader.unwrap();
+        let used = folders::request(f.dir.path(), &f.db, &data).unwrap();
+        reader.kill().unwrap();
+        reader.wait().unwrap();
+        assert!(used["warning"].as_str().unwrap().contains("프로그램"));
+        let preview = folders::request(f.dir.path(), &f.db, &data).unwrap();
+        assert!(preview["warning"].is_null(), "{preview}");
+        assert_eq!(preview["count"], 5);
         assert_eq!(preview["bytes"], 15);
         let mut select = data.clone();
         select["target"] = preview["target"].clone();
@@ -786,6 +803,15 @@ fn project_folder_move_keeps_links_and_thumbnails_and_rolls_back_failures() {
             assert_eq!(created["created"]["org"], "work");
             let output = parent.join("film-2/clips/frame.png");
             assert_eq!(link.canonicalize().unwrap(), output);
+            let clips = parent.join("film-2/clips");
+            assert_eq!(
+                fs::read_link(clips.join("current.png")).unwrap(),
+                Path::new("frame.png")
+            );
+            assert_eq!(
+                fs::read_link(clips.join("tool")).unwrap(),
+                Path::new("/usr/bin/env")
+            );
             let media = crate::storage::renderer_files::conversation_media(
                 f.dir.path(),
                 &bot,
