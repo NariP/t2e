@@ -17,7 +17,7 @@ test("tier preferences accept old profiles and validate runner names and roles",
   }
 });
 
-test("the five grade selectors save preferred AI without dropping model cells and reset together", async (t) => {
+test("the five grade selectors change nothing until saved, keep model cells and reset together", async (t) => {
   const src = resolve(import.meta.dirname, "../src");
   const bundle = await build({
     stdin: {
@@ -88,14 +88,21 @@ test("the five grade selectors save preferred AI without dropping model cells an
   option.dispatchEvent(
     new doc.defaultView.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
   );
-  await find(() => design.textContent === "Gemini" && !design.disabled, "saved design");
+  await find(() => design.textContent === "Gemini", "draft design");
+  assert.deepEqual(state.tierRunners, {});
+  assert.ok(doc.body.textContent.includes("저장하지 않은 변경이 있어요"));
+  await view.click("저장");
+  await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "saved design");
   const save = doc.defaultView.requests.find((r: { operation: string }) => r.operation === "save");
   assert.equal(save.input.design.preferred, "gemini");
   assert.equal(save.input.build.preferred, "");
   assert.deepEqual(state.tierRunners, { design: "gemini" });
   assert.equal(state.tiers.review?.claude?.fallback, "opus");
   await view.click("기본값으로 되돌리기");
-  await find(() => design.textContent === "봇 기본" && !design.disabled, "reset");
+  await find(() => design.textContent === "봇 기본", "draft reset");
+  assert.deepEqual(state.tierRunners, { design: "gemini" });
+  await view.click("저장");
+  await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "saved reset");
   assert.deepEqual(state.tiers, {});
   assert.deepEqual(state.tierRunners, {});
 });
