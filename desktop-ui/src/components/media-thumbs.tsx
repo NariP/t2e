@@ -29,7 +29,7 @@ function Picture({
   onError,
 }: { item: MediaItem; src: string | undefined; onError: () => void }) {
   if (item.kind === "image")
-    return src ? <img src={src} alt={item.name} onError={onError} /> : null;
+    return src ? <img src={src} alt={item.name} decoding="async" onError={onError} /> : null;
   return (
     <>
       {src && <video src={`${src}#t=0.1`} muted playsInline preload="metadata" onError={onError} />}

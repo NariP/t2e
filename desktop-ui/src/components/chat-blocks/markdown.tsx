@@ -175,7 +175,9 @@ export function ChatMarkdown({
       <ReactMarkdown urlTransform={linkUrl} remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>
-      {assistant && <MediaGallery text={text} projectId={projectId} sessionId={sessionId} />}
+      {assistant && !messageId.startsWith("live:") && (
+        <MediaGallery text={text} projectId={projectId} sessionId={sessionId} />
+      )}
     </>
   );
 }
