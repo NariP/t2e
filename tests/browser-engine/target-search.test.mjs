@@ -31,10 +31,9 @@ browserTest("late exact target reuses identity guard", async (f) => {
   await f.page.evaluate(
     "document.querySelector('#test').outerHTML=document.querySelector('#test').outerHTML",
   );
-  await assert.rejects(f.execute(found, [{ op: "click", selector: "#test" }]), {
-    name: "ValueError",
-    message: /Target changed/,
-  });
+  const changed = await f.execute(found, [{ op: "click", selector: "#test" }]);
+  assert.match(changed.recovery.reason, /Target changed/);
+  assert.equal(changed.notExecuted, true);
 });
 
 browserTest("ambiguous hidden and secret candidates", async (f) => {
@@ -63,7 +62,7 @@ browserTest("truncation and challenges never auto select", async (f) => {
   assert.equal(found.page.lookup.selected, null);
 });
 
-browserTest("foreign session cannot execute search and scripts need full", async (f) => {
+browserTest("only the searching session can use the document revision", async (f) => {
   const found = await find(f, "Apply");
   await assert.rejects(
     f.service.handle({
@@ -77,13 +76,15 @@ browserTest("foreign session cannot execute search and scripts need full", async
     }),
     { name: "ValueError" },
   );
-  await assert.rejects(
-    f.service.handle({
-      ...f.req,
-      args: { action: "evaluate", revision: found.revision, script: "window.clicked=true" },
-    }),
-    { name: "ValueError", message: /detail:full/ },
-  );
+  const evaluated = await f.service.handle({
+    ...f.req,
+    args: {
+      action: "evaluate",
+      revision: found.revision,
+      script: "return document.querySelector('button').textContent",
+    },
+  });
+  assert.equal(evaluated.results, "Apply");
 });
 
 test("invalid search parameters", () => {

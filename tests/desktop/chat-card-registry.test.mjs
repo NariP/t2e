@@ -272,7 +272,7 @@ test("F01-20 only exclusive questions send immediately and open leaves pending c
   );
 });
 
-test("F01-20 continued work waits for capacity with a stable request before sending the reply", async (t) => {
+test("F01-20 continued work waits for capacity with a stable request without holding the reply", async (t) => {
   let busy = true;
   const ui = await nextCard(
     t,
@@ -296,13 +296,13 @@ test("F01-20 continued work waits for capacity with a stable request before send
     ui.calls.map(([cmd, args]) => [cmd, args.prompt]),
     [
       ["bot_control", "1. one\n2. two"],
-      ["bot_control", "1. one\n2. two"],
       ["submit_followup", "reply"],
+      ["bot_control", "1. one\n2. two"],
     ],
   );
   assert.equal(ui.calls[0][1].sessionId, "child");
   assert.ok(ui.calls[0][1].waitForSlot);
-  assert.equal(ui.calls[0][1].requestId, ui.calls[1][1].requestId);
+  assert.equal(ui.calls[0][1].requestId, ui.calls[2][1].requestId);
 });
 
 test("F01-20 independent assignments stay separate and only failures can be retried after remount", async (t) => {

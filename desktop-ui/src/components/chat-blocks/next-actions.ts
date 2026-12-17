@@ -152,22 +152,21 @@ export async function sendChoices(
     if (group.action.type === "bot_run") refreshBots();
   }
   try {
-    let queue = batches.filter((group) => group.action.type === "bot_run");
-    let delay = 1000;
-    while (queue.length) {
+    const runs = async (queue: Group[]) => {
       const waiting: Group[] = [];
       for (const group of queue) {
         if (await submit(group)) waiting.push(group);
       }
-      queue = waiting;
-      if (queue.length) {
-        useSending.setState({ [storage]: { selected, waiting: true } });
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        delay = Math.min(delay * 2, 10000);
-      }
-    }
+      return waiting;
+    };
+    let queue = await runs(batches.filter((group) => group.action.type === "bot_run"));
     const reply = batches.find((group) => group.action.type === "reply");
     if (reply) await submit(reply);
+    for (let delay = 1000; queue.length; delay = Math.min(delay * 2, 10000)) {
+      useSending.setState({ [storage]: { selected, waiting: true } });
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      queue = await runs(queue);
+    }
     return errors.join(" ");
   } finally {
     const { [storage]: _, ...rest } = useSending.getState();

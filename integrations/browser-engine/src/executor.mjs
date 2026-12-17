@@ -7,7 +7,7 @@ import {
 } from "./batch-navigation.mjs";
 import { checkChallenge } from "./challenges.mjs";
 import { validSelector } from "./dom-selectors.mjs";
-import { observedTarget, validateDocument } from "./observation.mjs";
+import { TargetMismatch, observedTarget, validateDocument } from "./observation.mjs";
 import { describeTarget } from "./procedure-trace.mjs";
 import { guardRegularAction } from "./publication.mjs";
 import { ValueError, checkpoint, expectContainText, releaseRemote } from "./runtime.mjs";
@@ -174,11 +174,19 @@ export async function executeSteps(
     } else if (step.op === "click_point") {
       [element, , selector] = await pointTarget(page, guard, step);
     } else if (guard !== null) {
-      await validateDocument(guard);
-      if (!READ_OPS.has(step.op))
-        element = await observedTarget(page, guard, step.selector, {
-          scroll: step.op === "scroll",
-        });
+      try {
+        await validateDocument(guard);
+        if (!READ_OPS.has(step.op))
+          element = await observedTarget(page, guard, step.selector, {
+            scroll: step.op === "scroll",
+          });
+      } catch (error) {
+        if (error instanceof TargetMismatch) {
+          error.completed = [...results];
+          error.step = index;
+        }
+        throw error;
+      }
     }
     const identity =
       trace && !FIND_OPS.has(step.op) && !READ_OPS.has(baseOp(step.op))
@@ -189,7 +197,11 @@ export async function executeSteps(
     const op = baseOp(step.op);
     try {
       if (!READ_OPS.has(op) && (op !== "press" || ["Enter", "Space"].includes(step.key))) {
-        await guardRegularAction(page, selector, op === "click_point" ? "click" : op);
+        await guardRegularAction(
+          page,
+          selector,
+          ["click_point", "choose_files"].includes(op) ? "click" : op,
+        );
       }
       if (op === "click_point") {
         const box = await element.boundingBox();
