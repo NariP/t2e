@@ -77,9 +77,6 @@
   flex-direction: column;
   gap: 20px;
 }
-#usage-detail .usage-chart {
-  height: 200px;
-}
 .token-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -277,10 +274,7 @@ td {
 }
 .usage-bottom,
 .usage-bottom > :is(span, [data-inline="span"]):last-child,
-.metric > :is(span, [data-inline="span"]),
-.chart-legend,
-.chart-foot,
-.page-footnote {
+.metric > :is(span, [data-inline="span"]) {
   font-size: 13px;
 }
 @media (max-width: 700px) {
@@ -291,4 +285,13 @@ td {
   .usage-bottom > :is(span, [data-inline="span"]):last-child {
     font-size: 12px;
   }
+}
+
+.model-cell {
+  --mark-size: 18px;
+}
+
+.usage-card-head {
+  --mark-size: 20px;
+  --mark-basis: 20px;
 }

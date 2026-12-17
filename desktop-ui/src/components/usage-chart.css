@@ -1,3 +1,10 @@
+#usage-detail .usage-chart {
+  height: 200px;
+}
+.chart-legend,
+.chart-foot {
+  font-size: 13px;
+}
 .chart-summary {
   display: flex;
   align-items: baseline;

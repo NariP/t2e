@@ -27,9 +27,6 @@
 .dark .agent-mark.neutral {
   background: var(--secondary);
 }
-.model-cell {
-  --mark-size: 18px;
-}
 .agent-mark.claude,
 .agent-mark.codex,
 .agent-mark.gemini {

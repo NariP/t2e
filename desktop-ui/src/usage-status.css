@@ -125,12 +125,6 @@
   border-bottom: 0;
   padding-bottom: 0;
 }
-.provider-balances .connector-rows article > .balance-actions {
-  flex-direction: row;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-}
 .provider-balances > :is(p, output:not([data-inline], [data-block])) {
   margin: 0;
 }
@@ -227,10 +221,6 @@
 .usage-profile-stats span {
   font-size: 12px;
   color: var(--muted-foreground);
-}
-.usage-card-head {
-  --mark-size: 20px;
-  --mark-basis: 20px;
 }
 .usage-profile-label {
   --mark-size: 16px;
