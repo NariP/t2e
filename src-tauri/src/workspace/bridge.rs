@@ -399,6 +399,25 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
     start
 }
 
+fn bot_folder(db: &Connection, root: &Path, thread: &str) -> Result<Vec<PathBuf>, String> {
+    let parent: Option<String> = db
+        .query_row("SELECT parent FROM tasks WHERE child=?", [thread], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let homes = root.join("agent-home");
+    Ok(parent
+        .map(|id| homes.join(id))
+        .filter(|path| path.is_dir())
+        .and_then(|path| {
+            let real = path.canonicalize().ok()?;
+            (real == homes.canonicalize().ok()?.join(path.file_name()?)).then_some(path)
+        })
+        .into_iter()
+        .collect())
+}
+
 fn start_payload(
     db: &Connection,
     request: &Request,
@@ -1049,6 +1068,9 @@ pub(crate) fn run_with_tool(
         bot_task,
         &crate::organizations::vault::Keychain,
     )?;
+    if bot_task {
+        payload["workDirs"] = json!(bot_folder(&db, request.root, request.thread)?);
+    }
     if let Some(packet) = &handoff {
         payload["conversationHistory"] = json!(packet);
     }

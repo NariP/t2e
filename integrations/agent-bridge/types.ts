@@ -56,6 +56,7 @@ export interface RunConfig {
   runnerProfileDir?: string;
   runnerProfileDirs?: Partial<Record<'claude' | 'codex' | 'gemini', string>>;
   allowActions?: string[];
+  workDirs?: string[];
   catalog?: boolean;
   limits?: boolean;
   capabilities?: boolean;

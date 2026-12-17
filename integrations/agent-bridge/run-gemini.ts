@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import type {ChildProcess} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createInterface} from 'node:readline';
-import {commandDenied, geminiArgs, geminiEvents, geminiInfo, softDenied} from './gemini.ts';
+import {commandDenied, deniedTool, geminiArgs, geminiEvents, geminiInfo, softDenied} from './gemini.ts';
 import type {GeminiState} from './gemini.ts';
 import {ensureGeminiProxy, startGeminiTools} from './gemini-tools.ts';
 import {contextPrompt} from './context.ts';
@@ -94,6 +94,8 @@ export async function runGemini(host: RunHost) {
         askAboutSkipped(skipped).catch(e => end('failed', String(e)));
         return;
       }
+      const denied = r?.response?.trim() ? undefined : deniedTool(errors);
+      if (denied) return end('failed', `Gemini가 ${DENIED[denied] ?? denied} 권한이 없어 멈췄어요. 작업 폴더 안의 파일로 다시 맡기거나 Claude, Codex로 바꿔 주세요.`);
       if (succeeded) {
         if ((config.conversationHistory || config.contextUpdate) && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
         return end('completed');
@@ -136,5 +138,6 @@ function toolStep(line: string): Step | null {
   };
 }
 
+const DENIED: Record<string, string> = {write_file: '작업 폴더 밖에 파일을 쓸', read_file: '작업 폴더 밖의 파일을 읽을'};
 const APPROVED = '건너뛴 명령을 사용자가 승인했어요. 그 명령을 그대로 실행하고 이어서 하세요.';
 const CONTINUE = '끝낸 일은 반복하지 말고, 새 메시지를 반영해 이어서 하세요.';

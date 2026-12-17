@@ -41,6 +41,8 @@ export const stateTone: Record<
 };
 const OPEN: TaskState[] = ["warn", "analyze", "review", "run", "fix", "wait"];
 export const isOpen = (s: TaskState) => OPEN.includes(s);
+export const isFreshFailure = (row: TaskRow, now = Date.now()) =>
+  row.state === "fail" && now - Date.parse(row.endedAt || "") < 86400000;
 
 type Info = {
   createdAt: string;

@@ -4,6 +4,7 @@ import { useStored } from "@/lib/stored";
 import {
   type TaskRow,
   dayBucket,
+  isFreshFailure,
   isOpen,
   stateLabel,
   stateTone,
@@ -26,6 +27,7 @@ import "./bots.css";
 
 export type BotTaskCounts = {
   warn: number;
+  failed?: number;
   running: number;
   waiting: number;
   done: number;
@@ -34,14 +36,17 @@ export type BotTaskCounts = {
 
 export function useBotTaskRows({ bot, sessions }: BotView) {
   const rows = useMemo(() => {
-    const { open, done } = bot ? taskRows(bot, sessions) : { open: [], done: [] };
+    const { open, done: ended } = bot ? taskRows(bot, sessions) : { open: [], done: [] };
+    const failed = ended.filter(isFreshFailure);
+    const done = ended.filter((row) => !failed.includes(row));
     const warn = open.filter((row) => row.state === "warn");
     const busy = open.filter((row) => row.state !== "warn");
     const waiting = busy.filter((row) => row.state === "wait").length;
-    return { open, done, warn, busy, waiting };
+    return { open, done, warn, busy, waiting, failed };
   }, [bot, sessions]);
   const counts = {
     warn: rows.warn.length,
+    failed: rows.failed.length,
     running: rows.busy.length - rows.waiting,
     waiting: rows.waiting,
     done: rows.done.length,
@@ -50,9 +55,10 @@ export function useBotTaskRows({ bot, sessions }: BotView) {
   return { ...rows, counts };
 }
 
-export function botTaskParts({ warn, running, waiting, done, today }: BotTaskCounts) {
+export function botTaskParts({ warn, failed = 0, running, waiting, done, today }: BotTaskCounts) {
   const parts = [];
   if (warn > 0) parts.push({ label: "확인 필요", count: warn });
+  if (failed > 0) parts.push({ label: "실패", count: failed });
   if (running > 0) parts.push({ label: "진행 중", count: running });
   if (waiting > 0) parts.push({ label: "대기", count: waiting });
   if (parts.length) return parts;
@@ -77,19 +83,19 @@ export function BotFlowsLive({
   const data = useBotViewOfChat(sessionId);
   const bot = data.bot;
   const workbench = useWorkbench();
-  const { open, done, warn, busy, counts } = useBotTaskRows(data);
+  const { open, done, warn, failed, busy, counts } = useBotTaskRows(data);
   const [hide, setHide] = useStored(HIDE_KEY);
   const hidden = !embedded && hide === "1";
   const [showDone, setShowDone] = useState(false);
   const [picked, setPicked] = useState("");
-  if (!bot || (!embedded && !open.length && !counts.today)) return null;
+  if (!bot || (!embedded && !open.length && !failed.length && !counts.today)) return null;
   const toggleHidden = () => setHide(hidden ? "0" : "1");
   const openFull = () => {
     showTaskPanel({ botId: bot.id });
     workbench.open("tasks");
     onOpenFull?.();
   };
-  const all = [...open, ...done];
+  const all = [...open, ...failed, ...done];
   const row = (r: TaskRow, flat = false) => (
     <TaskLine
       key={r.id}
@@ -118,10 +124,11 @@ export function BotFlowsLive({
       </div>
       {!hidden && (
         <>
-          {!open.length && !done.length && (
+          {!open.length && !failed.length && !done.length && (
             <p className="bot-tasklist-empty">열린 task가 없어요.</p>
           )}
           {warn.map((r) => row(r, true))}
+          {failed.map((r) => row(r, true))}
           {busy.map((r) => row(r))}
           {done.length > 0 && (
             <Fold

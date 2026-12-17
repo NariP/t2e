@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { isFreshFailure } from "../src/lib/task-list.ts";
 
 const src = resolve(import.meta.dirname, "../src");
 const component = (file: string) => readFileSync(resolve(src, "components", file), "utf8");
@@ -236,4 +237,13 @@ test("embedded task rows ignore the saved collapse preference", async (t) => {
   await view.button("크게 보기");
   assert.equal(view.doc.querySelectorAll(".task-line").length, 1);
   assert.doesNotMatch(view.doc.body.textContent, /펼치기|접기/u);
+});
+
+test("a task that failed today stays in sight and an old failure does not", () => {
+  const now = Date.parse("2026-01-02T12:00:00Z");
+  const row = (state: "fail" | "done", endedAt: string) =>
+    isFreshFailure({ id: "a", title: "", stage: "", state, depth: 0, now: "", endedAt }, now);
+  assert.equal(row("fail", "2026-01-02T03:00:00Z"), true);
+  assert.equal(row("fail", "2026-01-01T03:00:00Z"), false);
+  assert.equal(row("done", "2026-01-02T03:00:00Z"), false);
 });

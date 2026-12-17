@@ -1136,7 +1136,7 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
     let settled = match policy {
         WaitPolicy::AllSettled => all_settled,
         WaitPolicy::FailFast => items.iter().any(|(s, _)| s == "failed") || all_settled,
-        WaitPolicy::Any => items.iter().any(|(s, _)| s == "done") || all_settled,
+        WaitPolicy::Any => items.iter().any(|(s, _)| s != "pending"),
     };
     if !settled {
         return Ok(());
@@ -1150,14 +1150,7 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
             if snippet.is_empty() {
                 format!("#{i}:{s}")
             } else {
-                let length = snippet.chars().count();
-                let shown = if length > per_item {
-                    let head: String = snippet.chars().take(80).collect();
-                    let tail: String = snippet.chars().skip(length - (per_item - 81)).collect();
-                    format!("{head}…{tail}")
-                } else {
-                    snippet.to_owned()
-                };
+                let shown = super::resume::clip(snippet, per_item);
                 format!("#{i}({s}): {shown}")
             }
         })

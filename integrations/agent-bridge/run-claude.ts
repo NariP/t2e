@@ -172,6 +172,7 @@ export async function runClaude(host: RunHost) {
       ...(config.model ? { model: config.model } : {}),
       ...(config.effort ? { effort: config.effort as EffortLevel } : {}),
       settingSources: config.botChat ? [] : config.botTask ? ["project", "local"] : ["user", "project", "local"],
+      ...(config.workDirs?.length ? { additionalDirectories: config.workDirs } : {}),
       ...(config.resume ? { resume: config.resume } : {}),
       includePartialMessages: true,
       hooks: {PreToolUse:[{matcher:"Bash",hooks:claudeBashHooks(config).map(hook=>sdkHook(hook))},...(!config.readOnly&&config.permissionMode==='bypass'&&!config.botChat?[{matcher:'AskUserQuestion',timeout:86400,hooks:[sdkHook(questionHook(ask,runAbort.signal))]}]:[])]},
@@ -186,7 +187,7 @@ export async function runClaude(host: RunHost) {
         if(config.botChat && !["Read","Glob","Grep","WebSearch","WebFetch","AskUserQuestion"].includes(tool)) return {behavior:"deny",message:"봇 대화에서는 파일을 바꾸거나 명령을 실행하지 않아요. bot_run으로 프로젝트에 맡기세요."};
         let approvalReason: string | undefined;
         if(tool!=="AskUserQuestion" && (config.permissionMode==="guarded"||config.botChat)){
-          const risk=classifyClaudeTool(tool,args,config.cwd,{outward:true,allowed:config.allowActions});
+          const risk=classifyClaudeTool(tool,args,config.cwd,{outward:true,allowed:config.allowActions,workDirs:config.workDirs});
           if(risk.risk==="low") return {behavior:"allow",updatedInput:args};
           approvalReason=risk.reason;
           args={...args};Object.defineProperty(args,"__t2eAsk",{value:risk.ask,enumerable:false});
