@@ -175,9 +175,6 @@
 .terminal-desk .desk-pane.focused > .project-workspace {
   --pane-focus: var(--primary);
 }
-.terminal-desk .desk-pane.focused .work-compose {
-  border-color: var(--pane-focus-border);
-}
 .terminal-desk .project-panes > .desk-pane {
   --pane-gutter: 20px;
 }

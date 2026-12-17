@@ -655,7 +655,7 @@ main.remote-app {
   transform: rotate(90deg);
 }
 .remote-folder .ui-menu-button {
-  padding-left: 30px !important;
+  --menu-inset: 30px;
 }
 .remote-folder .ui-menu-button :is(span, [data-inline="span"]),
 .remote-folder summary :is(span, [data-inline="span"]) {
