@@ -637,7 +637,7 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
-pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) OR EXISTS(SELECT 1 FROM bot_design_reviews br WHERE br.review=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent,'taskRequest',a.request,'runId',r.request,'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(activity.updated,''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) OR EXISTS(SELECT 1 FROM bot_design_reviews br WHERE br.review=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent,'taskRequest',a.request,'runId',r.request,'loginCodeStatus',(SELECT state FROM thread_decisions WHERE thread=t.id AND kind='loginCode' AND root=r.request ORDER BY rowid DESC LIMIT 1),'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(activity.updated,''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',activity.updated,'permission',coalesce(perm.mode,'risky'))
               FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
               LEFT JOIN thread_run_settings r ON r.thread=t.id
               LEFT JOIN run_outcomes o ON o.thread=t.id AND o.request=r.request
@@ -722,7 +722,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     let result = match m {
-        Mutation::AnswerDecision{thread,id,answer}=>match decisions::answer_in_tx(&tx,&thread,&id,&answer)?{
+        Mutation::AnswerDecision{thread,id,answer}=>match decisions::answer_in_tx(&tx,&thread,&id,&zeroize::Zeroizing::new(answer))?{
             decisions::Resolution::Done(value)=>value,
             decisions::Resolution::Expired(message)=>{tx.commit().map_err(error)?;return Err(message);}
         },
@@ -1033,6 +1033,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         return Ok(vec![]);
     }
     let mut db = database(root)?;
+    db.execute("UPDATE thread_decisions SET state='expired',options=json_set(options,'$.code.expiresAt',0) WHERE kind='loginCode' AND state='pending'",[]).map_err(error)?;
     crate::jobs::close_left_running(&db)?;
     let mut resumed = restart_unstarted(&mut db, chrono::Utc::now().timestamp())?;
     let reviews = table_exists(&db, "peer_reviews")?;

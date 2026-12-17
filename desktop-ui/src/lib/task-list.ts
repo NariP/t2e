@@ -308,6 +308,7 @@ const verbs: Record<string, string> = {
 };
 export function nowLine(s: Session): string {
   const ask = s.approvals?.[0];
+  if (ask?.kind === "loginCode") return "입력 기다림";
   if (ask) return `확인 요청: ${ask.title || "승인이 필요해요"}`;
   if (s.status === "failed") return s.error?.split("\n")[0]?.slice(0, 120) || "실패했어요.";
   if (s.status === "completed") return "끝났어요. 결과는 봇이 보고해요.";

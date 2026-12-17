@@ -57,6 +57,7 @@ import { ArrowRight, FolderOpen } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { ApprovalCard } from "./approval-card";
+import { LoginCodeStatus } from "./chat-blocks/login-code";
 import { useComposerAttachments } from "./composer-attachments";
 import { JournalPanel } from "./journal-panel";
 import { savedModelSelection, useChatRoute } from "./model-settings";
@@ -824,6 +825,7 @@ export function TodayWorkspace({
                 </Button>
               )}
               {hasDeploymentActivity(assistant) && <DeploymentChatCard session={assistant} />}
+              <LoginCodeStatus status={assistant?.loginCodeStatus} />
               {assistant?.approvals.map((a) => (
                 <ApprovalCard
                   key={a.id}

@@ -1457,3 +1457,81 @@ fn a_result_that_arrives_just_after_the_bridge_exits_is_kept() {
     let finished = run(cmd, &request(&f, &agent, RunnerId::Claude), |_, _| {});
     assert_eq!(finished.map(|done| done.reply).as_deref(), Ok("ready"));
 }
+
+#[test]
+fn login_code_fake_runner_receives_only_status_and_no_record_contains_the_value() {
+    use crate::renderer::terminals::Terminals;
+    use crate::workspace::tools::login_code_tests::no_secret;
+    let f = fixture();
+    let out = tempdir().unwrap();
+    let db = database(f.profile.path()).unwrap();
+    let project: String = db
+        .query_row("SELECT space FROM threads WHERE id=?", [&f.thread], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let terminals = Terminals::shared();
+    let id = terminals
+        .start_program(Path::new("/bin/sh"), &project)
+        .unwrap();
+    terminals.bind_thread(&id, &f.thread).unwrap();
+    terminals
+        .write(
+            &id,
+            "stty -echo; printf 'Login code: '; read -r reply; exit\n",
+        )
+        .unwrap();
+    for _ in 0..150 {
+        if terminals.code_target(&id, &project, &f.thread).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let tool = json!({"type":"app_tool","id":"challenge","action":"ask_code","args":{"service":"Example","destination":"문자","length":6,"ttlSeconds":6,"target":{"kind":"terminal","id":id}}});
+    let cmd = fake(
+        out.path(),
+        &format!(
+            r#"IFS= read -r start
+printf '%s' "$start" > "$OUT/start"
+printf '%s\n' '{tool}'
+IFS= read -r result
+printf '%s' "$result" > "$OUT/result"
+printf '%s\n' '{{"type":"message","id":"a","text":"Finished"}}' '{{"type":"done","status":"completed"}}'
+"#
+        ),
+    );
+    let root = f.profile.path().to_path_buf();
+    let thread = f.thread.clone();
+    let answering = std::thread::spawn(move || {
+        let mut db = database(&root).unwrap();
+        for _ in 0..200 {
+            let cards = model::decisions::pending(&db, None, Some(&thread)).unwrap();
+            if let Some(card) = cards.as_array().unwrap().first() {
+                assert_eq!(card["kind"], "loginCode");
+                return model::mutate(
+                    &mut db,
+                    model::Mutation::AnswerDecision {
+                        thread,
+                        id: card["id"].as_str().unwrap().into(),
+                        answer: "7Q4X19".into(),
+                    },
+                )
+                .unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("Missing login card");
+    });
+    let agent = agent("ask");
+    let finished = run(cmd, &request(&f, &agent, RunnerId::Claude), |_, _| {});
+    terminals.close(&id).unwrap();
+    assert_eq!(answering.join().unwrap()["state"], "received");
+    assert_eq!(finished.unwrap().reply, "Finished");
+    assert!(f.profile.path().join("workspace.sqlite3").is_file());
+    assert!(out.path().join("start").is_file());
+    no_secret(f.profile.path(), "7Q4X19");
+    no_secret(out.path(), "7Q4X19");
+    let result: Value =
+        serde_json::from_slice(&fs::read(out.path().join("result")).unwrap()).unwrap();
+    assert_eq!(result["result"], json!({"status":"filled"}));
+}

@@ -1,0 +1,210 @@
+use super::*;
+use crate::workspace::model::{database, decisions};
+use std::{fs, path::Path};
+
+fn setup() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let db = database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('sp','Project','project','mint','',1);INSERT INTO threads(id,space,title) VALUES('one','sp','First'),('two','sp','Second');").unwrap();
+    root
+}
+fn request(db: &Connection, root: &Path, args: Value) -> Value {
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    call(
+        &Context {
+            db,
+            root,
+            thread: "one",
+            options: &opts,
+            notify: &|_| {},
+            read_only: false,
+        },
+        "ask_code",
+        &args,
+    )
+}
+#[test]
+fn login_code_rejects_secrets_and_unsafe_targets_before_opening_a_card() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    let result = request(
+        &db,
+        root.path(),
+        json!({"service":"Password","destination":"SMS","target":{"kind":"terminal","id":"missing"}}),
+    );
+    assert!(
+        result["error"].as_str().unwrap().contains("금고"),
+        "{result}"
+    );
+    assert_eq!(decisions::pending(&db, None, None).unwrap(), json!([]));
+}
+
+pub(crate) fn no_secret(dir: &Path, secret: &str) {
+    for file in fs::read_dir(dir).unwrap() {
+        let file = file.unwrap();
+        let kind = file.file_type().unwrap();
+        let path = file.path();
+        if kind.is_dir() {
+            no_secret(&path, secret);
+        } else if kind.is_file() {
+            let bytes = fs::read(&path).unwrap_or_else(|e| panic!("Cannot scan {path:?}: {e}"));
+            assert!(
+                !bytes.windows(secret.len()).any(|v| v == secret.as_bytes()),
+                "Value retained in {path:?}"
+            );
+        }
+    }
+}
+fn wait_card(db: &Connection) -> Value {
+    for _ in 0..300 {
+        let rows = decisions::pending(db, None, Some("one")).unwrap();
+        if rows[0]["state"] == "pending" {
+            return rows[0].clone();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("login card missing")
+}
+#[test]
+fn login_code_waits_without_writes_and_answers_once_without_recording_values() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    let secret = "7Q4X19";
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let path = root.path();
+        let task = scope.spawn(move || {
+            let db = database(path).unwrap();
+            let opts =
+                serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+            let ctx = Context {
+                db: &db,
+                root: path,
+                thread: "one",
+                options: &opts,
+                notify: &|_| {},
+                read_only: false,
+            };
+            login_code::wait(
+                &ctx,
+                "login-code:test-card",
+                "Example (문자) 인증번호",
+                "https://fixture.test",
+                Some(6),
+                300,
+                move |code| {
+                    tx.send(code == Some(secret)).unwrap();
+                    true
+                },
+            )
+            .unwrap()
+        });
+        let card = wait_card(&db);
+        let id = card["id"].as_str().unwrap();
+        assert_eq!(card["kind"], "loginCode");
+        assert!(decisions::answer(&db, "two", id, secret).is_err());
+        assert!(decisions::answer(&db, "one", id, "not-valid!").is_err());
+        db.execute(
+            "UPDATE threads SET title='still working' WHERE id='two'",
+            [],
+        )
+        .unwrap();
+        decisions::answer(&db, "one", id, secret).unwrap();
+        assert!(decisions::answer(&db, "one", id, secret).is_err());
+        assert!(rx.recv().unwrap());
+        let result = task.join().unwrap();
+        assert_eq!(result, json!({"status":"filled"}));
+        assert!(!result.to_string().contains(secret));
+    });
+    no_secret(root.path(), secret);
+}
+
+#[test]
+fn login_code_expires_resends_once_and_does_not_survive_restart() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &db,
+        root: root.path(),
+        thread: "one",
+        options: &opts,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let id = "login-code:expired";
+    let result = login_code::wait(&ctx, id, "Login", "https://fixture.test", None, 0, |v| {
+        assert!(v.is_none());
+        false
+    })
+    .unwrap();
+    assert_eq!(result["status"], "expired");
+    assert!(decisions::answer(&db, "one", id, "7Q4X19").is_err());
+    assert_eq!(
+        decisions::pending(&db, None, None).unwrap()[0]["state"],
+        "expired"
+    );
+    decisions::answer(&db, "one", id, "@resend").unwrap();
+    assert!(decisions::answer(&db, "one", id, "@resend").is_err());
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM followups WHERE text LIKE '%ask_code%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+    db.execute("UPDATE thread_decisions SET state='pending',options=json_set(options,'$.code.expiresAt',9999999999999) WHERE id=?",[id]).unwrap();
+    crate::workspace::model::recover_after_restart(root.path()).unwrap();
+    let card = &decisions::pending(&db, None, None).unwrap()[0];
+    assert_eq!(card["state"], "expired");
+    assert_eq!(card["options"]["code"]["expiresAt"], 0);
+    assert!(card["options"].get("resume").is_none());
+    no_secret(root.path(), "7Q4X19");
+}
+
+#[test]
+fn login_code_cancel_and_changed_target_are_final() {
+    for (answer, status) in [("@cancel", "cancelled"), ("7Q4X19", "changed")] {
+        let root = setup();
+        let db = database(root.path()).unwrap();
+        std::thread::scope(|scope| {
+            let path = root.path();
+            let task = scope.spawn(move || {
+                let db = database(path).unwrap();
+                let opts =
+                    serde_json::from_value(json!({"runner":"codex","model":"","effort":null}))
+                        .unwrap();
+                let ctx = Context {
+                    db: &db,
+                    root: path,
+                    thread: "one",
+                    options: &opts,
+                    notify: &|_| {},
+                    read_only: false,
+                };
+                login_code::wait(
+                    &ctx,
+                    "login-code:cancel",
+                    "Login",
+                    "https://fixture.test",
+                    None,
+                    5,
+                    |value| {
+                        assert_eq!(value.is_none(), answer == "@cancel");
+                        false
+                    },
+                )
+                .unwrap()
+            });
+            let row = wait_card(&db);
+            let id = row["id"].as_str().unwrap();
+            assert!(decisions::answer(&db, "one", id, "@resend").is_err());
+            decisions::answer(&db, "one", id, answer).unwrap();
+            assert_eq!(task.join().unwrap(), json!({"status":status}));
+            assert_eq!(decisions::pending(&db, None, None).unwrap(), json!([]));
+            assert!(decisions::answer(&db, "one", id, answer).is_err());
+        });
+        no_secret(root.path(), "7Q4X19");
+    }
+}

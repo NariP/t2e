@@ -74,3 +74,12 @@ test("F07-07 a run flushes learned steps per organization and closes its tabs on
     ["browser_control", "finish_session", "mint"],
   ]);
 });
+
+test("login verification uses a private single-use card without a financial grant", () => {
+  offer(names, declared);
+  const { instructions } = toolHelp("ask_code");
+  assert.match(instructions, /Never ask for it in chat/);
+  assert.match(instructions, /separate approval/);
+  assert.match(instructions, /vault login/);
+  assert.match(toolHelp("web").instructions, /ask_code/);
+});

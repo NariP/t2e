@@ -98,7 +98,11 @@ impl Worker {
         let id = uuid::Uuid::new_v4().to_string();
         let mut request = request.clone();
         request["id"] = json!(id);
-        let mut line = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
+        let mut line =
+            zeroize::Zeroizing::new(serde_json::to_vec(&request).map_err(|e| e.to_string())?);
+        if let Some(Value::String(code)) = request.pointer_mut("/args/code") {
+            zeroize::Zeroize::zeroize(code);
+        }
         if line.len() > 1_000_000 {
             return Err("브라우저 요청이 너무 커요. 단계를 나눠 주세요.".into());
         }

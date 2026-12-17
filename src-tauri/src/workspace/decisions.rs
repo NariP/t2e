@@ -111,7 +111,7 @@ pub(super) fn record_card(
     Ok(Some(card.prompt))
 }
 pub fn pending(db: &Connection, org: Option<&str>, thread: Option<&str>) -> Result<Value> {
-    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(d.options),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space LEFT JOIN live_decisions l ON l.decision=d.id WHERE d.state='pending' AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(CASE WHEN d.kind='loginCode' THEN json_remove(d.options,'$.resume') ELSE d.options END),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space LEFT JOIN live_decisions l ON l.decision=d.id WHERE (d.state='pending' OR (d.kind='loginCode' AND d.state='expired')) AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
 }
 #[derive(Deserialize)]
 struct Stored {
@@ -134,6 +134,10 @@ pub fn answer(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Va
     }
 }
 pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Resolution> {
+    if id.starts_with("login-code:") {
+        return crate::workspace::tools::login_code::answer(db, thread, id, input)
+            .map(Resolution::Done);
+    }
     let result = required(input, 4000)?;
     match crate::workspace::bridge::answer(db, thread, id, result)? {
         crate::workspace::bridge::Answer::Done(done) => return Ok(Resolution::Done(done)),

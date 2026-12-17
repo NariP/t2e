@@ -226,14 +226,17 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       return value;
     }
     case "answer_work": {
+      const answers = args.answers as Record<string, string | string[]> | undefined;
+      let answer: string;
+      if (String(args.approvalId).startsWith("login-code:")) {
+        if (args.allow && typeof answers?.loginCode !== "string") throw Error("인증번호 확인 필요");
+        answer = args.allow ? String(answers?.loginCode) : "@cancel";
+      } else answer = formatDecisionAnswer(Boolean(args.allow), answers);
       const result = await mutate({
         kind: "answerDecision",
         thread: args.sessionId,
         id: args.approvalId,
-        answer: formatDecisionAnswer(
-          Boolean(args.allow),
-          args.answers as Record<string, string | string[]> | undefined,
-        ),
+        answer,
       });
       ignoreOptional(invoke("workspace_drain", { id: args.sessionId }));
       return result;

@@ -84,6 +84,20 @@ export function selectedPage(call) {
     return links;
   }
   if (call.kind === "inspect") {
+    const codes = Array.from(
+      document.querySelectorAll('input[autocomplete="one-time-code"]'),
+    ).filter(visible);
+    if (codes.some((e) => e.value))
+      return {
+        ok: true,
+        started,
+        masked: true,
+        links: [],
+        buttons: [],
+        search: false,
+        upload: false,
+        publish: null,
+      };
     const links = reviewedLinks();
     let publish = null;
     delete window[key];
@@ -103,6 +117,7 @@ export function selectedPage(call) {
     return {
       ok: true,
       started,
+      loginCode: codes.length > 0,
       title: document.title.slice(0, 160),
       heading: (
         Array.from(document.querySelectorAll("h1")).slice(0, 12).find(visible)?.textContent || ""
