@@ -18,7 +18,6 @@ import {
 import { linkedSession, remoteTarget } from "@/lib/remote-session-link";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
-import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import { useDocumentEvent, useInterval, useWindowEvent } from "@/lib/use-event";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
@@ -32,20 +31,17 @@ import {
   call,
 } from "@/lib/workspace";
 import { type SyncResponse, createWorkspaceSync } from "@/lib/workspace-sync";
-import { ArrowUp, Plus, Square } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { BotNextApproval } from "./bot-next-approval";
-import { BotTierButton } from "./bot-tier-button";
 import { BotsPanel } from "./bots-panel";
+import { ChatComposer } from "./chat-composer";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
-import { CompactionNotice, ContextIndicator } from "./context-indicator";
+import { CompactionNotice } from "./context-indicator";
 import { DeploymentChatCard, DeploymentDashboard } from "./deployment-dashboard";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
-import { FollowupControls } from "./followup-controls";
-import { ModelSettings, savedModelSelection } from "./model-settings";
+import { savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
-import { PermissionControl } from "./permission-control";
 import { ProjectContextPanel } from "./project-context-panel";
 import { RemoteArtifacts } from "./remote-artifacts";
 import { RemoteCode } from "./remote-code";
@@ -55,13 +51,12 @@ import { RemoteTranscript } from "./remote-transcript";
 import { ResumeSessionPicker } from "./resume-session-picker";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
-import { Input, Textarea } from "./ui/input";
+import { Input } from "./ui/input";
 import { Item } from "./ui/rows";
 import { Select } from "./ui/select";
 import { useChatViewport } from "./use-chat-viewport";
 import { useHomeScreenInstall } from "./use-home-screen-install";
 import { useRemoteTheme } from "./use-remote-theme";
-import { VoiceInput } from "./voice-input";
 import "./remote.css";
 import { withKeys } from "@/lib/keys";
 export default function RemoteApp() {
@@ -298,7 +293,6 @@ export default function RemoteApp() {
   useUiRequest(projectId, sessionId, setPrompt);
   const editForm = useRef<HTMLFormElement>(null);
   const queueEdit = useFollowupComposer(sessionId, !!identity?.execute && !busy, editForm);
-  useAutoGrow(input, queueEdit.value ?? prompt);
   const project = data.projects.find((p) => p.id === projectId);
   const session =
     data.sessions.find((s) => s.id === sessionId && s.projectId === projectId) || acknowledged;
@@ -542,11 +536,6 @@ export default function RemoteApp() {
     });
   }
   function submit() {
-    if (voiceActive) return;
-    if (queueEdit.editing) {
-      void queueEdit.save();
-      return;
-    }
     if (busy || !identity?.execute || !projectId || attachment.loading || session?.archived) return;
     if (isCommand) {
       if (command === "/resume") {
@@ -696,41 +685,6 @@ export default function RemoteApp() {
     );
   };
 
-  const renderComposerAction = () => {
-    const hasFollowup = text || attachment.files.length;
-    const isRunningSession = session && active && !isCommand;
-    if (isRunningSession && hasFollowup) {
-      const isFollowupDisabled =
-        voiceActive || busy || !!outgoing || !identity.execute || attachment.loading;
-      return <FollowupControls disabled={isFollowupDisabled} />;
-    }
-    if (isRunningSession)
-      return (
-        <Button
-          type="button"
-          disabled={busy || !identity.execute}
-          onClick={() => void act(() => call("stop_work", { sessionId: session.id }))}
-          aria-label="작업 중단"
-        >
-          <Square size={12} />
-        </Button>
-      );
-    const isSendDisabled =
-      voiceActive ||
-      busy ||
-      (!!outgoing && !isCommand) ||
-      !identity.execute ||
-      !projectId ||
-      attachment.loading ||
-      (!prompt.trim() && !attachment.files.length) ||
-      session?.archived;
-    return (
-      <Button aria-label="전송" disabled={isSendDisabled}>
-        <ArrowUp size={17} />
-      </Button>
-    );
-  };
-
   const renderSlashMenu = () => {
     if (queueEdit.editing || !identity.execute) return null;
     const matches = commands.filter(([id]) => id.startsWith(text));
@@ -807,130 +761,85 @@ export default function RemoteApp() {
     const canChangeSettings = identity.execute && !active && !busy;
     const canChangeProvider = canChangeSettings && !outgoing && !session?.followUps?.length;
     const isVoiceDisabled = !identity.execute || busy || !!outgoing || !!session?.archived;
-    const isInputDisabled = !identity.execute || queueEdit.busy || voiceActive;
-    const canPickAttachment = identity.execute && (!outgoing || !!sessionId);
-    const shouldIgnoreDrop = queueEdit.editing || (outgoing && !sessionId);
+    const sending = !!outgoing && !isCommand;
     return (
       <div className="remote-compose-dock">
         <CompactionNotice session={session} />
-        <form
-          ref={editForm}
-          className={`today-composer ${attachment.dragging ? "attachment-dragging" : ""}`}
-          {...(shouldIgnoreDrop ? {} : attachment.events)}
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
+        <ChatComposer
+          formRef={editForm}
+          inputRef={input}
+          editor={queueEdit}
+          attachment={attachment}
+          className="today-composer"
+          toolbarClass="today-composebar"
+          label="원격 작업 요청"
+          placeholder={getPromptPlaceholder()}
+          value={prompt}
+          onChange={setPrompt}
+          voiceActive={voiceActive}
+          onSend={submit}
+          modifiedEnter
+          readOnly={!identity.execute}
+          ignoreDrop={!!outgoing && !sessionId}
+          beforeFiles={renderSlashMenu()}
+          tools={{
+            attachmentOnly: true,
+            attachmentDisabled: !identity.execute || (!!outgoing && !sessionId),
+            permission: bot
+              ? undefined
+              : {
+                  value: permission,
+                  onChange: setPermission,
+                  disabled: !canChangeSettings,
+                },
+            runner: {
+              control: (
+                <Select
+                  label="실행기"
+                  iconOnly
+                  disabled={!canChangeProvider}
+                  value={currentProvider}
+                  onValueChange={(v) => {
+                    if (!v) bot?.reset();
+                    else if (bot) bot.choose(v as typeof provider);
+                    else setProvider(v as typeof provider);
+                  }}
+                  options={[
+                    ...(bot?.pinned ? [{ value: "", label: "등급표대로 되돌리기" }] : []),
+                    ...PROVIDERS.map((v) => ({
+                      value: v as string,
+                      label: providerName(v, true),
+                      icon: <AgentMark provider={v} />,
+                    })),
+                  ]}
+                />
+              ),
+            },
+            context: session?.provider === currentProvider ? session : undefined,
+            model: bot
+              ? { tier: bot }
+              : {
+                  provider: currentProvider,
+                  ...settings[currentProvider],
+                  onChange: (s) => setSettings((v) => ({ ...v, [currentProvider]: s })),
+                },
+            voice: {
+              scope: `remote:${projectId}:${sessionId}`,
+              onActiveChange: setVoiceActive,
+              disabled: isVoiceDisabled,
+            },
           }}
-        >
-          {renderSlashMenu()}
-          {queueEdit.editing ? (
-            queueEdit.header
-          ) : (
-            <>
-              {attachment.picker}
-              {attachment.preview}
-            </>
-          )}
-          <Textarea
-            bare
-            ref={input}
-            aria-label="원격 작업 요청"
-            placeholder={getPromptPlaceholder()}
-            value={queueEdit.value ?? prompt}
-            disabled={isInputDisabled}
-            maxLength={queueEdit.editing ? 50000 : undefined}
-            onChange={(e) =>
-              queueEdit.editing ? queueEdit.change(e.target.value) : setPrompt(e.target.value)
-            }
-            enterKeyHint="enter"
-            onKeyDown={(e) => {
-              if (queueEdit.editing && e.key === "Escape") {
-                e.preventDefault();
-                queueEdit.cancel();
-                return;
-              }
-              const shouldSubmit =
-                e.key === "Enter" &&
-                (e.metaKey || e.ctrlKey) &&
-                !e.nativeEvent.isComposing &&
-                e.keyCode !== 229;
-              if (shouldSubmit) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
-          {queueEdit.editing ? (
-            queueEdit.actions
-          ) : (
-            <div className="today-composebar compact-composebar">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                type="button"
-                className="composer-tools-trigger"
-                aria-label="파일 첨부"
-                disabled={!canPickAttachment}
-                onClick={attachment.pick}
-              >
-                <Plus size={18} />
-              </Button>
-              {!bot && (
-                <PermissionControl
-                  value={permission}
-                  onChange={setPermission}
-                  disabled={!canChangeSettings}
-                />
-              )}
-              <Select
-                label="실행기"
-                iconOnly
-                disabled={!canChangeProvider}
-                value={currentProvider}
-                onValueChange={(v) => {
-                  if (!v) bot?.reset();
-                  else if (bot) bot.choose(v as typeof provider);
-                  else setProvider(v as typeof provider);
-                }}
-                options={[
-                  ...(bot?.pinned ? [{ value: "", label: "등급표대로 되돌리기" }] : []),
-                  ...PROVIDERS.map((v) => ({
-                    value: v as string,
-                    label: providerName(v, true),
-                    icon: <AgentMark provider={v} />,
-                  })),
-                ]}
-              />
-              <fieldset
-                data-block="div"
-                className="composer-model-group"
-                aria-label="컨텍스트와 모델"
-              >
-                <ContextIndicator
-                  session={session?.provider === currentProvider ? session : undefined}
-                />
-                {bot ? (
-                  <BotTierButton {...bot} />
-                ) : (
-                  <ModelSettings
-                    compact
-                    provider={currentProvider}
-                    {...settings[currentProvider]}
-                    onChange={(s) => setSettings((v) => ({ ...v, [currentProvider]: s }))}
-                  />
-                )}
-              </fieldset>
-              <VoiceInput
-                scope={`remote:${projectId}:${sessionId}`}
-                value={prompt}
-                onChange={setPrompt}
-                onActiveChange={setVoiceActive}
-                disabled={isVoiceDisabled}
-              />
-              {renderComposerAction()}
-            </div>
-          )}
-        </form>
+          actions={{
+            running: !!session && active && !isCommand,
+            busy: busy || sending,
+            stopDisabled: busy || !identity.execute,
+            onStop: () => {
+              if (session) void act(() => call("stop_work", { sessionId: session.id }));
+            },
+            sendDisabled: !projectId || session?.archived,
+            sendLabel: "전송",
+          }}
+        />
       </div>
     );
   };

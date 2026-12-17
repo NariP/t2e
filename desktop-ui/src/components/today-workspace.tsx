@@ -19,18 +19,16 @@ import { sessionStatusLabel, shouldShowTodayStatus } from "@/lib/session-status"
 import { signals } from "@/lib/signals";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useUiRequest } from "@/lib/use-ui-request";
-import { CompactionNotice, ContextIndicator } from "./context-indicator";
+import { ChatComposer } from "./chat-composer";
+import { CompactionNotice } from "./context-indicator";
 import { deferred } from "./deferred";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
-import { FollowupControls } from "./followup-controls";
 import { LatestMessageButton } from "./latest-message-button";
 import { ReplyChip } from "./reply-quote";
 import { InterruptedWorkBanner, extractInterruptedWorkForThread } from "./session-banners";
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
-import { Textarea } from "./ui/input";
 import { Item, inputGroup } from "./ui/rows";
 import { StatusBadge } from "./ui/status-badge";
-import { VoiceInput } from "./voice-input";
 const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
@@ -47,7 +45,6 @@ import {
 import { withKeys } from "@/lib/keys";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
-import { useAutoGrow } from "@/lib/use-auto-grow";
 import {
   orgScope,
   useOrgSessions,
@@ -56,17 +53,14 @@ import {
 } from "@/lib/use-workspace";
 import { type PermissionMode, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
-import { ArrowRight, ArrowUp, FolderOpen, Square } from "lucide-react";
+import { ArrowRight, FolderOpen } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { ApprovalCard } from "./approval-card";
 import { useComposerAttachments } from "./composer-attachments";
-import { ComposerTools } from "./composer-tools";
 import { JournalPanel } from "./journal-panel";
-import { ModelSettings, savedModelSelection, useChatRoute } from "./model-settings";
-import { PermissionControl } from "./permission-control";
+import { savedModelSelection, useChatRoute } from "./model-settings";
 import type { WorkSeed } from "./project-workspace";
-import { ProviderProfileSelect } from "./provider-profile-select";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
 import { TodayBriefList } from "./today-brief-list";
@@ -561,7 +555,6 @@ export function TodayWorkspace({
       : activeBots
           .filter((b) => b.name.toLowerCase().startsWith(mention.toLowerCase()))
           .slice(0, 6);
-  useAutoGrow(input, queueEdit.value ?? prompt);
   useAppToolEvents(assistant, true, open, pinMedia);
   const runError = useRunError(assistantId);
   useFailureToast(`today-${useId()}`, error || runError.reason, "오늘 작업을 마치지 못했어요.");
@@ -764,32 +757,6 @@ export function TodayWorkspace({
     </div>
   ) : undefined;
   useEffect(() => () => flushDraft("t2e.today.draft"), []);
-  function renderComposerAction() {
-    const hasRequest = !!prompt.trim() || attachment.files.length > 0;
-    const isInputBusy = voiceActive || busy || attachment.loading;
-    if (active && hasRequest) return <FollowupControls disabled={isInputBusy} />;
-    if (active)
-      return (
-        <Button
-          type="button"
-          aria-label="작업 중단"
-          onClick={() =>
-            assistant &&
-            void call("stop_work", { sessionId: assistant.id }).catch((e) =>
-              setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")),
-            )
-          }
-        >
-          <Square size={16} />
-        </Button>
-      );
-    const canSubmit = hasRequest && !isInputBusy && !route.pending && !route.error;
-    return (
-      <Button type="submit" disabled={!canSubmit} aria-label="요청 보내기">
-        <ArrowUp size={18} />
-      </Button>
-    );
-  }
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <section className={`today-workspace ${conversation ? "is-conversation" : ""}`}>
@@ -901,146 +868,98 @@ export function TodayWorkspace({
               {renderBriefing}
             </TodayBriefingPopover>
           )}
-          <form
-            ref={editForm}
-            className={`today-composer ${inputGroup} ${attachment.dragging ? "attachment-dragging" : ""}`}
-            {...(queueEdit.editing ? {} : attachment.events)}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (voiceActive) return;
-              if (queueEdit.editing) {
-                void queueEdit.save();
-                return;
-              }
-              if (!active && route.pending) return route.submitWhenReady(e.currentTarget);
-              if ((prompt.trim() || attachment.files.length) && !attachment.loading) launch(prompt);
-            }}
-          >
-            <CompactionNotice session={assistant} />
-            {route.error && <p role="alert">{route.error}</p>}
-            {quote && assistant && !queueEdit.editing && (
-              <ReplyChip sessionId={assistant.id} quote={quote} />
-            )}
-            {queueEdit.editing ? (
-              queueEdit.header
-            ) : (
+          <ChatComposer
+            formRef={editForm}
+            inputRef={input}
+            editor={queueEdit}
+            attachment={attachment}
+            className={`today-composer ${inputGroup}`}
+            toolbarClass="today-composebar"
+            label="T2E에게 요청"
+            placeholder="T2E에게 할 일을 알려주세요"
+            value={prompt}
+            onChange={setPrompt}
+            voiceActive={voiceActive}
+            onSend={() => launch(prompt)}
+            deferSend={route.pending ? route.submitWhenReady : undefined}
+            slash={slash}
+            header={
               <>
-                {attachment.picker}
-                {attachment.preview}
-                {slash.menu}
-                {!!mentionMatches.length && (
-                  <div className="slash-menu mention-menu" aria-label="봇 부르기">
-                    {mentionMatches.map((b) => (
-                      <Item
-                        size="sm"
-                        type="button"
-                        key={b.id}
-                        onClick={() => {
-                          setPrompt((p) => p.replace(/@[^\s@{}]*$/, `${mentionOf(b.name)} `));
-                          input.current?.focus();
-                        }}
-                      >
-                        <span>
-                          <strong>{mentionOf(b.name)}</strong>
-                          <small>{(b.responsibility.split("\n")[0] ?? "").slice(0, 60)}</small>
-                        </span>
-                      </Item>
-                    ))}
-                  </div>
-                )}
+                <CompactionNotice session={assistant} />
+                {route.error && <p role="alert">{route.error}</p>}
               </>
-            )}
-            <Textarea
-              bare
-              ref={input}
-              {...slash.inputProps}
-              aria-label="T2E에게 요청"
-              placeholder="T2E에게 할 일을 알려주세요"
-              value={queueEdit.value ?? prompt}
-              disabled={queueEdit.busy || voiceActive}
-              maxLength={queueEdit.editing ? 50000 : undefined}
-              onChange={(e) =>
-                queueEdit.editing ? queueEdit.change(e.target.value) : setPrompt(e.target.value)
-              }
-              onKeyDown={(e) => {
-                if (queueEdit.editing) {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    queueEdit.cancel();
-                  } else if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing &&
-                    e.keyCode !== 229
-                  ) {
-                    e.preventDefault();
-                    void queueEdit.save();
-                  }
-                  return;
-                }
-                if (slash.onKeyDown(e)) return;
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing &&
-                  e.keyCode !== 229
-                ) {
-                  e.preventDefault();
-                  e.currentTarget.form?.requestSubmit();
-                }
-              }}
-            />
-            {queueEdit.editing ? (
-              queueEdit.actions
-            ) : (
-              <div className="today-composebar compact-composebar">
-                <ComposerTools onAttach={attachment.pick} />
-                <PermissionControl value={permission} onChange={setPermission} disabled={active} />
-                <ProviderProfileSelect
-                  onChooseRunner={() => {
-                    chosenRunnerThread.current = assistantId || null;
-                  }}
-                  provider={engine}
-                  disabled={active || busy || !!assistant?.followUps?.length}
-                  onChangeProvider={setProvider}
-                />
-                <fieldset
-                  data-block="div"
-                  className="composer-model-group"
-                  aria-label="컨텍스트와 모델"
-                >
-                  <ContextIndicator
-                    session={assistant?.provider === engine ? assistant : undefined}
-                  />
-                  <ModelSettings
-                    compact
-                    openRequest={modelRequest}
-                    provider={engine}
-                    {...selection}
-                    orgId={chatOrg === "all" ? null : chatOrg}
-                    disabled={active || busy || route.pending || !!assistant?.followUps?.length}
-                    newChat={!assistant}
-                    onChange={(next) => {
-                      route.choose(next);
-                      if (!next.customProviderId)
-                        setSettings((old) => ({
-                          ...old,
-                          [engine]: { model: next.model, effort: next.effort },
-                        }));
-                    }}
-                  />
-                </fieldset>
-                <VoiceInput
-                  scope={`today:${assistantId}`}
-                  value={prompt}
-                  onChange={setPrompt}
-                  onActiveChange={setVoiceActive}
-                  disabled={busy}
-                />
-                {renderComposerAction()}
-              </div>
-            )}
-          </form>
+            }
+            beforeFiles={quote && assistant && <ReplyChip sessionId={assistant.id} quote={quote} />}
+            afterFiles={
+              !!mentionMatches.length && (
+                <div className="slash-menu mention-menu" aria-label="봇 부르기">
+                  {mentionMatches.map((b) => (
+                    <Item
+                      size="sm"
+                      type="button"
+                      key={b.id}
+                      onClick={() => {
+                        setPrompt((p) => p.replace(/@[^\s@{}]*$/, `${mentionOf(b.name)} `));
+                        input.current?.focus();
+                      }}
+                    >
+                      <span>
+                        <strong>{mentionOf(b.name)}</strong>
+                        <small>{(b.responsibility.split("\n")[0] ?? "").slice(0, 60)}</small>
+                      </span>
+                    </Item>
+                  ))}
+                </div>
+              )
+            }
+            tools={{
+              permission: { value: permission, onChange: setPermission, disabled: active },
+              runner: {
+                onChooseRunner: () => {
+                  chosenRunnerThread.current = assistantId || null;
+                },
+                provider: engine,
+                disabled: active || busy || !!assistant?.followUps?.length,
+                onChangeProvider: setProvider,
+              },
+              context: assistant?.provider === engine ? assistant : undefined,
+              model: {
+                openRequest: modelRequest,
+                provider: engine,
+                ...selection,
+                orgId: chatOrg === "all" ? null : chatOrg,
+                disabled: active || busy || route.pending || !!assistant?.followUps?.length,
+                newChat: !assistant,
+                onChange: (next) => {
+                  route.choose(next);
+                  if (!next.customProviderId)
+                    setSettings((old) => ({
+                      ...old,
+                      [engine]: { model: next.model, effort: next.effort },
+                    }));
+                },
+              },
+              voice: {
+                scope: `today:${assistantId}`,
+                onActiveChange: setVoiceActive,
+                disabled: busy,
+              },
+            }}
+            actions={{
+              running: active,
+              busy,
+              sendDisabled: route.pending || !!route.error,
+              sendLabel: "요청 보내기",
+              sendSize: 18,
+              stopSize: 16,
+              onStop: () => {
+                if (assistant)
+                  void call("stop_work", { sessionId: assistant.id }).catch((e) =>
+                    setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")),
+                  );
+              },
+            }}
+          />
         </div>
       </section>
     </FollowupComposerContext.Provider>

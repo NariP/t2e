@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { build, transformSync } from "esbuild";
+import { composerScenario } from "../../tests/desktop/composer-scenario.mjs";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -792,4 +793,13 @@ test("Cloud Build on a phone sends a ticket only after explicit confirmation", a
     } else assert.deepEqual(writes, []);
     checkPhoneCommands(calls);
   }
+});
+
+test("phone shares the composer submission contract with modified Enter", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "paired");
+  await view.click("승인·답변");
+  await view.find(() => !view.doc.body.textContent.includes("Approve?"), "approval");
+  const box = view.doc.querySelector(".remote-compose-dock textarea");
+  await composerScenario(view, box, () => view.sent.map((entry) => entry.prompt), true);
 });

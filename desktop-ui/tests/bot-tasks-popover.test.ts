@@ -17,13 +17,13 @@ test("bot chat keeps approvals in the timeline and mounts the task button just b
   );
   assert.match(
     component("project-workspace.tsx"),
-    /session\?\.kind === "bot-chat" && \(?\s*<BotTasksPopover sessionId=\{session.id\} \/>\s*\)?\}\s*<form\s+[^>]*work-compose/u,
+    /session\?\.kind === "bot-chat" && \(?\s*<BotTasksPopover sessionId=\{session.id\} \/>\s*\)?\}\s*<ChatComposer\s+[\s\S]*?work-compose/u,
   );
 });
 
 test("the floating task board uses the popover surface and bounded scrolling", () => {
-  const css = component("bot-tasks-popover.css");
-  const panel = css.match(/\.bot-tasks-popover\s*\{([^}]*)\}/u)?.[1];
+  const css = component("composer-strip.css");
+  const panel = css.match(/\.composer-drawer\s*\{([^}]*)\}/u)?.[1];
   assert.ok(panel);
   assert.match(css, /\.bot-tasks-bar \+ \.work-compose\s*\{[^}]*margin-top:\s*0;/u);
   assert.match(css, /\.bot-tasks-bar \+ \.work-compose::before\s*\{[^}]*content:\s*none;/u);
@@ -153,6 +153,7 @@ test("the button opens the live board despite the stored hide setting and closes
   const view = await taskButton(t);
   view.render([{ status: "running" }, { status: "queued" }]);
   const trigger = await view.button("task · 진행 중 1 · 대기 1");
+  assert.ok(trigger.closest(".composer-strip"));
   assert.ok(!view.doc.querySelector(".task-line"));
   trigger.click();
   const board = await view.find(() => view.doc.querySelector(".bot-tasks-popover"), "live board");
