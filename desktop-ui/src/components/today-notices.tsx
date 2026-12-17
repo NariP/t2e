@@ -7,6 +7,7 @@ import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useMemo, useState } from "react";
 import { BotNoticeChip } from "./bot-notice-chip";
+import { CountBadge } from "./count-badge";
 import { NoticeActions } from "./notice-actions";
 import { NoticeReply } from "./notice-reply";
 import { NoticeAccount, NoticeService } from "./notice-service";
@@ -26,15 +27,15 @@ const services: Record<string, string> = {
 export function ImportantNoticeBadge() {
   const { error } = useInbox("all");
   const count = useTodayNotices().filter((n) => !n.read).length;
-  return count > 0 ? (
-    <b
+  return (
+    <CountBadge
+      count={count}
+      tone="warning"
       className="important-notice-badge"
       aria-label={`읽지 않은 오늘 알림 ${count}개${error ? " · 갱신 확인 필요" : ""}`}
       title={`읽지 않은 오늘 알림 ${count}개`}
-    >
-      {count > 99 ? "99+" : count}
-    </b>
-  ) : null;
+    />
+  );
 }
 export function useTodayNotices() {
   const { state } = useInbox("all");

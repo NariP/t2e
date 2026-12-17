@@ -49,15 +49,23 @@ export function useBotTaskRows({ bot, sessions }: BotView) {
   return { ...rows, counts };
 }
 
-export function botTaskSummary({ warn, running, waiting, done, today }: BotTaskCounts) {
+export function botTaskParts({ warn, running, waiting, done, today }: BotTaskCounts) {
   const parts = [];
-  if (warn > 0) parts.push(`확인 필요 ${warn}`);
-  if (running > 0) parts.push(`진행 중 ${running}`);
-  if (waiting > 0) parts.push(`대기 ${waiting}`);
-  if (parts.length) return parts.join(" · ");
-  if (today > 0) return `오늘 완료 ${today}`;
-  if (done > 0) return `완료 ${done}`;
-  return "열린 task 없음";
+  if (warn > 0) parts.push({ label: "확인 필요", count: warn });
+  if (running > 0) parts.push({ label: "진행 중", count: running });
+  if (waiting > 0) parts.push({ label: "대기", count: waiting });
+  if (parts.length) return parts;
+  if (today > 0) return [{ label: "오늘 완료", count: today }];
+  if (done > 0) return [{ label: "완료", count: done }];
+  return [];
+}
+
+export function botTaskSummary(counts: BotTaskCounts) {
+  return (
+    botTaskParts(counts)
+      .map(({ label, count }) => `${label} ${count}`)
+      .join(" · ") || "열린 task 없음"
+  );
 }
 
 export function BotFlowsLive({

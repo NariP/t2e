@@ -1,40 +1,30 @@
-import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useBotViewOfChat } from "@/lib/bots";
-import { ChevronUp } from "lucide-react";
-import { useState } from "react";
-import { BotFlowsLive, type BotTaskCounts, botTaskSummary, useBotTaskRows } from "./bot-flows-live";
-import "./bot-tasks-popover.css";
+import { BotFlowsLive, type BotTaskCounts, botTaskParts, useBotTaskRows } from "./bot-flows-live";
+import { ComposerStrip, stripLabel } from "./composer-strip";
+
+function tasks(counts: BotTaskCounts) {
+  return { name: "task", counts: botTaskParts(counts), empty: "열린 task 없음" };
+}
 
 export function botTasksTriggerLabel(counts: BotTaskCounts) {
-  return `task · ${botTaskSummary(counts)}`;
+  return stripLabel(tasks(counts));
 }
 
 export function BotTasksPopover({ sessionId }: { sessionId: string }) {
   const data = useBotViewOfChat(sessionId);
   const { counts } = useBotTaskRows(data);
-  const [open, setOpen] = useState(false);
   if (!data.bot) return null;
   return (
-    <div className="bot-tasks-bar">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button type="button" variant="outline" size="xs">
-            <span>{botTasksTriggerLabel(counts)}</span>
-            <ChevronUp aria-hidden size={14} />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          side="top"
-          align="start"
-          sideOffset={8}
-          collisionPadding={12}
-          className="bot-tasks-popover"
-          aria-label={`${data.bot.name} · task`}
-        >
-          <BotFlowsLive sessionId={sessionId} embedded onOpenFull={() => setOpen(false)} />
-        </PopoverContent>
-      </Popover>
-    </div>
+    <ComposerStrip
+      className="bot-tasks-bar"
+      items={[
+        {
+          ...tasks(counts),
+          panelLabel: `${data.bot.name} · task`,
+          panelClass: "bot-tasks-popover",
+          content: (close) => <BotFlowsLive sessionId={sessionId} embedded onOpenFull={close} />,
+        },
+      ]}
+    />
   );
 }

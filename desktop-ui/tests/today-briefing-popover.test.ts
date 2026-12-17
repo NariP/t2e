@@ -113,8 +113,8 @@ test("the briefing opens above the trigger and closes on an action, Escape or an
 });
 
 test("briefing details scroll within a height-limited popover surface", async () => {
-  const css = await readFile(resolve(src, "components/today-briefing-popover.css"), "utf8");
-  const panel = css.match(/\.today-briefing-popover\s*\{([^}]*)\}/u)?.[1];
+  const css = await readFile(resolve(src, "components/composer-strip.css"), "utf8");
+  const panel = css.match(/\.composer-drawer\s*\{([^}]*)\}/u)?.[1];
   assert.ok(panel);
   assert.match(panel, /background:\s*var\(--popover\)/u);
   assert.match(panel, /max-height:\s*min\(60vh,\s*520px\)/u);
@@ -212,6 +212,7 @@ test("Today shares one overview and moves the inline briefing above the composer
   await view.find(() => doc.querySelector(".today-workspace.is-conversation"), "conversation");
   assert.ok(!doc.querySelector(".today-welcome, .today-content .briefing-cards"));
   assert.ok(doc.querySelector(".today-composer-dock > .today-briefing-bar + form.today-composer"));
+  assert.ok(doc.querySelector(".composer-strip + form[data-slot=chat-composer]"));
   const trigger = await view.button("오늘 브리핑 열기");
   assert.equal(trigger.textContent, "오늘 브리핑 · 확인 2 · 진행 1 · 미결 1");
   trigger.click();
