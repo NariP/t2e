@@ -3,7 +3,6 @@ import { create } from "zustand";
 import billingManifest from "../../../../addons/billing-console/artifact.json";
 import billingPanel from "../../../../addons/billing-console/panels/balance.json";
 import creativeManifest from "../../../../addons/creative-studio/artifact.json";
-import creativePanel from "../../../../addons/creative-studio/panels/materials.json";
 import deploymentsManifest from "../../../../addons/deployment-dashboard/artifact.json";
 import deploymentsPanel from "../../../../addons/deployment-dashboard/panels/deployments.json";
 import petManifest from "../../../../addons/desktop-pet/artifact.json";
@@ -18,9 +17,8 @@ import { library } from "../artifacts/client";
 import { reviewedAddon } from "../artifacts/reviewed";
 import type { NativeAddon } from "./native-types";
 
-export type BuiltinPanel = "simulator" | "deployments" | "create" | "polish" | "usage" | "pet";
+export type BuiltinPanel = "simulator" | "deployments" | "polish" | "usage" | "pet";
 const builtins: [BuiltinPanel, (item: Artifact) => boolean][] = [
-  ["create", reviewedAddon(creativeManifest, { "panels/materials.json": creativePanel })],
   ["polish", reviewedAddon(editorManifest, { "panels/edit.json": editorPanel })],
   ["usage", reviewedAddon(billingManifest, { "panels/balance.json": billingPanel })],
   ["pet", reviewedAddon(petManifest, { "panels/pet.json": petPanel })],
@@ -79,6 +77,7 @@ export function refreshAddons() {
             return (
               row.origin &&
               manifest.kind === "addon" &&
+              manifest.packageId !== creativeManifest.packageId &&
               manifest.packageId !== retiredNativeControls
             );
           }),

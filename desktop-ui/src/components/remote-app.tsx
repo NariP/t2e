@@ -1,3 +1,5 @@
+import { ConversationStrip } from "@/features/creative/Progress";
+import { GenerationPanel } from "@/features/creative/Studio";
 import { attempt } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
@@ -71,6 +73,7 @@ export default function RemoteApp() {
   const [projectId, setProjectId] = useState(
     () => new URLSearchParams(location.search).get("project") || "",
   );
+  const [generationOpen, showGeneration] = useState(false);
   const [sessionId, setSessionId] = useState("");
   const [provider, setProvider] = useState<Provider>("claude");
   const [settings, setSettings] = useState(() => ({
@@ -176,6 +179,7 @@ export default function RemoteApp() {
         setDeploymentOrg((o) => (orgs.includes(o) ? o : orgs[0] || ""));
         setData(workspace);
         publishRemoteWorkspace(workspace);
+        signals.generationChange.send();
         const target = pendingLink.current;
         if (target) {
           initialized.current = true;
@@ -520,6 +524,7 @@ export default function RemoteApp() {
   const text = prompt.trim();
   const command = text.split(/\s+/)[0]?.toLowerCase();
   const commands: [string, string][] = [
+    ["/create", "생성 현황"],
     ["/resume", "대화 이어하기"],
     ["/rename", "대화 이름 변경"],
     ["/archive", "대화 보관"],
@@ -537,6 +542,11 @@ export default function RemoteApp() {
   }
   function submit() {
     if (busy || !identity?.execute || !projectId || attachment.loading || session?.archived) return;
+    if (command === "/create" || /^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text)) {
+      showGeneration(true);
+      setPrompt("");
+      return;
+    }
     if (isCommand) {
       if (command === "/resume") {
         setResumeOpen(true);
@@ -699,7 +709,10 @@ export default function RemoteApp() {
               type="button"
               key={id}
               onClick={() => {
-                if (id === "/resume") {
+                if (id === "/create") {
+                  showGeneration(true);
+                  setPrompt("");
+                } else if (id === "/resume") {
                   setResumeOpen(true);
                   setPrompt("");
                 } else if (id === "/rename") editTitle();
@@ -765,6 +778,16 @@ export default function RemoteApp() {
     return (
       <div className="remote-compose-dock">
         <CompactionNotice session={session} />
+        {session && project?.org && !project.assistant && (
+          <ConversationStrip
+            key={session.id}
+            sessionId={session.id}
+            org={project.org}
+            bot={botChat}
+            writable={identity.execute}
+            onFull={() => showGeneration(true)}
+          />
+        )}
         <ChatComposer
           formRef={editForm}
           inputRef={input}
@@ -987,6 +1010,21 @@ export default function RemoteApp() {
             );
           })}
         </RemoteTranscript>
+        <Dialog open={generationOpen} onOpenChange={showGeneration}>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>생성 현황</DialogTitle>
+            </DialogHeader>
+            {generationOpen && (
+              <GenerationPanel
+                key={sessionId}
+                thread={sessionId}
+                writable={identity.execute}
+                close={() => showGeneration(false)}
+              />
+            )}
+          </DialogContent>
+        </Dialog>
         <Dialog open={resumeOpen} onOpenChange={setResumeOpen}>
           <DialogContent>
             <DialogHeader>
@@ -1105,6 +1143,11 @@ export default function RemoteApp() {
           busy={busy}
           onConversation={openConversation}
           onPage={(id) => {
+            if (id === "create") {
+              setPage("work");
+              showGeneration(true);
+              return;
+            }
             if (id === "code")
               return showInCodeView({ sessionId, tab: "changes", path: undefined });
             if (id === "bots") setBotId("");

@@ -1,3 +1,4 @@
+import { ConversationStrip } from "@/features/creative/Progress";
 import { attemptSync, attempt as settle } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
 import { answerWithRefresh } from "@/lib/decision-format";
@@ -12,7 +13,6 @@ import { signals } from "@/lib/signals";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/stored";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
-import { BotTasksPopover } from "./bot-tasks-popover";
 import { ChatComposer } from "./chat-composer";
 import { ConnectProjectDialog } from "./connect-project-dialog";
 import { CompactionNotice } from "./context-indicator";
@@ -1077,7 +1077,14 @@ export function ProjectWorkspace({
                         onDone={() => setPendingSettings(null)}
                       />
                     )}
-                    {session?.kind === "bot-chat" && <BotTasksPopover sessionId={session.id} />}
+                    {!paused && session && project && (
+                      <ConversationStrip
+                        key={session.id}
+                        sessionId={session.id}
+                        org={project.org}
+                        bot={session.kind === "bot-chat"}
+                      />
+                    )}
                     <ChatComposer
                       formRef={editForm}
                       inputRef={composerInput}

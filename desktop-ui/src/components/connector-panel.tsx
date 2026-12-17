@@ -1,10 +1,13 @@
 import type { Artifact } from "@/features/artifacts/author";
 import { library } from "@/features/artifacts/client";
+import { ConnectorKeySettings } from "@/features/organizations/ConnectorKeySettings";
 import { attempt } from "@/lib/attempt";
 import { connectorSource } from "@/lib/connector-actions";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
 import { ORGS } from "@/lib/orgs";
+import { visibleIn } from "@/lib/orgs";
+import { readRecords } from "@/lib/records";
 import { signals } from "@/lib/signals";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Plus, Search } from "lucide-react";
@@ -78,6 +81,15 @@ export function ConnectorPanel({
       live = false;
     };
   }, []);
+  const [previous, setPrevious] = useState<
+    { id: string; org: string; label: string; service: string }[]
+  >([]);
+  useEffect(() => {
+    if (!nativeWorkspace) return;
+    void readRecords<typeof previous>("providers", [])
+      .then(setPrevious)
+      .catch((e) => setError(errorMessage(e, "기존 연결을 불러오지 못했어요.")));
+  }, []);
   const [made, setMade] = useState<Artifact[]>([]);
   const loadMade = useCallback(async () => {
     if (!nativeWorkspace) return;
@@ -91,7 +103,11 @@ export function ConnectorPanel({
         setMade(
           lists.flat().filter((item) => {
             const manifest = item.bundle.manifest;
-            if (manifest.kind !== "connector" || manifest.provider || seen.has(item.id))
+            if (
+              manifest.kind !== "connector" ||
+              (manifest.provider && manifest.provider !== "generation") ||
+              seen.has(item.id)
+            )
               return false;
             seen.add(item.id);
             return true;
@@ -111,6 +127,13 @@ export function ConnectorPanel({
   const shownMade = made.filter(
     (item) =>
       ["all", "api"].includes(type) && item.bundle.manifest.name.toLowerCase().includes(query),
+  );
+  const legacy = previous.filter(
+    (row) =>
+      row.service === "comfyui" &&
+      visibleIn(row.org, org) &&
+      ["all", "api"].includes(type) &&
+      row.label.toLowerCase().includes(query),
   );
   function matchesFilters(c: Connector) {
     return (
@@ -196,16 +219,43 @@ export function ConnectorPanel({
             )}
           </article>
         ))}
+        {legacy.map((row) => (
+          <article key={row.id}>
+            <div>
+              <strong>{row.label}</strong>
+              <small>기존 생성 연결 · {row.org}</small>
+            </div>
+          </article>
+        ))}
         {shownMade.map((item) => (
           <article key={item.id}>
             <div>
               <strong>{item.bundle.manifest.name}</strong>
               <small>{connectorSource(item.origin)}</small>
+              {item.bundle.manifest.provider === "generation" &&
+                item.bundle.manifest.requiresAuth &&
+                item.bundle.manifest.baseUrl && (
+                  <details>
+                    <summary>생성 서비스 설정</summary>
+                    {org === "all" ? (
+                      <p>키를 연결할 조직을 선택하세요.</p>
+                    ) : (
+                      <ConnectorKeySettings
+                        key={org}
+                        connectorId={item.id}
+                        organization={org}
+                        origin={item.bundle.manifest.baseUrl}
+                      />
+                    )}
+                  </details>
+                )}
             </div>
           </article>
         ))}
       </div>
-      {!visible.length && !shownMade.length && <p className="utility-empty">검색 결과가 없어요.</p>}
+      {!visible.length && !shownMade.length && !legacy.length && (
+        <p className="utility-empty">검색 결과가 없어요.</p>
+      )}
       {org === "all" && (
         <p className="muted">브라우저를 열려면 이 화면에서 계정 태그를 선택하세요.</p>
       )}

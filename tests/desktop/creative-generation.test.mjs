@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { installDirect, pause, seedConversation, ui } from "./addon-helpers.mjs";
-import { openApp } from "./app.mjs";
+import { act, conversationApp, dom, pause, projectWith, until } from "./conversation-helpers.mjs";
 
 const slide = await readFile("tests/creative/fixtures/slide.png");
 const pixel = Buffer.from(
@@ -81,119 +80,112 @@ async function studio(t) {
       health: "/v1/account/billing",
     }),
   ];
-  const reviewed = [];
-  const commands = {
-    artifact_market: ({ request }, forward) => {
-      if (request.op === "recommended")
-        return {
-          name: "Test packages",
-          packages: [...packages, { packageId: "other", name: "Unrelated" }],
-        };
-      if (request.op !== "reviewed") return forward();
-      const manifest = packages.find((m) => m.packageId === request.packageId);
-      assert.ok(manifest);
-      reviewed.push(manifest.packageId);
-      return {
-        origin: "git:https://example.invalid/registry",
-        commit: "a".repeat(40),
+  const app = await conversationApp(t, { organizations });
+  const { id: project } = await projectWith(app);
+  const engines = [];
+  for (const manifest of packages) {
+    const item = await app.backend.invoke("artifact_library", {
+      request: {
+        op: "install",
+        context: { organization: "personal" },
+        origin: "local:synthetic",
         bundle: { manifest, files: {} },
-      };
-    },
-  };
-  const app = await openApp(t, { language: "ko", sections: { organizations }, commands });
+      },
+    });
+    engines.push(item.id);
+  }
   for (const a of organizations.accounts)
     await app.backend.invoke("store_key", { id: a.secretRef, value: `synthetic-${a.service}` });
-  const { id: thread } = await seedConversation(app, {
+  const { id: thread } = await act(app, {
+    kind: "newThread",
+    space: project,
     title: "Poster drafts",
+  });
+  await act(app, {
+    kind: "localExchange",
+    id: thread,
     text: "Collect references",
     answer: "Ready",
   });
   const upload = await app.backend.invoke("media_begin", { thread, name: "reference.png" });
   await app.backend.invoke("media_append", { id: upload, offset: 0, bytes: [...pixel] });
   const reference = await app.backend.invoke("media_finish", { id: upload, size: pixel.length });
-  const studioFile = (path) =>
-    readFile(join("addons/creative-studio", path), "utf8").then(JSON.parse);
-  await installDirect(
-    app,
-    {
-      manifest: await studioFile("artifact.json"),
-      files: { "panels/materials.json": await studioFile("panels/materials.json") },
-    },
-    "local:/synthetic/creative-studio",
+  const { id: second } = await act(app, {
+    kind: "newThread",
+    space: project,
+    title: "Second conversation",
+  });
+  await act(app, { kind: "localExchange", id: second, text: "Hello", answer: "Ready" });
+  await writeFile(
+    join(app.root, "fixture-runner-tools.json"),
+    JSON.stringify({
+      "first image": [
+        {
+          action: "generate",
+          args: {
+            connector: engines[0],
+            kind: "image",
+            prompt: "A calm harbor at dawn",
+            ratio: "16:9",
+            references: [{ digest: reference.digest, name: reference.name }],
+          },
+        },
+      ],
+      "next image": [
+        {
+          action: "generate",
+          args: { connector: engines[0], kind: "image", prompt: "Second picture" },
+        },
+      ],
+      "short video": [
+        {
+          action: "generate",
+          args: {
+            connector: engines[0],
+            kind: "video",
+            prompt: "Waves rolling in",
+            duration: 10,
+            resolution: "2K",
+          },
+        },
+      ],
+      song: [
+        {
+          action: "generate",
+          args: { connector: engines[1], kind: "audio", prompt: "Soft piano loop" },
+        },
+      ],
+    }),
   );
   const view = await app.restart();
   view.doc.documentElement.lang = "ko";
-  const h = ui(view);
-  const all = (selector, root = view.doc) => [...root.querySelectorAll(selector)];
-  const choose = async (label, option) => {
-    const trigger = await view.find(
+  const h = dom(view);
+  h.w.URL.createObjectURL = () => "blob:fixture";
+  h.w.URL.revokeObjectURL = () => {};
+  await h.openProjects();
+  await h.click("sample-app");
+  await h.openSession("Poster drafts");
+  const submit = async (text, service) => {
+    const n = h.all(".confirm-card").length;
+    await h.send(text);
+    const card = await until(
       () =>
-        all(`[role="combobox"][aria-label="${label}"]`).find(
-          (el) => !el.hasAttribute("data-disabled"),
-        ),
-      `${label} select`,
+        h.all(".confirm-card")[n]?.querySelector(".confirm-card-buttons")?.closest(".confirm-card"),
+      text,
     );
-    h.key(trigger, "Enter");
-    const item = await view.find(() => h.byText('[role="option"]', option), `${option} option`);
-    item.click();
-    await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
+    const button = () => h.all("button", card).find((b) => b.textContent.trim() === "생성");
+    if (service) {
+      assert.ok(button().disabled);
+      await view.click("커넥터 자격 설정");
+      await h.choose("이 주소에 사용할 서비스", service);
+      await view.click("자격 연결 저장");
+    }
+    await until(() => button() && !button().disabled, "key ready");
+    button().click();
+    await until(() => card.textContent.includes("대기열"), "confirmed");
+    return card.textContent;
   };
-  const typeInto = async (label, value) => {
-    const control = await view.find(
-      () =>
-        all("label")
-          .find((el) => el.firstChild?.textContent.trim() === label)
-          ?.querySelector("input,textarea"),
-      label,
-    );
-    h.type(control, value);
-  };
-  await view.click("오늘");
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
-    "composer",
-  );
-  h.type(composer, "/create");
-  await view.click("요청 보내기");
-  await view.find(() => h.tabs().includes("생성 요청"), "creative panel");
-  for (const pkg of packages) await view.click(`${pkg.name} 추가`);
-  await view.find(
-    () => reviewed.length === packages.length && !h.byText("button", "Mureka music 추가"),
-    "recommendations installed",
-  );
-  assert.deepEqual(
-    reviewed,
-    packages.map((pkg) => pkg.packageId),
-  );
-  assert.ok(!h.byText("button", "Unrelated 추가"));
-  await view.find(() => all('[role="combobox"][aria-label="생성 서비스"]').length, "services");
-  return { app, view, h, thread, reference, choose, typeInto, all };
-}
-
-async function bind(s, service, name) {
-  await s.choose("생성 서비스", name);
-  await s.view.click("커넥터 자격 설정");
-  await s.choose("이 주소에 사용할 서비스", service);
-  await s.view.click("자격 연결 저장");
-  await s.view.find(() => !s.h.byText("button", "자격 연결 저장"), "binding saved");
-}
-
-async function approve(s) {
-  await s.view.click("생성 요청 검토");
-  const review = await s.view.find(
-    () => s.view.doc.querySelector('[aria-label="생성 검토"]'),
-    "generation review",
-  );
-  const before = await ledger(s.app);
-  assert.equal(
-    before.filter((r) => r.method === "POST").length,
-    0,
-    "nothing is sent before approval",
-  );
-  const text = review.textContent;
-  await s.view.click("생성 승인");
-  await s.view.find(() => !s.view.doc.querySelector('[aria-label="생성 검토"]'), "approved");
-  return text;
+  return { app, view, h, thread, reference, submit, second };
 }
 
 async function tick(s, until) {
@@ -211,37 +203,40 @@ async function tick(s, until) {
   throw Error("Generation did not finish");
 }
 
-test("an image request with a saved MiniMax key and a reference file is reviewed, sent once after approval, and the result is copied into the conversation and the studio list", async (t) => {
+test("a new conversation selects a key, queues once and shows progress across conversations until results arrive", async (t) => {
   const s = await studio(t);
-  await bind(s, "minimax", "MiniMax image and video");
-  await s.view.click("생성 연결 확인");
-  await s.view.find(
-    () => s.all("output").some((o) => o.textContent === "확인됨 · Studio key"),
-    "verified connection",
-  );
-  assert.deepEqual(
-    (await ledger(s.app)).map((r) => [r.method, r.path, r.account]),
-    [["GET", "/v1/models", organizations.accounts[0].secretRef]],
-  );
-  await s.choose("생성 유형", "image");
-  await s.typeInto("생성 프롬프트", "A calm harbor at dawn");
-  await s.choose("화면 비율", "16:9");
-  const box = await s.view.find(
-    () => s.all("label").find((el) => el.textContent.includes("참조 · reference.png")),
-    "reference checkbox",
-  );
-  box.querySelector('button,input[type="checkbox"]').click();
-  await pause(0);
-  const review = await approve(s);
-  assert.match(review, /MiniMax image and video · Studio key · image-01/);
+  const { h, view } = s;
+  const review = await s.submit("first image", "minimax");
   assert.match(review, /A calm harbor at dawn/);
-  assert.match(review, /image · 16:9/);
-  assert.match(review, /전송할 참조 파일 · reference\.png/);
-  const queued = await s.app.backend.invoke("creative_action", {
-    request: { op: "history", organization: "personal" },
-  });
-  assert.equal(queued.length, 1);
-  assert.equal(queued[0].prompt, "A calm harbor at dawn");
+  assert.deepEqual(await ledger(s.app), []);
+  const trigger = () =>
+    view.doc.querySelector('.desk-pane.focused button[aria-label="제작, 대기 1"]');
+  await until(trigger, "first production badge");
+  assert.equal(trigger().querySelector(".count-badge").textContent, "1");
+  assert.ok(!view.doc.querySelector(".generation-panel"));
+  assert.ok(!s.app.backend.calls.some((c) => c.command === "creative_index"));
+  await h.openSession("Second conversation");
+  await until(() => !trigger(), "newly focused conversation has no jobs");
+  await s.submit("next image");
+  (await until(trigger, "second production badge")).click();
+  await view.click("전체 보기");
+  const panel = await until(() => view.doc.querySelector(".generation-panel"), "panel");
+  await until(() => panel.textContent.includes("Second picture"), "this conversation");
+  assert.ok(!panel.textContent.includes("A calm harbor"));
+  assert.equal(panel.querySelector(".count-badge").textContent, "1");
+  h.all("button", panel)
+    .find((b) => b.textContent.includes("모든 대화"))
+    .click();
+  await until(() => panel.textContent.includes("A calm harbor"), "two conversations");
+  assert.equal(h.all(".generation-link", panel).length, 2);
+  h.all("article", panel)
+    .find((el) => el.textContent.includes("Second picture"))
+    .querySelector("button:nth-child(1) + div button")
+    .click();
+  await until(
+    () => h.all(".generation-link", panel).length === 1 && !trigger(),
+    "only the first remains",
+  );
   const media = await tick(s, (rows) => rows.length === 2);
   const sent = (await ledger(s.app)).filter((r) => r.method === "POST");
   assert.equal(sent.length, 1, "one submission");
@@ -259,33 +254,23 @@ test("an image request with a saved MiniMax key and a reference file is reviewed
   assert.ok(result, "generated file saved to the conversation");
   assert.equal(result.digest, sha(slide));
   assert.equal(result.bytes, slide.length);
-  await s.view.find(
-    () =>
-      s
-        .all("li")
-        .some((li) => li.textContent.includes(result.name) && li.textContent.includes("생성 결과")),
-    "generated item in the studio",
+  await until(
+    () => panel.textContent.includes(result.name) && !panel.querySelector(".generation-progress"),
+    "completed result",
   );
-  await s.view.find(
-    () => s.all("li p").some((p) => p.textContent.startsWith("A calm harbor at dawn · done")),
-    "queue shows done",
-  );
+  await until(() => panel.querySelector(".result-thumbnail img"), "thumbnail from local media");
+  assert.ok(!s.app.errors.some(([name]) => name === "media_chunk"));
+  h.w.location.hash = "connectors";
+  await until(() => view.doc.querySelector(".connector-rows details"), "connector details");
+  const details = view.doc.querySelector(".connector-rows details");
+  details.open = true;
+  assert.match(details.textContent, /커넥터 자격 설정/);
 });
 
 test("video options and a music request reach their providers and both results are kept locally", async (t) => {
   const s = await studio(t);
-  await bind(s, "minimax", "MiniMax image and video");
-  await s.choose("생성 유형", "video");
-  await s.typeInto("생성 프롬프트", "Waves rolling in");
-  await s.typeInto("영상 길이(초)", "10");
-  await s.choose("해상도", "2K");
-  const review = await approve(s);
-  assert.match(review, /video · 1:1 · 10s · 2K/);
-  await bind(s, "mureka", "Mureka music");
-  await s.choose("생성 유형", "audio");
-  await s.typeInto("생성 프롬프트", "Soft piano loop");
-  assert.ok(!s.h.byText("button", "화면 비율"));
-  await approve(s);
+  assert.match(await s.submit("short video", "minimax"), /10초 · 2K/);
+  await s.submit("song", "mureka");
   const media = await tick(s, (rows) => rows.length === 3);
   const posts = (await ledger(s.app)).filter((r) => r.method === "POST");
   assert.deepEqual(posts.map((r) => r.path).sort(), [
@@ -305,29 +290,4 @@ test("video options and a music request reach their providers and both results a
   );
   const saved = media.filter((m) => m.digest !== s.reference.digest).map((m) => m.digest);
   assert.deepEqual(saved.sort(), [sha(clip), sha(tune)].sort());
-});
-
-test("an engine registered on the user's own server appears with its own choices and needs no key", async (t) => {
-  const s = await studio(t);
-  const { workflow } = JSON.parse(
-    await readFile("src-tauri/declarations/generation-examples.json", "utf8"),
-  );
-  await s.app.backend.invoke("artifact_library", {
-    request: {
-      op: "install",
-      origin: "local:engine",
-      context: { organization: "personal" },
-      bundle: { manifest: workflow, files: {} },
-    },
-  });
-  s.view.emit("t2e:jobs");
-  await pause(50);
-  await s.choose("생성 서비스", workflow.name);
-  await s.view.find(() => !s.h.byText("button", "커넥터 자격 설정"), "no key is asked");
-  await s.typeInto("생성 프롬프트", "A quiet lake");
-  assert.ok(!s.all("label").some((el) => el.textContent.startsWith("영상 길이")));
-  assert.ok(!s.all("label").some((el) => el.textContent.startsWith("참조")));
-  const review = await approve(s);
-  assert.match(review, /^생성 요청 검토/);
-  assert.match(review, /My workflow server · saved-workflow/);
 });

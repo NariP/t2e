@@ -213,6 +213,19 @@ pub fn review(root: &Path, ticket: &str) -> Result<Value> {
     if let (Value::Object(card), Value::Object(state)) = (&mut card, outcome(&row, false)) {
         card.extend(state);
     }
+    if row.kind == "creative.generate" && card["state"] == "pending" {
+        let payload: Value = serde_json::from_str(&row.payload).map_err(error)?;
+        if !payload["key"].is_null()
+            && crate::storage::creative::check_draft(
+                &crate::profile::ProfileRoot(root.to_owned()),
+                payload["org"].as_str().unwrap_or_default(),
+                payload["job"].as_str().unwrap_or_default(),
+            )
+            .is_err()
+        {
+            card["generationKey"] = payload["key"].clone();
+        }
+    }
     Ok(card)
 }
 

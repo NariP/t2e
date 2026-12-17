@@ -61,9 +61,9 @@ export const ConnectorPanel = deferred<
 export const ProviderPanel = deferred<
   React.ComponentProps<typeof import("@/components/provider-panel")["ProviderPanel"]>
 >(() => import("@/components/provider-panel").then((m) => ({ default: m.ProviderPanel })));
-export const CreativePanel = deferred<
-  React.ComponentProps<typeof import("@/components/provider-panel")["CreativePanel"]>
->(() => import("@/components/provider-panel").then((m) => ({ default: m.CreativePanel })));
+export const GenerationPanel = deferred<
+  React.ComponentProps<typeof import("@/features/creative/Studio")["GenerationPanel"]>
+>(() => import("@/features/creative/Studio").then((m) => ({ default: m.GenerationPanel })));
 export const CodeViewPanel = deferred<
   React.ComponentProps<typeof import("@/components/code-view/panel")["CodeViewPanel"]>
 >(() => import("@/components/code-view/panel").then((m) => ({ default: m.CodeViewPanel })));

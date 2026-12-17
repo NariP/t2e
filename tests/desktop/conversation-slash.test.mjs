@@ -38,7 +38,7 @@ const panels = {
   settings: "설정",
   todo: "할 일",
   journal: "일지",
-  create: "생성 요청",
+  create: "생성 현황",
   insights: "인사이트",
   board: "협업 보드",
 };
