@@ -42,9 +42,7 @@ pub(crate) fn with_file_types(list: &mut Value) {
         }
     }
 }
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 
 const RESTART_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS restart_resumes(request TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS restart_resume_links(target TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);";
@@ -163,6 +161,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     crate::storage::media::setup(db)?;
     db.execute_batch(crate::external_logs::SCHEMA)
         .map_err(error)?;
+    super::tools::approval::install(db)?;
     db.execute_batch(super::tools::projects::folders::SCHEMA)
         .map_err(error)?;
     db.execute_batch(super::scratch::SCHEMA).map_err(error)?;

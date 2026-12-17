@@ -1,5 +1,7 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
@@ -125,15 +127,11 @@ function LimitCard({ provider }: { provider: Provider }) {
           disabled={!nativeWorkspace || busy}
           onClick={() => void refresh()}
         >
-          <RefreshCw size={15} className={busy ? "quota-refreshing" : undefined} />
+          <RefreshCw className={busy ? "quota-refreshing" : undefined} />
         </Button>
       </header>
       <p className="subscription-account-note">{accountText}</p>
-      {error && (
-        <p className="subscription-error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <div className="quota-buckets">
         {buckets.map(([key, b]) => {
           const label = b.limitName || key;
@@ -159,7 +157,7 @@ function LimitCard({ provider }: { provider: Provider }) {
                       <span>{used.toFixed(0)}% 사용</span>
                       <span>
                         {typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt)
-                          ? `${new Date(w.resetsAt * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} 초기화`
+                          ? `${formatDateTime(w.resetsAt * 1000, { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} 초기화`
                           : "초기화 시각 미제공"}
                       </span>
                     </div>

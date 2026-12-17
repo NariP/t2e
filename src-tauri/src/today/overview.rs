@@ -3,9 +3,7 @@ use crate::{profile::ProfileRoot, workspace::model::database};
 use rusqlite::params;
 use serde_json::{json, Value};
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl ToString) -> String {
-    e.to_string()
-}
+use crate::err;
 pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
     localized_summary(root, org, true)
 }

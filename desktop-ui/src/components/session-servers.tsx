@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { useWorkspacePart } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
@@ -129,11 +130,7 @@ export function SessionServers({
             </div>
           );
         })}
-        {error && (
-          <span role="alert" data-inline="small">
-            {error}
-          </span>
-        )}
+        <ErrorLine>{error}</ErrorLine>
       </div>
     </details>
   );

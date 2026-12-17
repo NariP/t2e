@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { ChromeImport } from "@/features/browser/ChromeImport";
 import { publishBrowserTabs } from "@/features/browser/open-tabs";
 import { attempt, attemptSync } from "@/lib/attempt";
@@ -391,16 +392,16 @@ export function BrowserWorkspace({
             </Pressable>
             <Button
               variant="ghost"
-              size="icon-xs"
+              size="icon"
               aria-label={`${tab.title} 탭 닫기`}
               onClick={() => closeTab(tab.id)}
             >
-              <X size={14} />
+              <X />
             </Button>
           </div>
         ))}
         <Button variant="ghost" size="icon-sm" aria-label="새 탭" onClick={() => openTab(org)}>
-          <Plus size={18} />
+          <Plus />
         </Button>
       </div>
       <div className="browser-toolbar" ref={toolbar}>
@@ -411,7 +412,7 @@ export function BrowserWorkspace({
           disabled={!nativeWorkspace || !hasUrl}
           onClick={() => void act("back")}
         >
-          <ArrowLeft size={17} />
+          <ArrowLeft />
         </Button>
         <Button
           variant="ghost"
@@ -420,7 +421,7 @@ export function BrowserWorkspace({
           disabled={!nativeWorkspace || !hasUrl}
           onClick={() => void act("forward")}
         >
-          <ArrowRight size={17} />
+          <ArrowRight />
         </Button>
         <Button
           variant="ghost"
@@ -429,7 +430,7 @@ export function BrowserWorkspace({
           disabled={!nativeWorkspace || !hasUrl}
           onClick={() => void act("reload")}
         >
-          <RotateCw size={16} />
+          <RotateCw />
         </Button>
         <form
           onSubmit={(e) => {
@@ -483,7 +484,7 @@ export function BrowserWorkspace({
             disabled={!hasUrl}
             onClick={() => setSavedLoginOpen(true)}
           >
-            <KeyRound size={17} />
+            <KeyRound />
           </Button>
         )}
         {nativeWorkspace && (
@@ -495,7 +496,7 @@ export function BrowserWorkspace({
             disabled={!hasUrl}
             onClick={() => setFormOpen(true)}
           >
-            <UserRoundPen size={17} />
+            <UserRoundPen />
           </Button>
         )}
         {nativeWorkspace && (
@@ -506,7 +507,7 @@ export function BrowserWorkspace({
             title="Chrome 프로필 연결"
             onClick={() => setImportOpen(true)}
           >
-            <Download size={17} />
+            <Download />
           </Button>
         )}
         <Button
@@ -517,14 +518,10 @@ export function BrowserWorkspace({
           disabled={!nativeWorkspace || !hasUrl}
           onClick={() => void act("external", selectedUrl)}
         >
-          <ArrowUpRight size={17} />
+          <ArrowUpRight />
         </Button>
       </div>
-      {error && (
-        <p role="alert" className="browser-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <div className="browser-host" ref={host}>
         {(!hasUrl || !nativeWorkspace) && (
           <div className="browser-start">

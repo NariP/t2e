@@ -20,9 +20,7 @@ pub struct Request {
     codex_model: Option<String>,
 }
 
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 
 fn snapshot(root: &Path, thread: &str, paths: &[String]) -> Result<String, String> {
     if paths.is_empty() || paths.len() > 32 {

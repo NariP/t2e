@@ -10,9 +10,7 @@ use std::{
 };
 use tauri::State;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 #[tauri::command(async)]
 pub fn project_artifacts(
@@ -101,13 +99,44 @@ fn conversation_folders(
                 .to_owned()]);
         }
     }
-    Ok(running
+    let mut folders: Vec<PathBuf> = running
         .into_iter()
         .chain(source)
         .map(PathBuf::from)
         .chain([home])
         .chain(crate::workspace::scratch::folder(root, thread).ok())
-        .collect())
+        .collect();
+    folders.extend(delegated_folders(&db, space, thread)?);
+    Ok(folders)
+}
+fn delegated_folders(db: &rusqlite::Connection, space: &str, thread: &str) -> Result<Vec<PathBuf>> {
+    let mut stmt = db
+        .prepare(
+            "SELECT k.child,s.path FROM tasks k JOIN threads t ON t.id=k.child JOIN spaces s ON s.id=t.space
+             WHERE k.parent=?1 AND s.connected=1 AND s.path IS NOT NULL AND s.org=(SELECT org FROM spaces WHERE id=?2)
+             ORDER BY k.rowid DESC LIMIT 40",
+        )
+        .map_err(err)?;
+    let rows = stmt
+        .query_map(params![thread, space], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut folders: Vec<PathBuf> = vec![];
+    for (child, source) in rows {
+        let running =
+            crate::organizations::project_git::run_directory(db, &child, Some(source.clone()))
+                .ok()
+                .flatten();
+        for folder in running.into_iter().chain([source]).map(PathBuf::from) {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+    }
+    Ok(folders)
 }
 pub(crate) fn conversation_media(
     root: &Path,
@@ -121,9 +150,9 @@ pub(crate) fn conversation_media(
         None => vec![project_folder(root, space)?],
     };
     let requested = requested.as_path();
-    let (folder, relative) = folders
+    let places: Vec<(PathBuf, &Path)> = folders
         .iter()
-        .find_map(|folder| {
+        .filter_map(|folder| {
             let real = folder.canonicalize().ok()?;
             let relative = if requested.is_absolute() {
                 requested
@@ -135,6 +164,11 @@ pub(crate) fn conversation_media(
             };
             Some((real, relative))
         })
+        .collect();
+    let (folder, relative) = places
+        .iter()
+        .find(|(folder, relative)| folder.join(relative).exists())
+        .or(places.first())
         .ok_or("이 대화의 폴더 밖에 있는 파일입니다.")?;
     let inside = relative
         .components()
@@ -142,14 +176,14 @@ pub(crate) fn conversation_media(
     if inside && !folder.join(relative).exists() {
         return Err("파일이 지워졌어요.".into());
     }
-    let item = outputs::describe(&folder, relative)?;
+    let item = outputs::describe(folder, relative)?;
     let mime = media::mime(&item.name).filter(|_| item.kind != "document");
     let Some(mime) = mime.filter(|_| item.bytes <= 64 * 1024 * 1024) else {
         return Err("이 파일은 Finder에서 열어 주세요.".into());
     };
     let mut bytes = Vec::with_capacity(item.bytes as usize);
     for i in 0..item.bytes.div_ceil(media::CHUNK as u64) {
-        bytes.extend(outputs::read_chunk(&folder, &item, i)?);
+        bytes.extend(outputs::read_chunk(folder, &item, i)?);
     }
     Ok((bytes, mime))
 }

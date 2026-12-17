@@ -279,7 +279,6 @@ fn prepare_update(
     request: &Request,
     resuming: bool,
 ) -> Result<ContextUpdate, String> {
-    use sha2::{Digest, Sha256};
     let runner = name(request.runner);
     let open = open_threads(db, request)?;
     let mut update = ContextUpdate {
@@ -305,7 +304,7 @@ fn prepare_update(
     let mut parts = vec![];
     for (section, text) in request.agent.memory.iter().chain(std::iter::once(&open)) {
         let text = text.trim();
-        let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
+        let digest = crate::sha256_hex(text.as_bytes());
         let before = known.get(*section);
         if before == Some(&digest) || (before.is_none() && text.is_empty()) {
             continue;
@@ -524,6 +523,13 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
     };
     let questions = event["questions"].as_array().cloned().unwrap_or_default();
     let question = event["kind"] == "question";
+    let presentation = event.get("presentation").filter(|p| {
+        event["kind"] == "permission"
+            && p["title"].is_string()
+            && p["reason"].is_string()
+            && p["targets"].is_array()
+            && p["blocks"].is_array()
+    });
     let (prompt, choices) = if question {
         let text = questions
             .iter()
@@ -543,8 +549,13 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
         };
         (text, choices)
     } else {
-        let title = event["title"].as_str().unwrap_or("Approval");
-        let details = event["details"].as_str().unwrap_or("");
+        let title = presentation.unwrap_or(event)["title"]
+            .as_str()
+            .unwrap_or("Approval");
+        let details = presentation
+            .map_or(&event["details"], |p| &p["reason"])
+            .as_str()
+            .unwrap_or("");
         (
             format!("{title}\n{details}"),
             vec!["approve".into(), "deny".into()],
@@ -556,12 +567,15 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
     } else {
         prompt
     };
-    let options = match event["operation"].as_str() {
+    let mut options = match event["operation"].as_str() {
         Some(op @ ("read" | "create" | "update" | "delete")) if !question => {
             json!({"operation": op})
         }
         _ => json!({}),
     };
+    if let Some(card) = presentation {
+        options["presentation"] = card.clone();
+    }
     db.execute("INSERT OR IGNORE INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?)",params![id,request.thread,format!("live:{id}"),request.request,if question {"question"} else {"approval"},prompt,json!(choices).to_string(),options.to_string()]).map_err(|e| e.to_string())?;
     db.execute(
         "INSERT OR IGNORE INTO live_decisions(decision,thread,questions) VALUES(?,?,?)",

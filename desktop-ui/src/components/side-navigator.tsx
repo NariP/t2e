@@ -42,7 +42,7 @@ export function SideNavigator({
           aria-label={collapsed ? `${title} 목록 펼치기` : `${title} 목록 접기`}
           onClick={() => setSaved(String(!collapsed))}
         >
-          {collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
+          {collapsed ? <ChevronsRight /> : <ChevronsLeft />}
         </Button>
       </header>
       <div id={contentId} className="project-nav-content" inert={collapsed} aria-hidden={collapsed}>

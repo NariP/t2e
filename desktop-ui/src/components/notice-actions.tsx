@@ -54,11 +54,11 @@ export function NoticeActions({
             <Button
               asChild
               variant="outline"
-              size={showOriginalLabel ? "default" : "icon"}
+              size={showOriginalLabel ? "default" : "icon-xs"}
               aria-label="원문 보기"
             >
               <a href={original} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
-                <ExternalLink size={16} />
+                <ExternalLink />
                 {showOriginalLabel && "원문 보기"}
               </a>
             </Button>
@@ -69,19 +69,19 @@ export function NoticeActions({
             <Hint label={readLabel}>
               <Button
                 variant="outline"
-                size="icon"
+                size="icon-xs"
                 aria-label={readLabel}
                 aria-pressed={n.read}
                 disabled={busy}
                 onClick={() => onMark({ read: !n.read })}
               >
-                {n.read ? <MailOpen size={16} /> : <Mail size={16} />}
+                {n.read ? <MailOpen /> : <Mail />}
               </Button>
             </Hint>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" aria-label="알림 더보기" disabled={busy}>
-                  <MoreHorizontal size={16} />
+                <Button variant="outline" size="icon-xs" aria-label="알림 더보기" disabled={busy}>
+                  <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="notice-action-menu" align="end" sideOffset={6}>

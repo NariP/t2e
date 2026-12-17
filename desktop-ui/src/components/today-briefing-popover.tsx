@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, useInbox } from "@/lib/inbox-store";
@@ -47,7 +48,7 @@ function NoticeDrawer({ notices, readOnly }: { notices: Notice[]; readOnly: bool
             </Button>
           )}
         </header>
-        {message && <p role="alert">{message}</p>}
+        <ErrorLine>{message}</ErrorLine>
         {!notices.length && !message && <p className="muted">읽지 않은 알림이 없어요.</p>}
       </section>
       {notices.map((n) => (

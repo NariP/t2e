@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { ConversationStrip } from "@/features/creative/Progress";
 import { attemptSync, attempt as settle } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
@@ -5,12 +6,14 @@ import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage } from "@/lib/error-text";
+import { formatTime } from "@/lib/format";
 import { tagLabel, visibleIn } from "@/lib/orgs";
 import { type Provider, providerName } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/stored";
+import { useAction } from "@/lib/use-action";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
@@ -181,7 +184,7 @@ function SettingsHistory({ entries }: { entries: SettingsEntry[] }) {
       {open &&
         withKeys(entries, (s) => JSON.stringify(s)).map(({ key, item: s }) => (
           <p key={key}>
-            {new Date(s.at).toLocaleTimeString("ko-KR")} · {describeSetting(s)}
+            {formatTime(s.at)} · {describeSetting(s)}
           </p>
         ))}
     </details>
@@ -330,8 +333,7 @@ export function ProjectWorkspace({
     storePinned(pinned);
   }, [pinned]);
   const [tab, setTab] = useState<"chat" | "diff" | "memory" | "artifacts">("chat");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [dismissedPromos, setDismissedPromos] = useState<string[]>(() =>
     readStoredJson<string[]>("t2e.skill-promo-dismissed", []),
   );
@@ -371,7 +373,7 @@ export function ProjectWorkspace({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [setError]);
   const [seenSeed, setSeenSeed] = useState<WorkSeed | null | undefined>(undefined);
   const [seedDraft, setSeedDraft] = useState<{ key: string; text: string } | null>(null);
   if (seenSeed !== seed) {
@@ -558,19 +560,7 @@ export function ProjectWorkspace({
     submission.pending.length ? submission.pending : session?.messages,
   );
   async function attempt(fn: () => Promise<void>) {
-    setError("");
-    setBusy(true);
-    await settle(
-      async () => {
-        await fn();
-      },
-      (e) => {
-        setError(errorMessage(e, "대화 작업을 마치지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
-    );
+    await execute(fn, (e) => errorMessage(e, "대화 작업을 마치지 못했어요."));
   }
   const selectSession = (
     s: Pick<Session, "id" | "projectId" | "provider" | "model" | "effort">,
@@ -791,7 +781,7 @@ export function ProjectWorkspace({
                 </Pressable>
                 <Button
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon"
                   aria-label={`${s.title} 탭 닫기`}
                   onClick={() => {
                     setPinned((old) => old.filter((id) => id !== s.id));
@@ -813,7 +803,7 @@ export function ProjectWorkspace({
           </div>
         )}
 
-        {route.error && <p role="alert">{route.error}</p>}
+        <ErrorLine>{route.error}</ErrorLine>
         <div className="work-layout">
           <div className="workspace-toolbar" hidden={compact}>
             {projects.length > 0 && (
@@ -852,14 +842,14 @@ export function ProjectWorkspace({
             )}
             <Button
               variant="ghost"
+              size="icon"
               aria-label="프로젝트 연결"
-              title="프로젝트 연결"
               disabled={!nativeWorkspace}
               onClick={() => {
                 setConnecting(true);
               }}
             >
-              <FolderPlus size={16} />
+              <FolderPlus />
             </Button>
           </div>
           <details className="session-management" hidden={compact && !settingsOpen}>
@@ -1048,9 +1038,9 @@ export function ProjectWorkspace({
                       />
                       {hasDeploymentActivity(session) && <DeploymentChatCard session={session} />}
                       {session?.error && !submission.isPreviousFailure(session) && (
-                        <div className="workspace-error">
+                        <ErrorLine>
                           {errorMessage(session.error, "대화 작업을 마치지 못했어요.")}
-                        </div>
+                        </ErrorLine>
                       )}
                       <LoginCodeStatus status={session?.loginCodeStatus} />
                       {session?.approvals.map((a) => (

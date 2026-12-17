@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import {
   perWorkspace,
@@ -96,9 +97,7 @@ export function ProjectNavigator({
       (e) => {
         setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
       },
-      () => {
-        setRemovingBusy(false);
-      },
+      () => setRemovingBusy(false),
     );
   }
   const [adding, setAdding] = useState(false);
@@ -196,7 +195,7 @@ export function ProjectNavigator({
           title="프로젝트 추가"
           onClick={() => (org === "all" ? setAdding(true) : void connect(org))}
         >
-          <FolderPlus size={15} />
+          <FolderPlus />
         </Button>
       }
       after={
@@ -218,7 +217,7 @@ export function ProjectNavigator({
                   <li key={s.id}>{s.title}</li>
                 ))}
               </ul>
-              {error && <p role="alert">{error}</p>}
+              <ErrorLine>{error}</ErrorLine>
               <div className="project-remove-actions">
                 <Button variant="outline" disabled={deleting} onClick={() => setDeleteOpen(false)}>
                   취소
@@ -244,7 +243,7 @@ export function ProjectNavigator({
                 {removing?.name}을 티투이 목록에서 제거할까요? 실제 폴더와 대화 기록은 남아요. 같은
                 폴더를 다시 연결하면 복원됩니다.
               </DialogDescription>
-              {error && <p role="alert">{error}</p>}
+              <ErrorLine>{error}</ErrorLine>
               <div className="project-remove-actions">
                 <Button variant="outline" disabled={removingBusy} onClick={() => setRemoving(null)}>
                   취소
@@ -342,10 +341,10 @@ export function ProjectNavigator({
                       });
                     }}
                   >
-                    <Plus size={14} />
+                    <Plus />
                   </Button>
                   <Button
-                    variant="ghost"
+                    variant="destructive"
                     size="icon-xs"
                     aria-label={`${p.name} 프로젝트 제거`}
                     onClick={(e) => {
@@ -354,7 +353,7 @@ export function ProjectNavigator({
                       setRemoving(p);
                     }}
                   >
-                    <Unplug size={14} />
+                    <Unplug />
                   </Button>
                 </summary>
                 {(expanded[p.id] || query
@@ -399,7 +398,7 @@ export function ProjectNavigator({
             );
           })}
       </div>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <footer>
         <Button variant="ghost" size="xs" onClick={() => setArchived((v) => !v)}>
           {archived ? "활성 대화 보기" : "보관한 대화"}
@@ -411,7 +410,7 @@ export function ProjectNavigator({
           aria-label="프로젝트 연결"
           onClick={() => (org === "all" ? setAdding(true) : void connect(org))}
         >
-          <FolderPlus size={16} />
+          <FolderPlus />
         </Button>
       </footer>
     </SideNavigator>

@@ -1,8 +1,11 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { type Notice, isTodayUnread, useInbox } from "@/lib/inbox-store";
 import { type NoticeGroup, groupNotices, noticeCardDisplay } from "@/lib/notice-display";
 import { type TalkBucket, talkBucket } from "@/lib/notice-policy";
+import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useMemo, useState } from "react";
@@ -100,26 +103,19 @@ export function NoticeChatCard({
   showOriginalLabel = false,
 }: { notice: Notice; readOnly?: boolean; grouped?: boolean; showOriginalLabel?: boolean }) {
   const { refresh } = useInbox("all");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const now = useNow(60000);
   const { context, title, body, action, summaryState } = noticeCardDisplay(n);
   const bucket = talkBucket(n);
   const badge = bucket && bucket !== "low" ? talkBadges[bucket] : undefined;
   const relation = getRelation(n, context);
   async function mark(change: { read?: boolean; archived?: boolean }) {
-    setBusy(true);
-    await attempt(
+    await execute(
       async () => {
         await call("inbox_mark", { org: n.org, id: n.id, ...change });
         await refresh();
       },
-      (e) => {
-        setError(errorMessage(e, "알림을 처리하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "알림을 처리하지 못했어요."),
     );
   }
   async function open() {
@@ -133,9 +129,7 @@ export function NoticeChatCard({
     );
   }
   const parsedTimestamp = n.timestamp ? Date.parse(n.timestamp) : Number.NaN;
-  const timeTitle = Number.isFinite(parsedTimestamp)
-    ? new Date(parsedTimestamp).toLocaleString("ko-KR")
-    : undefined;
+  const timeTitle = Number.isFinite(parsedTimestamp) ? formatDateTime(parsedTimestamp) : undefined;
   return (
     <article
       className={`notice-chat-card${grouped ? " is-grouped" : ""}${n.read ? " is-read" : ""}`}
@@ -207,7 +201,7 @@ export function NoticeChatCard({
           <NoticeReply notice={n} />
         </footer>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </article>
   );
 }

@@ -1,4 +1,4 @@
-import { attempt } from "@/lib/attempt";
+import { ErrorLine } from "@/components/ui/error-line";
 import {
   AUTONOMY,
   type BotAskKind,
@@ -9,9 +9,11 @@ import {
   useBots,
 } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
+import { formatNumber } from "@/lib/format";
 import { useInbox } from "@/lib/inbox-store";
 import { OrganizationName } from "@/lib/orgs";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
+import { useAction } from "@/lib/use-action";
 import { type Project, call } from "@/lib/workspace";
 import { Pause, Play, Shuffle } from "lucide-react";
 import { useState } from "react";
@@ -393,8 +395,7 @@ export function BotSettings({
   const [ackedNoticeIds, setAckedNoticeIds] = useState<string[]>(() =>
     readStoredJson<string[]>("t2e.soul-change-acked", []),
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
   const setMemorySlot = (slot: BotMemorySlot, value: string) =>
@@ -426,9 +427,7 @@ export function BotSettings({
 
   async function run(operation: string, patch?: object) {
     if (!canExecute || busy) return;
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         await call("bot_control", {
           projectId: "",
@@ -438,12 +437,7 @@ export function BotSettings({
         refreshBots();
         if (operation === "save") onDone();
       },
-      (e) => {
-        setError(errorMessage(e, "봇 설정을 저장하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "봇 설정을 저장하지 못했어요."),
     );
   }
   const needsProject = !minimal && draft.scope.kind === "projects" && !draft.scope.ids.length;
@@ -505,7 +499,7 @@ export function BotSettings({
             <legend>
               기억 4칸
               <small className={memoryChars > 8000 ? "is-over" : ""}>
-                {memoryChars.toLocaleString()} / 8,000자
+                {formatNumber(memoryChars)} / 8,000자
               </small>
             </legend>
             {visibleSoulNotice && (
@@ -731,11 +725,7 @@ export function BotSettings({
           ))}
         </RadioGroup>
       </fieldset>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <div className="bot-actions">
         <Button disabled={!canSave}>저장</Button>
         <Button type="button" variant="outline" onClick={onDone}>

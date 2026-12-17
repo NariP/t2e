@@ -1,5 +1,7 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { agentUiCatalog, parseAgentUi, requestFromUi } from "@/lib/agent-ui-catalog";
 import { attemptSync } from "@/lib/attempt";
+import { formatNumber } from "@/lib/format";
 import { JSONUIProvider, Renderer, defineRegistry } from "@json-render/react";
 import { Children, type ReactNode, createContext, useContext, useMemo, useState } from "react";
 import { ChatLink } from "../chat-link";
@@ -47,9 +49,8 @@ function cellClass(value: unknown, align: string) {
   return `align-${rightAlign ? "right" : align}`;
 }
 function formatCell(value: unknown) {
-  if (value === undefined) return "";
-  if (typeof value === "number") return value.toLocaleString("ko-KR");
-  return String(value);
+  if (typeof value === "number") return formatNumber(value);
+  return value === undefined ? "" : String(value);
 }
 const stepStates: Record<"done" | "current" | "todo" | "failed", { label: string; mark?: string }> =
   {
@@ -369,7 +370,7 @@ export function ChatAgentUi({
       ),
     [source],
   );
-  if (!parsed.spec) return <output className="chat-block-error">{parsed.error}</output>;
+  if (!parsed.spec) return <ErrorLine>{parsed.error}</ErrorLine>;
   return (
     <AgentUiContent
       key={source}

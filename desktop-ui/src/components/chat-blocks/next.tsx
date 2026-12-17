@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { scopeProjects, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { signals } from "@/lib/signals";
@@ -165,11 +166,7 @@ function Choices({
       {[...tasks].map(([botId, ids]) => (
         <Tasks key={botId} botId={botId} ids={ids} />
       ))}
-      {error && (
-        <p role="alert" className="chat-block-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </fieldset>
   );
 }

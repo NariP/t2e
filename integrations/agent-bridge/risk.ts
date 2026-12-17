@@ -208,3 +208,124 @@ export function classifyCodexRequest(method: string,params: {command?: unknown; 
  }
  return high('확인할 수 없는 요청이에요');
 }
+
+type TargetFields = Record<string, string>;
+export type ApprovalRule = {
+  title: string;
+  targets: TargetFields;
+  tab?: boolean;
+  requiresCommand?: boolean;
+  labels?: TargetFields;
+  content?: Record<string, "command" | "message" | "code">;
+};
+const files: TargetFields = {
+  path: "파일",
+  paths: "파일",
+  file_path: "파일",
+  notebook_path: "파일",
+  grantRoot: "폴더",
+};
+const change: ApprovalRule = {
+  title: "파일 변경",
+  targets: files,
+  labels: { old_string: "변경 전", new_string: "변경 후", content: "파일 내용", diff: "변경 내용" },
+  content: { content: "code", new_string: "code", old_string: "code" },
+};
+const command: ApprovalRule = {
+  title: "터미널 명령 실행",
+  targets: { id: "터미널", cwd: "작업 폴더" },
+  content: { command: "command", text: "command", input: "command" },
+};
+const message: ApprovalRule = {
+  title: "메시지 전송",
+  targets: {
+    to: "받는 사람",
+    recipient: "받는 사람",
+    targetId: "받는 대화",
+    noticeId: "답장할 알림",
+  },
+  content: { text: "message", instruction: "message", body: "message" },
+};
+const browserActions: Record<string, ApprovalRule> = {
+  evaluate: { title: "웹페이지에서 스크립트 실행", tab: true, targets: {} },
+  execute: { title: "웹페이지에서 작업 실행", tab: true, targets: { files: "파일" } },
+  upload: { title: "웹페이지에 파일 올리기", tab: true, targets: { files: "파일" } },
+  publish: {
+    title: "웹페이지에 게시",
+    tab: true,
+    targets: {},
+    content: { expectedText: "message", text: "message", body: "message", content: "message" },
+  },
+  open: { title: "웹페이지 열기", targets: { url: "열 주소" } },
+  navigate: { title: "웹페이지 이동", tab: true, targets: { url: "이동할 주소" } },
+  close: { title: "브라우저 탭 닫기", tab: true, targets: {} },
+};
+const approvalRules: Record<string, ApprovalRule> = {
+  Bash: command,
+  commandExecution: { ...command, requiresCommand: true },
+  terminal: command,
+  background_run: { ...command, title: "백그라운드 명령 실행" },
+  Write: change,
+  Edit: change,
+  MultiEdit: change,
+  NotebookEdit: change,
+  fileChange: change,
+  settings: { title: "앱 설정 변경", targets: { "changes.key": "설정 항목" } },
+  send_session: message,
+  inbox_reply: { ...message, title: "알림에 답장" },
+  connector: {
+    title: "연결된 서비스에서 작업 실행",
+    targets: {
+      connectorId: "연결",
+      action: "작업",
+      "input.to": "받는 사람",
+      "input.recipient": "받는 사람",
+      "input.channel": "보낼 곳",
+    },
+    content: { text: "message", body: "message" },
+  },
+  git: {
+    title: "저장소 작업 실행",
+    targets: {
+      repository: "저장소",
+      cwd: "작업 폴더",
+      operation: "작업",
+      target: "대상",
+      upstream: "원격",
+    },
+  },
+  memory_save: { title: "기억 저장", targets: { title: "항목", space: "공간" } },
+  memory_delete: { title: "기억 삭제", targets: { id: "항목" } },
+  journal_delete: { title: "기록 삭제", targets: { id: "기록" } },
+  script_save: { title: "자동 실행 스크립트 저장", targets: { name: "이름" } },
+  script_run: { title: "자동 실행 스크립트 실행", targets: { name: "이름", id: "스크립트" } },
+  generate: { title: "유료 콘텐츠 생성", targets: { model: "모델", provider: "실행기" } },
+  bot_run: {
+    title: "봇에게 작업 요청",
+    targets: { projectId: "프로젝트", sessionId: "대화" },
+    content: { prompt: "message" },
+  },
+  start_project: {
+    title: "프로젝트 작업 요청",
+    targets: { name: "프로젝트", projectId: "프로젝트", path: "폴더" },
+  },
+  deployments: {
+    title: "배포 작업 실행",
+    targets: { project: "프로젝트", service: "서비스", repository: "저장소" },
+  },
+};
+export function approvalRule(tool: string, action: string): ApprovalRule | undefined {
+  if (
+    [
+      "browser_control",
+      "browser",
+      "chrome_profile",
+      "agent_browser",
+      "playwright_browser",
+    ].includes(tool)
+  ) {
+    if (Object.hasOwn(browserActions, action)) return browserActions[action];
+    return { title: "브라우저 작업 실행", targets: { action: "작업" }, tab: true };
+  }
+  return Object.hasOwn(approvalRules, tool) ? approvalRules[tool] : undefined;
+}

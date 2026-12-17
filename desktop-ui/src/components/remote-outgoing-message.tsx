@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import type { Provider } from "@/lib/providers";
 import type { PermissionMode } from "@/lib/workspace";
 import ReactMarkdown from "react-markdown";
@@ -57,11 +58,7 @@ export function RemoteOutgoingMessage({
           </ReactMarkdown>
         </div>
       </article>
-      {item.phase === "failed" && (
-        <span role="alert" data-inline="small">
-          {item.error}
-        </span>
-      )}
+      {item.phase === "failed" && <ErrorLine>{item.error}</ErrorLine>}
       {item.phase === "failed" && (
         <div>
           <Button variant="outline" size="xs" type="button" disabled={!canRetry} onClick={onRetry}>

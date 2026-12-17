@@ -1,3 +1,4 @@
+import { localDateKey as dateKey } from "./format.ts";
 export type JournalPeriod = "day" | "week" | "month";
 export type TodoStatus = "todo" | "in-progress" | "waiting" | "done";
 export type JournalEntry = {
@@ -23,8 +24,7 @@ export type JournalEntry = {
   completedAt?: string;
   completion?: { evidence: string; at: string };
 };
-export const dateKey = (value = new Date()) =>
-  `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+export { dateKey };
 export function periodRange(date: string, period: JournalPeriod) {
   const value = new Date(`${date}T12:00:00`);
   if (

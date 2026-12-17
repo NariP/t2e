@@ -44,7 +44,7 @@ function SessionAction({ row: s, onError }: { row: NavRow; onError: (text: strin
           aria-label={s.archived ? `${s.title} 보관 해제` : `${s.title} 보관`}
           onClick={() => void archiveSession(s.id, !s.archived, onError)}
         >
-          {s.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+          {s.archived ? <ArchiveRestore /> : <Archive />}
         </Button>
       );
   }

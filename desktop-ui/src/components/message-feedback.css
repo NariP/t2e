@@ -6,14 +6,11 @@
 .message-feedback-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--icon-gap);
   flex-wrap: wrap;
 }
-.message-feedback-actions > button[data-size="icon-sm"]:first-child {
-  margin-inline-start: -8px;
-}
-.message-feedback-actions button {
-  border-radius: 999px;
+.message-feedback-actions > [data-icon-button]:first-child {
+  margin-inline-start: calc(-1 * var(--icon-small-inset));
 }
 .message-feedback-popover {
   z-index: 100;
@@ -53,8 +50,4 @@
   background: var(--background);
   padding: 6px 8px;
   color: var(--foreground);
-}
-.message-feedback [role="alert"] {
-  color: var(--status-error);
-  margin-top: 4px;
 }

@@ -39,7 +39,7 @@
   gap: 8px;
   overflow-wrap: anywhere;
 }
-.notice-todo-saved svg {
+.notice-todo-saved .lucide {
   flex: none;
   margin-top: 2px;
   color: var(--status-success);
@@ -49,10 +49,6 @@
   font-size: 14px;
   line-height: 1.6;
   color: var(--muted-foreground);
-}
-.notice-todo-dialog [role="alert"] {
-  color: var(--status-error);
-  font-size: 14px;
 }
 .notice-reply-dialog {
   max-height: calc(100dvh - 40px);
@@ -78,18 +74,4 @@
   display: inline-flex;
   align-items: center;
   gap: var(--icon-label-gap-compact);
-}
-.notice-reply-label {
-  display: grid;
-  gap: 8px;
-}
-.notice-reply-label textarea {
-  width: 100%;
-  min-height: 120px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--background);
-  color: var(--foreground);
-  resize: vertical;
 }

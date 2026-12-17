@@ -11,6 +11,7 @@
   list-style: none;
 }
 .bot-tier-popover li {
+  --mark-size: 18px;
   display: grid;
   grid-template-columns: 52px 18px minmax(0, 1fr) auto;
   align-items: center;
@@ -23,12 +24,7 @@
   font-size: 12px;
   color: var(--muted-foreground);
 }
-.bot-tier-popover li .agent-mark,
-.bot-tier-popover li .agent-mark img {
-  width: 18px;
-  height: 18px;
-}
-.bot-tier-popover > button {
+.bot-tier-popover > [data-slot="button"][data-variant="link"] {
   height: auto;
   padding: 0;
   font-size: 12px;

@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { type Org, OrganizationName, organizationName, useOrganizations } from "@/lib/orgs";
 import type { Project, Session, Workspace } from "@/lib/workspace";
 import {
@@ -157,7 +158,7 @@ export function RemoteNavigation({
             disabled={busy}
             aria-label="메뉴 열기"
           >
-            <Menu size={22} />
+            <Menu />
           </Button>
         </DialogTrigger>
         <DialogDrawer className="remote-drawer">
@@ -171,7 +172,7 @@ export function RemoteNavigation({
                 className="remote-menu-icon"
                 aria-label="메뉴 닫기"
               >
-                <X size={20} />
+                <X />
               </Button>
             </DialogClose>
           </div>
@@ -258,7 +259,7 @@ export function RemoteNavigation({
               </section>
             )}
             {installError && (
-              <p role="alert">설치 창을 열 수 없어요. 페이지를 새로고침해 주세요.</p>
+              <ErrorLine>설치 창을 열 수 없어요. 페이지를 새로고침해 주세요.</ErrorLine>
             )}
           </nav>
           <footer>

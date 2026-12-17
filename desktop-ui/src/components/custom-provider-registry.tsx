@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import {
@@ -343,13 +344,13 @@ export function CustomProviderRegistry({
                   </div>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="destructive"
                     size="icon-xs"
                     aria-label={`${item.name} 삭제`}
                     disabled={busy}
                     onClick={() => handleRemove(item.id)}
                   >
-                    <Trash2 size={14} />
+                    <Trash2 />
                   </Button>
                 </div>
                 <div className="custom-provider-meta">
@@ -450,11 +451,7 @@ export function CustomProviderRegistry({
           </div>
         </div>
 
-        {error && (
-          <p role="alert" className="custom-provider-error">
-            {error}
-          </p>
-        )}
+        <ErrorLine>{error}</ErrorLine>
 
         <div className="custom-provider-submit">
           <Button type="submit" size="sm" variant="outline" disabled={busy || (native && loading)}>

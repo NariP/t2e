@@ -1,0 +1,52 @@
+.virtual-message .work-message {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 12px 0 28px;
+}
+:is(.virtual-message .work-message.user, .work-message.user[data-submitted-message]) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: fit-content;
+  max-width: min(85%, 680px);
+  margin: 8px max(0px, calc((100% - 780px) / 2)) 20px auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+:is(.virtual-message .work-message.user, .work-message.user[data-submitted-message]) > .markdown {
+  max-width: 100%;
+  padding: 12px 16px;
+  border-radius: 18px;
+  background: var(--secondary);
+}
+:is(.virtual-message .work-message.user, .work-message.user[data-submitted-message])
+  .markdown
+  > :first-child {
+  margin-top: 0;
+}
+:is(.virtual-message .work-message.user, .work-message.user[data-submitted-message])
+  .markdown
+  > :last-child {
+  margin-bottom: 0;
+}
+.virtual-message .work-message.assistant > strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.transcript-latest {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  margin: 0;
+}
+.work-transcript > .approval-card,
+.work-transcript > .workspace-error,
+.work-transcript > .error-line,
+.work-transcript .bot-task-approvals {
+  max-width: 780px;
+  margin-inline: auto;
+}

@@ -303,11 +303,7 @@ export function AddonSettingsSection() {
                     />
                   )}
                 </div>
-                {fieldError && (
-                  <p role="alert" className="text-[13px] text-destructive">
-                    {fieldError}
-                  </p>
-                )}
+                <ErrorLine>{fieldError}</ErrorLine>
               </div>
             );
           })}

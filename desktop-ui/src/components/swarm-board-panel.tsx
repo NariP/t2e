@@ -1,5 +1,5 @@
-import { attempt } from "@/lib/attempt";
 import { errorText } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { useKept } from "@/lib/kept-state";
 import {
   type Board,
@@ -9,6 +9,7 @@ import {
   p2,
   requireP2,
 } from "@/lib/p2-commands";
+import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
 import { useOrgSessionRows, useWorkspaceProjects } from "@/lib/use-workspace";
 import { CheckCheck, ClipboardList, MessagesSquare, Plus, RefreshCw, Users } from "lucide-react";
@@ -32,26 +33,18 @@ const paths = (value: string) =>
 const accessDenied = "Swarm board access denied outside its organization or repository.";
 
 function useOperation() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  function run(work: () => Promise<void>) {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    void attempt(
-      work,
-      (reason) => {
+  const { busy, error, run } = useAction<unknown>(null);
+  return {
+    busy,
+    error,
+    run: (work: () => Promise<void>) =>
+      run(work, (reason) => {
         const { text, detail } = errorText(reason);
-        if ((detail ?? text) === accessDenied) {
-          setError({ text: "현재 조직과 저장소에 속한 보드만 열 수 있어요." });
-        } else {
-          setError(reason);
-        }
-      },
-      () => setBusy(false),
-    );
-  }
-  return { busy, run, error };
+        if ((detail ?? text) === accessDenied)
+          return { text: "현재 조직과 저장소에 속한 보드만 열 수 있어요." };
+        return reason;
+      }),
+  };
 }
 
 function ArtifactPaths({ items }: { items: string[] }) {
@@ -100,7 +93,7 @@ function TaskRow({
       </small>
       {live && task.leaseUntil && (
         <small>
-          @{task.claimedBy} · {new Date(task.leaseUntil * 1000).toLocaleString("ko-KR")}까지
+          @{task.claimedBy} · {formatDateTime(task.leaseUntil * 1000)}까지
         </small>
       )}
       {done && (

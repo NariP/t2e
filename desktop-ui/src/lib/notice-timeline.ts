@@ -1,4 +1,5 @@
 import type { Notice } from "./inbox-store";
+import { rowKey } from "./live-reply.ts";
 import type { NoticeGroup } from "./notice-display";
 import type { Session } from "./workspace";
 
@@ -66,7 +67,7 @@ export function noticeTimeline(
   }
   const rows: TranscriptRow[] = [...(byMessage.get("") || [])];
   messages.forEach((message, index) => {
-    if (!message.internal) rows.push({ key: message.id, message, index });
+    if (!message.internal) rows.push({ key: rowKey(message), message, index });
     else if (lookup) {
       const handed = handedNoticeIds(message)
         .map((id) => lookup.get(id))

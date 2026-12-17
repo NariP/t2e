@@ -8,6 +8,7 @@ import {isSupersededClaudeResult} from "./claude-result.ts";
 import {ClaudeBackgroundTasks,ClaudeSubagents,backgroundCompletionPrompt} from './claude-background.ts';
 import {taggedBrowserHook} from './chrome-routing.ts';
 import {claudeContext} from './context-meter.ts';
+import {presentApproval} from './approval-presentation.ts';
 import {classifyClaudeTool} from './risk.ts';
 import {grant} from './risk.ts';
 import {contextPrompt} from "./context.ts";
@@ -183,17 +184,19 @@ export async function runClaude(host: RunHost) {
         if(config.readOnly) return ["Read","Glob","Grep"].includes(tool) ? {behavior:"allow",updatedInput:args} : {behavior:"deny",message:"읽기 전용 리뷰입니다."};
         if(tool.startsWith("mcp__t2e__")) return {behavior:"allow",updatedInput:args};
         if(config.botChat && !["Read","Glob","Grep","WebSearch","WebFetch","AskUserQuestion"].includes(tool)) return {behavior:"deny",message:"봇 대화에서는 파일을 바꾸거나 명령을 실행하지 않아요. bot_run으로 프로젝트에 맡기세요."};
+        let approvalReason: string | undefined;
         if(tool!=="AskUserQuestion" && (config.permissionMode==="guarded"||config.botChat)){
           const risk=classifyClaudeTool(tool,args,config.cwd,{outward:true,allowed:config.allowActions});
           if(risk.risk==="low") return {behavior:"allow",updatedInput:args};
-          args={...args};Object.defineProperty(args,"__t2eReason",{value:risk.reason,enumerable:false});Object.defineProperty(args,"__t2eAsk",{value:risk.ask,enumerable:false});
+          approvalReason=risk.reason;
+          args={...args};Object.defineProperty(args,"__t2eAsk",{value:risk.ask,enumerable:false});
         }
         if (options.signal.aborted)
           return { behavior: "deny", message: "작업이 중단되었습니다." };
         const answer = await ask(
           tool === "AskUserQuestion" ? "question" : "permission",
           tool,
-          args.__t2eReason ? JSON.stringify({reason:args.__t2eReason,input:args}, null, 2) : JSON.stringify(args, null, 2),
+          tool==="AskUserQuestion" ? undefined : presentApproval(tool,args,{reason:approvalReason,cwd:config.cwd}),
           tool === "AskUserQuestion" ? args.questions as unknown[] : undefined,
         );
         if (answer.allow) grant(args.__t2eAsk as string | undefined);

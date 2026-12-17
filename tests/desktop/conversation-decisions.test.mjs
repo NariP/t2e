@@ -180,3 +180,36 @@ test("a multi-question card shows each question header and options, requires all
   const after = await ask(app, { kind: "pendingDecisions", thread });
   assert.equal(after.length, 0);
 });
+
+test("a stored approval shows the real target and reason before revealing unescaped code", async (t) => {
+  const app = await conversationApp(t);
+  const { id: space } = await projectWith(app);
+  const { id: thread } = await act(app, { kind: "newThread", space, title: "Approval example" });
+  const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
+  const presentation = {
+    title: "웹페이지에서 스크립트 실행",
+    reason: "페이지 내용을 변경할 수 있어요.",
+    description: "Other site",
+    targets: [{ label: "사이트", value: "actual.test" }],
+    expanded: false,
+    blocks: [{ kind: "code", label: "실행할 코드", body: "const x = 1;\nx + 2" }],
+  };
+  db.prepare(
+    "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('structured',?,'source','turn','approval','Legacy','[]',?)",
+  ).run(thread, JSON.stringify({ presentation }));
+  db.close();
+  const view = await app.restart();
+  const ui = dom(view);
+  await ui.openProjects();
+  await ui.openSession("Approval example");
+  const card = await until(() => view.doc.querySelector(".approval-card"), "stored approval");
+  assert.equal(card.querySelector("strong").textContent, presentation.title);
+  assert.ok(card.textContent.includes("actual.test"));
+  assert.ok(card.textContent.includes(presentation.reason));
+  assert.ok(card.textContent.includes("에이전트 설명"));
+  const detail = card.querySelector("details");
+  assert.equal(detail.open, false);
+  assert.match(detail.querySelector("summary").textContent, /실행할 코드 2줄/);
+  detail.querySelector("summary").click();
+  assert.equal(detail.querySelector("pre").textContent, presentation.blocks[0].body);
+});

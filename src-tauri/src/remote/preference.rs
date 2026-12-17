@@ -1,8 +1,6 @@
 use rusqlite::{params, Connection};
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 pub(super) fn read(db: &Connection) -> Result<(bool, Option<String>)> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS remote_preference(id INTEGER PRIMARY KEY CHECK(id=1),restore INTEGER NOT NULL,error TEXT);INSERT OR IGNORE INTO remote_preference VALUES(1,0,NULL)").map_err(err)?;
     db.query_row(

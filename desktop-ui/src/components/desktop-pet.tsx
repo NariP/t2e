@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
@@ -228,11 +229,7 @@ export function DesktopPet() {
       <Pressable className="pet-caption" onClick={() => open()}>
         {working ? `${working}개 작업 중` : "티이"}
       </Pressable>
-      {error && (
-        <span role="alert" data-inline="small">
-          {error}
-        </span>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

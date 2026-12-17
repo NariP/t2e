@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ask,
   conversationApp,
   dom,
   pause,
@@ -81,4 +82,40 @@ test("a sent message appears once: its placeholder leaves when the conversation 
   await until(async () => (await runs(app)).some((row) => row.text === "Queued note"), "sent");
   await settled("Queued note", 1);
   assert.deepEqual(problems(app), []);
+});
+
+test("a reply keeps its bubble from the first streamed word to the saved answer, and thumbnails wait for the end", async (t) => {
+  const app = await conversationApp(t);
+  await projectWith(app);
+  const view = await app.restart();
+  const ui = dom(view);
+  await ui.openProjects();
+  await ui.click("sample-app");
+  await ui.send("Fixture long run: film");
+  await ui.button("작업 중단");
+  const [session] = (await ask(app, { kind: "rendererIndex" })).sessions;
+  const stream = (sequence, text, done = false) =>
+    view.emit("t2e:renderer-reply", {
+      sessionId: session.id,
+      runId: session.runId,
+      updatedAt: new Date().toISOString(),
+      sequence,
+      text,
+      reset: false,
+      done,
+    });
+  const answers = () => ui.all('.work-transcript article[aria-label$="답변"]');
+  stream(1, "Writing the answer `out/cut.png` ");
+  await until(() => answers().length === 1, "streamed reply");
+  const [bubble] = answers();
+  await until(() => bubble.textContent.includes("out/cut.png"), "streamed text");
+  assert.equal(ui.all(".media-gallery").length, 0);
+  stream(2, "", true);
+  for (let i = 0; i < 10; i++) {
+    await pause(20);
+    assert.equal(answers()[0], bubble, "the draft stays until the saved answer arrives");
+  }
+  await release(app);
+  await until(() => bubble.textContent.includes("Long run finished"), "saved answer");
+  assert.deepEqual(answers(), [bubble]);
 });

@@ -24,9 +24,7 @@ pub enum Request {
         addon: String,
     },
 }
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 fn entry(root: &ProfileRoot, org: &str, id: &str) -> Result<Value> {
     artifacts::handle(
         &root.0,

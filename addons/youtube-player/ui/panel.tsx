@@ -1,5 +1,6 @@
 import { type BrowserSeed, BrowserWorkspace } from "@/components/browser-workspace";
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Item, MenuButton } from "@/components/ui/rows";
 import { Select } from "@/components/ui/select";
@@ -89,7 +90,6 @@ const nextRepeat: Record<PanelPrefs["repeat"], PanelPrefs["repeat"]> = {
   all: "one",
   one: "off",
 };
-
 function playbackLabel(player: Playback) {
   if (player.ended) return "재생 완료";
   return player.paused ? "일시정지" : "재생 중";
@@ -1051,7 +1051,7 @@ function YoutubePanelBody({
             </section>
           </div>
         )}
-        {active && (error || player.error) && <p role="alert">{error || player.error}</p>}
+        {active && (error || player.error) && <ErrorLine>{error || player.error}</ErrorLine>}
       </div>
     </div>
   );

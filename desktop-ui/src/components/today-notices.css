@@ -85,14 +85,10 @@
   margin-top: 18px;
 }
 .notice-chat-card footer a,
-.notice-chat-card footer button {
+.notice-chat-card footer [data-slot="button"] {
   gap: 6px;
   min-height: 36px;
   font-size: 13px;
-}
-.notice-chat-card [role="alert"] {
-  font-size: 13px;
-  color: var(--status-error);
 }
 
 .notice-chat-time {
@@ -205,4 +201,15 @@
 .notice-learned {
   font-size: 12px;
   color: var(--muted-foreground);
+}
+
+@media (min-width: 701px) {
+  .compact-shell.icon-rail .nav-item > .important-notice-badge {
+    top: -1px;
+    right: -1px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 2px;
+    font-size: 9px;
+  }
 }

@@ -1,9 +1,10 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
+import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { attempt } from "../attempt";
 type Link = { id: string; url: string; minutes: number };
 const shareLabels = {
   page: { ko: "로컬 페이지 스냅숏 공유", en: "Share local page snapshot" },
@@ -89,11 +90,7 @@ export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: 
           </Button>
         </p>
       )}
-      {notice && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {notice}
-        </p>
-      )}
+      <ErrorLine>{notice}</ErrorLine>
     </div>
   );
 }

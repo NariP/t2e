@@ -10,6 +10,7 @@ export function MenuButton({
   return (
     <button
       data-slot="menu-button"
+      title={props["aria-label"]}
       data-size={size}
       data-active={active || undefined}
       className={cls("ui-menu-button", className)}

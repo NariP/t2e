@@ -1,7 +1,8 @@
-import { attempt } from "@/lib/attempt";
+import { ErrorLine } from "@/components/ui/error-line";
 import { useWorkspacePart } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { useProjectMemories } from "@/lib/project-memories";
+import { useAction } from "@/lib/use-action";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { type Memory, call, remoteWorkspace } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,7 +21,6 @@ export function ProjectContextPanel({
   const memoryRevision = useWorkspacePart((data) => data.memoryRevision);
   const project = projects.find((p) => p.id === projectId);
   const [diff, setDiff] = useState<Diff | null>(null);
-  const [error, setError] = useState("");
   const [memoryVersion, setMemoryVersion] = useState(0);
   const memories = useProjectMemories(
     projectId,
@@ -29,7 +29,7 @@ export function ProjectContextPanel({
   );
   const [draft, setDraft] = useState<Partial<Memory> | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const seqRef = useRef(0);
   const loadKey = `${kind}\n${projectId}`;
   const [shownKey, setShownKey] = useState(loadKey);
@@ -51,7 +51,7 @@ export function ProjectContextPanel({
             setError(errorMessage(e, "프로젝트 기억을 불러오지 못했어요."));
         });
     },
-    [kind, projectId],
+    [setError, kind, projectId],
   );
   useEffect(() => {
     void loadDiff();
@@ -61,9 +61,7 @@ export function ProjectContextPanel({
   }, [loadDiff]);
   async function edit(remove = false) {
     if (!canEdit) return;
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         if (remove) await call("delete_project_memory", { projectId, memoryId: deleting });
         else
@@ -78,12 +76,7 @@ export function ProjectContextPanel({
         setDeleting(null);
         setMemoryVersion((v) => v + 1);
       },
-      (e) => {
-        setError(errorMessage(e, "프로젝트 기억을 저장하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "프로젝트 기억을 저장하지 못했어요."),
     );
   }
   if (!project)
@@ -97,7 +90,7 @@ export function ProjectContextPanel({
     <div className="tool-pane">
       <h2>{kind === "changes" ? "변경 파일" : "프로젝트 메모리"}</h2>
       <p>{project.name}</p>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {kind === "changes" ? (
         <>
           <p>현재 폴더의 변경 사항입니다. 작업 전 변경도 포함돼요.</p>

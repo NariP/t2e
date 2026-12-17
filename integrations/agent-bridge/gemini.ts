@@ -7,7 +7,7 @@ const run = promisify(execFile);
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 interface AgyUsage { input_tokens?: number; output_tokens?: number; cache_read_tokens?: number; thinking_tokens?: number }
 interface AgyResult { status?: string; response?: string; error?: string; usage?: AgyUsage }
-export interface GeminiState { model?: string | null; effort?: string | null; step?: unknown; id?: string; text?: string; result?: AgyResult; context?: {usedTokens: number | null; windowTokens: null; source: string} }
+export interface GeminiState { model?: string | null; effort?: string | null; step?: unknown; id?: string; text?: string; replied?: boolean; result?: AgyResult; context?: {usedTokens: number | null; windowTokens: null; source: string} }
 export interface GeminiModel { id: string; name: string; efforts: string[]; description: string }
 export interface UsageRow { group: string; window: string; remainingPercent: number; resetsAt: string | null }
 interface LimitWindow { usedPercent: number; windowDurationMins: number; resetsAt: number | null }
@@ -46,7 +46,7 @@ export function geminiEvents(line: string, state: GeminiState): BridgeEvent[] {
       const key = s.step_index;
       if (state.step !== key) { state.step = key; state.id = randomUUID(); state.text = ''; }
       state.text = (state.text ?? '') + s.text_delta;
-      if (state.text.trim()) out.push({type: 'message', id: state.id, text: state.text});
+      if (state.text.trim()) { state.replied = true; out.push({type: 'message', id: state.id, text: state.text}); }
     } else if (s.step_type === 'tool' && s.state === 'ACTIVE') {
       const p = s.tool_info?.parameters || {};
       out.push({type: 'activity', text: s.tool_name || s.tool_info?.name || '도구', detail: JSON.stringify(p.CommandLine ? {command: p.CommandLine} : p).slice(0, 2000)});
@@ -58,7 +58,7 @@ export function geminiEvents(line: string, state: GeminiState): BridgeEvent[] {
     const r = e.result || {};
     state.result = r;
     if (r.usage) out.push({type: 'usage', data: {...usage(r.usage), context: state.context ?? {usedTokens: null, windowTokens: null, source: 'last-request'}}});
-    if (r.status === 'SUCCESS' && r.response) out.push({type: 'result', text: r.response});
+    if (r.status === 'SUCCESS' && r.response && !state.replied) out.push({type: 'result', text: r.response});
   }
   return out;
 }

@@ -2,7 +2,6 @@ use super::*;
 use crate::runners::RunnerAdapter;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -87,10 +86,7 @@ struct TurnState {
 }
 impl TurnState {
     fn observe(&mut self, fallback: Option<&str>) {
-        let key = self
-            .key
-            .clone()
-            .or_else(|| fallback.map(|id| format!("{:x}", Sha256::digest(id))));
+        let key = self.key.clone().or_else(|| fallback.map(crate::sha256_hex));
         if key.is_none() || key != self.last {
             self.number += 1;
             self.last = key;
@@ -196,9 +192,8 @@ pub(crate) fn codex(
             return Ok(());
         }
         Some("turn_context") => {
-            c.turns.entry(c.session.clone()).or_default().key = payload["turn_id"]
-                .as_str()
-                .map(|id| format!("{:x}", Sha256::digest(id)));
+            c.turns.entry(c.session.clone()).or_default().key =
+                payload["turn_id"].as_str().map(crate::sha256_hex);
             if let Some(id) = payload["model"].as_str() {
                 c.model = id.into()
             };
@@ -400,10 +395,7 @@ fn scan_roots(
                 continue;
             }
             scanned.checked += 1;
-            let key = format!(
-                "{:x}",
-                Sha256::digest(e.path().as_os_str().as_encoded_bytes())
-            );
+            let key = crate::sha256_hex(e.path().as_os_str().as_encoded_bytes());
             let stamp = format!("{}:{}:{}:turns", meta.ino(), meta.len(), mtime.as_nanos());
             let prior: Option<(String, String)> = db
                 .query_row(

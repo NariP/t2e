@@ -106,7 +106,7 @@ export function ProviderProfileSelect({
         <Button
           type="button"
           variant="ghost"
-          size="xs"
+          size="icon"
           className="provider-profile-trigger"
           aria-label={`${label}: ${name}`}
           aria-description={shown?.label}

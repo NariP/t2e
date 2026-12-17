@@ -1,7 +1,9 @@
-import { attempt } from "@/lib/attempt";
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { useHostEvent } from "@/lib/host-events";
 import type { Provider } from "@/lib/providers";
+import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
 import { useOrgSessionRows, useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace, poll } from "@/lib/workspace";
@@ -134,8 +136,7 @@ export function RoutinesPanel({
   );
   const [items, setItems] = useState<Routine[]>([]);
   const [draft, setDraft] = useState<Routine | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const refresh = () => poll<Routine[]>("list_routines").then(setItems);
@@ -169,7 +170,7 @@ export function RoutinesPanel({
   useEffect(() => {
     if (nativeWorkspace)
       void refreshNow().catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")));
-  }, []);
+  }, [setError]);
   useHostEvent(["t2e:routines", "t2e:routine-error", "t2e:jobs"], () => {
     void refreshNow().catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")));
   });
@@ -179,20 +180,13 @@ export function RoutinesPanel({
   };
   async function save() {
     if (!draft) return;
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         await call("save_routine", { item: draft });
         await refresh();
         setDraft(null);
       },
-      (e) => {
-        setError(errorMessage(e, "루틴을 바꾸지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "루틴을 바꾸지 못했어요."),
     );
   }
   return (
@@ -227,11 +221,7 @@ export function RoutinesPanel({
         Mac 앱이 켜져 있을 때 실행합니다. 잠든 동안 놓친 예약은 깨어난 뒤 한 번 실행하고, 기존
         대화를 선택하면 그 대화에서 이어서 실행하고, 작업 중이면 대기열에 넣어요.
       </p>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <div className="tool-controls routine-filters">
         <Input
           aria-label="루틴 검색"
@@ -491,7 +481,7 @@ export function RoutinesPanel({
                   `${items.find((item) => item.id === r.afterRoutine)?.name || "선행 루틴"} · ${({ success: "성공 후", failure: "실패·중단 후", always: "종료 후" } as Record<string, string>)[r.afterStatus || "success"]}`
                 ) : (
                   <>
-                    {new Date(r.nextRun).toLocaleString("ko-KR")} ·{" "}
+                    {formatDateTime(r.nextRun)} ·{" "}
                     {
                       (
                         {

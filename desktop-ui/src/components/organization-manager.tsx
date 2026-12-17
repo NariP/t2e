@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { nativeWorkspace } from "@/lib/workspace";
 import { type FormEvent, useRef, useState } from "react";
@@ -82,7 +83,7 @@ function Editor({ row, close }: { row: Organization | null; close: () => void })
               />
             </label>
           )}
-          {error && <p role="alert">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" disabled={busy} onClick={close}>
               취소

@@ -1535,3 +1535,24 @@ printf '%s\n' '{{"type":"message","id":"a","text":"Finished"}}' '{{"type":"done"
         serde_json::from_slice(&fs::read(out.path().join("result")).unwrap()).unwrap();
     assert_eq!(result["result"], json!({"status":"filled"}));
 }
+
+#[test]
+fn approval_presentation_survives_the_short_prompt_limit() {
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let presentation = json!({"title":"Change file","reason":"Review","targets":[],"expanded":true,"blocks":[{"kind":"code","label":"input","body":"x".repeat(4096)}]});
+    ask(&db, &request(&f,&agent("ask"),RunnerId::Codex),&json!({"id":"preview","kind":"permission","title":"Tool","presentation":presentation,"operation":"update"})).unwrap();
+    let pending = model::query(
+        &db,
+        serde_json::from_value(json!({"kind":"pendingDecisions","thread":f.thread})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pending[0]["options"]["operation"], "update");
+    assert_eq!(
+        pending[0]["options"]["presentation"]["blocks"][0]["body"]
+            .as_str()
+            .map(str::len),
+        Some(4096)
+    );
+    assert_eq!(pending[0]["prompt"], "Change file\nReview");
+}

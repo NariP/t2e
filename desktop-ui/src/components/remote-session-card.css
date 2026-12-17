@@ -27,7 +27,7 @@
 .remote-session-card > :is(small, [data-inline="small"]) {
   color: var(--muted-foreground);
 }
-.remote-session-card > button,
+.remote-session-card > [data-slot="button"],
 .remote-session-card > a {
   justify-self: start;
 }
@@ -41,6 +41,6 @@
   flex-wrap: wrap;
   gap: 12px;
 }
-.remote-session-actions svg {
+.remote-session-actions :is(.lucide, details [role="img"]) {
   margin-top: 6px;
 }

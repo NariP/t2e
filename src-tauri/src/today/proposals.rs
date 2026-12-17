@@ -2,7 +2,6 @@ use super::{err, Result};
 use chrono::{Datelike, Days, Local, NaiveTime, TimeZone, Timelike};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 #[path = "proposal_tests.rs"]

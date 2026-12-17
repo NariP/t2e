@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { readProfileSection } from "@/features/bridge/profile";
 import { type Language, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
@@ -76,7 +77,7 @@ export function ReleaseButton() {
           })}
         </Button>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </>
   );
 }

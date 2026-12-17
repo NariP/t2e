@@ -339,7 +339,7 @@ export function ProjectDesk(route: ProjectRoute) {
                           {pane.sessionId && <CopyIdButton id={pane.sessionId} label="대화 ID" />}
                           <Button
                             variant="ghost"
-                            size="icon-xs"
+                            size="icon"
                             aria-label={`${pane.title} 패널 닫기`}
                             onClick={() =>
                               setDesk((d) =>
@@ -350,7 +350,7 @@ export function ProjectDesk(route: ProjectRoute) {
                               )
                             }
                           >
-                            <X size={12} />
+                            <X />
                           </Button>
                         </div>
                       </div>

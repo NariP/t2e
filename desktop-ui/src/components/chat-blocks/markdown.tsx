@@ -1,7 +1,9 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attemptSync } from "@/lib/attempt";
 import { blockLanguage } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
-import { mediaReference } from "@/lib/creative-media";
+import { mediaReference, writtenMedia } from "@/lib/creative-media";
+import { isLiveId } from "@/lib/live-reply";
 import { Children, Component, type ReactNode, isValidElement, useCallback, useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -19,9 +21,7 @@ class BlockBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
   render() {
     return this.state.failed ? (
-      <p className="chat-block-error" role="alert">
-        블록을 불러오지 못했어요. 대화를 다시 열어 주세요.
-      </p>
+      <ErrorLine>블록을 불러오지 못했어요. 대화를 다시 열어 주세요.</ErrorLine>
     ) : (
       this.props.children
     );
@@ -124,8 +124,15 @@ export function ChatMarkdown({
         );
       },
       code: ({ children, className }: { children?: ReactNode; className?: string }) => {
-        const ref =
-          !className && sessionId && typeof children === "string" ? fileReference(children) : null;
+        const written = !className && sessionId && typeof children === "string" ? children : "";
+        const media = writtenMedia(written, projectId, sessionId);
+        if (media)
+          return (
+            <MediaPreviewButton item={media} className="file-ref">
+              <code>{children}</code>
+            </MediaPreviewButton>
+          );
+        const ref = fileReference(written);
         return ref ? (
           <Pressable
             type="button"
@@ -169,7 +176,9 @@ export function ChatMarkdown({
       <ReactMarkdown urlTransform={linkUrl} remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>
-      {assistant && <MediaGallery text={text} projectId={projectId} sessionId={sessionId} />}
+      {assistant && !isLiveId(messageId) && (
+        <MediaGallery text={text} projectId={projectId} sessionId={sessionId} />
+      )}
     </>
   );
 }

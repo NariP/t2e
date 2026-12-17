@@ -628,6 +628,9 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         INSERT INTO messages(thread,role,body) VALUES('desktop','user','Shared conversation');
         INSERT INTO thread_run_settings(thread,request,settings) VALUES('desktop','turn','{"runner":"codex","model":"fixture","effort":null}');
         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask','desktop','turn','turn','approval','Allow?','[]','{"runner":"codex","model":"fixture","effort":null}');"#).unwrap();
+    let presentation =
+        json!({"title":"Review","reason":"Confirm","targets":[],"blocks":[],"expanded":true});
+    db.execute("UPDATE thread_decisions SET options=json_set(options,'$.presentation',json(?)) WHERE id='ask'", [presentation.to_string()]).unwrap();
     let details = json!({"request":{"details":{"desktop":null}}});
     for token in [&full, &reader] {
         let data = rpc(&router, token, "workspace_sync", details.clone(), 200).await;
@@ -639,6 +642,10 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
             "Shared conversation"
         );
         assert_eq!(data["sessions"][0]["approvals"][0]["id"], "ask");
+        assert_eq!(
+            data["sessions"][0]["approvals"][0]["presentation"],
+            presentation
+        );
         let other = json!({"request":{"details":{"today:personal":null}}});
         let other = rpc(&router, token, "workspace_sync", other, 200).await;
         assert_eq!(other["details"], json!([]));

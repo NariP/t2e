@@ -52,7 +52,7 @@
   gap: 14px;
   margin-top: 16px;
 }
-.github-inputs > button {
+.github-inputs > [data-slot="button"] {
   align-self: flex-start;
 }
 .github-actions :is(small, [data-inline="small"]) {
@@ -103,4 +103,38 @@
   align-items: center;
   gap: var(--icon-label-gap-compact);
   font-size: 12px;
+}
+
+.remote-app .github-actions {
+  min-width: 0;
+  max-width: 100%;
+}
+.remote-app .github-actions strong {
+  font-size: 14px;
+  color: var(--foreground);
+}
+.remote-app .github-actions header :is(span, [data-inline="span"]) {
+  flex: initial;
+}
+.remote-app .github-action-form input,
+.remote-app .github-inputs input,
+.remote-app .github-inputs select {
+  font-size: 16px;
+}
+@media (max-width: 520px) {
+  .remote-app .github-action-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .remote-app .github-run,
+  .remote-app .github-environment {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+.server-deployment .github-actions {
+  margin-top: 16px;
+}
+.deployment-dashboard .github-run :is(small, [data-inline="small"]) {
+  font-size: 13px;
 }

@@ -45,6 +45,7 @@ import { DeploymentChatCard, DeploymentDashboard } from "./deployment-dashboard"
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
 import { savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
+import { PhoneApprovalCard } from "./phone-approval-card";
 import { ProjectContextPanel } from "./project-context-panel";
 import { RemoteArtifacts } from "./remote-artifacts";
 import { RemoteCode } from "./remote-code";
@@ -956,60 +957,17 @@ export default function RemoteApp() {
               return (
                 <LoginCodeCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />
               );
-            const hasMissingAnswer = a.questions?.some(
-              (q) => !approvalAnswers[a.id]?.[q.id || q.question]?.trim(),
-            );
-            const canApprove = !disabled && !hasMissingAnswer;
             return (
-              <article className="tool-card" key={a.id}>
-                <h3>{a.title}</h3>
-                <pre>{a.details}</pre>
-                {a.questions?.map((q) => {
-                  const key = q.id || q.question;
-                  return (
-                    <label key={key}>
-                      {q.question}
-                      <Input
-                        value={approvalAnswers[a.id]?.[key] || ""}
-                        onChange={(e) =>
-                          setApprovalAnswers((v) => ({
-                            ...v,
-                            [a.id]: { ...v[a.id], [key]: e.target.value },
-                          }))
-                        }
-                      />
-                      {q.options?.map((o) => (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          key={o.label}
-                          onClick={() =>
-                            setApprovalAnswers((v) => ({
-                              ...v,
-                              [a.id]: { ...v[a.id], [key]: o.label },
-                            }))
-                          }
-                        >
-                          {o.label}
-                        </Button>
-                      ))}
-                    </label>
-                  );
-                })}
-                <Button
-                  disabled={!canApprove}
-                  onClick={() => void answer(true, approvalAnswers[a.id] || {})}
-                >
-                  승인·답변
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={disabled}
-                  onClick={() => void answer(false, {})}
-                >
-                  거절
-                </Button>
-              </article>
+              <PhoneApprovalCard
+                key={a.id}
+                approval={a}
+                disabled={disabled}
+                answers={approvalAnswers[a.id] || {}}
+                answer={answer}
+                onChange={(key, value) =>
+                  setApprovalAnswers((v) => ({ ...v, [a.id]: { ...v[a.id], [key]: value } }))
+                }
+              />
             );
           })}
         </RemoteTranscript>

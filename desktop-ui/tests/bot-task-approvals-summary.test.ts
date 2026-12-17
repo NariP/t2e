@@ -83,7 +83,16 @@ for (const method of ["sync", "snapshot"] as const) {
         kind: "approval",
         prompt: "검토 요청\n작업 상세",
         choices: [],
-        options: { operation: "update" },
+        options: {
+          operation: "update",
+          presentation: {
+            title: "검토 요청",
+            reason: "작업을 확인해 주세요",
+            targets: [{ label: "파일", value: "sample.txt" }],
+            blocks: [],
+            expanded: false,
+          },
+        },
       },
       {
         id: "pick",
@@ -152,6 +161,8 @@ for (const method of ["sync", "snapshot"] as const) {
     assert.match(view.doc.querySelector("#status")?.textContent, /검토 요청 — 확인해 주세요/u);
     const region = '[aria-label="task가 기다리는 확인"]';
     assert.equal(view.doc.querySelectorAll(`${region} .approval-card`).length, 2);
+    assert.equal(view.doc.querySelectorAll(`${region} .approval-preview`).length, 1);
+    assert.match(view.doc.querySelector(`${region} .approval-preview`)?.textContent, /sample\.txt/);
     decisions.shift();
     assert.equal((await read()).approvals[0]?.id, "pick");
     assert.equal(view.doc.querySelectorAll(`${region} .approval-card`).length, 1);

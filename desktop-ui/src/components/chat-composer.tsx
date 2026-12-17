@@ -1,4 +1,5 @@
 import { useAutoGrow } from "@/lib/use-auto-grow";
+import { useHeldSubmit } from "@/lib/use-held-submit";
 import type { Session } from "@/lib/workspace";
 import { ArrowUp, Plus, Square } from "lucide-react";
 import type { ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react";
@@ -31,9 +32,7 @@ type Actions = {
   busy: boolean;
   sendDisabled?: boolean;
   sendLabel: string;
-  sendSize?: number;
   stopDisabled?: boolean;
-  stopSize?: number;
   stopFill?: string;
   className?: string;
   onStop: () => void;
@@ -74,22 +73,26 @@ function SendAction({
     return (
       <Button
         type="button"
+        size="icon"
+        data-icon-primary=""
         className={actions.className}
         disabled={actions.stopDisabled}
         aria-label="작업 중단"
         onClick={actions.onStop}
       >
-        <Square size={actions.stopSize ?? 12} fill={actions.stopFill ?? "none"} />
+        <Square fill={actions.stopFill ?? "none"} />
       </Button>
     );
   return (
     <Button
       type="submit"
+      size="icon"
+      data-icon-primary=""
       className={actions.className}
       aria-label={actions.sendLabel}
       disabled={blocked || !hasDraft || actions.sendDisabled}
     >
-      <ArrowUp size={actions.sendSize ?? 17} />
+      <ArrowUp />
     </Button>
   );
 }
@@ -107,7 +110,7 @@ function ToolRow({ tools, pick }: { tools: Tools; pick: () => void }) {
           disabled={tools.attachmentDisabled}
           onClick={pick}
         >
-          <Plus size={18} />
+          <Plus />
         </Button>
       ) : (
         <ComposerTools onAttach={pick} />
@@ -158,11 +161,16 @@ export function ChatComposer({
   useAutoGrow(inputRef, draft);
   const hasDraft = !!value.trim() || attachment.files.length > 0;
   const blocked = !!readOnly || voiceActive || actions.busy || attachment.loading;
+  const holdSubmit = useHeldSubmit(actions.busy, value);
   const canDrop = !editor.editing && !ignoreDrop && !readOnly;
   function submit(form: HTMLFormElement) {
     if (voiceActive || readOnly) return;
     if (editor.editing) return void editor.save();
-    if (!hasDraft || blocked) return;
+    if (!hasDraft) return;
+    if (blocked) {
+      if (!attachment.loading) holdSubmit(form);
+      return;
+    }
     if (!actions.running && deferSend) return deferSend(form);
     onSend();
   }

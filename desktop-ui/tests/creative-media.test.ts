@@ -5,6 +5,7 @@ import {
   linkedMedia,
   mediaReference,
   uniqueMedia,
+  writtenMedia,
 } from "../src/lib/creative-media.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
 test("media references reject executable, credentialed and ambiguous URLs", () => {
@@ -89,4 +90,32 @@ test("files a bot wrote are recognized from file links and listed once under the
       kind: "video",
     },
   ]);
+});
+
+test("a media path written as code opens as media and joins the thumbnails once", () => {
+  const sheet = writtenMedia("film/out/sheet.png", "b", "thread");
+  assert.deepEqual(sheet, {
+    id: "b:film/out/sheet.png",
+    projectId: "b",
+    sessionId: "thread",
+    path: "film/out/sheet.png",
+    name: "sheet.png",
+    kind: "image",
+    mentioned: true,
+  });
+  assert.equal(writtenMedia("/work/my film/cut.mp4", "b", "thread")?.kind, "video");
+  for (const text of ["src/main.ts", "src/main.ts:12", "sheet.png", "../x/sheet.png", ""])
+    assert.equal(writtenMedia(text, "b", "thread"), null, text);
+  const text = [
+    "Saved `film/out/sheet.png` and `film/out/cut.mp4`, again `film/out/sheet.png`.",
+    "[cut](file:///work/film/out/cut.mp4) from `src/main.ts`",
+    "```sh\nopen `film/out/hidden.png`\n```",
+  ].join("\n\n");
+  assert.deepEqual(
+    linkedMedia(text, "b", "thread").map((item) => [item.path, !!item.mentioned]),
+    [
+      ["/work/film/out/cut.mp4", false],
+      ["film/out/sheet.png", true],
+    ],
+  );
 });

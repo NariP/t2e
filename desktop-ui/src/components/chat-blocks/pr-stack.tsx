@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { showInCodeView } from "@/lib/code-view";
 import { errorMessage } from "@/lib/error-text";
@@ -255,7 +256,7 @@ export function ChatPrStack({
           {used === "fix" ? "봇에게 맡겼어요." : `${used} 했어요. 결과는 아래 카드에 있어요.`}
         </output>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

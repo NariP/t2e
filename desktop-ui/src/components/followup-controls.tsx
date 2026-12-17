@@ -1,5 +1,5 @@
-import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { type Session, call } from "@/lib/workspace";
 import { ArrowUp, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -19,10 +19,11 @@ export function FollowupControls({ disabled }: { disabled: boolean }) {
               type="submit"
               size="icon-sm"
               className="followup-action followup-send"
+              data-icon-primary=""
               aria-label="다음 차례에 보내기"
               disabled={disabled}
             >
-              <ArrowUp size={18} aria-hidden="true" />
+              <ArrowUp aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent className="composer-action-tooltip" side="top" sideOffset={8}>
@@ -42,18 +43,25 @@ const HEADINGS: Record<string, string> = {
   uncertain: "전달 확인 필요",
 };
 function FollowupIconAction({
+  danger,
   label,
   disabled,
   onClick,
   children,
-}: { label: string; disabled: boolean; onClick: () => void; children: React.ReactNode }) {
+}: {
+  danger?: boolean;
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
   return (
     <TooltipProvider delayDuration={250}>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
-            variant="ghost"
-            size="icon-sm"
+            variant={danger ? "destructive" : "ghost"}
+            size="icon-xs"
             type="button"
             aria-label={label}
             disabled={disabled}
@@ -84,29 +92,20 @@ function FollowupMessage({
 }) {
   const composer = useFollowupComposerContext();
   const saved = composer?.saved[`${session.id}:${q.message.id}`];
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [deleted, setDeleted] = useState(false);
-  const [error, setError] = useState("");
   const text = saved?.before.includes(q.message.text) ? saved.text : q.message.text;
   const held = q.state === "editing";
   const pending = q.state === "pending" || held;
   const editing = composer?.messageId === q.message.id;
   const act = async (command: string, args: Record<string, unknown>) => {
     if (busy) return;
-    setBusy(true);
-    setError("");
-    return await attempt(
+    return await execute(
       async () => {
         await call(command, { sessionId: session.id, messageId: q.message.id, ...args });
         return true;
       },
-      (e) => {
-        setError(errorMessage(e, "대기 메시지를 바꾸지 못했어요."));
-        return false;
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "대기 메시지를 바꾸지 못했어요."),
     );
   };
   if (deleted) return null;
@@ -136,6 +135,7 @@ function FollowupMessage({
               type="button"
               disabled={busy}
               aria-label="대기 메시지 삭제"
+              data-danger="true"
               onClick={() =>
                 void act("delete_followup", { expected: text }).then((ok) => {
                   if (ok) setDeleted(true);
@@ -158,13 +158,8 @@ function FollowupMessage({
         </div>
         {editing && <small>입력창에서 수정 중</small>}
       </article>
-      {error && (
-        <p className="followup-error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <ErrorLine
-        className="followup-error"
         error={q.error}
         failed="메시지를 보내지 못했어요. 대화를 확인한 뒤 다시 보내 주세요."
       />
@@ -199,9 +194,10 @@ function FollowupMessage({
                 disabled={busy}
                 onClick={() => void act("retry_followup", {})}
               >
-                <RotateCw size={15} aria-hidden="true" />
+                <RotateCw aria-hidden="true" />
               </FollowupIconAction>
               <FollowupIconAction
+                danger
                 label="목록에서 삭제"
                 disabled={busy}
                 onClick={() =>
@@ -210,7 +206,7 @@ function FollowupMessage({
                   })
                 }
               >
-                <Trash2 size={15} aria-hidden="true" />
+                <Trash2 aria-hidden="true" />
               </FollowupIconAction>
             </>
           )}

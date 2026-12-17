@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
 import type { Approval } from "@/lib/workspace";
@@ -23,7 +24,7 @@ export function GitConnectionCard({ approval, onAnswer }: Props) {
   return (
     <article className="tool-card grid gap-2">
       <h3>{approval.title}</h3>
-      {error && <p role="alert">조직 정보를 읽지 못했어요.</p>}
+      {error && <ErrorLine>조직 정보를 읽지 못했어요.</ErrorLine>}
       {directory && !approval.org && (
         <Select
           label="조직 선택"
@@ -100,7 +101,7 @@ function Connection({ directory, projectPath, org, busy, setBusy, onAnswer }: Co
   return (
     <>
       <strong>{directory.organizations.find((o) => o.id === org)?.name}</strong>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {paths.size > 0 && (
         <Select
           label="적용 대상"
@@ -168,7 +169,7 @@ function Connection({ directory, projectPath, org, busy, setBusy, onAnswer }: Co
           {disconnect} 승인
         </Button>
       )}
-      {failure && <p role="alert">{failure}</p>}
+      <ErrorLine>{failure}</ErrorLine>
       {!busy && (
         <Button
           variant="ghost"

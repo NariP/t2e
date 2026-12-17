@@ -1,9 +1,10 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { FileButton } from "@/components/ui/file-button";
+import { attempt } from "@/lib/attempt";
+import { formatBytes } from "@/lib/format";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { attempt } from "../attempt";
-import { formatBytes } from "./chat";
 import { readMediaChunk } from "./media-chunk";
 import "./media.css";
 
@@ -71,12 +72,7 @@ export function Preview({
       if (url) URL.revokeObjectURL(url);
     };
   }, [asset, thread, type]);
-  if (error)
-    return (
-      <p role="alert" className="text-[13px] text-destructive">
-        {error}
-      </p>
-    );
+  if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!src)
     return (
       <output className="text-[13px] text-muted-foreground">
@@ -338,11 +334,7 @@ export function WorkspaceMedia({
           {t("Saving attachments…", "첨부 저장 중…")}
         </output>
       )}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {drafts.length > 0 && (
         <section aria-label={t("Files for next message", "다음 메시지의 첨부")}>
           <p className="text-[13px] leading-relaxed text-muted-foreground">

@@ -1,15 +1,5 @@
 export type TimeWindow = { start: number; end: number };
 export type MaintenanceRequest = { kind: "storage" } | { kind: "sleep"; window?: TimeWindow };
-export function formatBytes(bytes: number) {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let n = bytes;
-  let i = 0;
-  while (n >= 1000 && i < units.length - 1) {
-    n /= 1000;
-    i++;
-  }
-  return `${Number(n.toFixed(2))} ${units[i]}`;
-}
 export function parseMaintenanceRequest(input: string): MaintenanceRequest | null {
   if (
     /저장\s*공간|캐시\s*(?:정리|용량)|디스크\s*용량|\b(?:storage|disk space|clean cache)\b/i.test(

@@ -4,9 +4,9 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { publishOnSuccess } from "@/lib/signals";
+import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { attempt } from "../attempt";
 import { useText } from "./language";
 import { saveAccount } from "./policy";
 import { updateDirectory } from "./store";
@@ -35,24 +35,12 @@ export function EnvImport({
   const [selected, select] = useState<string[]>([]);
   const [service, setService] = useState("");
   const [notice, setNotice] = useState("");
-  const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction<unknown>(null);
   async function run(work: () => Promise<void>) {
     if (busy) return;
-    setBusy(true);
     setNotice("");
     setError(null);
-    await attempt(
-      async () => {
-        await work();
-      },
-      async (e) => {
-        setError(e);
-      },
-      async () => {
-        setBusy(false);
-      },
-    );
+    await execute(work, (e) => e);
   }
   async function choose(format: ImportFormat) {
     await run(async () => {

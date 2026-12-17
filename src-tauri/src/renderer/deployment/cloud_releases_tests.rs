@@ -1,5 +1,6 @@
 use super::*;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 #[derive(Default)]
 struct Mock {
     reads: RefCell<HashMap<String, Value>>,
@@ -143,7 +144,7 @@ fn changed_settings_expiry_scope_and_archived_block() {
                     .get_mut("/v9/projects/prj_test")
                     .unwrap()["env"] = json!([])
             }
-            "expires" => e.tickets.lock().unwrap().get_mut(&t).unwrap().expires = 0,
+            "expires" => e.tickets.expire(&t),
             "identity" => a.identity = "other".into(),
             "scope" => a.scope = "other".into(),
             "archived" => a.archived = true,

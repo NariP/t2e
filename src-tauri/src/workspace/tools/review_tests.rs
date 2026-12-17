@@ -243,7 +243,7 @@ fn start_rejects_expired_token() {
         .unwrap()
         .to_owned();
     f.db.execute(
-        "UPDATE mutual_review_approvals SET expires=unixepoch()-1 WHERE token=?",
+        "UPDATE tool_approvals SET expires=unixepoch()-1 WHERE token=?",
         [&token],
     )
     .unwrap();

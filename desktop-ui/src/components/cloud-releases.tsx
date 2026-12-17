@@ -1,22 +1,17 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { OrganizationName } from "@/lib/orgs";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
-import { useNow } from "@/lib/use-now";
 import { call } from "@/lib/workspace";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "./ui/dialog";
+import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
@@ -186,7 +181,6 @@ export function CloudReleases({
     const timer = setTimeout(() => setWatchUntil(0), Math.max(0, watchUntil - Date.now()));
     return () => clearTimeout(timer);
   }, [watchUntil]);
-  const clock = useNow(1000, !!prepared);
   const review = async (request: Action) => {
     if (!canExecute || working.current) return;
     working.current = true;
@@ -208,37 +202,25 @@ export function CloudReleases({
       },
     );
   };
-  const confirm = async () => {
-    if (!canExecute || !prepared || working.current) return;
-    working.current = true;
-    setBusy(true);
-    setError("");
-    const gen = version.current;
-    await attempt(
-      async () => {
-        const r = await call<Outcome>("cloud_release_commit", {
-          org,
-          accountId,
-          ticket: prepared.ticket,
-        });
-        if (gen === version.current) {
-          setPrepared(null);
-          setOutcome(r);
-          setWatchUntil(r.accepted ? Date.now() + 120000 : 0);
-          await load();
-        }
+  const confirm = () => {
+    if (!canExecute || !prepared) return;
+    void commitDeployment({
+      lock: working,
+      version,
+      work: () =>
+        call<Outcome>("cloud_release_commit", { org, accountId, ticket: prepared.ticket }),
+      complete: (result) => {
+        setOutcome(result);
+        setWatchUntil(result.accepted ? Date.now() + 120000 : 0);
       },
-      (e) => {
-        if (gen === version.current) {
-          setPrepared(null);
-          setError(errorMessage(e, "릴리스 작업을 마치지 못했어요."));
-        }
+      setWorking: setBusy,
+      close: () => setPrepared(null),
+      report: setError,
+      failure: "릴리스 작업을 마치지 못했어요.",
+      reload: async (failed) => {
+        if (!failed) await load();
       },
-      () => {
-        working.current = false;
-        if (gen === version.current) setBusy(false);
-      },
-    );
+    });
   };
   const detail = async (id: string) => {
     if (working.current) return;
@@ -275,7 +257,6 @@ export function CloudReleases({
         )),
     load,
   );
-  const remaining = prepared ? Math.max(0, Math.ceil((prepared.expiresAt - clock) / 1000)) : 0;
   const summary = prepared?.summary;
   const disabled = busy || !canExecute;
   return (
@@ -301,7 +282,7 @@ export function CloudReleases({
           disabled={busy}
           onClick={() => void load()}
         >
-          <RefreshCw size={15} />
+          <RefreshCw />
         </Button>
       </header>
       {!canExecute && (
@@ -328,11 +309,7 @@ export function CloudReleases({
           등록하면 반복 로그인을 줄일 수 있어요.
         </p>
       )}
-      {error && (
-        <p role="alert" className="build-approval-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {busy && <output className="build-approval-note">확인 중…</output>}
       {outcome && (
         <output
@@ -350,7 +327,7 @@ export function CloudReleases({
       {queue && (
         <>
           <p className="build-approval-note">
-            {new Date(queue.checkedAt).toLocaleString("ko-KR")} 확인
+            {formatDateTime(queue.checkedAt)} 확인
             {queue.limited ? " · 일부 목록만 표시" : ""}
           </p>
           {service === "oci" && (
@@ -510,116 +487,95 @@ export function CloudReleases({
           ))}
         </>
       )}
-      <Dialog
-        open={!!prepared}
-        onOpenChange={(open) => {
-          if (!open && !working.current) setPrepared(null);
-        }}
+      <DeploymentConfirmation
+        expiresAt={prepared?.expiresAt}
+        busy={busy}
+        disabled={disabled}
+        confirmLabel={
+          busy ? "처리 중…" : (confirmationLabels[summary?.operation ?? ""] ?? "확인하고 배포")
+        }
+        countdown="남음 · 한 번 사용"
+        onCancel={() => setPrepared(null)}
+        onConfirm={confirm}
       >
-        <DialogContent
-          className="build-approval-dialog"
-          showCloseButton={!busy}
-          onEscapeKeyDown={(e) => {
-            if (working.current) e.preventDefault();
-          }}
-          onInteractOutside={(e) => {
-            if (working.current) e.preventDefault();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              {summary?.operation === "운영 반영 승인" ? "서비스에 적용" : summary?.operation} 확인
-            </DialogTitle>
-            <DialogDescription>
-              아래 대상에 한 번 실행해요. 운영 서비스와 비용에 영향을 줄 수 있으니 확인해 주세요.
-            </DialogDescription>
-          </DialogHeader>
-          {prepared && summary && (
-            <>
-              <dl className="build-approval-details">
+        <DialogHeader>
+          <DialogTitle>
+            {summary?.operation === "운영 반영 승인" ? "서비스에 적용" : summary?.operation} 확인
+          </DialogTitle>
+          <DialogDescription>
+            아래 대상에 한 번 실행해요. 운영 서비스와 비용에 영향을 줄 수 있으니 확인해 주세요.
+          </DialogDescription>
+        </DialogHeader>
+        {prepared && summary && (
+          <>
+            <dl className="build-approval-details">
+              <div>
+                <dt>조직 · 계정</dt>
+                <dd>
+                  <OrganizationName id={prepared.org} /> · {prepared.account.label}
+                </dd>
+              </div>
+              <div>
+                <dt>대상</dt>
+                <dd>
+                  {summary.deployment?.name || summary.pipeline?.name}
+                  <br />
+                  {summary.deployment?.id || summary.pipeline?.id}
+                </dd>
+              </div>
+              {summary.environment && (
                 <div>
-                  <dt>조직 · 계정</dt>
-                  <dd>
-                    <OrganizationName id={prepared.org} /> · {prepared.account.label}
-                  </dd>
+                  <dt>환경</dt>
+                  <dd>{summary.environment === "production" ? "실제 서비스" : "미리보기"}</dd>
                 </div>
-                <div>
-                  <dt>대상</dt>
-                  <dd>
-                    {summary.deployment?.name || summary.pipeline?.name}
-                    <br />
-                    {summary.deployment?.id || summary.pipeline?.id}
-                  </dd>
-                </div>
-                {summary.environment && (
-                  <div>
-                    <dt>환경</dt>
-                    <dd>{summary.environment === "production" ? "실제 서비스" : "미리보기"}</dd>
-                  </div>
-                )}
-                {summary.sourceMode && (
-                  <div>
-                    <dt>배포 소스</dt>
-                    <dd>
-                      {summary.sourceMode}
-                      {summary.deployment?.branch && ` · ${summary.deployment.branch}`}
-                    </dd>
-                  </div>
-                )}
-                {summary.deployment?.commit && (
-                  <div>
-                    <dt>소스 커밋</dt>
-                    <dd>{summary.deployment.commit}</dd>
-                  </div>
-                )}
-                {summary.stage && (
-                  <div>
-                    <dt>승인 단계</dt>
-                    <dd>{summary.stage}</dd>
-                  </div>
-                )}
-                {summary.reason && (
-                  <div>
-                    <dt>사유</dt>
-                    <dd>{summary.reason}</dd>
-                  </div>
-                )}
-                {summary.rebuild !== undefined && (
-                  <div>
-                    <dt>처리 방식</dt>
-                    <dd>
-                      {summary.rebuild ? "새로 빌드 후 배포" : "선택한 운영 배포로 도메인 변경"}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-              {withKeys(summary.stages ?? [], (s) => `${s.name}:${s.type}`).map(
-                ({ key, item: s }) => (
-                  <p key={key} className="build-approval-note">
-                    {s.name} · {s.type}
-                  </p>
-                ),
               )}
-              <p className="build-approval-note">{summary.note}</p>
-              <p className="build-approval-note">
-                {remaining
-                  ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")} 남음 · 한 번 사용`
-                  : "확인 시간이 지났어요. 닫고 다시 검토해 주세요."}
-              </p>
-            </>
-          )}
-          <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setPrepared(null)}>
-              취소
-            </Button>
-            <Button disabled={disabled || remaining === 0} onClick={() => void confirm()}>
-              {busy
-                ? "처리 중…"
-                : (confirmationLabels[summary?.operation ?? ""] ?? "확인하고 배포")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+              {summary.sourceMode && (
+                <div>
+                  <dt>배포 소스</dt>
+                  <dd>
+                    {summary.sourceMode}
+                    {summary.deployment?.branch && ` · ${summary.deployment.branch}`}
+                  </dd>
+                </div>
+              )}
+              {summary.deployment?.commit && (
+                <div>
+                  <dt>소스 커밋</dt>
+                  <dd>{summary.deployment.commit}</dd>
+                </div>
+              )}
+              {summary.stage && (
+                <div>
+                  <dt>승인 단계</dt>
+                  <dd>{summary.stage}</dd>
+                </div>
+              )}
+              {summary.reason && (
+                <div>
+                  <dt>사유</dt>
+                  <dd>{summary.reason}</dd>
+                </div>
+              )}
+              {summary.rebuild !== undefined && (
+                <div>
+                  <dt>처리 방식</dt>
+                  <dd>
+                    {summary.rebuild ? "새로 빌드 후 배포" : "선택한 운영 배포로 도메인 변경"}
+                  </dd>
+                </div>
+              )}
+            </dl>
+            {withKeys(summary.stages ?? [], (s) => `${s.name}:${s.type}`).map(
+              ({ key, item: s }) => (
+                <p key={key} className="build-approval-note">
+                  {s.name} · {s.type}
+                </p>
+              ),
+            )}
+            <p className="build-approval-note">{summary.note}</p>
+          </>
+        )}
+      </DeploymentConfirmation>
     </section>
   );
 }

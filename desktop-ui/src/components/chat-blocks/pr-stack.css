@@ -105,8 +105,8 @@
   font-size: 12.5px;
   white-space: nowrap;
 }
-.markdown .pr-stack-files {
-  padding: 0 14px 8px 46px !important;
+.markdown .pr-stack .pr-stack-files {
+  padding: 0 14px 8px 46px;
 }
 .pr-stack-foot {
   display: flex;
@@ -122,7 +122,7 @@
   color: var(--muted-foreground);
 }
 .pr-stack > :is(small, [data-inline="small"]),
-.pr-stack > :is(p, output:not([data-inline], [data-block]))[role="alert"] {
+.pr-stack > .error-line {
   padding: 0 14px 10px;
   margin: 0;
   font-size: 12px;

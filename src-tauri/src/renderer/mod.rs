@@ -12,9 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use tauri::State;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 fn storage(root: &ProfileRoot) -> Result<Connection> {
     let db = database(&root.0)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_records(key TEXT PRIMARY KEY,value TEXT NOT NULL);

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
@@ -54,7 +55,7 @@ export function useRepositories(directory: Directory, org: string) {
 function RepositoryBindings({ directory, org, busy, save }: Scope) {
   const { paths, error, bindings } = useRepositories(directory, org);
   const profiles = directory.git?.profiles.filter((p) => p.org === org) ?? [];
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!paths.size)
     return (
       <p className="text-muted-foreground">
@@ -182,7 +183,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
   useEffect(() => {
     onStatus?.({ ready, busy });
   }, [ready, busy, onStatus]);
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!directory) return <output>{ko ? "조직 불러오는 중…" : "Loading organizations…"}</output>;
   const defaultId = routeGitProfile(directory, org, null)?.id;
   const close = () => {
@@ -253,7 +254,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
               quick={quick}
             />
           )}
-          {failure && <p role="alert">{failure}</p>}
+          <ErrorLine>{failure}</ErrorLine>
           {profiles.map((p) => (
             <div
               key={p.id}

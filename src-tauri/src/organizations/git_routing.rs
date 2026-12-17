@@ -28,9 +28,7 @@ const TOKEN_VARIABLES: [&str; 4] = [
     "GITHUB_ENTERPRISE_TOKEN",
 ];
 
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 pub struct Routing {
     variables: Vec<(String, Option<OsString>)>,
@@ -151,16 +149,11 @@ fn private_file(path: &Path, body: &[u8], mode: u32) -> Result<()> {
 fn configure(file: &Path, entries: &[(String, String)]) -> Result<()> {
     for (key, value) in entries {
         let _slot = crate::git_pool::acquire();
-        let status = Command::new("/usr/bin/git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        let status = crate::git_pool::command()
             .arg("config")
             .arg("--file")
             .arg(file)
             .args(["--add", key, value])
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()

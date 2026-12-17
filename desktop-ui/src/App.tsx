@@ -24,6 +24,7 @@ import {
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
+import { formatDate } from "@/lib/format";
 import { hidesOrg, setHide, useHide } from "@/lib/hide-mode";
 import {
   ALL,
@@ -311,7 +312,7 @@ function DesktopApp() {
   signals.navigate.useOn((id) => {
     if (id === "studio") {
       navigate("home");
-      openPanel("create");
+      window.setTimeout(() => openPanel("create"), 0);
       return;
     }
     if (nav.some((n) => n.id === id)) navigate(id as Page);
@@ -490,11 +491,7 @@ function DesktopApp() {
                   aria-expanded={!sidebarCollapsed}
                   onClick={() => setSidebarCollapsed((value) => !value)}
                 >
-                  {sidebarCollapsed ? (
-                    <ChevronsRight size={16} strokeWidth={1.6} />
-                  ) : (
-                    <ChevronsLeft size={16} strokeWidth={1.6} />
-                  )}
+                  {sidebarCollapsed ? <ChevronsRight /> : <ChevronsLeft />}
                 </Button>
               </SidebarTooltip>
 
@@ -505,7 +502,7 @@ function DesktopApp() {
                 aria-label="메뉴 닫기"
                 onClick={() => setSidebarOpen(false)}
               >
-                <X size={22} />
+                <X />
               </Button>
             </div>
             <div className="sidebar-navigation">
@@ -565,7 +562,7 @@ function DesktopApp() {
                   aria-label="빠르게 찾기"
                   onClick={() => setSearchOpen(true)}
                 >
-                  <SidebarIcon icon={Search} size={17} />
+                  <SidebarIcon icon={Search} />
                   <span>빠르게 찾기</span>
                   <kbd>⌘ K</kbd>
                 </MenuButton>
@@ -645,11 +642,11 @@ function DesktopApp() {
                 aria-expanded={sidebarOpen}
                 aria-controls="main-navigation"
               >
-                <Menu size={20} />
+                <Menu />
               </Button>
             </div>
             <time className="header-date" data-tauri-drag-region>
-              {new Date().toLocaleDateString("ko-KR", {
+              {formatDate(new Date(), {
                 month: "long",
                 day: "numeric",
                 weekday: "long",
@@ -695,7 +692,7 @@ function DesktopApp() {
                     size="icon"
                     aria-label="화면 도구 더 보기"
                   >
-                    <MoreHorizontal size={18} />
+                    <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
@@ -745,7 +742,7 @@ function DesktopApp() {
                 </div>
                 {page === "home" && (
                   <div className="page-date">
-                    {new Date().toLocaleDateString("ko-KR", {
+                    {formatDate(new Date(), {
                       month: "long",
                       day: "numeric",
                       weekday: "long",

@@ -29,7 +29,7 @@ function Picture({
   onError,
 }: { item: MediaItem; src: string | undefined; onError: () => void }) {
   if (item.kind === "image")
-    return src ? <img src={src} alt={item.name} onError={onError} /> : null;
+    return src ? <img src={src} alt={item.name} decoding="async" onError={onError} /> : null;
   return (
     <>
       {src && <video src={`${src}#t=0.1`} muted playsInline preload="metadata" onError={onError} />}
@@ -44,6 +44,7 @@ export function MediaThumb({ item }: { item: MediaItem }) {
   const { ref, near } = useNear();
   const waitsForTap = remoteWorkspace && item.kind === "video";
   const { src, error, setError } = useMediaSource(near && !waitsForTap ? item : undefined);
+  if (error && item.mentioned) return null;
   if (error)
     return (
       <span className="media-thumb media-thumb-missing">

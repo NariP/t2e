@@ -1,5 +1,6 @@
 import type { Provider } from "@/lib/providers";
 import { isTauri } from "@tauri-apps/api/core";
+import type { ApprovalPresentation } from "../../../integrations/agent-bridge/approval-shape";
 import type { BotRow, Suggestion } from "./bots";
 import type { Operation } from "./connector-actions";
 import { useHide, withoutHiddenOrgs } from "./hide-mode";
@@ -20,6 +21,7 @@ export type Memory = {
   updatedAt: string;
 };
 export type Approval = {
+  presentation?: ApprovalPresentation;
   repository?: string;
   org?: string;
   code?: {

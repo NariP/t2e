@@ -26,7 +26,7 @@
   color: var(--foreground);
   font-weight: 500;
 }
-.session-git-line svg {
+.session-git-line .lucide {
   flex: none;
 }
 .session-git-line .sg-warn {

@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { type OrganizationTag, PERSONAL, tagLabel } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
@@ -80,11 +81,7 @@ export function ConnectProjectDialog({
           >
             폴더 선택
           </Button>
-          {error && (
-            <p role="alert" className="workspace-error">
-              {error}
-            </p>
-          )}
+          <ErrorLine>{error}</ErrorLine>
           <Button disabled={!path.trim() || busy} type="submit">
             연결
           </Button>

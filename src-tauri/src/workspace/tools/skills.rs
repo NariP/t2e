@@ -194,7 +194,14 @@ fn add(
     }
     let call = json!({"add":folder,"from":from,"to":runner,"scope":place,"project":project,"digest":package.digest}).to_string();
     let title = format!("스킬 추가 · {}", package.name);
-    if let Some(ask) = approval::granted(ctx, args, &call, &title, &details)? {
+    let request = approval::Ask {
+        tool: "skills",
+        call: &call,
+        title,
+        details,
+        operation: "create",
+    };
+    if let Some(ask) = approval::granted(ctx, args, request)? {
         return Ok(ask);
     }
     skills::add(profile, project, runner, place, &package)?;

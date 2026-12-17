@@ -1,14 +1,11 @@
 use rusqlite::{params, Connection};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
 
 type Result<T> = std::result::Result<T, String>;
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 
 pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS runner_scratch(thread TEXT PRIMARY KEY,due INTEGER NOT NULL);
 CREATE TRIGGER IF NOT EXISTS runner_scratch_finished AFTER UPDATE OF state ON deliveries
@@ -19,7 +16,7 @@ pub(crate) fn safe_id(id: &str) -> bool {
 }
 
 fn folder_name(thread: &str) -> String {
-    format!("{:x}", Sha256::digest(thread))[..12].to_owned()
+    crate::sha256_hex(thread)[..12].to_owned()
 }
 
 fn base(root: &Path) -> PathBuf {

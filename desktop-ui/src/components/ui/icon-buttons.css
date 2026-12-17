@@ -1,0 +1,117 @@
+:root {
+  --icon-cell: 28px;
+  --icon-glyph: 16px;
+  --icon-small-cell: 24px;
+  --icon-small-glyph: 14px;
+  --icon-touch: 44px;
+  --icon-button-size: var(--icon-cell);
+  --icon-art-size: var(--icon-glyph);
+  --icon-stroke: 1.75;
+  --icon-gap: 2px;
+  --icon-group: 8px;
+  --icon-inset: calc((var(--icon-cell) - var(--icon-glyph)) / 2);
+  --icon-small-inset: calc((var(--icon-small-cell) - var(--icon-small-glyph)) / 2);
+}
+:root:has(.remote-app) {
+  --icon-cell: var(--icon-touch);
+  --icon-small-cell: var(--icon-touch);
+}
+:root
+  :is(
+    [data-icon-button],
+    .compact-composebar > .select-trigger,
+    .compact-shell .sidebar .nav-item
+  ) {
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--icon-button-size);
+  min-width: var(--icon-button-size);
+  height: var(--icon-button-size);
+  min-height: var(--icon-button-size);
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  box-shadow: none;
+  cursor: pointer;
+}
+[data-icon-button="small"] {
+  --icon-button-size: var(--icon-small-cell);
+  --icon-art-size: var(--icon-small-glyph);
+}
+:root
+  :is([data-icon-button], .compact-composebar > .select-trigger, .compact-shell .sidebar .nav-item)
+  :is(svg, .agent-mark, .agent-mark img) {
+  width: var(--icon-art-size);
+  min-width: var(--icon-art-size);
+  height: var(--icon-art-size);
+  flex: none;
+}
+:root
+  :is([data-icon-button], .compact-composebar > .select-trigger, .compact-shell .sidebar .nav-item)
+  svg {
+  stroke-width: var(--icon-stroke);
+}
+:root
+  :is(
+    [data-icon-button],
+    .compact-composebar > .select-trigger,
+    .compact-shell .sidebar .nav-item
+  ):hover:not(:disabled) {
+  color: var(--foreground);
+  background: var(--secondary);
+}
+:root
+  :is(
+    [data-icon-button],
+    .compact-composebar > .select-trigger,
+    .compact-shell .sidebar .nav-item
+  ):is(
+    [aria-pressed="true"],
+    [aria-haspopup][aria-expanded="true"],
+    [aria-current="page"],
+    [data-state="open"],
+    .active
+  ) {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}
+:root [data-icon-button][data-size][data-variant="destructive"]:hover:not(:disabled),
+:root [data-slot="button"][data-danger]:hover:not(:disabled) {
+  color: var(--destructive);
+  background: var(--secondary);
+}
+:root [data-size][data-icon-button][data-icon-primary],
+:root [data-size][data-icon-button][data-icon-primary]:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-radius: 50%;
+}
+:root
+  :is(
+    [data-icon-button],
+    .compact-composebar > .select-trigger,
+    .compact-shell .sidebar .nav-item,
+    .app-tab [role="tab"],
+    a:has(> [data-icon-button])
+  ):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (min-width: 701px) {
+  :root .compact-shell .sidebar .nav-item {
+    width: 36px;
+    height: 32px;
+  }
+}
+@media (max-width: 700px) {
+  :root .compact-shell .sidebar.open .nav-item {
+    width: 100%;
+    justify-content: flex-start;
+    gap: var(--icon-group);
+    padding-inline: var(--icon-group);
+  }
+}

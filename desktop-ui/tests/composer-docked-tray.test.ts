@@ -18,8 +18,8 @@ for (const [name, width, inset] of [
       ${css}
     </style>
     <div class="composer-strip ${name}-bar">
-      <button class="rounded-md shadow-xs" aria-expanded="false">
-        <span>Label</span><svg></svg>
+      <button data-slot="popover-trigger" class="rounded-md shadow-xs" aria-expanded="false">
+        <span>Label</span><svg class="lucide"></svg>
       </button>
     </div>
   `);

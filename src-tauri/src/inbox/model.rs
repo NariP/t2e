@@ -8,9 +8,7 @@ mod telegram;
 pub(crate) mod watches;
 use normalize::normalize;
 pub type Result<T> = std::result::Result<T, String>;
-pub(super) fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+pub(super) use crate::err as error;
 fn text(s: &str, max: usize) -> Result<&str> {
     if s.trim().is_empty() || s.chars().count() > max {
         Err("Required value missing or too long".into())

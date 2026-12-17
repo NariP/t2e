@@ -2,7 +2,6 @@ use super::{delegation, error, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -72,8 +71,8 @@ pub fn prepare(db: &Connection, choice: Choice) -> Result<Value> {
         return Err("This task is outside the approved scope.".into());
     }
     let key = format!(
-        "card-{:x}",
-        Sha256::digest(
+        "card-{}",
+        crate::sha256_hex(
             format!(
                 "{}:{}:{}:{}",
                 choice.thread, choice.message, choice.option, choice.source

@@ -2,7 +2,6 @@ use super::{approval, error, folders, organization, transfer, Context, Result, S
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use rustix::fs::{mkdirat, open, openat, Mode, OFlags};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 const MAX_SLUG: usize = 64;
@@ -23,7 +22,7 @@ pub(super) fn slug(text: &str) -> String {
         }
     }
     if slug.is_empty() {
-        let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
+        let digest = crate::sha256_hex(text.as_bytes());
         return format!("workspace-{}", &digest[..12]);
     }
     slug.trim_end_matches('-').to_owned()

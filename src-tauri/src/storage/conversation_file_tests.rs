@@ -55,6 +55,21 @@ fn a_conversation_opens_media_only_from_its_own_folders() {
     ] {
         assert!(open(space, thread, &path).is_err(), "{space} {path:?}");
     }
+    let made = std::path::Path::new("out/sheet.png");
+    fs::create_dir(project.join("out")).unwrap();
+    fs::write(project.join(made), "sheet").unwrap();
+    assert!(open("b", Some(&mine), made).is_err());
+    db.execute(
+        "INSERT INTO tasks(request,parent,child,prompt) VALUES('r',?,?,'draw')",
+        params![mine, work],
+    )
+    .unwrap();
+    assert_eq!(open("b", Some(&mine), made).unwrap().0, b"sheet");
+    assert!(open("b", Some(&mine), &project.join(made)).is_ok());
+    assert!(open("b", Some(&other), made).is_err());
+    db.execute("UPDATE spaces SET org='else' WHERE id='p'", [])
+        .unwrap();
+    assert!(open("b", Some(&mine), made).is_err());
     fs::remove_file(files[0].join("clip.mp4")).unwrap();
     assert_eq!(
         open("b", Some(&mine), &files[0].join("clip.mp4")).unwrap_err(),

@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
@@ -120,7 +121,7 @@ export function OpenThreadsCard({
         <h2>Active Open Threads</h2>
         <StatusBadge tone={items.length ? "info" : "neutral"}>{items.length}개</StatusBadge>
       </div>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {items.length ? (
         <ul className="open-threads-list">
           {items.map((item) => {
@@ -629,7 +630,7 @@ export function TodayWorkspace({
         <div className="today-scroll" ref={scroll} onScroll={follow.onScroll}>
           <div className="today-content">
             {!conversation && <TodayWelcome {...summary} />}
-            {data.error && <p role="alert">{data.error}</p>}
+            <ErrorLine>{data.error}</ErrorLine>
             <StorageNotice
               onCleanup={(request) => {
                 setPrompt((draft) => {
@@ -716,7 +717,9 @@ export function TodayWorkspace({
                 />
               ))}
               {assistant?.error && !submission.isPreviousFailure(assistant) && (
-                <p role="alert">{errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}</p>
+                <ErrorLine>
+                  {errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}
+                </ErrorLine>
               )}
             </div>
             {!conversation && (
@@ -747,7 +750,7 @@ export function TodayWorkspace({
             header={
               <>
                 <CompactionNotice session={assistant} />
-                {route.error && <p role="alert">{route.error}</p>}
+                <ErrorLine>{route.error}</ErrorLine>
               </>
             }
             beforeFiles={quote && assistant && <ReplyChip sessionId={assistant.id} quote={quote} />}
@@ -811,8 +814,6 @@ export function TodayWorkspace({
               busy,
               sendDisabled: route.pending || !!route.error,
               sendLabel: "요청 보내기",
-              sendSize: 18,
-              stopSize: 16,
               onStop: () => {
                 if (assistant)
                   void call("stop_work", { sessionId: assistant.id }).catch((e) =>
@@ -837,7 +838,7 @@ export function AgentActivity({
     <div className="tool-pane">
       <h2>실행 현황</h2>
       <p>이 앱에서 실행한 작업과 도구 호출입니다.</p>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {message && <output>{message}</output>}
       {!ids.length && <p>아직 실행한 작업이 없어요.</p>}
       {ids.map((id) => (

@@ -1,6 +1,9 @@
-import { attempt } from "@/lib/attempt";
+import { CopyButton } from "@/components/copy-button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage, optionalRead } from "@/lib/error-text";
+import { formatDate } from "@/lib/format";
 import { TAGS, tagLabel } from "@/lib/orgs";
+import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
 import { type Project, type Workspace, call, nativeWorkspace } from "@/lib/workspace";
 import { Link2, RefreshCw, Smartphone } from "lucide-react";
@@ -63,8 +66,7 @@ export function RemoteSettings() {
   const [execute, setExecute] = useState(false);
   const [code, setCode] = useState<PairCode | null>(null);
   const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: perform, setError } = useAction("");
   const [connection, setConnection] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const organizations = TAGS.map((id) => ({ id, name: tagLabel(id) }));
@@ -108,19 +110,12 @@ export function RemoteSettings() {
     };
   }, [code]);
   async function act(fn: () => Promise<unknown>) {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await perform(
       async () => {
         await fn();
         await refresh();
       },
-      (e) => {
-        setError(errorMessage(e, "원격 연결 설정을 바꾸지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "원격 연결 설정을 바꾸지 못했어요."),
     );
   }
   async function createCode() {
@@ -167,9 +162,9 @@ export function RemoteSettings() {
       </div>
       {!nativeWorkspace && <p>설치한 T2E Mac 앱에서 연결을 설정해 주세요.</p>}
       {(error || status?.error) && (
-        <p role="alert">
+        <ErrorLine>
           {error || errorMessage(status?.error, "원격 연결 상태를 확인하지 못했어요.")}
-        </p>
+        </ErrorLine>
       )}
       <p>
         Mac이 켜져 있고 T2E와 Tailscale이 연결된 동안 사용할 수 있어요. 휴대폰도 같은 Tailscale
@@ -285,20 +280,14 @@ export function RemoteSettings() {
                   <strong>
                     {code.code.slice(0, 4)} {code.code.slice(4)}
                   </strong>
-                  <Button
+                  <CopyButton
                     variant="outline"
-                    onClick={async () => {
-                      await attempt(
-                        async () => {
-                          await navigator.clipboard.writeText(code.code);
-                          setCopied(true);
-                        },
-                        () => setError("복사하지 못했어요. 숫자를 직접 입력해 주세요."),
-                      );
-                    }}
+                    text={code.code}
+                    onCopied={() => setCopied(true)}
+                    onFailure={() => setError("복사하지 못했어요. 숫자를 직접 입력해 주세요.")}
                   >
                     {copied ? "복사 완료" : "코드 복사"}
-                  </Button>
+                  </CopyButton>
                   <span className="pair-countdown" role="timer" aria-label="연결 코드 남은 시간">
                     남은 시간{" "}
                     <b>
@@ -324,8 +313,7 @@ export function RemoteSettings() {
         <article className="tool-card" key={d.id}>
           <strong>{d.name}</strong>
           <p>
-            {devicePermission(d)} · {new Date(d.expires * 1000).toLocaleDateString("ko-KR")}까지 ·
-            사용 시 30일 자동 연장
+            {devicePermission(d)} · {formatDate(d.expires * 1000)}까지 · 사용 시 30일 자동 연장
           </p>
           <p>{deviceScope(d, projects)}</p>
           <Button

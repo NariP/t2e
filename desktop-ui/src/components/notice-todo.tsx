@@ -1,8 +1,10 @@
-import { attempt } from "@/lib/attempt";
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
+import { localDateKey } from "@/lib/format";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
 import { OrganizationName } from "@/lib/orgs";
+import { useAction } from "@/lib/use-action";
 import { call } from "@/lib/workspace";
 import { Check, ListPlus } from "lucide-react";
 import { useState } from "react";
@@ -13,47 +15,33 @@ import { Input, Textarea } from "./ui/input";
 import "./notice-todo.css";
 
 type Todo = { id: string; title: string; date: string; content: string; done: boolean };
-const today = () => {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-};
 export function NoticeTodo({ notice }: { notice: Notice }) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute } = useAction("");
   const [saved, setSaved] = useState<Todo | null>(null);
   const [title, setTitle] = useState("");
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(localDateKey);
   const [content, setContent] = useState("");
   async function begin() {
-    setError("");
-    setBusy(true);
     const display = noticeCardDisplay(notice);
     setTitle((display.action || display.title || notice.title).slice(0, 200));
-    setDate(today());
+    setDate(localDateKey());
     setContent(
       [display.context?.sender, display.context?.location, display.body].filter(Boolean).join("\n"),
     );
     setSaved(null);
     setOpen(true);
-    await attempt(
+    await execute(
       async () => {
         setSaved(
           await call<Todo | null>("inbox_todo", { org: notice.org, id: notice.id, draft: null }),
         );
       },
-      (e) => {
-        setError(errorMessage(e, "할 일을 저장하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "할 일을 저장하지 못했어요."),
     );
   }
   async function save() {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         const entry = await call<Todo>("inbox_todo", {
           org: notice.org,
@@ -63,12 +51,7 @@ export function NoticeTodo({ notice }: { notice: Notice }) {
         await refreshInbox();
         setSaved(entry);
       },
-      (e) => {
-        setError(errorMessage(e, "할 일을 저장하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "할 일을 저장하지 못했어요."),
     );
   }
   return (
@@ -147,7 +130,7 @@ export function NoticeTodo({ notice }: { notice: Notice }) {
               </div>
             </form>
           )}
-          {error && <p role="alert">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           {saved && (
             <div className="notice-todo-actions">
               <Button onClick={() => setOpen(false)}>닫기</Button>

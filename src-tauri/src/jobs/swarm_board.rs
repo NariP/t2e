@@ -110,9 +110,7 @@ pub(crate) struct ActorContext {
     pub repo_root: String,
 }
 
-fn err(e: impl ToString) -> String {
-    e.to_string()
-}
+use crate::err;
 
 fn valid_id(raw: &str, field: &str) -> Result<String> {
     let trimmed = raw.trim();

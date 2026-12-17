@@ -930,7 +930,7 @@
     }
   },
   "Diagram": {
-    "description": "Mermaid architecture, flow, or sequence diagram (flowchart, graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt, pie, mindmap, timeline). No links, HTML, or styling directives.",
+    "description": "Mermaid architecture, flow, or sequence diagram (flowchart, graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt, pie, mindmap, timeline). Draw flows left to right (LR) with at most 6 short-label steps so one screen shows all of it; put details in the text. No links, HTML, or styling directives.",
     "props": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

@@ -1,5 +1,7 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
 import { call, nativeWorkspace, poll } from "@/lib/workspace";
 import { Candy } from "lucide-react";
@@ -37,8 +39,7 @@ function getPowerLabel(state: PowerView | null) {
 
 export function EnergyControl() {
   const [state, setState] = useState<PowerView | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const refresh = async () => {
     await attempt(
       async () => {
@@ -52,18 +53,11 @@ export function EnergyControl() {
   };
   useVisibleInterval(() => void refresh(), 10000, { on: nativeWorkspace });
   async function choose(mode: Mode, hour: boolean) {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         setState(await call<PowerView>("sleep_manual", { mode, hour }));
       },
-      (e) => {
-        setError(errorMessage(e, "잠자기 방지 설정을 바꾸지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "잠자기 방지 설정을 바꾸지 못했어요."),
     );
   }
   return (
@@ -117,7 +111,7 @@ export function EnergyControl() {
       <p className="energy-detail">
         자동 잠자기를 방지해요. 덮개 닫기·직접 잠자기·전원 종료까지 막지는 않아요.
       </p>
-      {(error || state?.error) && <p role="alert">{error || state?.error}</p>}
+      {(error || state?.error) && <ErrorLine>{error || state?.error}</ErrorLine>}
     </section>
   );
 }
@@ -132,7 +126,7 @@ export function EnergyPopover() {
           aria-label="잠자기 방지"
           title="잠자기 방지"
         >
-          <Candy size={18} strokeWidth={1.6} />
+          <Candy />
         </Button>
       </PopoverTrigger>
       <PopoverContent className="energy-popover" align="end" sideOffset={12} collisionPadding={12}>

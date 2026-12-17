@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { perWorkspace, sameList, sameRows, useWorkspaceSelect } from "@/lib/bots";
 import { type MediaItem, conversationMedia, uniqueMedia } from "@/lib/creative-media";
 import { errorMessage } from "@/lib/error-text";
@@ -63,7 +64,7 @@ export function CreativeLibrary({
   );
   return (
     <>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {rows.length > 0 && (
         <ul aria-label="대화에서 공유한 결과">
           {rows.slice(0, limit).map((item) => (

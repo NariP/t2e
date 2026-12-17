@@ -1,0 +1,202 @@
+.bot-settings input:not([type="checkbox"]):not([type="radio"]),
+.bot-settings textarea,
+.suggestion-draft input,
+.suggestion-draft textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+.bot-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.bot-settings label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bot-settings textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+.bot-settings fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.bot-settings legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.bot-settings .bot-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.bot-settings .bot-choice label,
+.bot-settings .bot-inline,
+.bot-project-picks label {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--icon-label-gap-compact);
+}
+.bot-settings input[type="checkbox"],
+.bot-settings input[type="radio"],
+.bot-project-picks input {
+  accent-color: var(--brand);
+  margin: 0;
+}
+.bot-project-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+.bot-project-picks label {
+  display: flex;
+  font-size: 13px;
+}
+.bot-project-picks label :is(span, [data-inline="span"]) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-project-picks :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.bot-settings .bot-character {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.bot-character legend {
+  width: 100%;
+}
+.bot-character-fields {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bot-settings fieldset.bot-tails,
+.bot-settings fieldset.bot-colors {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.bot-settings fieldset.bot-tails {
+  gap: 6px;
+}
+.bot-tails .ui-pressable {
+  padding: 2px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: none;
+  cursor: pointer;
+  line-height: 0;
+}
+.bot-tails .ui-pressable[aria-pressed="true"] {
+  border-color: var(--foreground);
+}
+.bot-tails .ui-pressable:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.bot-shuffle {
+  align-self: flex-start;
+}
+.bot-colors .ui-pressable {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.bot-colors .ui-pressable[aria-pressed="true"] {
+  border-color: var(--foreground);
+}
+.bot-colors .ui-pressable:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.bot-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.bot-settings input[type="time"] {
+  width: auto;
+}
+.bot-autonomy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bot-autonomy label {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+.bot-autonomy input {
+  margin-top: 4px;
+}
+.bot-autonomy label > :is(span, [data-inline="span"]) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bot-autonomy :is(small, [data-inline="small"]) {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.bot-watch-filters {
+  gap: 12px;
+}
+.bot-memory-fieldset > legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.bot-memory-fieldset > legend small {
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.bot-memory-fieldset > legend small.is-over {
+  color: var(--status-error);
+  font-weight: 600;
+}
+.bot-memory-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bot-memory-hint {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}

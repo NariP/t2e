@@ -15,7 +15,7 @@ export function LatestMessageButton({
       onClick={onClick}
       aria-label="최신 메시지로 이동"
     >
-      <ArrowDown size={20} aria-hidden="true" />
+      <ArrowDown aria-hidden="true" />
     </Button>
   );
 }

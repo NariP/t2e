@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { addonSlashCommands, useInstalledAddons } from "@/features/addons/model";
 import {
   type EngineCommand,
@@ -201,23 +202,19 @@ export function useSlashLauncher({
           ))}
           {catalog.loading && <output>설치된 스킬 확인 중…</output>}
           {catalog.error && (
-            <p role="alert">
+            <ErrorLine>
               {catalog.error}{" "}
               <Button variant="outline" size="xs" type="button" onClick={catalog.retry}>
                 다시 불러오기
               </Button>
-            </p>
+            </ErrorLine>
           )}
           {!matches.length && !catalog.loading && !catalog.error && (
             <p>일치하는 명령어나 스킬이 없어요. /help로 목록을 확인하세요.</p>
           )}
         </div>
       )}
-      {error && (
-        <p className="slash-error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </>
   );
   return {

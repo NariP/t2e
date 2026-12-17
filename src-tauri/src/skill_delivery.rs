@@ -14,9 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS skill_routes(id TEXT PRIMARY KEY,actor TEXT NOT NULL REFERENCES spaces(id),topic TEXT NOT NULL,organization TEXT NOT NULL,source TEXT NOT NULL REFERENCES spaces(id),runner TEXT NOT NULL,folder TEXT NOT NULL,workflow TEXT NOT NULL, UNIQUE(actor,topic,organization));CREATE INDEX IF NOT EXISTS skill_routes_workflow ON skill_routes(workflow);CREATE TABLE IF NOT EXISTS skill_drafts(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,route TEXT NOT NULL REFERENCES skill_routes(id) ON DELETE CASCADE,revision TEXT NOT NULL,report TEXT NOT NULL,PRIMARY KEY(thread,route));CREATE TABLE IF NOT EXISTS skill_last(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,topic TEXT NOT NULL);";
 #[derive(Deserialize)]
 #[serde(

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UsageCard, UsageOverview } from "@/components/usage-panel";
+import { formatDate } from "@/lib/format";
 import type { UsageReport } from "@/lib/usage";
 import { Check, ChevronRight, Info, MessageSquare, Plus } from "lucide-react";
 import { useState } from "react";
@@ -38,7 +39,7 @@ export function TasksPage({
               <b>·</b>
               {t.agent}
               <b>·</b>
-              {new Date(t.createdAt).toLocaleDateString("ko-KR")}
+              {formatDate(t.createdAt)}
             </span>
           </div>
           <Badge variant="secondary">{t.state === "done" ? "완료 표시" : "저장된 요청"}</Badge>
@@ -87,7 +88,7 @@ export function UsageInfo() {
           className="usage-info-trigger"
           aria-label="사용량 집계 안내"
         >
-          <Info size={18} strokeWidth={1.6} />
+          <Info />
         </Button>
       </PopoverTrigger>
 

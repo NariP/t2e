@@ -1,14 +1,7 @@
 import type { InboxState, Notice } from "./inbox-store";
 
-export function localDay(value: string | Date = new Date()) {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return "";
-  return new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
+import { localDateKey as localDay } from "./format.ts";
+export { localDay };
 
 export function calendarAgenda(state: InboxState, tag = "all", today = localDay()) {
   const sources = state.sources.filter(

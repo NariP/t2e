@@ -1,3 +1,5 @@
+import type {ApprovalPresentation} from './approval-shape.ts';
+
 export type ToolDeclaration = {
   name: string;
   description: string;
@@ -103,7 +105,7 @@ export interface AskReply {
   allow: boolean;
   answers?: Record<string, string>;
 }
-export type Ask = (kind: 'permission' | 'question' | 'captcha', title: string, details?: string, questions?: unknown[], id?: string, signal?: AbortSignal) => Promise<AskReply>;
+export type Ask = (kind: 'permission' | 'question' | 'captcha', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id?: string, signal?: AbortSignal) => Promise<AskReply>;
 
 export type AppRequest = (action: string, input: unknown, timeoutMs?: number) => Promise<unknown>;
 

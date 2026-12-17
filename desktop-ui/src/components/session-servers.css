@@ -47,6 +47,3 @@
   gap: 4px;
   color: var(--foreground);
 }
-.session-server-list [role="alert"] {
-  color: var(--status-error);
-}
