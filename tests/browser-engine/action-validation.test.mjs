@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { publishOnce } from "../../integrations/browser-engine/src/publication.mjs";
-import { HTML, browserTest } from "./fixture.mjs";
+import { HTML, browserTest, debugEndpoint } from "./fixture.mjs";
 
 const call = (f, args) => f.service.handle({ ...f.req, args });
 const click = (f, snap, selector) => f.execute(snap, [{ op: "click", selector }]);
@@ -391,4 +391,17 @@ test("only the final click queues by profile and origin", async (t) => {
     await Promise.all([a, b]);
   }
   assert.equal(clicks.at(-1), "second");
+});
+
+test("fixture waits for both parts of the temporary debugging endpoint", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "temporary-endpoint-"));
+  const file = join(dir, "DevToolsActivePort");
+  const first = setTimeout(() => writeFileSync(file, "12345"), 5);
+  const second = setTimeout(() => writeFileSync(file, "12345\n/devtools/browser/test"), 45);
+  t.after(() => {
+    clearTimeout(first);
+    clearTimeout(second);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  assert.deepEqual(await debugEndpoint(dir), ["12345", "/devtools/browser/test"]);
 });

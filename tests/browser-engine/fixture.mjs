@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import * as playwright from "playwright-core";
 import { Service } from "../../integrations/browser-engine/src/worker.mjs";
 import { trustLocalPort } from "../fixtures/network-guard.mjs";
@@ -26,6 +27,19 @@ export const CHROME = browserExecutable();
 export const skip = CHROME ? false : "Chrome for Testing is not installed";
 export const HTML = `<html><body><input aria-label="Name"><button onclick="document.querySelector('#result').innerText=document.querySelector('input').value;window.count=(window.count||0)+1">Apply</button><p id="result"></p><input type="file"></body></html>`;
 
+export async function debugEndpoint(dir) {
+  const file = join(dir, "DevToolsActivePort");
+  const deadline = Date.now() + 5000;
+  do {
+    if (existsSync(file)) {
+      const [port, path] = readFileSync(file, "utf8").trim().split(/\r?\n/);
+      if (Number(port) > 0 && path?.startsWith("/devtools/browser/")) return [port, path];
+    }
+    await delay(25);
+  } while (Date.now() < deadline);
+  throw new Error("Chrome for Testing did not write a debugging endpoint within five seconds");
+}
+
 export async function openFixture() {
   const dir = mkdtempSync(join(tmpdir(), "browser-engine-test-"));
   const context = await playwright.chromium.launchPersistentContext(dir, {
@@ -33,7 +47,14 @@ export async function openFixture() {
     headless: true,
     args: ["--remote-debugging-port=0"],
   });
-  const [port, path] = readFileSync(join(dir, "DevToolsActivePort"), "utf8").split("\n");
+  const [port, path] = await debugEndpoint(dir).catch(async (error) => {
+    try {
+      await context.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    throw error;
+  });
   trustLocalPort(port);
   const f = {
     dir,
