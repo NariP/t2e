@@ -23,7 +23,10 @@
 .tool-controls h2 {
   margin-right: auto;
 }
-.tool-pane input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+.tool-pane
+  input:where(:not(.ui-input)):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
+    [type="file"]
+  ),
 .tool-pane textarea,
 .engine-tools-menu input {
   border: 1px solid var(--border);
