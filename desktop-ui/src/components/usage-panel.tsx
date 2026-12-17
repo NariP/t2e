@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useDirectory } from "@/features/organizations/store";
+import { localDay } from "@/lib/calendar-agenda";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { providerName } from "@/lib/providers";
 import {
@@ -80,15 +81,11 @@ function Chart({
   report: UsageReport | null;
   rows: UsageRow[];
 }) {
-  const today =
-    report?.today ??
-    new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
+  const today = report?.today ?? localDay();
   const days = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(`${today}T12:00:00+09:00`);
-    date.setUTCDate(date.getUTCDate() - 6 + i);
-    const key = new Intl.DateTimeFormat("sv-SE", {
-      timeZone: "Asia/Seoul",
-    }).format(date);
+    const date = new Date(`${today}T12:00:00`);
+    date.setDate(date.getDate() - 6 + i);
+    const key = localDay(date);
     const records = rows.filter((r) => r.date === key);
     return {
       key,
@@ -315,7 +312,7 @@ export function UsageOverview({
             <div className="panel-heading">
               <div>
                 <h2>모델별 사용 내역</h2>
-                <p>최근 7일 · Asia/Seoul</p>
+                <p>최근 7일</p>
               </div>
               <Badge variant="outline">실제 로컬 기록</Badge>
             </div>
@@ -366,12 +363,8 @@ export function UsageOverview({
             </p>
             <p>
               단가 확인: {report?.pricingDate ?? "—"} · 마지막 수집:{" "}
-              {report
-                ? new Date(report.collectedAt).toLocaleString("ko-KR", {
-                    timeZone: "Asia/Seoul",
-                  })
-                : "아직 없음"}{" "}
-              · 확인한 로그 {report?.filesScanned ?? 0}개
+              {report ? new Date(report.collectedAt).toLocaleString("ko-KR") : "아직 없음"} · 확인한
+              로그 {report?.filesScanned ?? 0}개
             </p>
             {report?.warnings.map((w) => (
               <p key={w}>{w}</p>

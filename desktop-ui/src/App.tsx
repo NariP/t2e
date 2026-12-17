@@ -748,7 +748,6 @@ export default function App() {
                 {page === "home" && (
                   <div className="page-date">
                     {new Date().toLocaleDateString("ko-KR", {
-                      timeZone: "Asia/Seoul",
                       month: "long",
                       day: "numeric",
                       weekday: "long",
