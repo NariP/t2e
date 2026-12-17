@@ -53,8 +53,13 @@ type NativeBot = {
   memory: string;
 };
 type PendingDecision = DecisionRow & {
+  org?: string;
   thread: string;
-  options?: { operation?: unknown; code?: Session["approvals"][number]["code"] } | null;
+  options?: {
+    repository?: string;
+    operation?: unknown;
+    code?: Session["approvals"][number]["code"];
+  } | null;
 };
 type Index = {
   suggestionKey?: number;
@@ -249,6 +254,15 @@ function approvalText(kind: string, prompt: string) {
   return { title, details: rest.join("\n").trim() };
 }
 function toApproval(d: PendingDecision): Session["approvals"][number] {
+  if (d.kind === "gitConnection")
+    return {
+      id: d.id,
+      kind: d.kind,
+      org: d.org,
+      repository: d.options?.repository,
+      title: d.prompt,
+      details: "",
+    };
   if (d.kind === "loginCode")
     return { id: d.id, kind: d.kind, title: d.prompt, details: "", code: d.options?.code };
   const classified = d.kind === "approval" ? classifiedPrompt(d.prompt, d.options) : null;

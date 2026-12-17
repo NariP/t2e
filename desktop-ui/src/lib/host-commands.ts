@@ -228,7 +228,11 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     case "answer_work": {
       const answers = args.answers as Record<string, string | string[]> | undefined;
       let answer: string;
-      if (String(args.approvalId).startsWith("login-code:")) {
+      if (String(args.approvalId).startsWith("git-connect:")) {
+        answer = args.allow
+          ? JSON.stringify({ org: answers?.org, repository: answers?.repository })
+          : "deny";
+      } else if (String(args.approvalId).startsWith("login-code:")) {
         if (args.allow && typeof answers?.loginCode !== "string") throw Error("입력값 확인 필요");
         answer = args.allow ? String(answers?.loginCode) : "@cancel";
       } else answer = formatDecisionAnswer(Boolean(args.allow), answers);

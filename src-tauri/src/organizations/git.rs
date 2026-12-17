@@ -73,14 +73,29 @@ pub fn write_identity(repo: &Path, name: &str, email: &str) -> Result<(), String
     let mut guard = ConfigLock(Some(lock.clone()));
     let draft = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     fs::copy(&config, draft.path()).map_err(|e| e.to_string())?;
+    let names = git(
+        repo,
+        &[
+            "config".as_ref(),
+            "--local".as_ref(),
+            "--name-only".as_ref(),
+            "--list".as_ref(),
+        ],
+    )?;
     for (key, value) in [("user.name", name), ("user.email", email)] {
+        if String::from_utf8_lossy(&names)
+            .lines()
+            .any(|k| k.eq_ignore_ascii_case(key))
+        {
+            continue;
+        }
         git(
             repo,
             &[
                 "config".as_ref(),
                 "--file".as_ref(),
                 draft.path().as_os_str(),
-                "--replace-all".as_ref(),
+                "--add".as_ref(),
                 key.as_ref(),
                 value.as_ref(),
             ],

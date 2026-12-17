@@ -188,10 +188,28 @@ impl Rpc<'_> {
         };
         let mut approvals_by_thread: HashMap<&str, Vec<Value>> = HashMap::new();
         for decision in rows(&index["approvals"]) {
+            let mut item = approval(decision);
+            if decision["kind"] == "gitConnection" {
+                let org = decision["org"].as_str().unwrap_or_default();
+                let status = if !org.is_empty() && self.org(org).is_ok() {
+                    crate::workspace::tools::github_connection::status(
+                        &self.root,
+                        org,
+                        decision["options"]["repository"].as_str(),
+                    )?
+                } else {
+                    Value::Null
+                };
+                item["details"] = json!(match status["account"].as_str() {
+                    Some(login) => format!("연결됨 · @{login}"),
+                    None if org.is_empty() => "조직 선택 필요".to_owned(),
+                    None => "연결 안 됨".to_owned(),
+                });
+            }
             approvals_by_thread
                 .entry(field(decision, "thread")?)
                 .or_default()
-                .push(approval(decision));
+                .push(item);
         }
         let mut sessions = Vec::new();
         let mut task_rows = HashMap::new();

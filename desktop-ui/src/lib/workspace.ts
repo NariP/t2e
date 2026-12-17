@@ -20,6 +20,8 @@ export type Memory = {
   updatedAt: string;
 };
 export type Approval = {
+  repository?: string;
+  org?: string;
   code?: {
     address: string;
     length?: number | null;

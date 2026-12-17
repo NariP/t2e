@@ -1,3 +1,4 @@
+import { GitConnectionCard } from "@/features/organizations/GitConnectionCard";
 import { attempt } from "@/lib/attempt";
 import { withKeys } from "@/lib/keys";
 import { questionParts } from "@/lib/question-format";
@@ -39,6 +40,8 @@ export function ApprovalCard({
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
+  if (a.kind === "gitConnection")
+    return <GitConnectionCard key={a.id} approval={a} onAnswer={onAnswer} />;
   if (a.kind === "loginCode") return <LoginCodeCard key={a.id} approval={a} onAnswer={onAnswer} />;
   const respond = async (allow: boolean) => {
     setPending(true);

@@ -1,3 +1,4 @@
+import { isCliLogin } from "./git-policy.ts";
 import { type Directory, emptyDirectory, personalId } from "./policy.ts";
 
 type RecordValue = Record<string, unknown>;
@@ -77,7 +78,8 @@ function valid(data: unknown): data is Directory {
           ids.has(p.org) &&
           nonempty(p.name) &&
           nonempty(p.email) &&
-          (p.account === undefined || nonempty(p.account)),
+          (p.account === undefined || nonempty(p.account)) &&
+          (p.cliLogin === undefined || (p.account === undefined && isCliLogin(p.cliLogin))),
       )
     )
       return false;

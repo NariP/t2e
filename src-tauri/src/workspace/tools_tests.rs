@@ -1146,6 +1146,7 @@ fn routine_manage_pauses_resumes_and_deletes_only_in_scope_and_notifies_schedule
 fn read_only_blocks_all_mutating_and_side_effect_tools() {
     let f = fixture();
     let cases = [
+        ("github_connection", json!({"action":"connect"})),
         ("memory_save", json!({"title":"t","content":"c"})),
         (
             "journal_save",

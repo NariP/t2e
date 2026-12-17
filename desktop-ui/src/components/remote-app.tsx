@@ -940,6 +940,14 @@ export default function RemoteApp() {
               act(() =>
                 call("answer_work", { sessionId: session.id, approvalId: a.id, allow, answers }),
               );
+            if (a.kind === "gitConnection")
+              return (
+                <article className="tool-card" key={a.id}>
+                  <h3>{a.title}</h3>
+                  <p>{a.details}</p>
+                  <p>GitHub 연결은 Mac에서 진행해 주세요.</p>
+                </article>
+              );
             if (a.kind === "loginCode")
               return (
                 <LoginCodeCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />

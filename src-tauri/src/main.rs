@@ -273,6 +273,7 @@ fn main() {
                 onboarding::onboarding_login_cancel,
                 onboarding::onboarding_login_submit_code,
                 onboarding::onboarding_candidates,
+                organizations::gh_accounts::gh_accounts,
                 organizations::gh_login::gh_login_start,
                 organizations::gh_login::gh_login_cancel,
                 organizations::gh_login::gh_login_open,

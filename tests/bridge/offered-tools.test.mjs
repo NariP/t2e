@@ -345,6 +345,16 @@ test("tool approval readOnlyActions, botChat membership, and profile settings fl
   );
 });
 
+test("bot chat can offer a GitHub connection card after a commit or push needs an account", () => {
+  offer(["github_connection"], declared, true);
+  assert.ok(isAction("github_connection"));
+  assert.equal(needsAppToolApproval("github_connection", { action: "status" }), false);
+  for (const action of ["connect", "bind", "unbind", "disconnect"])
+    assert.equal(needsAppToolApproval("github_connection", { action }), true);
+  assert.match(fixedRules({ botChat: true }), /commit\/push use github_connection/);
+  assert.match(toolHelp("github_connection").instructions, /connected\/account/);
+});
+
 test("bot chats can inspect both browsers and still need approval for writes", () => {
   offer(["browser", "chrome_profile", "terminal"], declared, true);
   for (const [name, read] of [
