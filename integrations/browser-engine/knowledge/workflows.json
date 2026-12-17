@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "workflows": [
+    {
+      "id": "meta-ads",
+      "version": 1,
+      "match": [
+        {
+          "hosts": ["adsmanager.facebook.com"],
+          "pathPattern": ".*"
+        },
+        {
+          "hosts": ["business.facebook.com"],
+          "pathPattern": "/adsmanager(?:/|$)"
+        }
+      ],
+      "entities": {
+        "idPattern": "\\d{10,20}",
+        "textIdPattern": "\\b\\d{10,20}\\b",
+        "defaultType": "ad",
+        "routes": [
+          {
+            "pathPattern": "/adsets(?:/|$)",
+            "type": "adset"
+          },
+          {
+            "pathPattern": "/campaigns(?:/|$)",
+            "type": "campaign"
+          },
+          {
+            "pathPattern": "/ads(?:/|$)",
+            "type": "ad"
+          }
+        ],
+        "types": [
+          {
+            "type": "ad",
+            "attribute": "data-ad-id",
+            "queryKeys": ["selected_ad_ids", "ad_id", "ad_ids"]
+          },
+          {
+            "type": "adset",
+            "attribute": "data-adset-id",
+            "queryKeys": ["selected_adset_ids", "adset_id", "adset_ids"]
+          },
+          {
+            "type": "campaign",
+            "attribute": "data-campaign-id",
+            "queryKeys": ["selected_campaign_ids", "campaign_id", "campaign_ids"]
+          }
+        ]
+      },
+      "table": {
+        "container": "[role=table],[role=grid],table",
+        "cellSelector": "[data-surface]",
+        "attribute": "data-surface",
+        "cellPattern": "^/am/table/table_row:(\\d{10,20})unit/table_cell:([^/]+)$",
+        "idGroup": 1,
+        "fieldGroup": 2,
+        "nameFieldPattern": "^forObjectType\\(name,[A-Z_]+\\)$",
+        "selectionField": "row_selector",
+        "nameSources": [
+          {
+            "selector": "[data-tooltip-content]",
+            "equalsAttribute": "data-tooltip-content"
+          },
+          {
+            "selector": "a:not([aria-label])"
+          }
+        ],
+        "requireRoute": true
+      },
+      "review": {
+        "dialogSelector": "[role=dialog]",
+        "rowSelector": "[role=row],tr,[role=listitem],li",
+        "cellSelector": "[role=cell]",
+        "headerSelector": "div",
+        "columns": {
+          "count": 4,
+          "selection": 0,
+          "name": 1,
+          "change": 2,
+          "error": 3,
+          "labels": {
+            "2": ["Change", "변경"],
+            "3": ["Errors", "오류"]
+          },
+          "types": {
+            "Ad name": "ad",
+            "Ad set name": "adset",
+            "Campaign name": "campaign",
+            "광고 이름": "ad",
+            "광고 세트 이름": "adset",
+            "캠페인 이름": "campaign"
+          }
+        },
+        "ignoredOptions": ["Try to publish items with errors", "오류가 있는 항목 게시 시도"],
+        "emptyErrors": ["", "—", "–", "-", "None", "없음"],
+        "deferredChanges": ["Updated: Budget", "업데이트됨: 예산"],
+        "deferredValuePattern": "(?:[₩$€£¥]\\s*)?\\d[\\d,.]*(?:\\s*원)?",
+        "tabs": {
+          "selector": "[role=tab],[role=button]",
+          "items": [
+            {
+              "type": "campaign",
+              "labels": ["Campaign", "Campaigns", "캠페인"]
+            },
+            {
+              "type": "adset",
+              "labels": ["Ad sets", "Ad set", "광고 세트"]
+            },
+            {
+              "type": "ad",
+              "labels": ["Ads", "Ad", "광고"]
+            }
+          ]
+        }
+      },
+      "commit": {
+        "labelPattern": "(?:Publish|게시)(?:\\s*\\(\\d+\\))?",
+        "protectedLabelPattern": "publish|게시",
+        "openingLabelPattern": "review|검토",
+        "scopeQuery": "act",
+        "scriptPolicy": "structured-only",
+        "draftPattern": "unpublished|draft|게시되지|미게시|초안",
+        "publishedPattern": "Active|Learning|In review|Processing|Scheduled|활성|학습 중|검토 중|처리 중|예약됨",
+        "statusOnlyTypes": ["ad"]
+      }
+    }
+  ]
+}

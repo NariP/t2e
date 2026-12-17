@@ -11,7 +11,7 @@
   "scripts": {
     "prepare": "husky || true",
     "dev": "vite",
-    "desktop": "node scripts/attribution.mjs && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/toolchain.mjs tauri dev",
+    "desktop": "node scripts/attribution.mjs && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/browser-engine/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/toolchain.mjs tauri dev",
     "package:desktop": "node scripts/toolchain.mjs tauri build --bundles app",
     "package:release": "node scripts/toolchain.mjs tauri build --config src-tauri/tauri.release.conf.json",
     "release:macos": "node scripts/release-macos.mjs",
@@ -19,13 +19,13 @@
     "eval:live": "node scripts/eval-live.mjs",
     "eval:bots": "node --import ./tests/fixtures/network-guard.mjs --test tests/onboarding/bot-eval.test.mjs",
     "typecheck": "tsc --noEmit && tsc -p desktop-ui/tsconfig.json --noEmit",
-    "test": "pnpm --filter @t2e/desktop-ui test && node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/test.mjs",
+    "test": "pnpm --filter @t2e/desktop-ui test && node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/browser-engine/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/test.mjs",
     "build": "node scripts/build.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm compiler:report && pnpm test",
     "verify": "node scripts/verification.mjs verify",
     "dev:profile": "node scripts/dev-profile.mjs",
     "lint:architecture": "node scripts/architecture.mjs && node scripts/desktop-ui-guards.mjs && node scripts/dom-assertion-guard.mjs && node scripts/spec-gate.mjs",
-    "perf:contracts": "node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node --import ./tests/fixtures/network-guard.mjs --test tests/performance/*.test.mjs && node scripts/toolchain.mjs cargo test --locked --manifest-path src-tauri/Cargo.toml --lib performance_contract",
+    "perf:contracts": "node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/browser-engine/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node --import ./tests/fixtures/network-guard.mjs --test tests/performance/*.test.mjs && node scripts/toolchain.mjs cargo test --locked --manifest-path src-tauri/Cargo.toml --lib performance_contract",
     "compiler:report": "node scripts/compiler-report.mjs",
     "smoke:screen": "node --import ./tests/fixtures/network-guard.mjs --test tests/desktop/onboarding-guide.test.mjs tests/desktop/workbench-panels.test.mjs",
     "smoke:browser": "node --import ./tests/fixtures/network-guard.mjs --test tests/desktop/browser-chrome.test.mjs",
@@ -39,6 +39,7 @@
   "dependencies": {
     "@tauri-apps/api": "2.12.4",
     "mermaid": "12.3.0",
+    "playwright-core": "1.58.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "telegram": "2.26.22",
@@ -57,7 +58,6 @@
     "fast-check": "3.23.2",
     "husky": "9.1.7",
     "jsdom": "30.1.2",
-    "playwright-core": "1.58.0",
     "typescript": "7.0.2",
     "vite": "8.3.5"
   }

@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 const PROFILE_UNAVAILABLE: &str = "Open or resume the paired Chrome profile, then try again";
-type Channel = Arc<Mutex<UnixStream>>;
+pub(super) type Channel = Arc<Mutex<UnixStream>>;
 type ChannelKey = (PathBuf, String);
 type Answer = (String, mpsc::SyncSender<(bool, Option<String>)>);
 #[derive(Default)]
@@ -42,15 +42,32 @@ fn active(root: &Path, secret: &str) -> Result<()> {
     }
     Ok(())
 }
+pub(super) fn listening(key: &ChannelKey) -> Result<bool> {
+    Ok(locked()?.profiles.contains_key(key))
+}
+pub(super) fn gone(key: &ChannelKey, channel: &Channel) {
+    if let Ok(mut registry) = locked() {
+        let same = registry
+            .profiles
+            .get(key)
+            .is_some_and(|current| Arc::ptr_eq(current, channel));
+        if same {
+            registry.profiles.remove(key);
+        }
+    }
+}
 pub(super) fn forget(root: &Path, digest: &str, code: &str) -> Result<()> {
+    let key = (root.to_owned(), digest.to_owned());
+    if code == "revoked" {
+        super::relay::forget(&key);
+    }
+    super::control::close(&key);
     let channel = {
         let mut shared = locked()?;
         shared
             .pending
             .retain(|(path, _), (token, _)| path != root || token != digest);
-        shared
-            .profiles
-            .remove(&(root.to_owned(), digest.to_owned()))
+        shared.profiles.remove(&key)
     };
     if let Some(channel) = channel {
         if let Ok(mut stream) = channel.lock() {
@@ -79,7 +96,17 @@ pub fn serve_one(root: &Path, mut stream: UnixStream) -> Result<()> {
             active(root, secret)?;
             let key = (root.to_owned(), hash(secret));
             let channel = Arc::new(Mutex::new(stream.try_clone().map_err(|e| e.to_string())?));
-            write_frame(&mut stream, &json!({"ok":true,"listening":true}))?;
+            let controllable = input["control"].as_u64() == Some(super::control::VERSION);
+            let mut reply = json!({"ok":true,"listening":true});
+            if controllable {
+                reply["control"] = json!(super::control::VERSION);
+            }
+            write_frame(&mut stream, &reply)?;
+            if controllable {
+                super::control::listen(key.clone(), channel.clone())?;
+            } else {
+                super::control::close(&key);
+            }
             registry.profiles.insert(key, channel);
             Ok(())
         })();
@@ -314,13 +341,13 @@ where
 pub fn forward_native(
     root: &Path,
     origin: &str,
-    input: &mut impl Read,
+    mut input: impl Read + Send + 'static,
     output: &mut impl Write,
 ) -> Result<()> {
     if origin != format!("chrome-extension://{}/", super::identity().extension_id) {
         return Err("Browser origin is not registered".into());
     }
-    let request = read_frame(input)?;
+    let request = read_frame(&mut input)?;
     let mut stream = UnixStream::connect(super::socket(root)?)
         .map_err(|_| "Open T2E to connect this profile")?;
     stream
@@ -334,8 +361,11 @@ pub fn forward_native(
     write_frame(output, &first)?;
     if request["action"] == "listenOpen" && first["listening"] == true {
         stream.set_read_timeout(None).map_err(|e| e.to_string())?;
-        while let Ok(event) = read_frame(&mut stream) {
-            write_frame(output, &event)?;
+        if first["control"].as_u64() == Some(super::control::VERSION) {
+            super::control::forward(input, &stream)?;
+        }
+        while let Ok(event) = super::read_limited(&mut stream, super::control::FRAME) {
+            super::write_limited(output, &event, super::control::FRAME)?;
         }
     }
     Ok(())

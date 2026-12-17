@@ -1,7 +1,10 @@
 pub mod billing;
+mod control;
 mod links;
+pub use control::{session, session_with, Session, OUTDATED};
 pub use links::{link_settings, open_links, open_links_with, set_link_default};
 mod open;
+mod relay;
 mod review;
 pub use open::{
     forward_native, open_in_group, open_in_group_with, open_url, serve_one, valid_profile_directory,
@@ -329,10 +332,13 @@ pub fn exchange(root: &Path, request: Value, time: u64) -> Result<Value> {
     Ok(result)
 }
 pub fn read_frame(reader: &mut impl Read) -> Result<Value> {
+    read_limited(reader, LIMIT)
+}
+fn read_limited(reader: &mut impl Read, limit: usize) -> Result<Value> {
     let mut length = [0u8; 4];
     reader.read_exact(&mut length).map_err(message)?;
     let length = u32::from_ne_bytes(length) as usize;
-    if length == 0 || length > LIMIT {
+    if length == 0 || length > limit {
         return Err("Invalid frame length".into());
     }
     let mut data = vec![0; length];
@@ -340,8 +346,11 @@ pub fn read_frame(reader: &mut impl Read) -> Result<Value> {
     serde_json::from_slice(&data).map_err(message)
 }
 pub fn write_frame(writer: &mut impl Write, value: &Value) -> Result<()> {
+    write_limited(writer, value, LIMIT)
+}
+fn write_limited(writer: &mut impl Write, value: &Value, limit: usize) -> Result<()> {
     let data = serde_json::to_vec(value).map_err(message)?;
-    if data.len() > LIMIT {
+    if data.len() > limit {
         return Err("Frame is too large".into());
     }
     writer

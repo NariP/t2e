@@ -63,6 +63,9 @@ fn main() {
                     .resource_dir()?
                     .join("agent-desktop/agent-desktop"),
             );
+            t2e::chrome::engine::use_engine(
+                app.path().resource_dir()?.join("browser-engine/engine.mjs"),
+            );
             t2e::workspace::dev_servers::use_helper(
                 app.path()
                     .resource_dir()?

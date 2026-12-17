@@ -1,3 +1,4 @@
+pub mod engine;
 pub mod links;
 #[cfg(test)]
 mod tests;
@@ -32,10 +33,9 @@ pub fn run_native_host_if_requested() -> bool {
     if !origin.starts_with("chrome-extension://") {
         return false;
     }
-    let mut output = io::stdout().lock();
-    let result = root_for_native().and_then(|root| {
-        host::forward_native(&root, &origin, &mut io::stdin().lock(), &mut output)
-    });
+    let mut output = io::stdout();
+    let result = root_for_native()
+        .and_then(|root| host::forward_native(&root, &origin, io::stdin(), &mut output));
     if let Err(error) = result {
         let _ = host::write_frame(&mut output, &json!({"ok":false,"error":error}));
     }

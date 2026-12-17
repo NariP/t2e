@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::PathBuf,
     process::ExitCode,
 };
@@ -75,15 +75,11 @@ fn run() -> Result<(), String> {
     let mut input = Vec::new();
     host::write_frame(&mut input, &request)?;
     if request["action"] != "shareTab" {
-        return host::forward_native(
-            root,
-            origin,
-            &mut input.as_slice(),
-            &mut io::stdout().lock(),
-        );
+        let input = io::Cursor::new(input).chain(io::stdin());
+        return host::forward_native(root, origin, input, &mut io::stdout());
     }
     let mut output = Vec::new();
-    host::forward_native(root, origin, &mut input.as_slice(), &mut output)?;
+    host::forward_native(root, origin, io::Cursor::new(input), &mut output)?;
     let answer = host::read_frame(&mut output.as_slice())?;
     if answer["ok"] == true {
         receipt(root.join("t2e.received"))?;

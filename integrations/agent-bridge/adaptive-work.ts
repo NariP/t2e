@@ -6,7 +6,7 @@ After a failed attempt, briefly explain the concrete alternative and then actual
 interface ToolResult { error?: unknown; value?: {error?: unknown}; [key: string]: unknown }
 
 export function recoveryAdvice<T>(action: string, input: {action?: unknown}, result: T): T {
-  if (action !== 'playwright_browser' || !result || typeof result!=='object') return result;
+  if (action !== 'browser_control' || !result || typeof result!=='object') return result;
   const r = result as ToolResult;
   const error=r.error??(r.value??r).error;
   if (typeof error!=='string') return result;

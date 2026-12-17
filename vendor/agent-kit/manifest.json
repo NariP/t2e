@@ -5,6 +5,10 @@
   "files": {
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "NOTICE": "c3f38ef5fcc0569b0a1ab6d76202cb954573e50e7473e76d6dae18cd279fe6ac",
-    "packages/browser-core/src/protocol.mjs": "27fc56b6b12f4e98e7136ecd9f609ed0365b5fade7d8d244ccd0ec24d76caa8a"
+    "packages/browser-core/src/page-functions.json": "2623d09bebf9efc274b8ef735f07a162aab67633b1febd70b3b3327e6b98576e",
+    "packages/browser-core/src/protocol.mjs": "27fc56b6b12f4e98e7136ecd9f609ed0365b5fade7d8d244ccd0ec24d76caa8a",
+    "packages/browser-core/src/tabs.mjs": "811fea6e42ac772a959bf3d6b439547d6c717a65599d7a68982aa490eeea9f1c",
+    "packages/browser-extension/src/relay.mjs": "48d6a3d7695ecd8e4e02df3e3040c4ca88702df19203b1b9ed4f504cdf1629e4",
+    "packages/contracts/src/recipe.mjs": "4a13915a3c840ecde835b392afc2874e13bbbbd27852d888c88c3e5599b276ed"
   }
 }

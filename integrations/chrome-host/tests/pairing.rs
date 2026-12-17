@@ -683,3 +683,141 @@ fn batch_validates_before_launch_and_skips_paused_automatic_profiles() {
     })
     .unwrap();
 }
+
+struct Extension {
+    stream: UnixStream,
+    token: String,
+}
+fn extension(root: &TestProfile, org: &str, control: bool) -> Extension {
+    let code = issue(&root.0, org, "work", now()).unwrap();
+    let pair = json!({"protocol":1,"action":"pair","code":code});
+    let token = exchange(&root.0, pair, now()).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let stream = listen(root, &token, control);
+    Extension { stream, token }
+}
+fn listen(root: &TestProfile, token: &str, control: bool) -> UnixStream {
+    let (mut client, server) = UnixStream::pair().unwrap();
+    let mut hello = json!({"protocol":1,"action":"listenOpen","token":token});
+    if control {
+        hello["control"] = json!(1);
+    }
+    write_frame(&mut client, &hello).unwrap();
+    serve_one(&root.0, server).unwrap();
+    let reply = read_frame(&mut client).unwrap();
+    assert_eq!(reply["listening"], true);
+    assert_eq!(reply["control"].is_u64(), control);
+    client
+}
+fn reach(root: &TestProfile, org: &str, sid: &str) -> Result<t2e_chrome_host::Session, String> {
+    let wait = Duration::from_millis(300);
+    t2e_chrome_host::session_with(&root.0, org, None, (sid, "Talk"), wait, |_| Ok(()))
+}
+
+#[test]
+fn f07_07_an_older_extension_still_opens_tabs_and_is_told_to_refresh_for_control() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(16).unwrap()));
+    let mut old = extension(&root, "mint", false);
+    let Err(reason) = reach(&root, "mint", "one") else {
+        panic!("an old extension was used for control");
+    };
+    assert!(reason.contains("chrome://extensions"), "{reason}");
+    let path = root.0.clone();
+    let opening = std::thread::spawn(move || {
+        open_in_group_with(
+            &path,
+            "mint",
+            None,
+            "https://example.invalid/",
+            Some((&"a".repeat(64), "Talk")),
+            Duration::from_secs(5),
+            |_, _| Ok(()),
+        )
+    });
+    let event = read_frame(&mut old.stream).unwrap();
+    assert_eq!(event["type"], "openUrl");
+    let (mut client, server) = UnixStream::pair().unwrap();
+    write_frame(&mut client, &json!({"protocol":1,"action":"ackOpen","token":old.token,"request":event["request"],"opened":true})).unwrap();
+    serve_one(&root.0, server).unwrap();
+    opening.join().unwrap().unwrap();
+    drop(old.stream);
+    listen(&root, &old.token, true);
+}
+
+#[test]
+fn f07_07_a_request_is_answered_once_and_a_lost_connection_is_never_resent() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(16).unwrap()));
+    let mut paired = extension(&root, "mint", true);
+    assert!(reach(&root, "rose", "one").is_err());
+    let session = reach(&root, "mint", "one").unwrap();
+    assert_eq!(session.profile(), "work");
+    let asking = session.clone();
+    let status = std::thread::spawn(move || asking.request("status"));
+    let request = read_frame(&mut paired.stream).unwrap();
+    assert_eq!(
+        (&request["kind"], &request["sid"], &request["title"]),
+        (&json!("status"), &json!("one"), &json!("Talk"))
+    );
+    let body =
+        json!({"type":"result","id":request["id"],"value":{"text":"가".repeat(3)}}).to_string();
+    let (start, end) = body.split_at(body.find("text").unwrap());
+    for (index, data) in [(1, end), (0, start)] {
+        let part = json!({"type":"chunk","id":"p","index":index,"total":2,"data":data});
+        write_frame(&mut paired.stream, &part).unwrap();
+    }
+    assert_eq!(status.join().unwrap().unwrap()["text"], "가가가");
+    let asking = session.clone();
+    let lost = std::thread::spawn(move || asking.request("closeGroup"));
+    read_frame(&mut paired.stream).unwrap();
+    drop(paired.stream);
+    assert!(lost
+        .join()
+        .unwrap()
+        .unwrap_err()
+        .contains("재실행하지 마세요"));
+    let Err(reason) = reach(&root, "mint", "one") else {
+        panic!("a closed connection was reused");
+    };
+    assert!(!reason.contains("refresh"), "{reason}");
+    let mut again = listen(&root, &paired.token, true);
+    again
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    assert!(read_frame(&mut again).is_err(), "nothing is replayed");
+}
+
+#[test]
+fn f07_07_the_private_relay_refuses_web_pages_other_paths_and_paused_profiles() {
+    use std::io::{Read, Write};
+    let root = TestProfile(std::env::temp_dir().join(random_string(16).unwrap()));
+    let paired = extension(&root, "mint", true);
+    let session = reach(&root, "mint", "one").unwrap();
+    let url = session.endpoint().unwrap();
+    assert_eq!(session.endpoint().unwrap(), url);
+    assert_ne!(
+        reach(&root, "mint", "two").unwrap().endpoint().unwrap(),
+        url
+    );
+    let address = url.strip_prefix("ws://").unwrap();
+    let (host, path) = address.split_once('/').unwrap();
+    for (path, origin) in [
+        ("/devtools/browser/guess".to_owned(), ""),
+        (format!("/{path}"), "Origin: https://example.invalid\r\n"),
+    ] {
+        let mut socket = std::net::TcpStream::connect(host).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(socket, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{origin}\r\n").unwrap();
+        let mut reply = [0; 12];
+        socket.read_exact(&mut reply).unwrap();
+        assert_eq!(&reply, b"HTTP/1.1 403");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let pause = json!({"protocol":1,"action":"pause","token":paired.token});
+    exchange(&root.0, pause, now()).unwrap();
+    assert!(session.request("status").is_err());
+    assert!(reach(&root, "mint", "one").is_err_and(|e| e.contains("paused")));
+}
