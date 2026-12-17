@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 
 const provider = {
   id: "local",

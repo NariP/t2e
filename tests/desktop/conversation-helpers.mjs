@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { openApp } from "./app.mjs";
+import { waitFor } from "./dom-fixture.mjs";
 import { cleanup } from "./fixture-host.mjs";
-import { waitScale } from "./wait-scale.mjs";
 
 export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 export const organizations = {
@@ -23,15 +23,7 @@ export const models = {
 };
 const ready = { installed: true, subscription: true };
 
-export async function until(read, name, ms = 30000) {
-  const end = Date.now() + ms * waitScale;
-  for (;;) {
-    const value = await read();
-    if (value) return value;
-    if (Date.now() > end) throw Error(`Timed out waiting for ${name}`);
-    await pause(25);
-  }
-}
+export const until = (read, name, timeout) => waitFor(read, name, { timeout });
 
 export async function conversationApp(t, sections = {}, options = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-conversations-"));

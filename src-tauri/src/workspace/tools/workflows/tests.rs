@@ -69,6 +69,7 @@ fn setup_with(db: Connection, test: bool) -> (Connection, Run, Fake) {
         cursor: 0,
         items: Default::default(),
         checks: Default::default(),
+        loops: Default::default(),
     };
     state::insert(&db, &run).unwrap();
     (db, run, Fake::default())
@@ -343,3 +344,6 @@ fn a_check_directly_follows_the_step_it_repeats() {
     assert!(check(false).is_ok());
     assert!(check(true).is_err());
 }
+
+#[path = "flow_tests.rs"]
+mod flow;

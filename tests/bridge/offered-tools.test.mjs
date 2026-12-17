@@ -8,6 +8,7 @@ import {
   description,
   dynamicTool,
   fixedRules,
+  helpReader,
   isAction,
   needsAppToolApproval,
   offer,
@@ -394,4 +395,18 @@ test("web guidance names the isolated browser and paired Chrome tools only", () 
   assert.doesNotMatch(toolHelp("open_links").instructions, /playwright_browser|agent_browser/u);
   offer(undefined, declared);
   assert.ok(!isAction("playwright_browser") && !isAction("agent_browser"));
+});
+
+test("help is given once per run and the quick forms follow the offered actions", () => {
+  offerAsApp(["sessions", "bots"]);
+  const help = helpReader();
+  const first = help("sessions");
+  assert.match(first.instructions, /sessions:/);
+  const second = help("sessions");
+  assert.ok(second.instructions.length < 200);
+  assert.equal(help("sessions", true).instructions, first.instructions);
+  assert.equal(helpReader()("sessions").instructions, first.instructions);
+  assert.ok(help().actions.includes("sessions"));
+  assert.match(description(), /sessions \{"query"/);
+  assert.doesNotMatch(description(), /bot_remember|memory_list \{/);
 });

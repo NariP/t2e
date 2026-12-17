@@ -53,6 +53,7 @@ pub(crate) fn page_run(
         }
         _ => None,
     };
+    let inspects = matches!(action, Action::Inspect {});
     let mut call = serde_json::to_value(action).map_err(|_| "Invalid page action")?;
     call["url"] = json!(expected.as_str());
     let perform = || {
@@ -76,6 +77,17 @@ pub(crate) fn page_run(
     if let Some(fields) = response.as_object_mut() {
         fields.remove("upload");
         fields.remove("publish");
+        if inspects {
+            let found = super::isolated::evaluate(
+                &view,
+                include_str!("../../../integrations/browser-engine/src/private-fields.mjs"),
+                "null".into(),
+            )?;
+            fields.insert(
+                "privateFields".into(),
+                json!({"address":expected.origin().ascii_serialization(),"fields":found["fields"]}),
+            );
+        }
     }
     Ok(response)
 }

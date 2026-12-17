@@ -118,7 +118,7 @@ export function promptTitle(text: string): string {
     }
     line = line
       .replace(LEAD, "")
-      .replace(/`/g, "")
+      .replace(/`|\*\*/g, "")
       .replace(PATH, (_, before: string, path: string) => before + lastName(path))
       .replace(/\(\s*\)/g, "")
       .replace(/^["'“‘「]+|["'”’」]+$/g, "");

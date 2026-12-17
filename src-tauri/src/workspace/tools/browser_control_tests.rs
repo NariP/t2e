@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model;
+use crate::test_support::profile_database;
 use std::{cell::RefCell, fs};
 
 #[derive(Default)]
@@ -45,8 +45,7 @@ struct Fixture {
     db: rusqlite::Connection,
 }
 fn fixture(paired: &str) -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
-    let db = model::database(dir.path()).unwrap();
+    let (dir, db) = profile_database();
     let project = dir.path().join("project");
     fs::create_dir_all(project.join(".private")).unwrap();
     for name in ["photo.png", ".private/key.txt", ".env"] {
@@ -265,4 +264,28 @@ fn f07_07_an_uncertain_match_is_never_offered_as_the_selected_control() {
             selected
         );
     }
+}
+
+#[test]
+fn private_fields_come_back_with_ready_card_arguments() {
+    let f = fixture("mint");
+    let fake = Fake {
+        reply: json!({"targetId":"tab-1","revision":"r","privateFields":{
+            "address":"https://shop.fixture.test",
+            "fields":[{"kind":"code","label":"인증번호","selector":"#code","length":6}]}}),
+        ..Default::default()
+    };
+    let seen = f
+        .call(
+            "one",
+            false,
+            json!({"action":"snapshot","tabId":"x"}),
+            &fake,
+        )
+        .unwrap();
+    let ask = &seen["value"]["privateFields"]["askSecret"];
+    assert_eq!(ask["kind"], "code");
+    assert_eq!(ask["service"], "shop.fixture.test");
+    assert_eq!(ask["target"]["tabId"], "tab-1");
+    assert_eq!(ask["fields"][0]["selector"], "#code");
 }

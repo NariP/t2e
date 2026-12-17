@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ErrorLine } from "../ui/error-line";
 import { Select } from "../ui/select";
 import { type Risk, type Run, WorkflowCard, request, riskText } from "./workflow";
+import { FlowButton } from "./workflow-flow";
 import { AutoSwitch } from "./workflow-parts";
 type Item = {
   id: string;
@@ -68,6 +69,10 @@ export function WorkflowList({
           ) : (
             <>
               <strong>{item.title}</strong>
+              <FlowButton
+                title={item.title}
+                load={() => request(thread, { action: "flow", id: item.id, org: chosen })}
+              />
               <AutoSwitch
                 auto={item.auto}
                 disabled={!canExecute || !item.canToggle || busy}

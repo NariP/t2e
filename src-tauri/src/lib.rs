@@ -50,6 +50,9 @@ pub(crate) fn sha256_hex(data: impl AsRef<[u8]>) -> String {
 }
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 mod helper_tests {
     #[test]
     fn shared_helpers_keep_their_output() {

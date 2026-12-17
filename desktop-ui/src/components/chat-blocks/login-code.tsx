@@ -34,7 +34,7 @@ export function LoginCodeCard({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const { expiresAt = 0, length, address } = approval.code ?? {};
+  const { expiresAt = 0, length, address, frames = [] } = approval.code ?? {};
   const secret = approval.code?.kind === "secret";
   const fields = approval.code?.fields ?? [{ name: "로그인 인증번호", label: "", length }];
   const remaining = Math.max(0, Math.ceil((expiresAt - now) / 1000));
@@ -101,6 +101,11 @@ export function LoginCodeCard({
         </Button>
       </div>
       <bdi dir="ltr">{address}</bdi>
+      {frames.length > 0 && (
+        <small>
+          이 페이지 안의 다른 사이트로 들어가요 · <bdi dir="ltr">{frames.join(", ")}</bdi>
+        </small>
+      )}
       {expired ? (
         <div>
           만료됨 ·{" "}

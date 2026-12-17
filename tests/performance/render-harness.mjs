@@ -1,11 +1,22 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Script } from "node:vm";
-import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { compileReact } from "../../scripts/react-compiler.mjs";
+import { buildUi as build } from "../support/ui.mjs";
 
 const src = resolve("desktop-ui/src");
+const compiledModules = new Map();
+
+function compiledModule(path) {
+  if (!compiledModules.has(path)) {
+    compiledModules.set(
+      path,
+      readFile(path, "utf8").then((source) => compileReact(path, source)),
+    );
+  }
+  return compiledModules.get(path);
+}
 
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
@@ -75,7 +86,7 @@ export async function bundleScreen(exports, stubs = {}) {
         name: "react-compiler",
         setup(b) {
           b.onLoad({ filter: /desktop-ui\/src\/.*\.tsx?$/ }, async ({ path }) => {
-            const compiled = await compileReact(path, await readFile(path, "utf8"));
+            const compiled = await compiledModule(path);
             return { contents: compiled.code, loader: path.endsWith(".tsx") ? "tsx" : "ts" };
           });
         },

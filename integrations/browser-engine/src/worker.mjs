@@ -15,6 +15,7 @@ import { BatchStore } from "./learning-batch.mjs";
 import { loginCode } from "./login-code.mjs";
 import { ExpiredReference, ObservationProtocol, responseMode } from "./observation-protocol.mjs";
 import {
+  PrivateField,
   TargetMismatch,
   capture,
   observedTarget,
@@ -22,6 +23,7 @@ import {
   validateDocument,
   validateTarget,
 } from "./observation.mjs";
+import { FrameInputs, observePrivateFields } from "./private-frames.mjs";
 import { procedureStore, semanticStep } from "./procedure-trace.mjs";
 import { createProfileTab } from "./profile-tabs.mjs";
 import { publicationStatus, publishOnce } from "./publication.mjs";
@@ -144,6 +146,7 @@ export class Service {
     this.selectorMemory = new SelectorMemory();
     this.workTabs = new WorkTabs();
     this.codeTabs = new Map();
+    this.frameInputs = new FrameInputs();
     this.codeWatchers = new Map();
   }
 
@@ -334,6 +337,7 @@ export class Service {
     const revision = randomUUID();
     this.snapshots.set(key, [target, revision, fingerprint, guard, options]);
     this.selected.set(key, [target, state.url]);
+    const privacy = await this.privateFields(page, target);
     if (options.view) {
       const protocol = this.views.get(key) ?? new ObservationProtocol();
       this.views.delete(key);
@@ -343,6 +347,7 @@ export class Service {
         revision,
         targetId: target,
         ...protocol.encode(state, revision, target, { baseRevision }),
+        ...privacy,
         ...attention(state.securityChallenge),
       };
     }
@@ -360,11 +365,24 @@ export class Service {
       revision,
       targetId: target,
       page: state,
+      ...privacy,
       ...attention(state.securityChallenge),
       rememberedSelectors: hints,
       guidance:
         "Reuse rememberedSelectors only with this fresh revision; they are verified hints, not authorization. Use scope for a specific region or detail:full if truncated. Use inspect for live DOM reading. Batch known steps in execute and verify with assert/text; new menus need another snapshot. evaluate needs this document revision. navigate and owned-tab cleanup need no revision.",
       fileInputs: state.controls.filter((x) => x.type === "file"),
+    };
+  }
+
+  async privateFields(page, target) {
+    if (!page.url().startsWith("https:")) return {};
+    const fields = await observePrivateFields(page);
+    if (!fields.length) return {};
+    return {
+      privateFields: {
+        address: new URL(page.url()).origin,
+        fields: redactResult(fields, this.protectedValues(target)),
+      },
     };
   }
 
@@ -399,11 +417,16 @@ export class Service {
     let png;
     const masked = this.codeTabs.has(target);
     try {
-      if (masked) await worldOf(page).evaluate(loginCode, { action: "code_screen" });
+      if (masked) {
+        await worldOf(page).evaluate(loginCode, { action: "code_screen" });
+        await this.frameInputs.each(target, { action: "code_screen" });
+      }
       png = await boundedPng((method, params) => cdp.send(method, params));
     } finally {
-      if (masked)
+      if (masked) {
         await releaseRemote(worldOf(page).evaluate(loginCode, { action: "code_restore" }));
+        await this.frameInputs.each(target, { action: "code_restore" });
+      }
       await releaseRemote(cdp.detach());
     }
     const [width, height] = pngSize(png);
@@ -451,7 +474,9 @@ export class Service {
   async refreshSecrets(page, target) {
     const saved = this.codeTabs.get(target);
     if (!saved) return false;
-    const ids = await worldOf(page).evaluate(loginCode, { action: "code_guard" });
+    const guard = { action: "code_guard" };
+    const inside = await this.frameInputs.each(target, guard);
+    const ids = [...(await worldOf(page).evaluate(loginCode, guard)), ...inside.flat()];
     if (saved !== this.codeTabs.get(target)) return this.codeTabs.has(target);
     const remaining = saved.filter((entry) => ids.includes(entry.id));
     if (!remaining.length) this.codeWatchers.get(target)?.();
@@ -471,6 +496,7 @@ export class Service {
       clearInterval(timer);
       this.codeTabs.delete(target);
       this.codeWatchers.delete(target);
+      void this.frameInputs.clear(target);
       page.off("close", clear);
       page.off("framenavigated", changed);
     };
@@ -947,7 +973,8 @@ export class Service {
         try {
           return await this.#onPage(req, browser, tabs, key, args, mode, page, target);
         } catch (error) {
-          if (action !== "execute" || !(error instanceof TargetMismatch)) throw error;
+          const refused = error instanceof PrivateField;
+          if (action !== "execute" || !(refused || error instanceof TargetMismatch)) throw error;
           const fresh = await this.snapshot(
             key,
             page,
@@ -963,7 +990,9 @@ export class Service {
             recovery: {
               reason: error.message,
               step: error.step,
-              next: "Check the new observation. Call execute with its revision and refs for unfinished steps only. Never repeat completed steps.",
+              next: refused
+                ? "Open ask_secret with privateFields.askSecret, or use the saved login it names. Then run only the unfinished steps."
+                : "Check the new observation. Call execute with its revision and refs for unfinished steps only. Never repeat completed steps.",
             },
           };
         }
@@ -990,6 +1019,15 @@ export class Service {
         }));
         this.codeTabs.set(target, [...(this.codeTabs.get(target) ?? []), ...entries]);
         this.watchSecrets(page, target);
+      }
+      const inFrame = FrameInputs.wants(args) || this.frameInputs.has(args.ticket);
+      if (inFrame) {
+        try {
+          if (action === "code_prepare") return await this.frameInputs.prepare(page, args);
+          return await this.frameInputs.finish(page, target, args);
+        } catch {
+          return { ok: false, status: "changed" };
+        }
       }
       const binding = await world.evaluateHandle("()=>document");
       try {
@@ -1036,7 +1074,13 @@ export class Service {
     if (action === "inspect" && !has(args, "x") && !has(args, "y")) {
       const state = await inspectDom(page, args);
       const challenge = await readChallenge(page);
-      return { readOnly: true, page: state, securityChallenge: challenge, ...attention(challenge) };
+      return {
+        readOnly: true,
+        page: state,
+        ...(await this.privateFields(page, target)),
+        securityChallenge: challenge,
+        ...attention(challenge),
+      };
     }
     if (action === "read") return this.readBatch(page, args);
     if (action === "screen") return this.screenSnapshot(key, page, target);

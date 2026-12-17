@@ -26,6 +26,7 @@ export type Approval = {
   org?: string;
   code?: {
     address: string;
+    frames?: string[];
     length?: number | null;
     expiresAt: number;
     kind?: "secret" | "code";

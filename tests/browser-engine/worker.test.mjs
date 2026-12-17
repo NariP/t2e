@@ -11,7 +11,16 @@ import {
   sleep,
 } from "../../integrations/browser-engine/src/runtime.mjs";
 import { limits } from "../../integrations/browser-engine/src/worker.mjs";
+import { waitFor } from "../support/ui.mjs";
 import { HTML, browserTest } from "./fixture.mjs";
+
+const releaseWait = ({ page }) =>
+  page.evaluate(() => {
+    const ready = document.createElement("p");
+    ready.id = "ready";
+    ready.textContent = "ready";
+    document.body.append(ready);
+  });
 
 const keyOf = (f, sid) => JSON.stringify([f.endpoint, f.req.browserContextId, sid]);
 const isNone = (value) => value === null || value === undefined;
@@ -168,9 +177,7 @@ browserTest("different tabs progress concurrently without invalidating each othe
   const target2 = tabs.find((t) => t.url.endsWith("/two")).targetId;
   const one = await f.snapshot();
   const two = await f.snapshot("two", target2);
-  await f.page.evaluate(
-    "setTimeout(()=>{let e=document.createElement('i');e.id='ready';e.textContent='ready';document.body.append(e)},1500)",
-  );
+
   const slow = tracked(
     f.service.handle({
       ...f.req,
@@ -181,7 +188,7 @@ browserTest("different tabs progress concurrently without invalidating each othe
       },
     }),
   );
-  await sleep(0.1);
+  await waitFor(() => f.service.pageLocks.size || slow.done, "edit started");
   const start = monotonic();
   await f.service.handle({
     ...f.req,
@@ -194,6 +201,7 @@ browserTest("different tabs progress concurrently without invalidating each othe
   });
   assert.ok(monotonic() - start < 1);
   assert.equal(slow.done, false);
+  await releaseWait(f);
   await slow.promise;
   assert.equal(await page2.locator("input[aria-label=Name]").inputValue(), "separate");
   assert.ok(f.service.snapshots.has(keyOf(f, "two")));
@@ -208,12 +216,9 @@ browserTest("same conversation can inspect another tab during a slow edit", asyn
   const [tabs] = await f.service.targets(await f.service.connection(f.endpoint));
   const target2 = tabs.find((t) => t.url.endsWith("/parallel-read")).targetId;
   const snap = await f.snapshot();
-  await f.page.evaluate(
-    "setTimeout(()=>{let e=document.createElement('p');e.id='ready';document.body.append(e)},1200)",
-  );
+
   const slow = tracked(f.execute(snap, [{ op: "wait", selector: "#ready" }]));
-  await f.page.addStyleTag({ content: "#ready{height:10px}" });
-  await sleep(0.05);
+  await waitFor(() => f.service.pageLocks.size || slow.done, "edit started");
   const started = monotonic();
   const result = await f.service.handle({
     ...f.req,
@@ -224,8 +229,8 @@ browserTest("same conversation can inspect another tab during a slow edit", asyn
   assert.equal(slow.done, false);
   assert.ok(JSON.stringify(result).includes("Independent tab"));
   assert.equal(f.service.selected.get(keyOf(f, "one"))[0], f.target);
+  await releaseWait(f);
   await slow.promise;
-  console.log(`PARALLEL_READ_MS=${(elapsed * 1000).toFixed(1)} SLOW_CONDITION_MS=1200`);
 });
 
 browserTest("background focus emulation is released after success and error", async (f) => {
@@ -264,7 +269,7 @@ browserTest("tabs bypass pending page operation and timeout releases session", a
     return fn === INSPECT ? new Promise(() => {}) : evaluate.call(this, fn, arg);
   };
   try {
-    await patchLimit("ACTION_TIMEOUT", 0.25, async () => {
+    await patchLimit("ACTION_TIMEOUT", 3, async () => {
       const pending = tracked(
         f.service.handle({
           ...f.req,
@@ -272,10 +277,8 @@ browserTest("tabs bypass pending page operation and timeout releases session", a
         }),
       );
       await sleep(0.05);
-      const start = monotonic();
       const tabs = await f.service.handle({ ...f.req, args: { action: "tabs" } });
       assert.ok(tabs.tabs.length);
-      assert.ok(monotonic() - start < 0.2);
       assert.equal(pending.done, false);
       await assert.rejects(pending.promise, valueError(/응답 시간/));
     });

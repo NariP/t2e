@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
+import { chromium } from "playwright-core";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
+import { withQuote } from "../src/lib/reply-quote.ts";
 import { taskRows } from "../src/lib/task-list.ts";
-import { activityText, progressLine } from "../src/lib/task-now.ts";
+import { activityText, failureReason, progressLine } from "../src/lib/task-now.ts";
 import type { Session } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -24,16 +26,45 @@ test("bot chat keeps approvals in the timeline and mounts the task button just b
   );
 });
 
-test("the floating task board uses the popover surface and bounded scrolling", () => {
-  const css = [component("composer-strip.css"), component("chat-composer.css")].join("\n");
-  const panel = css.match(/\.composer-drawer\s*\{([^}]*)\}/u)?.[1];
-  assert.ok(panel);
-  assert.match(css, /\.bot-tasks-bar \+ \.work-compose\s*\{[^}]*margin-top:\s*0;/u);
-  assert.doesNotMatch(css, /\.work-compose::before/u);
-  assert.match(panel, /background:\s*var\(--popover\);/u);
-  assert.match(panel, /max-height:\s*min\(60vh, 520px\);/u);
-  assert.match(panel, /overflow-y:\s*auto;/u);
-  assert.match(css, /\.bot-tasks-bar\s*\{[^}]*max-width:\s*780px;/u);
+test("the floating task board uses the popover surface and bounded scrolling", async (t) => {
+  const browser = await chromium.launch({ args: ["--disable-background-networking"] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1000, height: 1000 } });
+  await page.setContent(`<div class="bot-tasks-bar"></div><form class="work-compose"></form>
+    <div class="composer-drawer" style="--popover: #123456">
+      <div style="height: 800px">Task</div>
+    </div>`);
+  for (const name of ["composer-strip.css", "chat-composer.css"]) {
+    await page.addStyleTag({ content: component(name) });
+  }
+  const drawer = page.locator(".composer-drawer");
+  const body = await drawer.evaluate((node) => ({
+    height: getComputedStyle(node).maxHeight,
+    background: getComputedStyle(node).backgroundColor,
+    scrolling: getComputedStyle(node).overflowY,
+    overflowing: node.scrollHeight > node.clientHeight,
+  }));
+  assert.deepEqual(body, {
+    height: "520px",
+    background: "rgb(18, 52, 86)",
+    scrolling: "auto",
+    overflowing: true,
+  });
+  await page.setViewportSize({ width: 1000, height: 600 });
+  assert.equal(await drawer.evaluate((node) => getComputedStyle(node).maxHeight), "360px");
+  assert.equal(
+    await page.locator(".bot-tasks-bar").evaluate((node) => getComputedStyle(node).maxWidth),
+    "780px",
+  );
+  assert.deepEqual(
+    await page
+      .locator(".work-compose")
+      .evaluate((node) => [
+        getComputedStyle(node).marginTop,
+        getComputedStyle(node, "::before").content,
+      ]),
+    ["0px", "none"],
+  );
 });
 
 const mocks: Record<string, string> = {
@@ -285,5 +316,25 @@ test("a running task says what it is doing in words, not as a raw command", () =
   assert.equal(
     progressLine({ ...progress, said: "이제 **컷**을 맞춥니다.\n" }),
     "이제 컷을 맞춥니다.",
+  );
+});
+
+test("a failure reason is one plain line", () => {
+  assert.equal(failureReason("Runner returned an empty reply."), "답이 비어 있었어요.");
+  assert.equal(failureReason("database is locked"), "저장이 잠시 막혀 멈췄어요.");
+  assert.equal(failureReason("권한이 없어 **멈췄어요**.\n자세한 기록"), "권한이 없어 멈췄어요.");
+  assert.equal(failureReason(""), "실패했어요.");
+});
+
+test("replying to a failed task tells the bot which task is meant", () => {
+  const quote = {
+    messageId: "t1",
+    author: "실패한 작업",
+    text: "원고 — 답이 비었어요.",
+    task: "t1",
+  };
+  assert.equal(
+    withQuote("다시 해줘", quote),
+    "> 실패한 작업 (sessionId: t1):\n> 원고 — 답이 비었어요.\n\n다시 해줘",
   );
 });

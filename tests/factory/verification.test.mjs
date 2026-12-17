@@ -114,7 +114,7 @@ test("the actual Node reporter captures pass, todo, skip and failure; its failur
   );
 });
 
-test("a lint failure still runs the independent Node and Rust suites and retains each phase result", async (t) => {
+test("the release verifier stops before build and tests when a preflight check fails", async (t) => {
   const { execFileSync, spawnSync } = await import("node:child_process");
   const { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
@@ -163,8 +163,10 @@ test("a lint failure still runs the independent Node and Rust suites and retains
   assert.equal(summary.records[0].status, "failed");
   assert.equal(summary.records[0].tests[0].replay, "pnpm lint");
   assert.equal(result.status, 11);
-  assert.equal(phases.find((p) => p.command === "pnpm test")?.exit, 0);
-  assert.equal(phases.find((p) => p.command === "node scripts/toolchain.mjs verify")?.exit, 0);
+  assert.deepEqual(
+    phases.map((phase) => phase.command),
+    ["node scripts/toolchain.mjs format", "pnpm lint"],
+  );
   await writeFile(
     join(directory, "bin/pnpm"),
     '#!/bin/sh\nif [ "$1" = "test" ]; then echo edited > source.txt; fi\n',

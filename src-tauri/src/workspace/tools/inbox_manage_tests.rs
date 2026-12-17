@@ -1,5 +1,6 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, folders, profile_database, project as create_project};
+use crate::workspace::model::database;
 use rusqlite::Connection;
 
 struct Fixture {
@@ -11,10 +12,6 @@ struct Fixture {
     project_thread: String,
     personal_notice: i64,
     company_notice: i64,
-}
-
-fn act_ws(db: &mut Connection, data: Value) -> Value {
-    model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
 }
 
 fn seed_notice(profile: &std::path::Path, org: &str) -> i64 {
@@ -60,30 +57,11 @@ fn seed_notice(profile: &std::path::Path, org: &str) -> i64 {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
-    let folders = vec![tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let mut db = database(profile.path()).unwrap();
-    let today_thread = act_ws(
-        &mut db,
-        json!({"kind":"newThread","space":"today","title":"Today"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let project_id = act_ws(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let project_thread = act_ws(
-        &mut db,
-        json!({"kind":"newThread","space":project_id,"title":"Project"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (profile, mut db) = profile_database();
+    let folders = folders(2);
+    let today_thread = conversation(&mut db, "today", "Today");
+    let project_id = create_project(&mut db, folders[0].path(), "personal");
+    let project_thread = conversation(&mut db, &project_id, "Project");
     let personal_notice = seed_notice(profile.path(), "personal");
     let company_notice = seed_notice(profile.path(), "company");
     Fixture {

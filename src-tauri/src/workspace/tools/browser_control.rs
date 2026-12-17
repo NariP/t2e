@@ -168,6 +168,26 @@ fn lookup(value: &mut Value) {
     }
 }
 
+fn private_fields(ctx: &Context, org: &str, profile: &str, args: &Value, value: &mut Value) {
+    let Some(page) = value.as_object_mut() else {
+        return;
+    };
+    let Some(found) = page.remove("privateFields") else {
+        return;
+    };
+    let tab = [&page["targetId"], &args["tabId"]]
+        .into_iter()
+        .find(|id| !id.is_null())
+        .cloned();
+    let Some(tab) = tab else {
+        return;
+    };
+    let target = json!({"kind":"chrome","tabId":tab,"profileId":profile});
+    if let Some(advice) = super::login_code::advise(ctx, org, target, &found) {
+        page.insert("privateFields".into(), advice);
+    }
+}
+
 fn completed(args: &Value) -> bool {
     let outcome = &args["outcome"];
     outcome["status"] == "completed"
@@ -279,6 +299,7 @@ pub(super) fn call_with(
     if action == "find" {
         lookup(&mut value);
     }
+    private_fields(ctx, &org, &profile, args, &mut value);
     let image = value.as_object_mut().and_then(|page| page.remove("image"));
     let mut result = json!({"org":org,"profileId":profile,"value":value});
     if let Some(image) = image {

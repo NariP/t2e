@@ -70,6 +70,7 @@ export async function capture(page, options = null) {
 }
 
 export class TargetMismatch extends ValueError {}
+export class PrivateField extends ValueError {}
 
 export async function validateDocument(guard, documentOnly = false) {
   let unchanged;

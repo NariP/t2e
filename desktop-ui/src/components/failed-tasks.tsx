@@ -1,119 +1,109 @@
 import { type BotRow, refreshBots } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
+import { setQuote } from "@/lib/reply-quote";
 import type { TaskRow } from "@/lib/task-list";
+import { failureReason } from "@/lib/task-now";
 import { useAction } from "@/lib/use-action";
 import { useTaskProgress } from "@/lib/use-task-progress";
 import { call } from "@/lib/workspace";
+import { Reply } from "lucide-react";
 import { useState } from "react";
 import { Button } from "./ui/button";
 import { ErrorLine } from "./ui/error-line";
+import { Item } from "./ui/rows";
 import { StatusBadge } from "./ui/status-badge";
 
-const again = (reason: string) =>
-  `지난 실행이 실패했어요: ${reason}\n이미 끝낸 일은 반복하지 말고, 남은 일을 이어서 끝내 주세요.`;
-const elsewhere = (row: TaskRow, reason: string) =>
-  `실패한 "${row.title}" 작업을 다른 AI로 다시 맡겨 줘.\n작업 ID: ${row.sessionId}\n실패 이유: ${reason}`;
+const SHOWN = 3;
 
-function FailedTask({ row, bot, onGone }: { row: TaskRow; bot: BotRow; onGone: () => void }) {
-  const { busy, error, run } = useAction("");
-  const [requestId] = useState(() => crypto.randomUUID());
-  const reason = useTaskProgress(row.sessionId, true)?.error?.split("\n")[0] || row.now;
-  const act = (work: () => Promise<unknown>, message: string) =>
-    void run(
-      async () => {
-        await work();
-        onGone();
-        refreshBots();
-      },
-      (cause) => errorMessage(cause, message),
-    );
-  const retry = () =>
-    call("bot_control", {
-      projectId: "",
-      operation: "run",
-      input: {
-        id: bot.id,
-        projectId: row.projectId,
-        sessionId: row.sessionId,
-        prompt: again(reason),
-        requestId,
-      },
+function FailedTask({
+  row,
+  chatId,
+  onReply,
+}: { row: TaskRow; chatId?: string; onReply?: () => void }) {
+  const reason = failureReason(useTaskProgress(row.sessionId, true)?.error || row.now);
+  const reply = () => {
+    if (!chatId) return;
+    setQuote(chatId, {
+      messageId: row.id,
+      author: "실패한 작업",
+      text: `${row.title} — ${reason}`,
+      task: row.sessionId,
     });
-  const reassign = () =>
-    call("submit_followup", {
-      sessionId: bot.chatSessionId,
-      clientMessageId: requestId,
-      prompt: elsewhere(row, reason),
-      attachments: [],
-      immediate: false,
-    });
-  const dismiss = () => call("manage_session", { sessionId: row.sessionId, archived: true });
+    onReply?.();
+  };
   return (
-    <li className="flex flex-col gap-2 px-3.5 py-2 text-sm">
-      <div className="flex min-w-0 items-center gap-2">
+    <li className="task-line flex items-center pr-2">
+      <Item
+        size="sm"
+        type="button"
+        className="task-line-row min-w-0 flex-1"
+        title={`${row.title}\n${reason}`}
+        aria-label={`${row.title} 대화 열기`}
+        onClick={() => openCaptureSource({ sessionId: row.sessionId ?? "", messageId: "" })}
+      >
         <StatusBadge tone="error">실패</StatusBadge>
-        <b className="truncate" title={row.title}>
-          {row.title}
-        </b>
-      </div>
-      <span className="break-words text-muted-foreground">{reason}</span>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={() => act(retry, "작업을 다시 시작하지 못했어요.")}
-        >
-          이어서 다시
-        </Button>
-        {bot.chatSessionId && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => act(reassign, "봇에게 다시 맡기지 못했어요.")}
-          >
-            다른 AI로
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => openCaptureSource({ sessionId: row.sessionId ?? "", messageId: "" })}
-        >
-          대화 열기
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => act(dismiss, "작업을 치우지 못했어요.")}
-        >
-          치우기
-        </Button>
-      </div>
-      <ErrorLine>{error}</ErrorLine>
+        <span className="task-line-text">
+          <b>{row.title}</b>
+          <small>{reason}</small>
+        </span>
+      </Item>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label={`${row.title} 어떻게 할지 말하기`}
+        title="어떻게 할지 말하기"
+        disabled={!chatId}
+        onClick={reply}
+      >
+        <Reply aria-hidden />
+      </Button>
     </li>
   );
 }
 
-export function FailedTasks({ rows, bot }: { rows: TaskRow[]; bot: BotRow }) {
-  const [gone, setGone] = useState<Record<string, string | undefined>>({});
-  const shown = rows.filter((row) => gone[row.id] !== (row.endedAt ?? ""));
-  if (!shown.length) return null;
+export function FailedTasks({
+  rows,
+  bot,
+  onReply,
+}: { rows: TaskRow[]; bot: BotRow; onReply?: () => void }) {
+  const [gone, setGone] = useState<string[]>([]);
+  const [all, setAll] = useState(false);
+  const { busy, error, run } = useAction("");
+  const left = rows.filter((row) => !gone.includes(`${row.id}:${row.endedAt}`));
+  if (!left.length) return null;
+  const clear = () =>
+    void run(
+      async () => {
+        for (const row of left) {
+          await call("manage_session", { sessionId: row.sessionId, archived: true });
+          setGone((old) => [...old, `${row.id}:${row.endedAt}`]);
+        }
+        refreshBots();
+      },
+      (cause) => errorMessage(cause, "작업을 치우지 못했어요."),
+    );
+  const more = left.length - SHOWN;
   return (
     <section aria-label="실패한 task">
-      <p className="bot-tasklist-section">실패 {shown.length} · 어떻게 할지 골라 주세요</p>
-      <ul className="m-0 flex list-none flex-col p-0">
-        {shown.map((row) => (
-          <FailedTask
-            key={row.id}
-            row={row}
-            bot={bot}
-            onGone={() => setGone((old) => ({ ...old, [row.id]: row.endedAt ?? "" }))}
-          />
+      <ul className="m-0 list-none p-0">
+        {(all ? left : left.slice(0, SHOWN)).map((row) => (
+          <FailedTask key={row.id} row={row} chatId={bot.chatSessionId} onReply={onReply} />
         ))}
       </ul>
+      {left.length > 1 && (
+        <div className="flex justify-end gap-1 px-2 pb-1 text-muted-foreground [&_button]:text-xs!">
+          {more > 0 && (
+            <Button size="xs" variant="ghost" aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? "접기" : `실패 ${more}개 더`}
+            </Button>
+          )}
+          <Button size="xs" variant="ghost" disabled={busy} onClick={clear}>
+            실패 모두 치우기
+          </Button>
+        </div>
+      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

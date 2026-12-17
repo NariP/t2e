@@ -176,6 +176,7 @@
 .bot-tasklist-fold {
   border-top: 1px solid var(--border);
   padding: 0 14px;
+  font-size: 13px;
 }
 .bot-tasklist-head:last-child {
   border-bottom: 0;

@@ -422,6 +422,8 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           request: { ...request, bounds, url, hidden: hidden === true },
         });
       if (kind === "navigate") return invoke("browser_control", { request: { ...request, url } });
+      if (kind === "sound")
+        return invoke("browser_control", { request: { ...request, on: args.on === true } });
       return invoke("browser_control", { request });
     }
     case "browser_login_accounts": {

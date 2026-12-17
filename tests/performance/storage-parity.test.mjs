@@ -40,7 +40,6 @@ test("git and gh entry points share slots and GitHub queries use the bounded run
   assert.match(read("git_pool.rs"), /wait_timeout_while/);
   for (const name of [
     "organizations/renderer_git",
-    "organizations/github_cli",
     "renderer/discovery",
     "renderer/deployment/connectors",
     "artifacts/resources",

@@ -1,5 +1,61 @@
 [
   {
+    "suite": "node",
+    "file": "tests/support/ui.test.mjs",
+    "name": "a component receives fixture commands and exposes rendered output",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "test_support::workspace_fixture_keeps_seeded_records_in_its_own_profile",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/test-batches.test.mjs",
+    "name": "the test runner isolates shared resources and runs timing tests after parallel files",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/staged-check.test.mjs",
+    "name": "the commit check formats the index and preserves partially staged files",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verify-changed.test.mjs",
+    "name": "changed verification follows bundle aliases, spawned scripts and folder scans",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verify-changed.test.mjs",
+    "name": "global and unresolved dependencies fall back to every test",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verification.test.mjs",
+    "name": "the release verifier stops before build and tests when a preflight check fails",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
     "suite": "check",
     "file": "integrations/chrome-host/Cargo.toml",
     "name": "cargo clippy --locked --all-targets --manifest-path integrations/chrome-host/Cargo.toml -- -D warnings",
@@ -51,6 +107,14 @@
     "suite": "check",
     "file": "package.json",
     "name": "pnpm lint",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "check",
+    "file": "package.json",
+    "name": "pnpm typecheck",
     "ids": [
       "static-checks"
     ]

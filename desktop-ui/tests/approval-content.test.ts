@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
 import { presentApproval } from "../../integrations/agent-bridge/approval-presentation.ts";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 
 test("desktop and phone expose the same decisions, readable code, long preview and unknown inputs", async (t) => {
   const src = resolve(import.meta.dirname, "../src");

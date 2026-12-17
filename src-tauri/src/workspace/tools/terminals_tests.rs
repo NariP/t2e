@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, folders, profile_database, project as create_project};
 use rusqlite::Connection;
 use std::cell::Cell;
 
@@ -13,37 +13,18 @@ struct Fixture {
     terminals: Terminals,
 }
 
-fn act(db: &mut Connection, data: Value) -> Value {
-    model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
-}
-
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
-    let folders = vec![tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let mut db = database(profile.path()).unwrap();
-    let project = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}),
-    );
-    let other = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[1].path(),"org":"personal"}),
-    );
-    let mut thread = |space: &Value| {
-        act(
-            &mut db,
-            json!({"kind":"newThread","space":space["id"],"title":"Shell"}),
-        )["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
+    let (profile, mut db) = profile_database();
+    let folders = folders(2);
+    let project = create_project(&mut db, folders[0].path(), "personal");
+    let other = create_project(&mut db, folders[1].path(), "personal");
+    let mut thread = |space: &str| conversation(&mut db, space, "Shell");
     let (thread, foreign) = (thread(&project), thread(&other));
     Fixture {
         profile,
         _folders: folders,
         db,
-        project: project["id"].as_str().unwrap().to_owned(),
+        project,
         thread,
         foreign,
         terminals: Terminals::default(),

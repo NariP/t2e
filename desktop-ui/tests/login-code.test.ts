@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 const src = resolve(import.meta.dirname, "../src");
 test("login card handles enter, paste, focus, expiry, resend and cancel", async (t) => {
   const { outputFiles } = await build({
@@ -42,6 +42,9 @@ window.act=act;
   await w.draw("one", Date.now() + 300000);
   assert.match(doc.body.textContent, /Example \(문자\) 인증번호/);
   assert.match(doc.body.textContent, /https:\/\/fixture.test/);
+  await w.draw("framed", Date.now() + 300000, { frames: ["https://card.fixture.test"] });
+  assert.match(doc.body.textContent, /https:\/\/fixture.test.*https:\/\/card.fixture.test/s);
+  await w.draw("one", Date.now() + 300000);
   const input = doc.querySelector('input[autocomplete="one-time-code"]');
   assert.ok(input);
   assert.ok(doc.activeElement === input);

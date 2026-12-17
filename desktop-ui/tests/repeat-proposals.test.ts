@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 
 test("Today routes daily briefing and explicit selection locally; only approval opens a populated routine", async (t) => {
   const src = resolve(import.meta.dirname, "../src");

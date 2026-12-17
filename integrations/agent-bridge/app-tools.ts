@@ -1,7 +1,7 @@
 import {PERSONAL,ORGS,SCOPES,SHARED} from './orgs.ts';
 const nicknames=(pair:(id:string,nickname:string)=>string,all:boolean)=>ORGS.filter(o=>all||o.nickname).map(o=>o.nickname?pair(o.id,o.nickname):o.id).join(', ');
 import {uiInstructions} from './agent-ui.ts';
-import {toolContent} from './captcha-tools.ts';
+import {toolContent} from './tool-content.ts';
 import {createSdkMcpServer,tool} from '@anthropic-ai/claude-agent-sdk';
 import {z} from 'zod';
 import {MAX_WAITS_PER_RUN,MAX_WAIT_SECONDS_PER_RUN,continuationInstructions} from './task-wait.ts';
@@ -69,7 +69,12 @@ For Gmail OAuth use open_panel:{panel:"gmail",org:"requested tag"}; for Calendar
 };
 const guideFor: Record<string,string>={desktop:'computer',browser:'web',chrome_profile:'web',browser_control:'web',wait:'waiting',wait_for:'waiting',open_panel:'accounts',connectors:'accounts',task_result:'outcome',ui_catalog:'visuals',journal_list:'visuals',routines:'visuals'};
 const toolSummary=`T2E app tools, scoped to this project's organization. Pass action (from the enum) and input (a JSON string).
-Before the first use of an action call help {"action":"name"} for its arguments and rules. The same call returns the longer guides: visuals (cards, charts, task boards), web (browser work), computer (native Mac apps), accounts (sign-in, keys, organizations), waiting, outcome, recovery.
+Before the first use of an action not under Quick calls, call help {"action":"name"} once for its arguments and rules. The same call returns the longer guides: visuals (cards, charts, task boards), web (browser work), computer (native Mac apps), accounts (sign-in, keys, organizations), waiting, outcome, recovery.
+Quick calls:
+bots {}.
+sessions {"query":""}.
+conversation_history {"latest":true}.
+bot_remember {"id":"BOT","add":["line"]}.
 Cards: a fenced t2e-ui block, plus mermaid, t2e-chart, t2e-journal and t2e-routine blocks, renders in chat. Use one when the answer has structure (a comparison, several numbers, steps, a timeline, choices) and keep short answers as prose. Read the visuals guide before your first card. Cards save and run nothing; use real IDs and numbers only and keep raw IDs out of visible text.
 Show a saved proposal only with the show block its tool returned; T2E does nothing with t2e-bot or t2e-flow JSON you write yourself.
 Repeated procedures use skills. Scheduled runs use routines. Persistent responsibilities use bots. Read bot_propose help before proposing a bot.
@@ -104,6 +109,16 @@ export function toolHelp(action?: string): ToolHelp {
  const help=actionHelp(action);
  const guide=help.action?guideFor[help.action]:undefined;
  return guide?{...help,guide}:help;
+}
+export function helpReader(): (action?: string,again?: boolean)=>ToolHelp {
+ const given=new Map<string,string>();
+ return (action,again=false)=>{
+  const help=toolHelp(action);
+  if(!action||!help.instructions)return help;
+  if(!again&&given.get(action)===help.instructions)return {action,instructions:'Already given earlier in this run; use it. If it is no longer visible, call help again with again:true.'};
+  given.set(action,help.instructions);
+  return help;
+ };
 }
 function actionHelp(action?: string): ToolHelp {
  if(action&&Object.hasOwn(guides,action)) return {action,instructions:onlyOffered(guides[action]())};

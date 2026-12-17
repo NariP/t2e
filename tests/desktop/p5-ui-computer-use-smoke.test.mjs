@@ -5,7 +5,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 
 const origin = "http://127.0.0.1";
-const dist = resolve("dist");
+const dist = resolve(process.env.T2E_TEST_WEB_DIST ?? "dist");
 const types = {
   ".html": "text/html",
   ".js": "text/javascript",

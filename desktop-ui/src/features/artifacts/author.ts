@@ -20,6 +20,25 @@ export type Document =
   | { type: "list"; items: string[] }
   | { type: "table"; columns: string[]; rows: string[][] }
   | { type: "steps"; steps: string[]; calls?: ToolStep[] };
+export type FlowCondition = { left: unknown; op: string; right?: unknown };
+export type FlowStep = {
+  id: string;
+  do?: string;
+  check?: string;
+  redo?: string;
+  ask?: string;
+  type?: string;
+  choices?: string[];
+  code?: { language?: string; source?: string; file?: string };
+  input?: Record<string, unknown>;
+  each?: string;
+  when?: FlowCondition;
+  if?: FlowCondition;
+  then?: FlowStep[];
+  else?: FlowStep[];
+  repeat?: { while: FlowCondition; max: number };
+  steps?: FlowStep[];
+};
 export type Manifest = {
   schemaVersion: 1;
   packageId: string;
@@ -45,7 +64,7 @@ export type Manifest = {
     | "notion"
     | "figma";
   actions?: Action[];
-  steps?: (string | { id: string; do?: string; check?: string })[];
+  steps?: (string | FlowStep)[];
   calls?: ToolStep[];
   panels?: { id: string; title: string; entry: string }[];
   headers?: { id: string; title: string; panel: string; placement?: "button" | "menu" }[];

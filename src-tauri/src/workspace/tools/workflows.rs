@@ -1,11 +1,19 @@
+mod code;
 pub mod driver;
 mod host;
+mod runtime;
 pub mod state;
 #[cfg(test)]
 mod tests;
 
 use super::{error, organization, Context, Effect, Scope};
-use crate::{artifacts, workspace::model::database};
+use crate::{
+    artifacts::{
+        self,
+        workflow_definition::{all_steps, Action, Step},
+    },
+    workspace::model::database,
+};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Map, Value};
 use state::{Run, Status};
@@ -41,32 +49,32 @@ fn artifact(root: &Path, scope: &Scope, org: &str, id: Uuid) -> Result<Value> {
 }
 
 fn risk_steps(root: &Path, context: &Value, item: &Value) -> Vec<Value> {
-    item["bundle"]["manifest"]["steps"]
-        .as_array()
+    let steps: Vec<Step> =
+        serde_json::from_value(item["bundle"]["manifest"]["steps"].clone()).unwrap_or_default();
+    all_steps(&steps)
         .into_iter()
-        .flatten()
-        .filter(|s| {
-            s["do"]
-                .as_str()
-                .is_some_and(|name| !host::read_only(root, context, name, &s["input"]))
+        .filter_map(|step| match &step.action {
+            Action::Do(work) => {
+                let input = Value::Object(work.input.clone());
+                (!host::read_only(root, context, &work.tool, &input))
+                    .then(|| json!({"id":step.id,"tool":work.tool}))
+            }
+            Action::Code(_) => Some(json!({"id":step.id,"tool":"코드"})),
+            _ => None,
         })
-        .map(|s| json!({"id":s["id"],"tool":s["do"]}))
         .collect()
 }
 
 fn children(db: &rusqlite::Connection, run: &Run) -> Result<Vec<(String, Run)>> {
     let mut children = Vec::new();
-    let items = run
-        .steps
-        .get(run.cursor)
-        .and_then(|step| run.items.get(&step.id));
-    for row in items.into_iter().flatten() {
+    let (mut run, owner) = (run.clone(), run.id);
+    for row in run.current_items().into_iter().flatten() {
         let state::Outcome::Waiting { kind, id } = &row.outcome else {
             continue;
         };
         if kind == "workflow" {
             if let Some(child) = state::load(db, id.parse().map_err(error)?)? {
-                if child.1.parent == Some(run.id) {
+                if child.1.parent == Some(owner) {
                     children.push(child);
                 }
             }
@@ -80,10 +88,7 @@ fn attention(db: &rusqlite::Connection, run: &Run) -> Result<Option<(String, Run
         return Ok(None);
     }
     for (before, child) in children(db, run)? {
-        if matches!(
-            child.status,
-            Status::Check | Status::Approval | Status::Failed | Status::Uncertain
-        ) {
+        if child.status.needs_user() {
             return Ok(Some((before, child)));
         }
         if let Some(nested) = attention(db, &child)? {
@@ -96,11 +101,9 @@ fn attention(db: &rusqlite::Connection, run: &Run) -> Result<Option<(String, Run
 fn stop_children(db: &rusqlite::Connection, run: &Run) -> Result<()> {
     for (before, mut child) in children(db, run)? {
         stop_children(db, &child)?;
-        if matches!(
-            child.status,
-            Status::Running | Status::Check | Status::Approval | Status::Failed | Status::Uncertain
-        ) {
+        if child.status.open() {
             child.status = Status::Stopped;
+            code::stop(child.id);
             state::save(db, &before, &child)?;
         }
     }
@@ -136,6 +139,8 @@ fn view(ctx: &Context, scope: &Scope, run: &Run) -> Value {
             "items",
             "approvals",
             "steps",
+            "rounds",
+            "question",
         ] {
             out[key] = focus[key].clone();
         }
@@ -177,18 +182,33 @@ pub(super) fn list(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     Ok(json!({"workflows":list}))
 }
 
+fn pin(ctx: &Context, scope: &Scope, steps: &mut Value) -> Result<()> {
+    for step in steps.as_array_mut().into_iter().flatten() {
+        if step["do"] == "script_run" && step["input"].is_object() {
+            let script = super::scripts::chosen(ctx.db, scope, &step["input"])?;
+            step["input"]["version"] = script["version"].clone();
+        }
+        if let Some(file) = step["code"]["file"].as_str() {
+            let folder = host::code_folder(ctx.root, scope, ctx.thread)?;
+            let (_, hash, _) = code::file_hash(&folder, file)?;
+            step["code"]["hash"] = json!(hash);
+        }
+        for inner in ["then", "else", "steps"] {
+            if step.get(inner).is_some() {
+                pin(ctx, scope, &mut step[inner])?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn draft(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only.".into());
     }
     let title = args["title"].as_str().ok_or("A workflow needs a title.")?;
     let mut steps = args["steps"].clone();
-    for step in steps.as_array_mut().into_iter().flatten() {
-        if step["do"] == "script_run" && step["input"].is_object() {
-            let script = super::scripts::chosen(ctx.db, scope, &step["input"])?;
-            step["input"]["version"] = script["version"].clone();
-        }
-    }
+    pin(ctx, scope, &mut steps)?;
     let mut request = json!({"manifest":{"schemaVersion":1,"kind":"workflow","packageId":Uuid::new_v4(),"name":title,"version":"1.0.0","steps":steps,"inputs":args.get("inputs").cloned().unwrap_or(json!({}))}});
     if args.get("id").is_some() {
         request["artifactId"] = json!(uuid(args, "id")?);
@@ -302,6 +322,7 @@ fn start_run(
         status: Status::Running,
         items: Default::default(),
         checks: Default::default(),
+        loops: Default::default(),
     };
     let tx = rusqlite::Transaction::new_unchecked(ctx.db, TransactionBehavior::Immediate)
         .map_err(error)?;
@@ -403,6 +424,22 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
             return Ok(json!({"id":id,"auto":enabled}));
         }
     }
+    if args["action"] == "flow" && args["runId"].is_null() {
+        let org = organization(ctx.root, scope, args)?;
+        let id = uuid(args, "id")?;
+        let item = artifact(ctx.root, scope, &org, id)?;
+        let manifest = &item["bundle"]["manifest"];
+        let mut flow = json!({"id":id,"org":org,"title":manifest["name"]});
+        if trusted {
+            flow["steps"] = manifest["steps"].clone();
+        } else {
+            flow["show"] = json!(format!(
+                "\x60\x60\x60t2e-workflow\n{}\n\x60\x60\x60",
+                json!({"flow":id,"org":org})
+            ));
+        }
+        return Ok(flow);
+    }
     let id = uuid(args, "runId")?;
     let (before, run) = state::load(ctx.db, id)?.ok_or("Workflow run unavailable")?;
     if run.thread != ctx.thread
@@ -415,6 +452,12 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
     if action == "status" {
         return Ok(view(ctx, scope, &run));
     }
+    if action == "flow" {
+        return Ok(match args["step"].as_str() {
+            Some(step) => json!({"rows":run.detail(step)}),
+            None => json!({"id":run.artifact,"title":run.title,"steps":run.steps}),
+        });
+    }
     if ctx.read_only {
         return Err("This conversation is read-only.".into());
     }
@@ -426,24 +469,24 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
         return Ok(view(ctx, scope, &run));
     }
     let root = run.clone();
-    let target = if matches!(action, "retry" | "answer" | "approve" | "resolve") {
+    let target = if matches!(action, "retry" | "answer" | "approve" | "resolve" | "reply") {
         attention(ctx.db, &run)?
     } else {
         None
     };
     let (before, mut run) = target.unwrap_or((before, run));
     match action {
-        "stop"
-            if matches!(
-                run.status,
-                Status::Running
-                    | Status::Check
-                    | Status::Approval
-                    | Status::Failed
-                    | Status::Uncertain
-            ) =>
-        {
-            run.status = Status::Stopped
+        "stop" if run.status.open() => {
+            run.status = Status::Stopped;
+            code::stop(run.id);
+        }
+        "reply" => {
+            if !trusted && crate::today::proposals::last_words(ctx.db, ctx.thread)?.is_none() {
+                return Err("Only the user can answer this question.".into());
+            }
+            let key = run.view()["question"]["key"].clone();
+            let key = args["key"].as_str().or(key.as_str()).unwrap_or_default();
+            run.reply(key, &args["value"])?;
         }
         "retry" => run.retry()?,
         "answer" if trusted => run.answer(
@@ -496,6 +539,7 @@ pub fn user_call(
     }
 }
 
+pub use code::shutdown;
 pub(crate) use host::notify;
 pub use host::start;
 

@@ -110,7 +110,7 @@
     "name": "bot_stop",
     "batch": {"safety": "write"},
     "mutating": false,
-    "description": "bot_stop:{id:string,sessionId:string} stops one of this bot's task conversations now and drops its undelivered queued instructions. Use it at once when the user says to stop, cancel or drop a task; never send \"stop\" as a bot_run prompt. Start a new task with bot_run if needed. Report stopped/droppedQueued as returned.",
+    "description": "bot_stop:{id:string,sessionId:string} stops one of this bot's task conversations now and drops its undelivered queued instructions. Use it at once when the user says to stop, cancel or drop a task; never send \"stop\" as a bot_run prompt. Start a new task with bot_run if needed. On a task that already failed or was stopped it puts the task away from the list instead (putAway:true); the conversation stays in the archive. When the user replies to a failed task, use its sessionId: bot_run with that sessionId to continue, a new bot_run with runner for another AI, or bot_stop to put it away. Report stopped/droppedQueued as returned.",
     "botChat": true
   },
   {
@@ -217,17 +217,17 @@
   {
     "name": "workflow_save",
     "mutating": true,
-    "description": "workflow_save:{id?,org?,title,inputs?,steps} prepares the existing artifact Save card. Each step has an id and either do (tool name), input, optional each and when, or check and redo. when has left, op (eq|gt|contains|empty), and right except for empty. Only add check when the user asks for it. Reuse the workflow ID when revising. Put the returned show block in the reply.",
+    "description": "workflow_save:{id?,org?,title,inputs?,steps} prepares the existing artifact Save card. You write the flow and its code; the user only reviews and saves. Every step has an id and one of: do (tool name) with input; code:{language?:node|python,source} or code:{language?,file:project path} with input; ask:question with type? text|number|choice|file and choices?; if:condition with then and else? step lists; repeat:{while:condition,max,start,next} with steps; check with redo, directly after an each step and only when the user asks for it. do and code also take each (a list, as item) and when (condition). A condition is {left,op:eq|not|gt|lt|contains|empty,right}. Refer to values as {{inputs.x}}, {{steps.ID.field}}, {{item.x}} and, inside repeat, {{loop.x}} for values listed in start; next sets them after each round and steps.REPEAT_ID.x holds them afterwards. Values must come from steps that always ran before. Node code exports a default function and Python defines main(given); it receives input as JSON and returns JSON, or {files:[paths]} for made files. A plain return value is read as .value; asked answers too. Code runs in the project folder for up to minutes (default 10, at most 120); set repeatable:true only if running it twice is harmless. Never put secrets in code; use a connector step. If a code step failed, read its error with workflow_control status and save a corrected version. Example: {id:loop,repeat:{while:{left:{{loop.i}},op:lt,right:{{inputs.count}}},max:100,start:{i:0,sum:0},next:{i:{{steps.add.i}},sum:{{steps.add.sum}}}},steps:[{id:x,ask:Enter a number,type:number},{id:add,code:{source:export default ({i,sum,x}) => ({i:i+1,sum:sum+x})},input:{i:{{loop.i}},sum:{{loop.sum}},x:{{steps.x.value}}}}]}. Reuse the workflow ID when revising. Put the returned show block in the reply.",
     "botChat": true
   },
   {
     "name": "workflow_run",
-    "description": "workflow_run:{id,org?,inputs?,test?} starts a workflow in the background. test:true runs only reads, with no synthesized results. The conversation shows the card automatically. End the turn when it starts.",
+    "description": "workflow_run:{id,org?,inputs?,test?} starts a workflow in the background. test:true runs only reads, questions and code; code runs without network and cannot write outside a temporary folder, and no results are made up. The conversation shows the card automatically. End the turn when it starts.",
     "botChat": true
   },
   {
     "name": "workflow_control",
-    "description": "workflow_control:{runId,action:status|stop|retry} or {runId|id,action:auto,enabled}. auto changes auto mode and works only when the latest message typed by the user asks for it and names the workflow, or it is the workflow just run here; use id for a workflow that has not run yet. The user answers checks and reviews on the card.",
+    "description": "workflow_control:{runId,action:status|stop|retry}, {action:flow,id,org?} to show a saved workflow as a flowchart (put the returned show block in the reply), {runId,action:reply,value} to pass on the answer the user just typed to the question the run is asking, or {runId|id,action:auto,enabled}. auto changes auto mode and works only when the latest message typed by the user asks for it and names the workflow, or it is the workflow just run here; use id for a workflow that has not run yet. The user answers checks and reviews on the card.",
     "botChat": true
   },
   {
@@ -452,17 +452,14 @@
     "botChat": true,
     "batch": {"actions": ["", "list", "snapshot", "inspect", "receipts", "login_accounts"]},
     "mutating": true,
-    "description": "browser:{action?:list|open|show|navigate|back|forward|reload|close|inspect|snapshot|receipts|link|button|scroll|search|login_accounts|login_fill|autofill,org?,tabId?,url?,show?,started?,target?,label?,direction?,text?,accountId?} controls the isolated in-app WebView for this organization. Reads (list, inspect, snapshot, receipts, login_accounts) run directly; mutations require approval and never expose saved passwords or contact profile field values. Use connected Chrome for file attachments and publication, with user confirmation.",
+    "description": "browser:{action?:list|open|show|navigate|back|forward|reload|sound|close|inspect|snapshot|receipts|link|button|scroll|search|login_accounts|login_fill|autofill,org?,tabId?,url?,show?,started?,target?,label?,direction?,text?,accountId?,on?} controls the isolated in-app WebView for this organization. Reads (list, inspect, snapshot, receipts, login_accounts) run directly; mutations require approval and never expose saved passwords or contact profile field values. Tabs start muted; use sound with on:true only when the user wants to hear a page. Use connected Chrome for file attachments and publication, with user confirmation.",
     "readOnlyActions": [
       "",
       "list",
       "snapshot",
       "inspect",
       "receipts",
-      "login_accounts",
-      "captcha_request",
-      "captcha_snapshot",
-      "captcha_click"
+      "login_accounts"
     ]
   },
   {
@@ -481,7 +478,8 @@
   {
     "name": "ask_secret",
     "mutating": true,
-    "description": "ask_secret:{service,name,kind:code|secret,ttlSeconds?,org?,length?,useCard?,target:{kind:chrome|browser,tabId,selector?,profileId?}|{kind:terminal,id},fields?:[{name,selector,length?}]}. Use vault login first for a saved same-site account; pass useCard:true when the saved password is wrong or the field is another value such as a PIN. Otherwise get a private one-use value directly in the inspected HTTPS input or a silent terminal prompt owned by this conversation. For several inputs on one page pass ordered fields, one CSS selector per value. A selector may include split digits. Never ask for it in chat, pass it in tool arguments or suggest saving it. Length 1-200, default TTL 300 seconds, max 900. code only for verification strips whitespace and hyphens and presses the confirm button once; if the same page is still there after about 5 seconds, take a snapshot: an emptied field means the code was refused, a filled one means press the button yourself. secret preserves spaces and punctuation and does not submit passwords, PINs, identity or account numbers, payment data, recovery codes or other private values. Check the result, not the value. On changed inspect again. On expired wait for the user. Only resend a code when requested. Payment, transfer and publication need separate approval via publish. For iframe targets ask the user to enter it directly."
+    "description": "ask_secret:{service,name,kind:code|secret,ttlSeconds?,org?,length?,useCard?,target:{kind:chrome|browser,tabId,selector?,profileId?}|{kind:terminal,id},fields?:[{name,selector,length?,frame?}]}. Use vault login first for a saved same-site account; pass useCard:true when the saved password is wrong or the field is another value such as a PIN. Otherwise get a private one-use value directly in the inspected HTTPS input or a silent terminal prompt owned by this conversation. For several inputs on one page pass ordered fields, one CSS selector per value. A selector may include split digits. Never ask for it in chat, pass it in tool arguments or suggest saving it. Length 1-200, default TTL 300 seconds, max 900. code only for verification strips whitespace and hyphens and presses the confirm button once; if the same page is still there after about 5 seconds, take a snapshot: an emptied field means the code was refused, a filled one means press the button yourself. secret preserves spaces and punctuation and does not submit passwords, PINs, identity or account numbers, payment data, recovery codes or other private values. Check the result, not the value. On changed inspect again. On expired wait for the user. Only resend a code when requested. Payment, transfer and publication need separate approval via publish. Page reads return privateFields.askSecret: pass it as it is. A field with frame sits inside another site; the card shows both addresses. When the inner address cannot be checked, ask the user to enter it directly. A bot conversation can use it only for an in-app browser tab it opened itself.",
+    "botChat": true
   },
   {
     "name": "browser_control",

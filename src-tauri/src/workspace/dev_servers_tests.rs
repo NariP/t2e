@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, profile_database, project as create_project};
 
 fn fixture() -> (
     tempfile::TempDir,
@@ -7,16 +7,10 @@ fn fixture() -> (
     String,
     std::path::PathBuf,
 ) {
-    let profile = tempfile::tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let folder = tempfile::tempdir().unwrap();
-    let mut db = database(profile.path()).unwrap();
-    let mut act =
-        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
-    let project = act(json!({"kind":"connectProject","path":folder.path(),"org":"personal"}));
-    let thread = act(json!({"kind":"newThread","space":project["id"],"title":"Site"}))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let project = create_project(&mut db, folder.path(), "personal");
+    let thread = conversation(&mut db, &project, "Site");
     let helper = profile.path().join("helper.mjs");
     std::fs::write(
         &helper,

@@ -12,11 +12,13 @@ import {
 } from "./verification.mjs";
 
 import { locateRustSources } from "./source-snapshot.mjs";
+import { manifests as crates } from "./verify-changed-plan.mjs";
+
 const [command, ...args] = process.argv.slice(2);
 const env = {
   ...process.env,
   CARGO_TERM_COLOR: "never",
-  ...(command === "verify" || command === "test-records"
+  ...(["verify", "verify-crates", "test-records"].includes(command)
     ? { CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? "0" }
     : {}),
   PATH: [process.env.PATH, join(homedir(), ".cargo", "bin")].join(delimiter),
@@ -51,26 +53,21 @@ if (
   if (process.platform === "darwin") flags.push("-C", "link-arg=-Wl,-S");
   env.CARGO_ENCODED_RUSTFLAGS = flags.join("\x1f");
 }
-const crates = [
-  "src-tauri/Cargo.toml",
-  "integrations/chrome-host/Cargo.toml",
-  "integrations/worker/Cargo.toml",
-  "quality/rust-properties/Cargo.toml",
-];
+const selectedCrates = command === "verify-crates" ? args : crates;
+if (selectedCrates.some((manifest) => !crates.includes(manifest)))
+  throw Error("Unknown Rust crate");
 const cargo = (manifest, ...flags) => ["cargo", ...flags, "--manifest-path", manifest];
-const checks =
-  command === "verify"
-    ? [
-        ...crates.map((m) => cargo(m, "fmt", "--check")),
-        ...crates.map((m) => [
-          ...cargo(m, "clippy", "--locked", "--all-targets"),
-          "--",
-          "-D",
-          "warnings",
-        ]),
-      ]
-    : [];
-const record = ["verify", "test-records"].includes(command);
+let checks = [];
+if (command === "format") checks = crates.map((m) => cargo(m, "fmt", "--check"));
+if (["verify", "verify-crates"].includes(command)) {
+  checks = selectedCrates.map((m) => [
+    ...cargo(m, "clippy", "--locked", "--all-targets"),
+    "--",
+    "-D",
+    "warnings",
+  ]);
+}
+const record = ["format", "verify", "verify-crates", "test-records"].includes(command);
 function cargoFailure(exit, signal, out) {
   if (signal) return String(signal);
   if (!exit) return null;
@@ -122,7 +119,7 @@ const checkRows = [];
 for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
   const startedAt = Date.now();
   const result = spawnSync(program, parameters, { stdio: "inherit", env });
-  if (command === "verify") {
+  if (checks.length) {
     const manifest = parameters[parameters.indexOf("--manifest-path") + 1];
     checkRows.push(
       checkObservation(
@@ -132,7 +129,12 @@ for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
         Date.now() - startedAt,
       ),
     );
-    await saveSuite(run, "check-rust", checkRows.find((row) => row.exit)?.exit ?? 0, checkRows);
+    await saveSuite(
+      run,
+      command === "format" ? "check-rust-format" : "check-rust",
+      checkRows.find((row) => row.exit)?.exit ?? 0,
+      checkRows,
+    );
   }
   if (result.error) {
     if (!record) throw result.error;
@@ -140,11 +142,11 @@ for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
   }
   if (result.status !== 0) {
     process.exitCode = result.status ?? 1;
-    if (!record) break;
+    if (!record || command === "format") break;
   }
 }
-if (record) {
-  for (const manifest of crates) {
+if (["verify", "verify-crates", "test-records"].includes(command)) {
+  for (const manifest of selectedCrates) {
     const code = await rustTests(manifest, run);
     if (code) process.exitCode = code;
   }

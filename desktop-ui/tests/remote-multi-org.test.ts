@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build, transformSync } from "esbuild";
 import { composerScenario } from "../../tests/desktop/composer-scenario.mjs";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build, transformUi as transformSync } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
 const bundle = build({

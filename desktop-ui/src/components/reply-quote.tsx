@@ -39,7 +39,8 @@ export function ReplyChip({ sessionId, quote }: { sessionId: string; quote: Quot
     <output data-block="div" className="reply-chip">
       <Reply size={14} aria-hidden="true" />
       <span>
-        <b>{quote.author}</b>에게 답글
+        <b>{quote.author}</b>
+        {quote.task ? "에 답하기" : "에게 답글"}
       </span>
       <q>{quote.text}</q>
       <Button
