@@ -110,22 +110,22 @@
   margin-top: var(--icon-group);
 }
 .compact-shell .sidebar nav {
-  gap: var(--icon-gap);
+  gap: 4px;
 }
 .compact-shell .sidebar-nav-group {
   display: flex;
   flex-direction: column;
-  gap: var(--icon-gap);
+  gap: 4px;
 }
 .compact-shell .sidebar-bottom {
-  gap: var(--icon-gap);
+  gap: 4px;
 }
 .compact-shell .sidebar-bottom .nav-item {
   margin-inline: auto;
 }
 .compact-shell .sidebar-navigation > .nav-item,
 .compact-shell .sidebar-bottom > .nav-item + .nav-item {
-  margin-top: var(--icon-gap);
+  margin-top: 4px;
 }
 .shell-overflow-menu {
   z-index: 100;

@@ -45,6 +45,12 @@ test("history and date are separated by one group gap without resizing the compo
   );
 });
 
+test("a fold toggle is not painted as active and the vertical menu keeps its larger target", () => {
+  const css = read("components/ui/icon-buttons.css");
+  assert.doesNotMatch(css, /(?<!\[aria-haspopup\])\[aria-expanded="true"\]/u);
+  assert.match(css, /\.sidebar \.nav-item \{\s*width: 36px;\s*height: 32px;/u);
+});
+
 test("icon buttons have names and cannot set private glyph or cell sizes", () => {
   const failures: string[] = [];
   for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
