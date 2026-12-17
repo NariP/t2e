@@ -2,6 +2,7 @@ import { BotTasksPopover } from "@/components/bot-tasks-popover";
 import { ComposerStrip, type StripItem } from "@/components/composer-strip";
 import { Button } from "@/components/ui/button";
 import { useWorkbench } from "@/components/workbench";
+import { attempt } from "@/lib/attempt";
 import { openCaptureSource } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
 import { useHostEvent } from "@/lib/host-events";
@@ -105,15 +106,14 @@ export function Progress({
   async function change(job: Job, op: "cancel" | "retry" | "acknowledge") {
     lock(job.id);
     fail("");
-    try {
-      await call("creative_action", {
-        request: { op, id: job.id, organization: job.organization },
-      });
-    } catch (e) {
-      fail(errorMessage(e, "작업 상태를 변경하지 못했어요."));
-    } finally {
-      lock("");
-    }
+    await attempt(
+      () =>
+        call("creative_action", {
+          request: { op, id: job.id, organization: job.organization },
+        }),
+      (e) => fail(errorMessage(e, "작업 상태를 변경하지 못했어요.")),
+    );
+    lock("");
   }
   if (!rows.length) return null;
   return (

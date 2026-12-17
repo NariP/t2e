@@ -130,19 +130,41 @@ function ToolRow({ tools, pick }: { tools: Tools; pick: () => void }) {
   );
 }
 
-export function ChatComposer(props: Props) {
-  const { editor, attachment, slash, actions, tools, value, inputRef } = props;
+export function ChatComposer({
+  editor,
+  attachment,
+  slash,
+  actions,
+  tools,
+  value,
+  inputRef,
+  afterFiles,
+  beforeFiles,
+  className,
+  deferSend,
+  formRef,
+  header,
+  ignoreDrop,
+  label,
+  modifiedEnter,
+  onChange,
+  onSend,
+  placeholder,
+  readOnly,
+  toolbarClass,
+  voiceActive,
+}: Props) {
   const draft = editor.value ?? value;
   useAutoGrow(inputRef, draft);
   const hasDraft = !!value.trim() || attachment.files.length > 0;
-  const blocked = !!props.readOnly || props.voiceActive || actions.busy || attachment.loading;
-  const canDrop = !editor.editing && !props.ignoreDrop && !props.readOnly;
+  const blocked = !!readOnly || voiceActive || actions.busy || attachment.loading;
+  const canDrop = !editor.editing && !ignoreDrop && !readOnly;
   function submit(form: HTMLFormElement) {
-    if (props.voiceActive || props.readOnly) return;
+    if (voiceActive || readOnly) return;
     if (editor.editing) return void editor.save();
     if (!hasDraft || blocked) return;
-    if (!actions.running && props.deferSend) return props.deferSend(form);
-    props.onSend();
+    if (!actions.running && deferSend) return deferSend(form);
+    onSend();
   }
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -152,56 +174,56 @@ export function ChatComposer(props: Props) {
       return;
     }
     if (!editor.editing && slash?.onKeyDown(event)) return;
-    const sendKey = props.modifiedEnter ? event.metaKey || event.ctrlKey : !event.shiftKey;
+    const sendKey = modifiedEnter ? event.metaKey || event.ctrlKey : !event.shiftKey;
     if (event.key !== "Enter" || !sendKey) return;
     event.preventDefault();
     event.currentTarget.form?.requestSubmit();
   }
   return (
     <form
-      ref={props.formRef}
+      ref={formRef}
       data-slot="chat-composer"
-      className={`${props.className} ${attachment.dragging ? "attachment-dragging" : ""}`}
+      className={`${className} ${attachment.dragging ? "attachment-dragging" : ""}`}
       {...(canDrop ? attachment.events : {})}
       onSubmit={(e) => {
         e.preventDefault();
         submit(e.currentTarget);
       }}
     >
-      {props.header}
+      {header}
       {editor.editing ? (
         editor.header
       ) : (
         <>
-          {props.beforeFiles}
+          {beforeFiles}
           {attachment.picker}
           {attachment.preview}
           {slash?.menu}
-          {props.afterFiles}
+          {afterFiles}
         </>
       )}
       <Textarea
         bare
         ref={inputRef}
         {...slash?.inputProps}
-        aria-label={props.label}
-        placeholder={props.placeholder}
+        aria-label={label}
+        placeholder={placeholder}
         value={draft}
-        disabled={props.readOnly || editor.busy || props.voiceActive}
+        disabled={readOnly || editor.busy || voiceActive}
         maxLength={editor.editing ? 50000 : undefined}
-        enterKeyHint={props.modifiedEnter ? "enter" : undefined}
+        enterKeyHint={modifiedEnter ? "enter" : undefined}
         onChange={(e) => {
           if (editor.editing) editor.change(e.target.value);
-          else props.onChange(e.target.value);
+          else onChange(e.target.value);
         }}
         onKeyDown={onKeyDown}
       />
       {editor.editing ? (
         editor.actions
       ) : (
-        <div className={`${props.toolbarClass} compact-composebar`}>
+        <div className={`${toolbarClass} compact-composebar`}>
           <ToolRow tools={tools} pick={attachment.pick} />
-          <VoiceInput {...tools.voice} value={value} onChange={props.onChange} />
+          <VoiceInput {...tools.voice} value={value} onChange={onChange} />
           <SendAction actions={actions} blocked={blocked} hasDraft={hasDraft} />
         </div>
       )}

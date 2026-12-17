@@ -2383,7 +2383,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/creative-generation.test.mjs",
-    "name": "an image request with a saved MiniMax key and a reference file is reviewed, sent once after approval, and the result is copied into the conversation and the studio list",
+    "name": "a new conversation selects a key, queues once and shows progress across conversations until results arrive",
     "ids": [
       "F09-01",
       "F09-03"
@@ -2890,15 +2890,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/provider-check.test.mjs",
-    "name": "F08-15 a local ComfyUI connection is saved from the AI connections tab and checked only when the button is pressed, showing the devices the server reports (ComfyUI stood in at the provider_check boundary)",
-    "ids": [
-      "F08-15"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/provider-check.test.mjs",
-    "name": "F08-15 a failed connection check shows a plain message instead of the transport error, clears on the next success and asks with the connection's own organization from the All scope",
+    "name": "stored local generation connections stay visible without a submission form or server check",
     "ids": [
       "F08-15"
     ]
