@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { type Suggestion, refreshBots, useSuggestions, useWorkspacePart } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
@@ -334,11 +335,7 @@ function SuggestionCard({
         </form>
       )}
       {notice && <output className="bot-meta">{notice}</output>}
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {!draft && (
         <div className="bot-actions">
           <Button size="sm" disabled={!canExecute || busy} onClick={() => void make()}>

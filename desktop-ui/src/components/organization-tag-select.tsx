@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { useHide, visibleOrgs } from "@/lib/hide-mode";
 import { ALL, type OrganizationTag, tagLabel, useOrganizations } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
@@ -42,7 +43,7 @@ function NewOrganization({
       <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
         취소
       </Button>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

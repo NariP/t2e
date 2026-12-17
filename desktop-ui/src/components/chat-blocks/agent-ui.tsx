@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { agentUiCatalog, parseAgentUi, requestFromUi } from "@/lib/agent-ui-catalog";
 import { attemptSync } from "@/lib/attempt";
 import { JSONUIProvider, Renderer, defineRegistry } from "@json-render/react";
@@ -369,7 +370,7 @@ export function ChatAgentUi({
       ),
     [source],
   );
-  if (!parsed.spec) return <output className="chat-block-error">{parsed.error}</output>;
+  if (!parsed.spec) return <ErrorLine>{parsed.error}</ErrorLine>;
   return (
     <AgentUiContent
       key={source}

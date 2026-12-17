@@ -90,10 +90,6 @@
   min-height: 36px;
   font-size: 13px;
 }
-.notice-chat-card [role="alert"] {
-  font-size: 13px;
-  color: var(--status-error);
-}
 
 .notice-chat-time {
   display: block;

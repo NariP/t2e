@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { TIERS, type TierKey, type TierTable, modelLabel } from "@/lib/model-tiers";
@@ -107,11 +108,7 @@ export function ModelTierSettings() {
         다른 연결된 AI로 자동 전환돼요. 변경 사항은 새로 맡기는 일부터 적용돼요(봇 대화는 다음
         답부터).
       </p>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {!table ? (
         <output className="settings-hint">불러오는 중…</output>
       ) : (

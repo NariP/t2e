@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import type { MediaItem } from "@/lib/creative-media";
 import { useMediaSource } from "@/lib/use-media-source";
 import { ChevronLeft, ChevronRight, PanelRight, X } from "lucide-react";
@@ -118,11 +119,11 @@ export function MediaLightbox({
         <div className="media-lightbox-stage">
           {loading && <output>미리보기 준비 중…</output>}
           {error && (
-            <p role="alert">
+            <ErrorLine>
               <strong>{kindName[current.kind]}을 불러오지 못했어요</strong>
               {error}
               {current.path && <small>{current.path}</small>}
-            </p>
+            </ErrorLine>
           )}
           {renderMedia()}
           {items.length > 1 && (

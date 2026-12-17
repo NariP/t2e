@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { useState } from "react";
 import { z } from "zod";
 import { AddonFrame, type FrameRequest } from "./AddonFrame";
@@ -17,7 +18,7 @@ export function ChatAddonBlock({ source }: { source: string }) {
   const [notice, setNotice] = useState("");
   const parsed = blockSchema.safeParse(JSON.parse(source));
   if (!parsed.success || !isAddonView(parsed.data.view))
-    return <p role="alert">애드온 블록 형식을 확인해 주세요.</p>;
+    return <ErrorLine>애드온 블록 형식을 확인해 주세요.</ErrorLine>;
   const { addon: name, view } = parsed.data;
   const addon = items.find(
     (item) =>

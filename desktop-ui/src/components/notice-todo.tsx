@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
@@ -132,7 +133,7 @@ export function NoticeTodo({ notice }: { notice: Notice }) {
               </div>
             </form>
           )}
-          {error && <p role="alert">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           {saved && (
             <div className="notice-todo-actions">
               <Button onClick={() => setOpen(false)}>닫기</Button>

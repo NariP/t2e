@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -27,7 +28,7 @@ function GitProfileSummary({ org }: { org: string }) {
       <p>
         이 조직에서 쓰는 Git 작성자와 계정입니다. 추가와 변경은 설정 → 조직 → Git 프로필에서 합니다.
       </p>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {profiles.length ? (
         profiles.map((p) => (
           <p key={p.id}>
@@ -61,7 +62,7 @@ function SystemStatusCard() {
           상태 확인
         </Button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {data?.diskTotal ? (
         <p>
           디스크 여유 {gb(data.diskAvailable ?? 0)} / {gb(data.diskTotal)} GB

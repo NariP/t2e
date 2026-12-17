@@ -56,7 +56,7 @@ test("system status runs once per click burst, retries after a failure and close
   assert.equal(calls.length, 1);
   assert.equal(button.disabled, true);
   await w.flush(async () => calls[0].reject(new Error("읽기에 실패했어요.")));
-  assert.ok(w.document.querySelector('[role="alert"]'));
+  assert.ok(w.document.querySelector('[role="alert"]')?.closest(".error-line"));
   await w.flush(async () => button.click());
   await w.flush(async () => calls[1].resolve({ batteryPercent: 76 }));
   assert.match(w.document.body.textContent, /76%/);

@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import "./player.css";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -56,7 +57,7 @@ export function YoutubePopover({ org, onOpen, onVisibilityChange }: AddonHeaderP
               modeBusy={snapshot.busy}
               onControl={snapshot.control}
             />
-            {snapshot.player.error && <p role="alert">{snapshot.player.error}</p>}
+            <ErrorLine>{snapshot.player.error}</ErrorLine>
           </>
         ) : (
           <div className="youtube-mini-empty">

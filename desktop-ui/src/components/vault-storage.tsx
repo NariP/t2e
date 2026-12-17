@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { visibleIn } from "@/lib/orgs";
 import { signals } from "@/lib/signals";
@@ -116,11 +117,7 @@ export function VaultStorage({ org }: { org: string }) {
         </Fold>
       )}
       {busy && <output>금고 작업 중…</output>}
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

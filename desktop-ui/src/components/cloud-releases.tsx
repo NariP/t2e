@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage } from "@/lib/error-text";
@@ -328,11 +329,7 @@ export function CloudReleases({
           등록하면 반복 로그인을 줄일 수 있어요.
         </p>
       )}
-      {error && (
-        <p role="alert" className="build-approval-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {busy && <output className="build-approval-note">확인 중…</output>}
       {outcome && (
         <output

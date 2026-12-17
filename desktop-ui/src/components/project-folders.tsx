@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { pickFolder, projectFolder } from "@/features/workspace/api";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
@@ -39,7 +40,7 @@ export function OpenProjectFolder({
       >
         {name ? <Folder /> : "Finder에서 열기"}
       </Button>
-      {error && <span role="alert">{error}</span>}
+      <ErrorLine>{error}</ErrorLine>
     </>
   );
 }
@@ -83,7 +84,7 @@ export function DefaultProjectFolder({ org }: { org: string }) {
           >
             폴더 변경
           </Button>
-          {error && <span role="alert">{error}</span>}
+          <ErrorLine>{error}</ErrorLine>
         </div>
       )}
     </div>
@@ -194,10 +195,10 @@ export function ProjectCreationCard({
               </Checkbox>
             </>
           )}
-          {preview.warning && <p role="alert">{preview.warning}</p>}
+          <ErrorLine>{preview.warning}</ErrorLine>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <div>
         <Button type="button" variant="outline" disabled={pending} onClick={() => answer(false)}>
           거절

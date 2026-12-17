@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { useAction } from "@/lib/use-action";
@@ -505,11 +506,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         </>
       )}
       {busy && <p className="simulator-message">기기를 준비하고 있어요…</p>}
-      {(error || frameError) && (
-        <p role="alert" className="simulator-error">
-          {error || frameError}
-        </p>
-      )}
+      {(error || frameError) && <ErrorLine>{error || frameError}</ErrorLine>}
     </section>
   );
 }

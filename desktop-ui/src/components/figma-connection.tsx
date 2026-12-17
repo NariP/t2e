@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
@@ -100,11 +101,7 @@ export function FigmaConnectionPanel() {
         로그인을 누르면 브라우저에서 계정과 접근 권한을 확인합니다. 연결 후 새 프로젝트 대화에서
         Figma 링크를 붙여 넣어 요청하세요.
       </p>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

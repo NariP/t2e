@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
@@ -89,11 +90,7 @@ export function SharePreview({ org, tab, ko }: { org: string; tab?: string; ko: 
           </Button>
         </p>
       )}
-      {notice && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {notice}
-        </p>
-      )}
+      <ErrorLine>{notice}</ErrorLine>
     </div>
   );
 }

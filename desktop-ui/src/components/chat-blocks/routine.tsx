@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
@@ -203,11 +204,7 @@ export function ChatRoutine({
         </>
       )}
       {!item && !error && <output>예약 확인 중…</output>}
-      {error && (
-        <p className="chat-block-error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <footer>
         <Button
           variant="ghost"

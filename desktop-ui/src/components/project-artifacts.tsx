@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
@@ -91,7 +92,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
           새로고침
         </Button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {phoneUrl && (
         <div className="tool-card">
           <strong>휴대폰 미리보기</strong>

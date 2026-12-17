@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -252,11 +253,7 @@ export function Sources({
             </Button>
           </>
         )}
-        {error && (
-          <p role="alert" className="text-[13px] text-destructive">
-            {error}
-          </p>
-        )}
+        <ErrorLine>{error}</ErrorLine>
       </CardContent>
     </Card>
   );
@@ -530,11 +527,7 @@ function OrganizationInbox({
       >
         {t("Include hidden", "숨긴 알림 포함")}
       </Checkbox>
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {!notices.length && (
         <p className="text-[13px] leading-relaxed text-muted-foreground">
           {t("No matching notifications.", "조건에 맞는 알림이 없어요.")}
@@ -713,11 +706,7 @@ export default function InboxPanel({ language = "en" }: { language?: Language })
           </Label>
         </div>
       </div>
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {org && directory && (
         <OrganizationInbox key={org} org={org} language={language} accounts={directory.accounts} />
       )}

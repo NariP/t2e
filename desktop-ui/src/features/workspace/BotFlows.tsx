@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/error-text";
@@ -241,11 +242,7 @@ export function BotFlows({
                         {t("Open task", "작업 대화 열기")} · {s.title}
                       </Button>
                     )}
-                    {s.error && (
-                      <p role="alert" className="text-[13px] text-destructive">
-                        {s.error}
-                      </p>
-                    )}
+                    <ErrorLine>{s.error}</ErrorLine>
                   </li>
                 ))}
               </ol>
@@ -306,11 +303,7 @@ export function BotFlows({
             </article>
           );
         })}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

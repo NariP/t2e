@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import type { Artifact } from "@/features/artifacts/author";
 import { library } from "@/features/artifacts/client";
 import { ConnectorKeySettings } from "@/features/organizations/ConnectorKeySettings";
@@ -184,7 +185,7 @@ export function ConnectorPanel({
           ]}
         />
       </div>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <div className="connector-rows">
         {visible.map((item) => (
           <article key={item.id}>
@@ -310,7 +311,7 @@ export function ConnectorPanel({
               value={url}
               onChange={(e) => setUrl(e.target.value)}
             />
-            {error && <p role="alert">{error}</p>}
+            <ErrorLine>{error}</ErrorLine>
             <Button disabled={busy}>저장</Button>
           </form>
         </DialogContent>

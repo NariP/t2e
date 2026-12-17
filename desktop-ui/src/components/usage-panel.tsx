@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { useDirectory } from "@/features/organizations/store";
 import { localDay } from "@/lib/calendar-agenda";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
@@ -206,10 +207,10 @@ export function UsageOverview({
           </Button>
         </div>
         {error && (
-          <div className="inline-error">
+          <ErrorLine>
             <Info size={16} />
             {error}
-          </div>
+          </ErrorLine>
         )}
         {!error && (
           <>

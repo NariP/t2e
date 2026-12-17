@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import catalog from "@/lib/feedback-catalog.json";
@@ -211,7 +212,7 @@ export function MessageFeedback({
           </Button>
         </form>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

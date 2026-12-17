@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { orgName } from "@/lib/orgs";
@@ -131,7 +132,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
       <span>
         {picker(org || "")}
         {connect}
-        {error && <span role="alert">{error}</span>}
+        <ErrorLine>{error}</ErrorLine>
       </span>
     );
   return (
@@ -140,7 +141,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
       {picker("")}
       {[...orgs].map(picker)}
       {connect}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

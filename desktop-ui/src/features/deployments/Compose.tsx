@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { useAction } from "@/lib/use-action";
@@ -176,11 +177,7 @@ export function Compose({
             )}
           </>
         ))}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

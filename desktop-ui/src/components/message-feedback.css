@@ -51,7 +51,3 @@
   padding: 6px 8px;
   color: var(--foreground);
 }
-.message-feedback [role="alert"] {
-  color: var(--status-error);
-  margin-top: 4px;
-}

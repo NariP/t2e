@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import {
   AUTONOMY,
   type BotAskKind,
@@ -723,11 +724,7 @@ export function BotSettings({
           ))}
         </RadioGroup>
       </fieldset>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <div className="bot-actions">
         <Button disabled={!canSave}>저장</Button>
         <Button type="button" variant="outline" onClick={onDone}>

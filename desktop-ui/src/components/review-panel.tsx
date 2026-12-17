@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { useKept } from "@/lib/kept-state";
 import type { Provider } from "@/lib/providers";
@@ -104,7 +105,7 @@ export function ReviewPanel({
       <small>
         최대 2회 실행하며 구독 사용량을 사용합니다. 중단·실패하면 다음 단계로 넘어가지 않아요.
       </small>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {sessions.map((s) => (
         <Item
           variant="outline"

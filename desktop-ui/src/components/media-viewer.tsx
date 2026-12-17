@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { type MediaItem, mediaMime } from "@/lib/creative-media";
 import { useMediaSource } from "@/lib/use-media-source";
 import { ChevronLeft, ChevronRight, ImagePlus, X } from "lucide-react";
@@ -208,11 +209,7 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
       >
         {!current && (
           <div className="media-drop">
-            {error && (
-              <p className="media-stage-note" role="alert">
-                {error}
-              </p>
-            )}
+            <ErrorLine>{error}</ErrorLine>
             <span>대화나 생성 결과에서 미리보기를 누르거나</span>
             <Button asChild variant="outline" size="sm">
               {/* biome-ignore lint/a11y/noLabelWithoutControl: picker 변수에 파일 입력이 있다 */}
@@ -226,13 +223,13 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
         )}
         {current && loading && <output className="media-stage-note">미리보기 준비 중…</output>}
         {current && error && (
-          <p className="media-stage-note" role="alert">
+          <ErrorLine>
             <strong>
               {{ image: "그림", video: "영상", audio: "음악" }[current.kind]}을 불러오지 못했어요
             </strong>
             {error}
             {current.path && <small>{current.path}</small>}
-          </p>
+          </ErrorLine>
         )}
         {renderMedia()}
       </div>

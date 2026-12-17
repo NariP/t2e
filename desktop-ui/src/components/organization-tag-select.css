@@ -30,9 +30,3 @@
 .local-tag-new > input {
   flex: 1 1 160px;
 }
-.local-tag-new > [role="alert"] {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--destructive);
-  font-size: 13px;
-}

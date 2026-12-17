@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
@@ -129,11 +130,7 @@ function LimitCard({ provider }: { provider: Provider }) {
         </Button>
       </header>
       <p className="subscription-account-note">{accountText}</p>
-      {error && (
-        <p className="subscription-error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <div className="quota-buckets">
         {buckets.map(([key, b]) => {
           const label = b.limitName || key;

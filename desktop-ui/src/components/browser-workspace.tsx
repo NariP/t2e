@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { ChromeImport } from "@/features/browser/ChromeImport";
 import { publishBrowserTabs } from "@/features/browser/open-tabs";
 import { attempt, attemptSync } from "@/lib/attempt";
@@ -520,11 +521,7 @@ export function BrowserWorkspace({
           <ArrowUpRight />
         </Button>
       </div>
-      {error && (
-        <p role="alert" className="browser-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <div className="browser-host" ref={host}>
         {(!hasUrl || !nativeWorkspace) && (
           <div className="browser-start">

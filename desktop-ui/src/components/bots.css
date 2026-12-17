@@ -568,10 +568,6 @@
   font-size: 12px;
   color: var(--muted-foreground);
 }
-.chat-next .chat-block-error {
-  flex-basis: 100%;
-  margin: 0;
-}
 
 .suggestion-card {
   display: flex;

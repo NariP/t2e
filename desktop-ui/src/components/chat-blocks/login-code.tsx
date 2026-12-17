@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { useInterval } from "@/lib/use-event";
 import type { Approval } from "@/lib/workspace";
@@ -165,7 +166,7 @@ export function LoginCodeCard({
           </time>
         </div>
       )}
-      {failed && <span role="alert">입력값 확인 필요</span>}
+      {failed && <ErrorLine>입력값 확인 필요</ErrorLine>}
     </div>
   );
 }

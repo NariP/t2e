@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { publishOnSuccess, signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
@@ -69,7 +70,7 @@ export function RepeatSuggestion({
       unsubscribe();
     };
   }, [setError, organization, projectId, sessionId]);
-  if (!item) return error ? <p role="alert">{error}</p> : null;
+  if (!item) return <ErrorLine>{error}</ErrorLine>;
   if (item.id !== id || String(item.message) !== messageId || item.state !== "pending") return null;
   async function decide(decision: "save" | "dismiss") {
     if (!canExecute || !item) return;
@@ -101,7 +102,7 @@ export function RepeatSuggestion({
       <p>{item.summary}</p>
       {item.procedure && <p>{item.procedure}</p>}
       {item.steps?.length ? <p>{item.steps.join(" → ")}</p> : null}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <Button disabled={!canExecute || busy} onClick={() => void decide("save")}>
         {actions[item.kind]}
       </Button>

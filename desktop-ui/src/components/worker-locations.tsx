@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { library } from "@/features/artifacts/client";
 import {
   MAC,
@@ -177,11 +178,7 @@ export function WorkerLocations({ org }: { org: string }) {
   return (
     <section className="worker-locations" aria-label="AI 없이 도는 루틴과 상시 애드온">
       <h3>AI 없이 도는 루틴과 상시 애드온</h3>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {status && <output>{status}</output>}
       <form className="worker-form" aria-label="예약 루틴 만들기" onSubmit={submit}>
         <Choices

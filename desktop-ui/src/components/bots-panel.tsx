@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { type BotRow, botState, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { type Session, call, remoteWorkspace } from "@/lib/workspace";
@@ -89,7 +90,7 @@ export function BotsPanel({
           </Button>
         )}
       </div>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <p className="bot-meta">
         왼쪽에서 봇을 누르면 그 봇과의 대화가 열려요. 대화 위의 설정 버튼이나 목록의 관리 버튼을
         누르면 이름, 담당 업무, 기억, 범위, 캐릭터를 바꿀 수 있어요.

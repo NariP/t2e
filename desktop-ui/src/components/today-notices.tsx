@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, isTodayUnread, useInbox } from "@/lib/inbox-store";
@@ -201,7 +202,7 @@ export function NoticeChatCard({
           <NoticeReply notice={n} />
         </footer>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </article>
   );
 }

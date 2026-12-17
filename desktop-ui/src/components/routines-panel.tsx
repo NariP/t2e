@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { useHostEvent } from "@/lib/host-events";
 import type { Provider } from "@/lib/providers";
@@ -219,11 +220,7 @@ export function RoutinesPanel({
         Mac 앱이 켜져 있을 때 실행합니다. 잠든 동안 놓친 예약은 깨어난 뒤 한 번 실행하고, 기존
         대화를 선택하면 그 대화에서 이어서 실행하고, 작업 중이면 대기열에 넣어요.
       </p>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <div className="tool-controls routine-filters">
         <Input
           aria-label="루틴 검색"

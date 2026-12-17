@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -226,11 +227,7 @@ function Operations({ thread, language }: { thread: string; language: Language }
           </fieldset>
         )}
         {receipt && <output className="text-[13px] text-muted-foreground">{receipt}</output>}
-        {error && (
-          <p role="alert" className="text-[13px] text-destructive">
-            {error}
-          </p>
-        )}
+        <ErrorLine>{error}</ErrorLine>
       </CardContent>
     </Card>
   );

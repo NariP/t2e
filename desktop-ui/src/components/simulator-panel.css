@@ -81,9 +81,3 @@
   color: var(--muted-foreground);
   margin: 0;
 }
-.simulator-error {
-  font-size: 13px;
-  color: var(--status-error);
-  overflow-wrap: anywhere;
-  margin: 0;
-}

@@ -1,5 +1,7 @@
 .error-line {
   display: flex;
+  overflow-wrap: anywhere;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;

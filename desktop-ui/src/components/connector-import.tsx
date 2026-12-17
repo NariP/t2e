@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import type { Connector } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
@@ -72,7 +73,7 @@ export function ConnectorImport({ onImported }: { onImported: (items: Connector[
               </small>
             </article>
           ))}
-          {error && <p role="alert">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           <Button disabled={!preview || busy} onClick={() => void save()}>
             선택한 정의 등록
           </Button>

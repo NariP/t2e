@@ -1863,9 +1863,6 @@ details > summary:focus-visible {
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
-.media-stage-note[role="alert"] {
-  color: var(--status-error);
-}
 .media-stage-note strong {
   display: block;
   font-size: 14px;
@@ -2020,6 +2017,7 @@ details > summary:focus-visible {
 }
 .work-transcript > .approval-card,
 .work-transcript > .workspace-error,
+.work-transcript > .error-line,
 .work-transcript .bot-task-approvals {
   max-width: 780px;
   margin-inline: auto;

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
@@ -238,7 +239,7 @@ export function GitHubLogin({
           {ko ? "로그인 취소" : "Cancel sign-in"}
         </Button>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

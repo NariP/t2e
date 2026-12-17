@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/error-text";
@@ -235,11 +236,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
         </>
       )}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import {
   type ProviderProfile,
@@ -119,7 +120,7 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
       await reload();
     });
   const disabled = busy || props.disabled;
-  if (!rows) return error ? <p role="alert">{error}</p> : null;
+  if (!rows) return <ErrorLine>{error}</ErrorLine>;
   return (
     <>
       <ProfileControls
@@ -167,7 +168,7 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
           </Button>
         </form>
       </details>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </>
   );
 }

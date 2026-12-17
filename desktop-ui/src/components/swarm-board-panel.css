@@ -91,9 +91,6 @@
   white-space: pre-wrap;
   margin: 0;
 }
-.swarm-panel [role="alert"] {
-  color: var(--status-error);
-}
 .swarm-panel button {
   max-width: 100%;
 }

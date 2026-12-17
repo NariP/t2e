@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { providerName } from "@/lib/providers";
@@ -258,8 +259,8 @@ function SessionCommand({
         <p>실행기에서 한 번 이상 진행한 대화가 필요해요.</p>
       )}
       {running && command === "compact" && <p>진행 중인 작업이 끝나면 실행할 수 있어요.</p>}
-      {syncError && <p role="alert">{syncError}</p>}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{syncError}</ErrorLine>
+      <ErrorLine>{error}</ErrorLine>
       {message && <output>{message}</output>}
       {command === "rename" && (
         <>

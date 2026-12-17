@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { useKept } from "@/lib/kept-state";
 import { useAction } from "@/lib/use-action";
@@ -101,11 +102,7 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
         {busy ? "다듬는 중…" : "Flash로 윤문"}
       </Button>
       {org === "all" && <p>사이드바에서 조직 또는 공용을 선택하세요.</p>}
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {result && (
         <section>
           <label className="tool-field">

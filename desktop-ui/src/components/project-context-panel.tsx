@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { useWorkspacePart } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { useProjectMemories } from "@/lib/project-memories";
@@ -89,7 +90,7 @@ export function ProjectContextPanel({
     <div className="tool-pane">
       <h2>{kind === "changes" ? "변경 파일" : "프로젝트 메모리"}</h2>
       <p>{project.name}</p>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {kind === "changes" ? (
         <>
           <p>현재 폴더의 변경 사항입니다. 작업 전 변경도 포함돼요.</p>

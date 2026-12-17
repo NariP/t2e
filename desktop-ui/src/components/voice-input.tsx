@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import {
@@ -227,9 +228,7 @@ export function VoiceInput({
       )}
       {error && (
         <fieldset data-inline="span" className="voice-input-feedback" aria-label="음성 입력 안내">
-          <span className="voice-input-preview" role="alert">
-            {error}
-          </span>
+          <ErrorLine>{error}</ErrorLine>
           {preview && (
             <>
               <span className="voice-input-preview">{preview}</span>

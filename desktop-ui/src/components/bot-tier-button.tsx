@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { TIERS, type TierKey, type TierTable, modelLabel } from "@/lib/model-tiers";
 import { type Provider, providerName } from "@/lib/providers";
@@ -73,7 +74,7 @@ export function BotTierButton({
         collisionPadding={12}
       >
         <h3>모델 등급표</h3>
-        {error && <span role="alert">{error}</span>}
+        <ErrorLine>{error}</ErrorLine>
         {table && (
           <ul>
             {TIERS.map((tier) => (

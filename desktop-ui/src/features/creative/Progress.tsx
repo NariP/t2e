@@ -1,6 +1,7 @@
 import { BotTasksPopover } from "@/components/bot-tasks-popover";
 import { ComposerStrip, type StripItem } from "@/components/composer-strip";
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { useWorkbench } from "@/components/workbench";
 import { attempt } from "@/lib/attempt";
 import { openCaptureSource } from "@/lib/capture-records";
@@ -119,7 +120,7 @@ export function Progress({
   return (
     <section className="generation-progress" aria-label="진행 현황">
       <strong>{summary(rows)}</strong>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {rows.map((job) => (
         <article key={job.id}>
           <Button

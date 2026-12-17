@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { PERSONAL, isTag } from "@/lib/orgs";
@@ -197,7 +198,7 @@ export function ResumeSessionPicker({
           )}
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <div className="resume-results" aria-busy={loading}>
         {source === "t2e"
           ? rows.map((s) => (

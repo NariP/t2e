@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
@@ -20,9 +21,9 @@ type OpenPreview = { preview: Preview; url: string; expires: number };
 function PreviewImage({ url, name }: { url: string; name: string }) {
   const [failed, setFailed] = useState(false);
   return failed ? (
-    <p role="alert">
+    <ErrorLine>
       이미지를 불러오지 못했어요. 아래 ‘미리보기 새로 열기’를 눌러 다시 시도해 주세요.
-    </p>
+    </ErrorLine>
   ) : (
     <img src={url} alt={name} onError={() => setFailed(true)} />
   );
@@ -183,7 +184,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         선택한 날짜에 수정된 프로젝트 파일입니다. 미리보기는 복사본으로 보관하며, 갱신하면 같은
         링크에서 최신 결과를 볼 수 있어요.
       </p>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {opened && (
         <article className="remote-preview">
           <header>

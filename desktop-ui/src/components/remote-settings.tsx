@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import { TAGS, tagLabel } from "@/lib/orgs";
@@ -160,9 +161,9 @@ export function RemoteSettings() {
       </div>
       {!nativeWorkspace && <p>설치한 T2E Mac 앱에서 연결을 설정해 주세요.</p>}
       {(error || status?.error) && (
-        <p role="alert">
+        <ErrorLine>
           {error || errorMessage(status?.error, "원격 연결 상태를 확인하지 못했어요.")}
-        </p>
+        </ErrorLine>
       )}
       <p>
         Mac이 켜져 있고 T2E와 Tailscale이 연결된 동안 사용할 수 있어요. 휴대폰도 같은 Tailscale

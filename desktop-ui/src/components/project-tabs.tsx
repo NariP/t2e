@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import type { Memory } from "@/lib/workspace";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "./ui/button";
@@ -143,7 +144,7 @@ export function ProjectMemoryDialog({
               onChange={(e) => onChange({ ...memory, content: e.target.value })}
             />
           </label>
-          {error && <p className="workspace-error">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           <Button
             disabled={busy || !memory?.title?.trim() || !memory?.content?.trim()}
             type="submit"

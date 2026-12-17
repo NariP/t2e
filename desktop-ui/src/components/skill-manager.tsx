@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
@@ -177,11 +178,7 @@ export function SkillManager({ org }: { org: string }) {
         </Button>
       </div>
       {!nativeWorkspace && <p>Mac 앱에서 설치된 스킬을 관리할 수 있어요.</p>}
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {busy && <output>처리 중…</output>}
       {selected || creating ? (
         <section className="skill-editor">
@@ -333,7 +330,7 @@ export function EngineTools({
             onChange={(e) => setSearch(e.target.value)}
           />
           {busy && <p>실행기에서 확인 중…</p>}
-          {error && <p role="alert">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           {data?.commands
             .filter((c) => c.name.toLowerCase().includes(search.toLowerCase()))
             .map((c) => (

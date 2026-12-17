@@ -209,9 +209,6 @@
   padding: .5rem .75rem;
   margin: .25rem;
 }
-.connection-guide [role="alert"] {
-  color: var(--status-error);
-}
 .connection-guide .guide-git {
   display: grid;
   gap: .75rem;

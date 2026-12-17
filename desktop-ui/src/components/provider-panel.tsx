@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attemptSync } from "@/lib/attempt";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
@@ -306,7 +307,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
                 </details>
               )}
               <small>요청 서버: {draftApi?.baseUrl}</small>
-              {error && <p role="alert">{error}</p>}
+              <ErrorLine>{error}</ErrorLine>
               <Button
                 disabled={
                   busy ||
@@ -323,7 +324,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
       {api?.kind === "decision" && (
         <p>브라우저 작업의 다음 동작을 판단할 때 사용해요. 키와 모델은 이 연결에서 관리합니다.</p>
       )}
-      {error && !draft && <p role="alert">{error}</p>}
+      {error && !draft && <ErrorLine>{error}</ErrorLine>}
     </div>
   );
 }

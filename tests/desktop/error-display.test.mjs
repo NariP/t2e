@@ -98,7 +98,7 @@ test("a failed run is told in one closable toast, with no box fixed over the con
     return found.length ? found : null;
   }, "the run failure toast");
   assert.match(toast.querySelector("[data-title]").textContent, /^대화 작업을 마치지 못했어요\./);
-  assert.equal(view.doc.querySelectorAll(".workspace-error").length, 0);
+  assert.equal(view.doc.querySelectorAll(".error-line").length, 0);
   toast.querySelector("[data-close-button]").click();
   await view.find(() => toasts(view.doc, "error").length === 0, "the closed toast leaves");
 });

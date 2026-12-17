@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { ConversationStrip } from "@/features/creative/Progress";
 import { attemptSync, attempt as settle } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
@@ -801,7 +802,7 @@ export function ProjectWorkspace({
           </div>
         )}
 
-        {route.error && <p role="alert">{route.error}</p>}
+        <ErrorLine>{route.error}</ErrorLine>
         <div className="work-layout">
           <div className="workspace-toolbar" hidden={compact}>
             {projects.length > 0 && (
@@ -1036,9 +1037,9 @@ export function ProjectWorkspace({
                       />
                       {hasDeploymentActivity(session) && <DeploymentChatCard session={session} />}
                       {session?.error && !submission.isPreviousFailure(session) && (
-                        <div className="workspace-error">
+                        <ErrorLine>
                           {errorMessage(session.error, "대화 작업을 마치지 못했어요.")}
-                        </div>
+                        </ErrorLine>
                       )}
                       <LoginCodeStatus status={session?.loginCodeStatus} />
                       {session?.approvals.map((a) => (

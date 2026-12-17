@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import {
   type SavedRoutine,
   belongsToMessage,
@@ -73,11 +74,7 @@ export function CaptureReceipts({
   if (!hasReceipts) return null;
   return (
     <div className="capture-receipts" aria-label="이 메시지의 저장 결과">
-      {failed && (
-        <p role="alert" className="capture-save-error">
-          저장하지 못한 항목이 있어요. 원문은 대화에 남아 있어요.
-        </p>
-      )}
+      {failed && <ErrorLine>저장하지 못한 항목이 있어요. 원문은 대화에 남아 있어요.</ErrorLine>}
       {notes.map((e) => {
         const isDetailed = e.kind === "todo" || !!e.reminderId || !!e.hasDate;
         const label = getReceiptLabel(e, running);

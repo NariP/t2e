@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useAction } from "@/lib/use-action";
@@ -110,7 +111,7 @@ export function EnergyControl() {
       <p className="energy-detail">
         자동 잠자기를 방지해요. 덮개 닫기·직접 잠자기·전원 종료까지 막지는 않아요.
       </p>
-      {(error || state?.error) && <p role="alert">{error || state?.error}</p>}
+      {(error || state?.error) && <ErrorLine>{error || state?.error}</ErrorLine>}
     </section>
   );
 }

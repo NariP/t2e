@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import {
   type Location,
   servers,
@@ -114,7 +115,7 @@ function OrganizationServers({ org }: { org: string }) {
   };
   return (
     <>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {status && <output>{status}</output>}
       {remote.length ? (
         <ul className="server-list" aria-label="연결된 클라우드 서버">

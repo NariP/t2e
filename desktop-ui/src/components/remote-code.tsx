@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { codePlaces, samePlaces } from "@/lib/code-places";
 import { type CodeTarget, type FilePair, codeView, useCodeTarget } from "@/lib/code-view";
@@ -70,7 +71,7 @@ function CodeBody({ projectId, target }: Props) {
       </div>
       <div className="remote-code-body">
         {!content && <p>불러오는 중…</p>}
-        {content?.error && <p role="alert">{content.error}</p>}
+        {content?.error && <ErrorLine>{content.error}</ErrorLine>}
         {content?.files?.length === 0 && <p>표시할 파일이 없어요.</p>}
         {content?.files?.map((path) => (
           <Button key={path} variant="ghost" onClick={() => select(current.tab, path)}>

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -59,11 +60,7 @@ export function Collector({ org, language }: { org: string; language: Language }
           )}
         </>
       )}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

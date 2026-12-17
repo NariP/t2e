@@ -670,14 +670,6 @@ tr:last-child td {
 .usage-method :is(p, output:not([data-inline], [data-block])) {
   margin: 5px 0;
 }
-.inline-error {
-  padding: 25px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  color: var(--error-inline);
-  font-size: 13px;
-}
 [data-slot="dialog-content"] {
   font-family: inherit;
   border: 1px solid var(--border);

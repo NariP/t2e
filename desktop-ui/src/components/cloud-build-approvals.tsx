@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
 import { OrganizationName } from "@/lib/orgs";
@@ -126,7 +127,6 @@ const regionNames: Record<string, string> = {
   "europe-west1": "벨기에",
 };
 type RegionOption = { value: string; label: string };
-
 function compareRegions(a: RegionOption, b: RegionOption) {
   if (a.value === "global") return -1;
   if (b.value === "global") return 1;
@@ -407,10 +407,10 @@ export function CloudBuildApprovals({
             <output className="build-approval-note">대기 빌드와 계정 권한 확인 중…</output>
           )}
           {error && (
-            <p role="alert" className="build-approval-error">
+            <ErrorLine>
               <TriangleAlert size={15} />
               {error}
-            </p>
+            </ErrorLine>
           )}
           {outcome && (
             <output
@@ -419,7 +419,7 @@ export function CloudBuildApprovals({
             >
               <strong>{outcome.message}</strong>
               <span>{outcome.build.id}</span>
-              {outcome.error && !outcome.confirmed && <p>{outcome.error}</p>}
+              {outcome.error && !outcome.confirmed && <ErrorLine>{outcome.error}</ErrorLine>}
               {!outcome.auditSaved && (
                 <p>결과 기록 저장을 완료하지 못했어요. 재전송하지 말고 콘솔을 확인해 주세요.</p>
               )}

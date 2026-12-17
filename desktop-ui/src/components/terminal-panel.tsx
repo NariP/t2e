@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
@@ -243,7 +244,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
           }))}
         />
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {selected && active ? (
         <OriginalTerminal
           key={selected}

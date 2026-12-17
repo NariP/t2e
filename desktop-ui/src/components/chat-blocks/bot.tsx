@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { refreshBots } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
@@ -151,11 +152,7 @@ export function ChatBot({
           </Button>
         </div>
       </header>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {bot && (
         <>
           <p>{bot.reason}</p>

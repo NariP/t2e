@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { type BotRow, refreshBots } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { useAction } from "@/lib/use-action";
@@ -31,11 +32,7 @@ export function BotNextApproval({ bot, canExecute }: { bot: BotRow; canExecute: 
   }
   return (
     <section className="bot-next-approval" aria-label="다음 작업 승인">
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {bot.next.map((gate) => (
         <article key={gate.id} className="chat-block review-card">
           <header>

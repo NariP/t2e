@@ -48,20 +48,6 @@
   background: var(--background);
   color: var(--foreground);
 }
-.build-approval-error {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 12px;
-  border-radius: 8px;
-  background: var(--status-error-surface);
-  color: var(--status-error);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.build-approval-error svg {
-  margin-top: 3px;
-}
 .build-approval-warning {
   color: var(--status-warning);
   background: var(--status-warning-surface);

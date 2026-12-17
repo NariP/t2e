@@ -158,13 +158,8 @@ function FollowupMessage({
         </div>
         {editing && <small>입력창에서 수정 중</small>}
       </article>
-      {error && (
-        <p className="followup-error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <ErrorLine
-        className="followup-error"
         error={q.error}
         failed="메시지를 보내지 못했어요. 대화를 확인한 뒤 다시 보내 주세요."
       />

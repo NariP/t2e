@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { openCapture, useCaptureRecords } from "@/lib/capture-records";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { noticeLink } from "@/lib/inbox-notice-map";
@@ -136,7 +137,7 @@ export function TodayBriefList({
             </Button>
           )}
         </header>
-        {message && <p role="alert">{message}</p>}
+        <ErrorLine>{message}</ErrorLine>
         {!tasks.length && !message && <p className="muted">지금 챙길 일이 없어요.</p>}
         <ul>
           {tasks.map(({ item, due }) => {

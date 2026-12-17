@@ -199,26 +199,6 @@
   color: var(--muted-foreground);
   margin: 8px 0;
 }
-.deployment-error {
-  display: flex;
-  gap: 6px;
-  align-items: flex-start;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--status-error);
-  padding: 10px 12px;
-  margin: 10px 0;
-  background: var(--status-error-surface);
-  border-radius: 8px;
-  overflow-wrap: anywhere;
-}
-.deployment-error svg {
-  flex: none;
-  margin-top: 2px;
-}
-.deployment-error :is(small, [data-inline="small"]) {
-  display: block;
-}
 .deployment-empty {
   padding: 22px 0;
   color: var(--muted-foreground);

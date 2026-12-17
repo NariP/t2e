@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
 import { OrganizationName } from "@/lib/orgs";
@@ -445,18 +446,14 @@ export function GitHubActions({
               {busy === "commit" ? "GitHub 처리 결과 확인 중…" : "GitHub 확인 중…"}
             </output>
           )}
-          {error && (
-            <p role="alert" className="build-approval-error">
-              {error}
-            </p>
-          )}
+          <ErrorLine>{error}</ErrorLine>
           {outcome && (
             <output
               data-block="div"
               className={`build-approval-outcome ${outcome.accepted ? "confirmed" : "unconfirmed"}`}
             >
               <p>{outcome.message}</p>
-              {outcome.error && <p>{outcome.error}</p>}
+              <ErrorLine>{outcome.error}</ErrorLine>
               {!outcome.auditSaved && (
                 <p>결과 기록 저장 실패 — 다시 전송하지 말고 GitHub에서 확인하세요.</p>
               )}
@@ -572,9 +569,7 @@ export function GitHubActions({
                   배포 승인 대기
                 </h4>
                 {data.errors.map((e) => (
-                  <p key={e} className="build-approval-error">
-                    {e}
-                  </p>
+                  <ErrorLine key={e}>{e}</ErrorLine>
                 ))}
                 {!data.approvals.length && (
                   <p className="build-approval-note">

@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
@@ -134,9 +135,9 @@ export function NoticeReply({ notice }: { notice: Notice }) {
             </output>
           )}
           {draft?.status === "needs_check" && (
-            <p role="alert">서비스에서 전송 결과를 확인해 주세요.</p>
+            <ErrorLine>서비스에서 전송 결과를 확인해 주세요.</ErrorLine>
           )}
-          {error && <p role="alert">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           <div className="notice-todo-actions">
             <Button variant="outline" disabled={busy} onClick={close}>
               {draft?.status === "sent" ? "닫기" : "취소"}
