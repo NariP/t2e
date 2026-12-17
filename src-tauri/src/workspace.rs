@@ -17,6 +17,7 @@ pub mod dev_servers;
 pub mod model;
 #[path = "workspace/review.rs"]
 pub mod review;
+pub(crate) mod scratch;
 pub(crate) mod stream;
 mod tiers;
 pub mod tools;
@@ -516,6 +517,9 @@ fn execute_stream(
 ) -> Result<String, String> {
     let plain = |e: std::io::Error| e.to_string();
     crate::runner_rpc::subscription_only(&mut cmd);
+    if let Some(id) = thread {
+        cmd.env("TMPDIR", scratch::prepare(root, id)?);
+    }
     let scratch = tempfile::tempdir_in(root).map_err(plain)?;
     cmd.current_dir(ctx.cwd.as_deref().map(Path::new).unwrap_or(scratch.path()));
     let last = scratch.path().join("response");

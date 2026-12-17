@@ -225,6 +225,7 @@ test("a bot gets one managed project card and only approval forwards its token",
     details: "조직: work",
     operation: "create",
     token: "one-time",
+    projectDecision: "project-approval-1",
   };
   for (const allow of [true, false]) {
     const calls = [];
@@ -236,7 +237,7 @@ test("a bot gets one managed project card and only approval forwards its token",
       },
       respond(event) {
         if (event.type === "approval") {
-          approvals.push([event.title, event.details, event.operation]);
+          approvals.push([event.id, event.title, event.details, event.operation]);
           return { type: "answer", id: event.id, allow };
         }
         if (event.type === "app_tool") {
@@ -248,7 +249,7 @@ test("a bot gets one managed project card and only approval forwards its token",
         }
       },
     });
-    assert.deepEqual(approvals, [[card.title, card.details, card.operation]]);
+    assert.deepEqual(approvals, [[card.projectDecision, card.title, card.details, card.operation]]);
     const expected = [["start_project", args]];
     if (allow) expected.push(["start_project", { ...args, confirmToken: card.token }]);
     assert.deepEqual(calls, expected);

@@ -7,6 +7,7 @@ import { Check } from "lucide-react";
 import { useState } from "react";
 import { LoginCodeCard } from "./chat-blocks/login-code";
 import { OperationBadge } from "./operation-badge";
+import { ProjectCreationCard, localFolders } from "./project-folders";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 function QuestionText({ text }: { text: string }) {
@@ -40,6 +41,8 @@ export function ApprovalCard({
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
+  if (localFolders && a.kind === "approval" && a.title.startsWith("작업용 프로젝트 만들기 · "))
+    return <ProjectCreationCard key={a.id} decision={a.id} title={a.title} onAnswer={onAnswer} />;
   if (a.kind === "gitConnection")
     return <GitConnectionCard key={a.id} approval={a} onAnswer={onAnswer} />;
   if (a.kind === "loginCode") return <LoginCodeCard key={a.id} approval={a} onAnswer={onAnswer} />;

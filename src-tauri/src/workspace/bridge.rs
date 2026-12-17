@@ -1037,6 +1037,10 @@ pub(crate) fn run_with_tool(
     }
     let profile_dir = payload["runnerProfileDir"].as_str().map(str::to_owned);
     crate::runner_rpc::subscription_only(&mut cmd);
+    cmd.env(
+        "TMPDIR",
+        super::scratch::prepare(request.root, request.thread)?,
+    );
     let mut child = Process(
         cmd.current_dir(request.cwd)
             .process_group(0)

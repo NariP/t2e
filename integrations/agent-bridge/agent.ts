@@ -70,16 +70,16 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});
  const required=approvalRequired(result);
  if(required){
-  const approval=await ask('permission',required.title,required.details,undefined,undefined,undefined,required.operation);
+  const approval=await ask('permission',required.title,required.details,undefined,args.action==="start_project"?required.projectDecision:undefined,undefined,required.operation);
   if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};
-  result=await appRequest(args.action,{...parsed,confirmToken:required.token});
+  result=await appRequest(args.action,{...parsed,confirmToken:required.token},required.projectDecision?30*60_000:undefined);
  }
  return approveCaptchaResult(result,ask);
 }
-function approvalRequired(result: ToolResult): {title: string; details: string; token: string; operation?: string} | null{
+function approvalRequired(result: ToolResult): {title: string; details: string; token: string; operation?: string; projectDecision?: string} | null{
  const value=(result as {approvalRequired?: unknown} | null)?.approvalRequired as Record<string, unknown> | undefined;
  if(!value||typeof value.title!=='string'||typeof value.token!=='string')return null;
- return {title:value.title,details:typeof value.details==='string'?value.details:'',token:value.token,operation:typeof value.operation==='string'?value.operation:undefined};
+ return {title:value.title,details:typeof value.details==='string'?value.details:'',token:value.token,projectDecision:typeof value.projectDecision==="string"?value.projectDecision:undefined,operation:typeof value.operation==='string'?value.operation:undefined};
 }
 async function appRequest(action: string,parsed: unknown,timeoutMs=action==="ask_secret"?17*60_000:120000): Promise<ToolResult>{
  const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'도구 응답 시간 초과. 변경 요청을 자동 재시도하지 마세요.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});

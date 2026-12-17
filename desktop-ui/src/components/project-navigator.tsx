@@ -13,10 +13,11 @@ import { projectGroups } from "@/lib/project-navigation";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { type Project, call, nativeWorkspace } from "@/lib/workspace";
 import { workspaceLoaded, workspaceStore } from "@/lib/workspace-store";
-import { Folder, FolderPlus, Plus, Search, Unplug } from "lucide-react";
+import { FolderPlus, Plus, Search, Unplug } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { pickFolder } from "../features/workspace/api";
 import { OrganizationTagSelect } from "./organization-tag-select";
+import { OpenProjectFolder } from "./project-folders";
 import { type NavRow, NavSessionRow } from "./project-nav-row";
 import type { WorkSeed } from "./project-workspace";
 import { SideNavigator } from "./side-navigator";
@@ -81,7 +82,6 @@ export function ProjectNavigator({
   const [selected, setSelected] = useState<string[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-
   const [removing, setRemoving] = useState<Project | null>(null);
   const [removingBusy, setRemovingBusy] = useState(false);
   async function disconnect() {
@@ -318,7 +318,7 @@ export function ProjectNavigator({
             return (
               <details key={p.id} open>
                 <summary>
-                  <Folder size={14} />
+                  <OpenProjectFolder project={p.id} name={p.name} />
                   <MenuButton
                     className="project-nav-project"
                     onClick={(e) => {

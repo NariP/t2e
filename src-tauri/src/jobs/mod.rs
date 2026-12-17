@@ -212,6 +212,9 @@ pub fn start_wakes(app: &AppHandle, root: &Path) {
             for thread in recovered {
                 crate::workspace::schedule_drain(&app, thread);
             }
+            if let Err(reason) = crate::workspace::scratch::clean(&root, &db, now()) {
+                eprintln!("Temporary file cleanup failed: {reason}");
+            }
             let archived = crate::workspace::model::delegation::archive_due(&db, now())?;
             let completed = archived + wake(&mut db, now())? + worker::tick_local(&root, now())?;
             crate::organizations::background::refill(&root, &db, &app)?;

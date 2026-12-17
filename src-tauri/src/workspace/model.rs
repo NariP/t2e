@@ -163,6 +163,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     crate::storage::media::setup(db)?;
     db.execute_batch(crate::external_logs::SCHEMA)
         .map_err(error)?;
+    db.execute_batch(super::tools::projects::folders::SCHEMA)
+        .map_err(error)?;
+    db.execute_batch(super::scratch::SCHEMA).map_err(error)?;
     db.execute_batch(decisions::SCHEMA).map_err(error)?;
     db.execute_batch(RESTART_SCHEMA).map_err(error)?;
     db.execute_batch(memory_tools::SCHEMA).map_err(error)?;

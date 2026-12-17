@@ -95,6 +95,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     let request = args["requestId"].as_str().unwrap_or("");
     let project = args["projectId"].as_str().unwrap_or("");
     let prompt = args["prompt"].as_str().unwrap_or("");
+    super::write_paths::check(ctx.db, project, prompt)?;
     let tier = args["tier"].as_str().unwrap_or("build");
     if !["design", "review", "build"].contains(&tier) {
         return Err("tier must be design, review or build.".into());

@@ -16,6 +16,7 @@ import type { Session } from "@/lib/workspace";
 import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import { TaskModelChip } from "./bot-task-board";
+import { OpenProjectFolder } from "./project-folders";
 import { Fold } from "./ui/accordion";
 import { Button } from "./ui/button";
 import { Item } from "./ui/rows";
@@ -197,6 +198,7 @@ export function TaskLine({
           {session && (
             <div className="task-line-actions">
               <TaskModelChip session={session} />
+              <OpenProjectFolder project={session.projectId} thread={session.id} />
               <Button
                 size="sm"
                 variant="outline"

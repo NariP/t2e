@@ -84,7 +84,7 @@ fn save(
         let name = format!("{}-{}-{}.{}", r.kind, &id[..8], i + 1, ext);
         staged.push((name, file));
     }
-    let shown = keep(root, r, &mut staged)?;
+    let shown = keep(root, db, r, &mut staged)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -108,9 +108,14 @@ fn save(
     .map_err(err)?;
     tx.commit().map_err(err)
 }
-fn keep(root: &ProfileRoot, r: &Request, staged: &mut [(String, File)]) -> Result<String> {
+fn keep(
+    root: &ProfileRoot,
+    db: &Connection,
+    r: &Request,
+    staged: &mut [(String, File)],
+) -> Result<String> {
     use std::io::Seek;
-    let folder = root.0.join("agent-home").join(&r.thread).join("media");
+    let folder = crate::storage::made_media::output_folder(&root.0, db, &r.thread)?;
     std::fs::create_dir_all(&folder).map_err(err)?;
     let mut shown = vec![];
     for (name, file) in staged {
@@ -119,7 +124,11 @@ fn keep(root: &ProfileRoot, r: &Request, staged: &mut [(String, File)]) -> Resul
         std::io::copy(file, &mut draft).map_err(err)?;
         file.rewind().map_err(err)?;
         let path = folder.join(&name);
-        draft.persist(&path).map_err(err)?;
+        if !path.try_exists().map_err(err)? {
+            draft.persist_noclobber(&path).map_err(err)?;
+        } else if !crate::storage::made_media::same_contents(draft.path(), &path).map_err(err)? {
+            return Err("Another file already exists at the result path.".into());
+        }
         let link = url::Url::from_file_path(&path).map_err(|()| "Invalid result path")?;
         let mark = if r.kind == "image" { "!" } else { "" };
         shown.push(format!("{mark}[{name}]({link})"));
