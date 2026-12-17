@@ -4,6 +4,7 @@ import {
   ask,
   conversationApp,
   dom,
+  pause,
   problems,
   projectWith,
   release,
@@ -200,4 +201,46 @@ test("inline retry and cancellation preserve queued order and discard a late fai
   );
   assert.equal(ui.all("[data-submitted-message], [data-failed-message]").length, 0);
   assert.deepEqual(problems(app), []);
+});
+
+test("Enter pressed while the last model is still being checked sends once the check ends", async (t) => {
+  let release = () => {};
+  let hold = false;
+  const app = await conversationApp(
+    t,
+    {},
+    {
+      commands: {
+        workspace_query: async (args, forward) => {
+          if (hold && args?.request?.kind === "thread")
+            await new Promise((resolve) => {
+              release = resolve;
+            });
+          return forward();
+        },
+      },
+    },
+  );
+  const { id: project } = await projectWith(app);
+  const view = await app.restart();
+  const ui = dom(view);
+  await ui.openProjects();
+  await ui.click("sample-app");
+  hold = true;
+  await ui.send("First request");
+  const sent = async () => (await runs(app)).map((row) => row.text);
+  await until(async () => (await sent()).length === 1, "first run");
+  const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });
+  await until(
+    async () => (await ask(app, { kind: "messages", id: thread.id })).length === 2,
+    "first reply",
+  );
+  await pause(1500);
+  const box = await ui.send("Second request");
+  assert.equal(box.value, "Second request");
+  hold = false;
+  release();
+  await until(async () => (await sent()).length === 2, "second run");
+  await pause(300);
+  assert.deepEqual(await sent(), ["First request", "Second request"]);
 });

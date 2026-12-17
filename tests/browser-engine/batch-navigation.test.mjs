@@ -155,14 +155,14 @@ browserTest("screenshot point requires same geometry identity and conversation",
   assert.equal(await f.page.evaluate("window.clicks"), 1);
 });
 
-browserTest("new click paths cannot bypass meta publication guard", async (f) => {
-  await f.page.route("https://adsmanager.facebook.com/**", (r) =>
+browserTest("no click path can press a final publish button outside publish", async (f) => {
+  await f.page.route("http://fixture.test/final/**", (r) =>
     r.fulfill({
       body: '<button id="publish" onclick="window.published=true">Publish</button>',
       contentType: "text/html",
     }),
   );
-  await f.page.goto("https://adsmanager.facebook.com/adsmanager/manage/ads");
+  await f.page.goto("http://fixture.test/final/review");
   await assert.rejects(
     f.execute(await f.snapshot(), [{ op: "find_click", query: "Publish" }]),
     /Use publish/,

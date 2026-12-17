@@ -1,206 +1,136 @@
 import {
-  chmodSync,
   closeSync,
   existsSync,
-  fstatSync,
   fsyncSync,
-  ftruncateSync,
   mkdirSync,
   openSync,
   readFileSync,
-  readSync,
+  renameSync,
   rmdirSync,
   statSync,
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
-import { ENTITY_TABLE } from "./entity-table.mjs";
 import { worldOf } from "./isolated-world.mjs";
-import { ROWS, bindProof, collectReview } from "./publication-review.mjs";
 import { ValueError, pageFn, pyDumps, releaseRemote, sha256 } from "./runtime.mjs";
-import { accountId, entityType, ledgerScope, pyRegex, workflow } from "./workflow-knowledge.mjs";
 
-export class PublicationBlocked extends ValueError {
-  constructor(message) {
-    super(message);
-    this.name = "PublicationBlocked";
-  }
-}
-
-const search = (pattern, text, flags = "") => new RegExp(pyRegex(pattern), flags).test(text);
-const fullmatch = (pattern, text, flags = "") =>
-  new RegExp(`^(?:${pyRegex(pattern)})$`, flags).test(text);
-const lines = (text) => String(text).split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/);
+const WORDS =
+  "publish|post|send|submit order|place order|pay|purchase|buy|게시|게시하기|발행|발행하기|보내기|전송|전송하기|결제|결제하기|구매|구매하기|주문하기";
+const FINAL = new RegExp(
+  `^(?:${WORDS})(?: (?:now|all|changes|selected))?(?:\\s*\\(?\\d+\\)?(?:개|건)?)?$`,
+  "i",
+);
+const REGION = `const region=(button,scope)=>{
+  if(scope){const found=document.querySelectorAll(scope);if(found.length!==1)throw new Error('scope must match one region');return found[0];}
+  return button?.closest('dialog,[role=dialog],[role=alertdialog],form')??document.body;
+};
+const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+const clean=t=>String(t??'').replace(/\\s+/g,' ').trim();
+const read=(root)=>{
+  const fields=[...root.querySelectorAll('input,textarea,select')].filter(visible)
+    .filter(e=>!['password','checkbox','radio','file','hidden'].includes(e.type))
+    .map(e=>clean(e.tagName==='SELECT'?e.selectedOptions[0]?.text:e.value)).filter(Boolean);
+  const boxes=[...root.querySelectorAll('input[type=checkbox],[role=checkbox]')].filter(visible)
+    .filter(e=>!e.closest('th,[role=columnheader],[role=switch]'));
+  const on=e=>e.checked===true||e.getAttribute('aria-checked')==='true';
+  const declared=[...root.querySelectorAll('[aria-rowcount]')].map(e=>({want:Number(e.getAttribute('aria-rowcount')),have:e.querySelectorAll('[role=row],tr').length}));
+  return {text:clean(root.innerText),fields,boxes:boxes.length,selected:boxes.filter(on).length,
+    mixed:boxes.some(e=>e.indeterminate||e.getAttribute('aria-checked')==='mixed'),
+    hidden:declared.some(d=>d.want>d.have)};
+};`;
+const REVIEW = `(button,scope)=>{${REGION}return read(region(button,scope))}`;
+const VIEW = `(scope)=>{${REGION}return read(region(null,scope))}`;
+const FENCE = `(button,{scope,baseline})=>{${REGION}
+  const root=region(button,scope);let blocked=false,clicked=false;
+  const listener=event=>{
+    if(root.isConnected&&root.contains(button)&&JSON.stringify(read(root))===baseline)clicked=true;
+    else{blocked=true;event.preventDefault();event.stopImmediatePropagation();}
+  };
+  button.addEventListener('click',listener,true);
+  return {result:()=>({blocked,clicked}),remove:()=>button.removeEventListener('click',listener,true)};
+}`;
 const LABELS =
-  "e=>{const target=e.closest('button,[role=button],a,[role=menuitem],input[type=submit],input[type=button]')||e;return [(target.getAttribute('aria-label')||target.innerText||(target.matches('input[type=submit],input[type=button]')?target.value:'')||'').trim()]}";
+  "e=>{const target=e.closest('button,[role=button],a,[role=menuitem],input[type=submit],input[type=button]')||e;return [(target.getAttribute('aria-label')||target.innerText||target.value||'').trim()]}";
 const FORM_LABELS =
-  "e=>e.form?[...e.form.querySelectorAll('button,input[type=submit]')].map(b=>b.innerText||b.value||b.getAttribute('aria-label')||''):[]";
-const FENCE =
-  "(button,{proof,account,label,scopeQuery,dialogSelector})=>{\n      let blocked=false,clicked=false;\n      const listener=event=>{\n        const dialogs=[...document.querySelectorAll(dialogSelector)].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');\n        const exact=(button.innerText||'').trim()===label.trim()&&proof.valid()&&dialogs.length===1&&dialogs[0]===proof.dialog&&proof.dialog.contains(button)&&new URL(location.href).searchParams.getAll(scopeQuery).length===1&&new URL(location.href).searchParams.get(scopeQuery)===account;\n        if(!exact){blocked=true;event.preventDefault();event.stopImmediatePropagation();}else clicked=true;\n      };\n      button.addEventListener('click',listener,true);\n      return {result:()=>({blocked,clicked}),remove:()=>button.removeEventListener('click',listener,true)};\n    }";
-
+  "e=>e.form?[...e.form.querySelectorAll('button:not([type=button]),input[type=submit]')].map(b=>(b.getAttribute('aria-label')||b.innerText||b.value||'').trim()):[]";
 const BY_SELECTOR = (fn) =>
   `(a)=>{let found;try{found=document.querySelectorAll(a.selector)}catch{found=[]}if(found.length!==1)throw new Error("Target missing or ambiguous; read a fresh snapshot before executing");return (${fn})(found[0])}`;
-export async function guardRegularAction(page, selector, op) {
-  const rule = workflow(page.url());
-  if (!rule || !["click", "press"].includes(op)) return;
-  const policy = rule.commit;
-  const protectedLabel = (label) =>
-    search(policy.protectedLabelPattern, label, "i") &&
-    !search(policy.openingLabelPattern, label, "i");
-  if (typeof selector !== "string" || !selector)
-    throw new ValueError("Read a fresh snapshot and act on an observed selector in this workflow");
-  const labels = await worldOf(page)
-    .evaluate(BY_SELECTOR(LABELS), { selector })
-    .catch((error) => {
-      throw new ValueError(String(error?.message ?? error));
-    });
-  if (labels.some(protectedLabel))
-    throw new ValueError(
-      "Use publish with typed expectedItems and a visible review dialog. Ordinary actions cannot commit this workflow.",
-    );
-  if (op === "press") {
-    const formLabels = await worldOf(page)
-      .evaluate(BY_SELECTOR(FORM_LABELS), { selector })
-      .catch((error) => {
-        throw new ValueError(String(error?.message ?? error));
-      });
-    if (formLabels.some(protectedLabel))
-      throw new ValueError("Use publish for a form containing the protected commit control");
-  }
-}
 
-export function expectedItems(args, rule, defaultType) {
-  const intended = args.expectedItems;
-  if (!Array.isArray(intended) || intended.length < 1 || intended.length > 30)
-    throw new ValueError("expectedItems requires 1–30 intended items with type, id and name");
-  const kinds = new Set(rule.entities.types.map((item) => item.type));
-  const result = intended.map((a) => {
-    if (
-      !a ||
-      typeof a !== "object" ||
-      Array.isArray(a) ||
-      !fullmatch(rule.entities.idPattern, String(a.id ?? "")) ||
-      typeof a.name !== "string" ||
-      !a.name.trim()
-    ) {
-      throw new ValueError("Each intended item needs its observed id and exact name");
-    }
-    const kind = "type" in a ? a.type : defaultType;
-    if (!kinds.has(kind)) throw new ValueError("Item type is not declared in this workflow");
-    const expected = "expectedText" in a ? a.expectedText : [];
-    if (
-      !Array.isArray(expected) ||
-      expected.length > 10 ||
-      expected.some((t) => typeof t !== "string" || !t.trim() || t.length > 500)
-    )
-      throw new ValueError("expectedText must contain observed final field text");
-    return { ...a, type: kind, expectedText: expected };
-  });
-  if (new Set(result.map((a) => JSON.stringify([a.type, a.id]))).size !== result.length)
-    throw new ValueError("Duplicate intended item IDs");
-  return result;
-}
+const clean = (text) => text.replace(/\s+/g, " ").trim();
 
-export function matchRow(row, entry) {
-  const entities = row.entities ?? [];
-  const typed = entities.some((e) => e.id === entry.id && e.type === entry.type);
-  const identity = typed || (!entities.length && row.ids.includes(entry.id));
-  const classified = row.review;
-  if (!entities.length && !row.ids.length && classified)
-    return classified.type === entry.type && classified.name === entry.name;
-  return identity && lines(row.text).includes(entry.name);
-}
-
-export class ReviewProof {
-  constructor(items, guard) {
-    this.items = items;
-    this.guard = guard;
-  }
-  async dispose() {
-    try {
-      await releaseRemote(this.guard.evaluate((p) => p.dispose()));
-    } finally {
-      await releaseRemote(this.guard.dispose());
-    }
-  }
-}
-
-export async function review(page, args, button) {
-  const rule = workflow(page.url(), true);
-  const intended = expectedItems(args, rule, entityType(page.url(), rule));
-  const dialogs = page.locator(`${rule.review.dialogSelector}:visible`);
-  if ((await dialogs.count()) !== 1)
-    throw new ValueError(
-      "Open one configured review dialog showing the intended items before publishing",
-    );
-  const dialog = await dialogs.elementHandle();
+async function labelsOf(page, fn, selector) {
+  if (typeof selector !== "string" || !selector) return [];
   try {
-    if (!(await button.evaluate((b, d) => d.contains(b), dialog)))
-      throw new ValueError("Publish control must be inside the inspected review dialog");
-    await button.scrollIntoViewIfNeeded({ timeout: 3000 });
-    const [rows, recycled] = await collectReview(dialog);
-    const selected = rows.filter((r) => r.selected && !r.header);
-    if (rows.some((r) => r.mixed && !r.header))
-      throw new ValueError("Review contains mixed selection; nothing published");
-    const count = (list, fn) => list.filter(fn).length;
-    if (
-      selected.length !== intended.length ||
-      intended.some((a) => count(selected, (r) => matchRow(r, a)) !== 1) ||
-      selected.some((r) => count(intended, (a) => matchRow(r, a)) !== 1)
-    ) {
-      const show = (r) =>
-        `${r.review ? `${r.review.type} ${r.review.name}` : (lines(r.text).filter(Boolean)[0] ?? "?")}`;
-      const extra = selected.filter((r) => count(intended, (a) => matchRow(r, a)) !== 1).map(show);
-      const missing = intended
-        .filter((a) => count(selected, (r) => matchRow(r, a)) !== 1)
-        .map((a) => `${a.type} ${a.name}`);
-      throw new ValueError(
-        `Selected review items do not exactly match expectedItems (including IDs and types). Checked but not expected: ${extra.join(", ") || "none"}. Expected but not checked (or not unique): ${missing.join(", ") || "none"}. Nothing was clicked or reserved: fix the selection yourself (execute select_rows with the intended names, or correct expectedItems if they were wrong), then call publish once more. Stop only if it is still the same after that.`,
-      );
-    }
-    for (const entry of intended) {
-      const row = selected.find((r) => matchRow(r, entry));
-      const classified = row.review;
-      const nameOnly = !row.ids.length && !row.entities.length;
-      if (
-        nameOnly &&
-        count(
-          rows,
-          (r) => Boolean(r.review) && r.review.type === entry.type && r.review.name === entry.name,
-        ) !== 1
-      ) {
-        throw new ValueError(
-          "Duplicate review names without IDs: narrow to an unambiguous review before publishing. Nothing published.",
-        );
-      }
-      if (classified && !rule.review.emptyErrors.includes(classified.error)) {
-        throw new ValueError(
-          `Selected item ${entry.name} has a review error (${classified.error}). Open that row's error details and fix it within the authorized scope, or exclude it and continue the other authorized items. Do not repeat Publish or stop at an explanation. If fixing it changes budget/test strategy beyond authorization, ask that specific decision. Nothing published.`,
-        );
-      }
-      const missing = entry.expectedText.filter((t) => !lines(row.text).includes(t));
-      const summaryOnly =
-        classified &&
-        rule.review.deferredChanges.includes(classified.change) &&
-        !/[₩$€£¥]|\d[,.]\d/.test(classified.change);
-      if (
-        missing.length &&
-        !(summaryOnly && missing.every((t) => fullmatch(rule.review.deferredValuePattern, t)))
-      ) {
-        throw new ValueError(
-          "Review changed field values do not match expectedText; inspect the changed fields before retrying. Nothing published.",
-        );
-      }
-      entry.identityVerifiedBy = nameOnly ? "unique_review_name_and_type" : "id_and_name";
-      entry.pendingFieldVerification = missing;
-    }
-    if (rows.some((r) => !r.hasCheckbox && !r.header && r.ids.length))
-      throw new ValueError("Review has unclassified items; cannot prove publication scope");
-    const guard = await bindProof(dialog, rows, recycled);
-    return new ReviewProof(intended, guard);
-  } finally {
-    await releaseRemote(dialog.dispose());
+    return await worldOf(page).evaluate(BY_SELECTOR(fn), { selector });
+  } catch (error) {
+    throw new ValueError(String(error?.message ?? error));
   }
+}
+
+export async function guardRegularAction(page, selector, op) {
+  if (!["click", "press"].includes(op)) return;
+  const labels = await labelsOf(page, LABELS, selector);
+  if (op === "press") labels.push(...(await labelsOf(page, FORM_LABELS, selector)));
+  if (labels.some((label) => FINAL.test(label)))
+    throw new ValueError(
+      "Use publish with expectedText for a final button such as publish, send or pay. Ordinary steps cannot press it. Nothing was clicked.",
+    );
+}
+
+function texts(value, name, required) {
+  const list = value ?? [];
+  if (
+    !Array.isArray(list) ||
+    (required && !list.length) ||
+    list.length > 30 ||
+    list.some((text) => typeof text !== "string" || !clean(text) || text.length > 500)
+  )
+    throw new ValueError(`${name} needs 1–30 short texts that are visible on the page`);
+  return [...new Set(list.map(clean))];
+}
+
+function region(args) {
+  const { scope } = args;
+  if (scope === undefined || scope === null) return null;
+  if (typeof scope !== "string" || !scope || scope.length > 2000)
+    throw new ValueError("scope must be one observed region selector");
+  return scope;
+}
+
+function shows(state, text) {
+  const whole = new RegExp(
+    `(?<![\\p{L}\\p{N}]|\\p{N}[.,])${text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\p{L}\\p{N}]|[.,]\\p{N})`,
+    "u",
+  );
+  return [state.text, ...state.fields].some((value) => whole.test(value));
+}
+
+export async function review(button, args) {
+  const expected = texts(args.expectedText, "expectedText", true);
+  const scope = region(args);
+  const state = await button.evaluate(pageFn(REVIEW), scope);
+  const missing = expected.filter((text) => !shows(state, text));
+  if (missing.length)
+    throw new ValueError(
+      `Not shown next to this button: ${missing.join(" / ")}. Nothing was clicked. Check the review again, or correct expectedText if it was wrong.`,
+    );
+  if (state.mixed)
+    throw new ValueError("The review has a partly selected item. Nothing was clicked.");
+  if (state.boxes) {
+    if (!Number.isInteger(args.selectedCount))
+      throw new ValueError(
+        `This review has ${state.boxes} checkboxes, ${state.selected} selected. Pass selectedCount with the number you intend. Nothing was clicked.`,
+      );
+    if (state.selected !== args.selectedCount)
+      throw new ValueError(
+        `The review has ${state.selected} selected, not ${args.selectedCount}. Select only the intended items first. Nothing was clicked.`,
+      );
+    if (state.hidden)
+      throw new ValueError(
+        "The list declares more rows than it shows. Filter it to the intended items so that every row can be checked. Nothing was clicked.",
+      );
+  }
+  return { expected, scope, baseline: JSON.stringify(state) };
 }
 
 function locked(path, fn) {
@@ -219,7 +149,7 @@ function locked(path, fn) {
         }
       } catch {}
       if (Date.now() - started > 10000)
-        throw new ValueError("Durable publication ledger is busy; nothing published");
+        throw new ValueError("The publication record is busy; nothing was clicked");
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     }
   }
@@ -232,137 +162,81 @@ function locked(path, fn) {
   }
 }
 
-export function withLedger(root, account, scope, fn) {
-  if (!root) throw new ValueError("Durable publication ledger unavailable; nothing published");
-  mkdirSync(root, { recursive: true });
-  const legacy = join(root, `${sha256(account)}.json`);
-  const path = scope ? join(root, `${sha256(pyDumps([scope, account]))}.json`) : legacy;
+function withRecord(root, sid, url, fn) {
+  if (!root) throw new ValueError("The publication record is unavailable; nothing was clicked");
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const path = join(root, `${sha256(pyDumps([sid, new URL(url).origin]))}.json`);
   return locked(path, () => {
-    const fd = openSync(path, "a+");
+    const data = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+    const value = fn(data);
+    const next = `${path}.next`;
+    const file = openSync(next, "w", 0o600);
     try {
-      chmodSync(path, 0o600);
-      const size = fstatSync(fd).size;
-      const buffer = Buffer.alloc(size);
-      if (size) readSync(fd, buffer, 0, size, 0);
-      const text = buffer.toString("utf8");
-      let data = text ? JSON.parse(text) : {};
-      if (!text && scope && existsSync(legacy)) {
-        data = Object.fromEntries(
-          Object.entries(JSON.parse(readFileSync(legacy, "utf8"))).filter(
-            ([, v]) => v?.state === "attempted_unverified",
-          ),
-        );
-      }
-      const value = fn(data);
-      ftruncateSync(fd, 0);
-      writeSync(fd, pyDumps(data), 0);
-      fsyncSync(fd);
-      return value;
+      writeSync(file, JSON.stringify(data));
+      fsyncSync(file);
     } finally {
-      closeSync(fd);
+      closeSync(file);
     }
+    renameSync(next, path);
+    return value;
   });
 }
+const keyOf = (expected) => sha256(pyDumps([...expected].sort()));
 
-export const ledgerKeys = (entry) => [entry.id, `name:${entry.type ?? ""}:${entry.name}`];
-
-export function reserve(root, sid, account, intended, scope = null) {
-  withLedger(root, account, scope, (data) => {
-    if (
-      intended.some((a) => ledgerKeys(a).some((k) => data[k]?.state === "attempted_unverified"))
-    ) {
-      throw new ValueError(
-        "This item already has a publication attempt. Use publication_status; do not replay after an uncertain outcome.",
-      );
-    }
-    for (const entry of intended)
-      for (const k of ledgerKeys(entry))
-        data[k] = { session: sid, name: entry.name, state: "attempted_unverified" };
-  });
-}
-
-export function releaseBlocked(root, sid, account, intended, scope = null) {
-  withLedger(root, account, scope, (data) => {
-    for (const entry of intended)
-      for (const k of ledgerKeys(entry)) {
-        const record = data[k];
-        if (record?.session === sid && record?.state === "attempted_unverified")
-          record.state = "blocked_before_delivery";
-      }
-  });
-}
-
-export async function publicationStatus(page, args, root = null) {
-  const rule = workflow(page.url(), true);
-  const intended = expectedItems(args, rule, entityType(page.url(), rule));
-  const roots = page.locator("[role=grid]:visible,table:visible");
-  let rows = [];
-  for (let i = 0, n = await roots.count(); i < n; i++)
-    rows.push(...(await roots.nth(i).evaluate(pageFn(ROWS))).rows);
-  const entityRows = await page.evaluate(
-    pageFn(
-      `() => {const entities=${ENTITY_TABLE};return entities.rows(document.body).map(({selection,...r})=>r)}`,
-    ),
-  );
-  const entityIds = new Set(entityRows.map((r) => r.id));
-  rows = rows.filter((old) => !(old.ids ?? []).some((id) => entityIds.has(id)));
-  for (const r of entityRows)
-    rows.push({ ...r, entities: [{ id: r.id, type: r.type }], ids: [r.id] });
-  const result = intended.map((entry) => {
-    const matches = rows.filter((r) => matchRow(r, entry));
-    let state = "unverified";
-    if (matches.length === 1) {
-      const row = matches[0];
-      if (search(rule.commit.draftPattern, row.text, "i")) state = "draft";
-      else if ((row.status ?? []).some((s) => fullmatch(rule.commit.publishedPattern, s, "i"))) {
-        state =
-          (rule.commit.statusOnlyTypes.includes(entry.type) || entry.expectedText.length) &&
-          entry.expectedText.every((t) => lines(row.text).includes(t))
-            ? "published"
-            : "unverified";
-      }
-    }
-    return { id: entry.id, name: entry.name, type: entry.type, state };
-  });
-  if (root) {
-    const account = accountId(page.url(), rule);
-    if (!account)
-      throw new ValueError("Workflow account ID is not visible; cannot verify publication");
-    withLedger(root, account, ledgerScope(page.url(), rule), (data) => {
-      for (const entry of result)
-        if (entry.state === "published" && entry.id in data)
-          for (const k of ledgerKeys(entry)) if (k in data) data[k].state = "verified";
+export async function publishOnce(page, button, args, root, sid) {
+  const { expected, scope, baseline } = await review(button, args);
+  const url = page.url();
+  const key = keyOf(expected);
+  const mark = (state) =>
+    withRecord(root, sid, url, (data) => {
+      if (state === "attempted" && data[key] === "attempted")
+        throw new ValueError(
+          "This already had a publication attempt without proof of the result. Check it with publication_status; never press it again while the outcome is unknown.",
+        );
+      data[key] = state;
     });
+  mark("attempted");
+  const fence = await button.evaluateHandle(pageFn(FENCE), { scope, baseline });
+  let outcome;
+  try {
+    await button.click({ timeout: 10000 });
+    outcome = await fence.evaluate((f) => f.result()).catch(() => ({ clicked: true }));
+  } finally {
+    await releaseRemote(fence.evaluate((f) => f.remove()));
+    await releaseRemote(fence.dispose());
+  }
+  if (outcome.blocked || !outcome.clicked) {
+    mark("blocked");
+    throw new ValueError(
+      "The reviewed content changed at the moment of the click, so it was not published. Read the review again.",
+    );
   }
   return {
-    items: result,
-    published: result.every((r) => r.state === "published"),
-    guidance:
-      "Only published=true verifies these exact items in this observed table. Entity edits require expectedText containing the final changed field values unless the workflow explicitly defines a status-only completion. It does not prove delivery, spend, or creative contents. Draft/missing/ambiguous rows are not completion.",
+    state: "attempted_unverified",
+    published: false,
+    expectedText: expected,
+    next: "A click or a success toast is not proof. Open the place where the result appears and call publication_status with the same expectedText and the evidence you see there.",
   };
 }
 
-export async function publishChecked(page, button, proof, account, label) {
-  const rule = workflow(page.url(), true);
-  const fence = await button.evaluateHandle(pageFn(FENCE), {
-    proof: proof.guard,
-    account,
-    label,
-    scopeQuery: rule.commit.scopeQuery,
-    dialogSelector: rule.review.dialogSelector,
-  });
-  try {
-    await button.click({ timeout: 10000 });
-    const outcome = await fence.evaluate((f) => f.result());
-    if (outcome.blocked || !outcome.clicked)
-      throw new PublicationBlocked(
-        "Publication selection changed while waiting to click. Nothing published; inspect the review again.",
-      );
-  } finally {
-    try {
-      await releaseRemote(fence.evaluate((f) => f.remove()));
-    } finally {
-      await releaseRemote(fence.dispose());
-    }
-  }
+export async function publicationStatus(page, args, root, sid) {
+  const expected = texts(args.expectedText, "expectedText", true);
+  const evidence = texts(args.evidence, "evidence", false);
+  const state = await page.evaluate(pageFn(VIEW), region(args));
+  const items = (evidence.length ? evidence : expected).map((text) => ({
+    text,
+    visible: shows(state, text),
+  }));
+  const confirmed = evidence.length > 0 && items.every((item) => item.visible);
+  if (confirmed)
+    withRecord(root, sid, page.url(), (data) => {
+      const key = keyOf(expected);
+      if (data[key] === "attempted") data[key] = "verified";
+    });
+  return {
+    confirmed,
+    items,
+    guidance:
+      "confirmed needs evidence: text that appears only after success, such as the item with its live status in the list. Draft, scheduled, in review or missing is not published.",
+  };
 }

@@ -75,7 +75,6 @@ export function semanticStep(step, identity) {
   const op = step.op;
   if (["wait", "text", "assert", "screenshot", "scroll", "find_text"].includes(op))
     return undefined;
-  if (op === "select_rows") return { op: "select_rows", input: "rows" };
   if (op.startsWith("find_")) {
     const role =
       step.role ??
@@ -200,24 +199,5 @@ export function procedureStore(req) {
     return new ProcedureStore(new SkillStore(req.browserSkillsRoot));
   } catch {
     return null;
-  }
-}
-
-export const rowNames = (step) =>
-  typeof step.names === "string"
-    ? step.names
-        .split("\n")
-        .map((n) => n.trim())
-        .filter(Boolean)
-    : step.names;
-export function validateRowNames(step) {
-  const names = rowNames(step);
-  if (
-    !Array.isArray(names) ||
-    names.length < 1 ||
-    names.length > 60 ||
-    !names.every((n) => typeof n === "string" && n.trim() && n.length <= 300)
-  ) {
-    throw new ValueError("select_rows needs names: 1–60 row names");
   }
 }
