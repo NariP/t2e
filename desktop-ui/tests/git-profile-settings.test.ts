@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 import * as git from "../src/features/organizations/git-policy.ts";
 import {
   type Directory,

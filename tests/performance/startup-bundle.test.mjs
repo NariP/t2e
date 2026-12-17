@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
+import { buildUi as build } from "../support/ui.mjs";
 
 const ON_DEMAND = [
   "desktop-ui/src/components/remote-app.tsx",

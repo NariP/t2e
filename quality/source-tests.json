@@ -1,5 +1,13 @@
 [
   {
+    "suite": "node",
+    "file": "tests/support/ui.test.mjs",
+    "name": "a component receives fixture commands and exposes rendered output",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
     "suite": "check",
     "file": "integrations/chrome-host/Cargo.toml",
     "name": "cargo clippy --locked --all-targets --manifest-path integrations/chrome-host/Cargo.toml -- -D warnings",

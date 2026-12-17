@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
 import { bindConnector } from "../../desktop-ui/src/features/organizations/connector-policy.ts";
 import { emptyDirectory, saveAccount } from "../../desktop-ui/src/features/organizations/policy.ts";
+import { buildUi as build } from "../support/ui.mjs";
 import { openConversation, pause, seedConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 
 test("workflow auto mode updates immediately and keeps the same card after the response", async (t) => {
   const src = resolve(import.meta.dirname, "../src");

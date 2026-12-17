@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Script } from "node:vm";
-import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { compileReact } from "../../scripts/react-compiler.mjs";
+import { buildUi as build } from "../support/ui.mjs";
 
 const src = resolve("desktop-ui/src");
 

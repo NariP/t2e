@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Script } from "node:vm";
 import { build } from "esbuild";
+export { build as buildUi, transformSync as transformUi } from "esbuild";
 import { JSDOM } from "jsdom";
 import { waitScale } from "./wait-scale.mjs";
 export async function buildDesktop(replaced = {}) {
@@ -32,14 +33,16 @@ export async function buildDesktop(replaced = {}) {
   });
   return bundle.outputFiles[0].text;
 }
-async function until(read, description, doc) {
-  const deadline = Date.now() + 15000 * waitScale;
-  while (Date.now() < deadline) {
-    const match = read();
+export async function waitFor(read, description, { timeout = 30000, interval = 25, doc } = {}) {
+  const deadline = Date.now() + timeout * waitScale;
+  for (;;) {
+    const match = await read();
     if (match) return match;
-    await new Promise((resolve) => setTimeout(resolve, 12));
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, interval));
   }
-  throw new Error(`Missing ${description}. ${doc.body.textContent.slice(-1000)}`);
+  const context = doc ? `. ${doc.body.textContent.slice(-1000)}` : "";
+  throw Error(`Timed out waiting for ${description}${context}`);
 }
 export function mountDesktop(
   code,
@@ -151,7 +154,7 @@ export function mountDesktop(
   for (const [key, value] of Object.entries(storage)) w.localStorage.setItem(key, value);
   new Script(code).runInContext(dom.getInternalVMContext());
   const doc = w.document;
-  const find = (fn, name) => until(fn, name, doc);
+  const find = (fn, name) => waitFor(fn, name, { timeout: 15000, interval: 12, doc });
   const button = (name) =>
     find(
       () =>

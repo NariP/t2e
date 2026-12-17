@@ -1,38 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
-import { mountDesktop } from "./dom-fixture.mjs";
+import { renderComponent } from "../support/ui.mjs";
 
 async function render(t, component, invoke, setup = "") {
-  const src = resolve("desktop-ui/src");
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
-        import { act, StrictMode } from "react";
-        import { createRoot } from "react-dom/client";
-        ${setup}
-        window.IS_REACT_ACT_ENVIRONMENT = true;
-        const root = createRoot(document.getElementById("root"));
-        window.flush = act;
-        window.closePanel = () => act(async () => root.unmount());
-        window.ready = act(async () => root.render(<StrictMode>${component}</StrictMode>));
-      `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"development"', "import.meta.env.DEV": "false" },
-  });
-  const view = mountDesktop(result.outputFiles[0].text, { invoke });
-  t.after(() => view.close());
-  const w = view.doc.defaultView;
-  await w.ready;
-  return w;
+  const view = await renderComponent(t, { component, invoke, setup });
+  return view.doc.defaultView;
 }
 
 test("system status runs once per click burst, retries after a failure and closes mid-request", async (t) => {
