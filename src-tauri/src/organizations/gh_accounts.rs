@@ -40,7 +40,7 @@ fn command() -> Result<(Command, String), String> {
             cmd.env(key, value);
         }
     }
-    Ok((cmd, "https://github.com".into()))
+    Ok((cmd, super::github_cli::ORIGIN.into()))
 }
 
 pub(super) fn accounts() -> Result<Vec<String>, String> {

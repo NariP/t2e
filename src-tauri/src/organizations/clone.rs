@@ -290,7 +290,7 @@ pub(super) fn transfer_auth(
             "!gh auth git-credential"
             | "!/usr/local/bin/gh auth git-credential"
             | "!/opt/homebrew/bin/gh auth git-credential",
-        ) if url.origin().ascii_serialization() == "https://github.com" => {
+        ) if url.origin().ascii_serialization() == super::github_cli::ORIGIN => {
             Ok(TransferAuth::GitHubCli)
         }
         Some(helper) => match pinned_login(helper) {

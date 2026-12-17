@@ -10,6 +10,7 @@ use std::{
     process::{Command, Stdio},
 };
 use zeroize::Zeroizing;
+pub(crate) const ORIGIN: &str = "https://github.com";
 type Result<T> = std::result::Result<T, String>;
 const QUERY: &str="query($owner:String!,$name:String!){viewer{login}repository(owner:$owner,name:$name){nameWithOwner viewerPermission}}";
 
@@ -22,7 +23,7 @@ pub fn inspect(
 ) -> Result<Value> {
     let repo = location(&root.0, thread)?;
     let remote = origin(&repo.cwd)?;
-    if remote.origin().ascii_serialization() != "https://github.com" {
+    if remote.origin().ascii_serialization() != ORIGIN {
         return Err("Choose a github.com HTTPS repository.".into());
     }
     let segments: Vec<_> = remote.path().trim_matches('/').split('/').collect();

@@ -76,7 +76,14 @@ async function until(check, what, ms = 15000) {
 
 function launch(
   kind,
-  { readOnly = false, hold = false, actions = ["sessions"], tools = [], env = {} } = {},
+  {
+    readOnly = false,
+    hold = false,
+    actions = ["sessions"],
+    tools = [],
+    env = {},
+    permissionMode = "ask",
+  } = {},
 ) {
   const dirs = profile();
   const child = spawn(process.execPath, [bridge], {
@@ -117,7 +124,7 @@ function launch(
     tools,
     appTools: true,
     readOnly,
-    permissionMode: "ask",
+    permissionMode,
     effort: null,
     model: null,
     resume: null,
@@ -439,3 +446,24 @@ for (const kind of runners) {
     assert.ok(done.error);
   });
 }
+
+test("codex: a patch needs no approval when only risky actions are asked about", async (t) => {
+  const run = launch("codex", {
+    permissionMode: "guarded",
+    env: { FAKE_PATCH: JSON.stringify(["notes/a.md"]) },
+  });
+  t.after(run.kill);
+  await run.wait((event) => event.type === "done", "finished patch");
+  assert.ok(!run.events.some((event) => event.type === "approval"));
+  assert.equal(run.records().find((entry) => entry.toolResult)?.toolResult.decision, "accept");
+});
+test("codex: a patch names its files when every change is asked about", async (t) => {
+  const run = launch("codex", {
+    env: { FAKE_PATCH: JSON.stringify(["/outside/report.md", "notes/a.md"]) },
+  });
+  t.after(run.kill);
+  const asked = await run.wait((event) => event.type === "approval", "approval");
+  const shown = JSON.stringify(asked);
+  assert.match(shown, /\/outside\/report\.md/);
+  assert.doesNotMatch(shown, /threadId|확인할 수 없어요/);
+});

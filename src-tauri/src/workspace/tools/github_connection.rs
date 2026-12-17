@@ -49,7 +49,7 @@ pub(crate) fn status(root: &ProfileRoot, org: &str, repository: Option<&str>) ->
             let id = p["account"].as_str()?;
             let account = rows(&dir["accounts"]).find(|a| {
                 a["id"] == id
-                    && a["service"] == "https://github.com"
+                    && a["service"] == crate::organizations::github_cli::ORIGIN
                     && a["archived"] != true
                     && a["needsReconnect"] != true
                     && rows(&a["scope"]).any(|s| s == org)
