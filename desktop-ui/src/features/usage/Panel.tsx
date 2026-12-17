@@ -8,13 +8,13 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select } from "@/components/ui/select";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
+import { attempt } from "@/lib/attempt";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { invoke } from "@tauri-apps/api/core";
 import { Filter } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
-import { attempt } from "../attempt";
 import type { Language } from "../onboarding/model";
 import { useDirectory } from "../organizations/store";
 

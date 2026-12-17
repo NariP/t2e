@@ -1,11 +1,11 @@
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
+import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import { signals } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { attempt } from "../attempt";
 import { PairedChrome } from "./PairedChrome";
 import { useMatchingBrowserTab } from "./open-tabs";
 import { type BrowserRequest, browserSteps, parseBrowserRequest } from "./request";

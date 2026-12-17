@@ -3,11 +3,12 @@ import { type MediaItem, mediaMime } from "@/lib/creative-media";
 import { useMediaSource } from "@/lib/use-media-source";
 import { ChevronLeft, ChevronRight, ImagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { MediaContent } from "./media-content";
 import { Button } from "./ui/button";
 import { FileInput } from "./ui/file-button";
 import { Pressable } from "./ui/rows";
 import { Slider } from "./ui/slider";
-import { type ZoomHandle, ZoomableImage } from "./zoomable-image";
+import type { ZoomHandle } from "./zoomable-image";
 
 export function MediaViewer({ request, active = true }: { request?: MediaItem; active?: boolean }) {
   const [items, setItems] = useState<MediaItem[]>([]);
@@ -120,53 +121,6 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
     />
   );
   const isImage = current?.kind === "image" && !!src && !error;
-  const renderMedia = () => {
-    if (!current || !src || error) return null;
-    switch (current.kind) {
-      case "image":
-        return (
-          <ZoomableImage
-            ref={zoomer}
-            key={current.id}
-            src={src}
-            alt={current.name}
-            zoom={zoom}
-            onZoom={setZoom}
-            onError={() => setError("파일 또는 주소를 확인해 주세요.")}
-          />
-        );
-      case "audio":
-        return (
-          // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
-          <audio
-            key={current.id}
-            ref={(el) => {
-              player.current = el;
-            }}
-            src={src}
-            controls
-            preload="metadata"
-            onError={() => setError("재생할 수 없는 파일이에요.")}
-          />
-        );
-      default:
-        return (
-          // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
-          <video
-            key={current.id}
-            ref={(el) => {
-              player.current = el;
-            }}
-            src={src}
-            controls
-            playsInline
-            preload="metadata"
-            onError={() => setError("재생할 수 없는 파일이에요. 파일 또는 주소를 확인해 주세요.")}
-          />
-        );
-    }
-  };
-
   return (
     <div
       className="tool-pane media-viewer"
@@ -222,16 +176,20 @@ export function MediaViewer({ request, active = true }: { request?: MediaItem; a
           </div>
         )}
         {current && loading && <output className="media-stage-note">미리보기 준비 중…</output>}
-        {current && error && (
-          <ErrorLine>
-            <strong>
-              {{ image: "그림", video: "영상", audio: "음악" }[current.kind]}을 불러오지 못했어요
-            </strong>
-            {error}
-            {current.path && <small>{current.path}</small>}
-          </ErrorLine>
+        {current && (
+          <MediaContent
+            item={current}
+            src={src}
+            error={error}
+            setError={setError}
+            zoom={zoom}
+            zoomer={zoomer}
+            setZoom={setZoom}
+            player={(el) => {
+              player.current = el;
+            }}
+          />
         )}
-        {renderMedia()}
       </div>
       {current && (
         <div className="media-bar">

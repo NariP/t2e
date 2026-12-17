@@ -1,5 +1,5 @@
+import { CopyButton } from "@/components/copy-button";
 import { ErrorLine } from "@/components/ui/error-line";
-import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import { formatDate } from "@/lib/format";
 import { TAGS, tagLabel } from "@/lib/orgs";
@@ -280,20 +280,14 @@ export function RemoteSettings() {
                   <strong>
                     {code.code.slice(0, 4)} {code.code.slice(4)}
                   </strong>
-                  <Button
+                  <CopyButton
                     variant="outline"
-                    onClick={async () => {
-                      await attempt(
-                        async () => {
-                          await navigator.clipboard.writeText(code.code);
-                          setCopied(true);
-                        },
-                        () => setError("복사하지 못했어요. 숫자를 직접 입력해 주세요."),
-                      );
-                    }}
+                    text={code.code}
+                    onCopied={() => setCopied(true)}
+                    onFailure={() => setError("복사하지 못했어요. 숫자를 직접 입력해 주세요.")}
                   >
                     {copied ? "복사 완료" : "코드 복사"}
-                  </Button>
+                  </CopyButton>
                   <span className="pair-countdown" role="timer" aria-label="연결 코드 남은 시간">
                     남은 시간{" "}
                     <b>

@@ -1,3 +1,4 @@
+import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
@@ -202,18 +203,15 @@ export function GitHubLogin({
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <code className="font-mono text-base tracking-wide">{waiting.code}</code>
-            <Button
+            <CopyButton
               variant="outline"
               size="sm"
-              onClick={() =>
-                void attempt(async () => {
-                  await navigator.clipboard.writeText(waiting.code);
-                  setCopied(true);
-                }, fail)
-              }
+              text={waiting.code}
+              onCopied={() => setCopied(true)}
+              onFailure={fail}
             >
               {copied ? copiedLabel : copyLabel}
-            </Button>
+            </CopyButton>
             <Button
               title={waiting.url}
               variant="outline"

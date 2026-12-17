@@ -1,3 +1,4 @@
+import { CopyButton } from "@/components/copy-button";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { sessionLink } from "@/lib/remote-session-link";
@@ -46,23 +47,14 @@ export function RemoteSessionCard({
       return (
         <>
           <div className="remote-session-actions">
-            <Button
-              type="button"
+            <CopyButton
               size="sm"
-              onClick={async () => {
-                await attempt(
-                  async () => {
-                    await navigator.clipboard.writeText(url);
-                    setCopied(true);
-                  },
-                  () => {
-                    setError("아래 링크를 길게 눌러 복사해 주세요.");
-                  },
-                );
-              }}
+              text={url}
+              onCopied={() => setCopied(true)}
+              onFailure={() => setError("아래 링크를 길게 눌러 복사해 주세요.")}
             >
               {copied ? "복사했어요" : "대화 링크 복사"}
-            </Button>
+            </CopyButton>
             <details>
               <summary>QR 코드</summary>
               <RemoteQrCode value={url} size={144} title="이 대화를 여는 QR 코드" />

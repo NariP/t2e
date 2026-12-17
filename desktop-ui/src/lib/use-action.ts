@@ -22,7 +22,7 @@ export function useAction<E>(empty: E) {
     running.current = true;
     setBusy(true);
     setError(empty);
-    return attempt(
+    const result = await attempt(
       work,
       (cause) => {
         if (mounted.current) setError(describe(cause));
@@ -32,6 +32,7 @@ export function useAction<E>(empty: E) {
         if (mounted.current) setBusy(false);
       },
     );
+    if (mounted.current) return result;
   }
   return { busy, error, run, setError };
 }

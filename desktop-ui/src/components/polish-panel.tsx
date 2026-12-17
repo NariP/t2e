@@ -1,3 +1,4 @@
+import { CopyButton } from "@/components/copy-button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { formatNumber } from "@/lib/format";
@@ -114,16 +115,13 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
               onChange={(e) => setResult({ ...result, text: e.target.value })}
             />
           </label>
-          <Button
+          <CopyButton
             variant="outline"
-            onClick={() =>
-              void navigator.clipboard
-                .writeText(result.text)
-                .catch(() => setError("복사하지 못했습니다. 결과를 직접 선택해 주세요."))
-            }
+            text={result.text}
+            onFailure={() => setError("복사하지 못했습니다. 결과를 직접 선택해 주세요.")}
           >
             복사
-          </Button>
+          </CopyButton>
           <p className="muted">
             {result.model} ·{" "}
             {result.usage?.totalTokenCount == null

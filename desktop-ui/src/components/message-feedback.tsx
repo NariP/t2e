@@ -1,3 +1,4 @@
+import { CopyButton } from "@/components/copy-button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
@@ -147,25 +148,17 @@ export function MessageFeedback({
             </PopoverContent>
           </Popover>
         )}
-        <Button
+        <CopyButton
           variant="ghost"
           size="icon-xs"
           aria-label={copied ? "복사됨" : "답변 복사"}
           title={copied ? "복사됨" : "답변 복사"}
-          onClick={async () => {
-            await attempt(
-              async () => {
-                await navigator.clipboard.writeText(text);
-                setCopied(true);
-              },
-              () => {
-                setError("복사하지 못했어요.");
-              },
-            );
-          }}
+          text={text}
+          onCopied={() => setCopied(true)}
+          onFailure={() => setError("복사하지 못했어요.")}
         >
           {copied ? <Check /> : <Copy />}
-        </Button>
+        </CopyButton>
         {actions}
       </div>
       {feedback?.note && !editing && (

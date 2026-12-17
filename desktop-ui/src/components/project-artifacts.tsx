@@ -1,3 +1,4 @@
+import { CopyButton } from "@/components/copy-button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
@@ -101,16 +102,13 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
           <a style={{ overflowWrap: "anywhere" }} href={phoneUrl} target="_blank" rel="noreferrer">
             {phoneUrl}
           </a>
-          <Button
+          <CopyButton
             variant="ghost"
-            onClick={() =>
-              void navigator.clipboard
-                .writeText(phoneUrl)
-                .catch(() => setError("주소를 직접 복사해 주세요."))
-            }
+            text={phoneUrl}
+            onFailure={() => setError("주소를 직접 복사해 주세요.")}
           >
             주소 복사
-          </Button>
+          </CopyButton>
         </div>
       )}
       {pending && (

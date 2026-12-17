@@ -185,3 +185,39 @@ test("a failed deployment closes once, refreshes and never reports into a differ
   assert.equal(options.lock.current, false);
   await w.closePanel();
 });
+
+test("copy reports success only after writing, and handles unavailable clipboard access", async (t) => {
+  const w = await render(
+    t,
+    '<CopyButton text="fixture" onCopied={()=>window.copied=true} onFailure={()=>window.failed=true}>복사</CopyButton>',
+    undefined,
+    'import {CopyButton} from "./components/copy-button";',
+  );
+  const click = () => w.flush(async () => w.document.querySelector("button").click());
+  await click();
+  assert.equal(w.failed, true);
+  assert.equal(w.copied, undefined);
+  const written = [];
+  Object.defineProperty(w.navigator, "clipboard", {
+    value: { writeText: async (value) => written.push(value) },
+  });
+  await click();
+  assert.deepEqual(written, ["fixture"]);
+  assert.equal(w.copied, true);
+  await w.closePanel();
+});
+
+test("audio and video share playback controls, only the lightbox autoplays", async (t) => {
+  const w = await render(
+    t,
+    `<><MediaContent item={{kind:"video",id:"clip"}} src="clip" setError={()=>{}} />
+ <MediaContent item={{kind:"audio",id:"sound"}} src="sound" setError={()=>{}} autoPlay /></>`,
+    undefined,
+    'import {MediaContent} from "./components/media-content";',
+  );
+  const video = w.document.querySelector("video");
+  assert.ok(video.controls && video.playsInline && !video.autoplay);
+  const audio = w.document.querySelector("audio");
+  assert.ok(audio.controls && audio.autoplay);
+  await w.closePanel();
+});
