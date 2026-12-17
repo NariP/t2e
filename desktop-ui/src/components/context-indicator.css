@@ -152,7 +152,7 @@
   font-size: 12px;
   line-height: 1.5;
 }
-.compaction-notice svg {
+.compaction-notice .lucide {
   flex-shrink: 0;
   animation: context-breathe 1.6s ease-in-out infinite;
 }
@@ -162,7 +162,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .compaction-notice svg {
+  .compaction-notice .lucide {
     animation: none;
   }
   .context-ring-value {
