@@ -251,7 +251,13 @@ function buildResources(run) {
   ]);
   run("node", ["scripts/attribution.mjs", "--offline"]);
   run("node", ["scripts/build-agent-desktop.mjs"]);
-  for (const integration of ["simulator", "agent-bridge", "chrome-extension", "telegram"]) {
+  for (const integration of [
+    "simulator",
+    "agent-bridge",
+    "browser-engine",
+    "chrome-extension",
+    "telegram",
+  ]) {
     run("node", [`integrations/${integration}/build.mjs`]);
   }
   run("pnpm", ["build"]);

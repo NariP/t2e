@@ -12,6 +12,7 @@ await publishWeb(root, async (stage) => {
       "integrations/telegram/build.mjs",
       "integrations/simulator/build.mjs",
       "integrations/agent-bridge/build.mjs",
+      "integrations/browser-engine/build.mjs",
       "scripts/build-agent-desktop.mjs",
       "scripts/attribution.mjs",
     ].map((script) => [process.execPath, script]),

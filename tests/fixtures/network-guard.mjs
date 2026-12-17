@@ -7,6 +7,12 @@ function connectOptions(first, second) {
   return { port: Number(first), host: typeof second === "string" ? second : undefined };
 }
 
+const trusted = new Set();
+
+export function trustLocalPort(port) {
+  trusted.add(Number(port));
+}
+
 if (process.env.NODE_TEST_CONTEXT) {
   const servers = new Set();
   const unexpected = new Set();
@@ -22,6 +28,9 @@ if (process.env.NODE_TEST_CONTEXT) {
     const [first, second] = list;
     const callback = list.findLast((arg) => typeof arg === "function");
     const options = connectOptions(first, second);
+    const loopback = ["127.0.0.1", "::1", "localhost"].includes(options.host);
+    if (!options.path && loopback && trusted.has(Number(options.port)))
+      return connect.apply(this, args);
     for (const server of servers) {
       const bound = server.address();
       if (typeof bound === "string" && options.path === bound) return connect.apply(this, args);

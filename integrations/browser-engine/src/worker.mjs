@@ -1,0 +1,1246 @@
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+import { DiscoveryNeedsObservation, pointTarget, validateNavigation } from "./batch-navigation.mjs";
+import { safeBrowserError } from "./browser-errors.mjs";
+import { attention, checkChallenge, readChallenge } from "./challenges.mjs";
+import { validSelector } from "./dom-selectors.mjs";
+import { FIND_OPS, NAV_OPS, READ_OPS, executeSteps, validateSteps } from "./executor.mjs";
+import { inspectDom } from "./inspection.mjs";
+import { worldOf } from "./isolated-world.mjs";
+import { LearningRun, SkillStore } from "./learned-skills.mjs";
+import { BatchStore } from "./learning-batch.mjs";
+import { ExpiredReference, ObservationProtocol, responseMode } from "./observation-protocol.mjs";
+import {
+  capture,
+  observe,
+  observedTarget,
+  snapshotOptions,
+  validateDocument,
+  validateTarget,
+} from "./observation.mjs";
+import { procedureStore, semanticStep } from "./procedure-trace.mjs";
+import { createProfileTab } from "./profile-tabs.mjs";
+import {
+  PublicationBlocked,
+  publicationStatus,
+  publishChecked,
+  releaseBlocked,
+  reserve,
+  review,
+} from "./publication.mjs";
+import {
+  AssertionError,
+  Cancelled,
+  DeadlineExceeded,
+  Lock,
+  ValueError,
+  cancellable,
+  currentScope,
+  expectContainText,
+  httpUrl,
+  measured,
+  monotonic,
+  newScope,
+  pageFn,
+  releaseRemote,
+  round2,
+  runScope,
+  setDefault,
+  sleep,
+  timedLock,
+  withTimeout,
+} from "./runtime.mjs";
+import { MAX_BYTES, MAX_SIDE, boundedPng, pngSize } from "./screenshot.mjs";
+import { SelectorMemory } from "./selector-memory.mjs";
+import { WorkTabs } from "./work-tabs.mjs";
+import { accountId, ledgerScope, workflow } from "./workflow-knowledge.mjs";
+
+export const CONNECT_TIMEOUT_MS = 300000;
+export const CONNECT_WAIT_SECONDS = 8;
+export const CONTROL_TIMEOUT = 35;
+export const ACTION_TIMEOUT = 50;
+export const limits = { CONNECT_WAIT_SECONDS, ACTION_TIMEOUT };
+const READ_ACTIONS = new Set([
+  "tabs",
+  "snapshot",
+  "find",
+  "inspect",
+  "read",
+  "screen",
+  "publication_status",
+  "skills",
+]);
+const READONLY_ACTIONS = new Set([
+  "snapshot",
+  "screen",
+  "inspect",
+  "read",
+  "find",
+  "publication_status",
+  "skills",
+]);
+
+const keyOf = (endpoint, context, sid) => JSON.stringify([endpoint, context, sid]);
+const endpointOf = (key) => JSON.parse(key)[0];
+const has = (object, key) =>
+  object !== null &&
+  typeof object === "object" &&
+  Object.prototype.hasOwnProperty.call(object, key);
+const byteLength = (value) => Buffer.byteLength(JSON.stringify(value));
+
+function tabArguments(given) {
+  const { target, ...args } = given || {};
+  if (target !== undefined && !("tabId" in args)) args.tabId = target;
+  if ("tabId" in args) args.tabId = String(args.tabId);
+  return args;
+}
+
+export class Service {
+  constructor(playwright) {
+    this.pw = playwright;
+    this.connections = new Map();
+    this.connectTasks = new Map();
+    this.pageLocks = new Map();
+    this.sessionLocks = new Map();
+    this.selected = new Map();
+    this.snapshots = new Map();
+    this.views = new Map();
+    this.focusSessions = new Map();
+    this.extensionBrowsers = new WeakSet();
+    this.selectorMemory = new SelectorMemory();
+    this.workTabs = new WorkTabs();
+  }
+
+  async connection(endpoint, req = null) {
+    let p;
+    try {
+      p = new URL(endpoint);
+    } catch {
+      p = null;
+    }
+    if (
+      !p ||
+      p.protocol !== "ws:" ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(p.hostname) ||
+      !p.port ||
+      p.username ||
+      p.password ||
+      p.search ||
+      p.hash ||
+      !p.pathname.startsWith("/devtools/browser")
+    ) {
+      throw new ValueError("Only the registered local Chrome endpoint is accepted");
+    }
+    const browser = this.connections.get(endpoint);
+    if (browser?.isConnected()) return browser;
+    let task = this.connectTasks.get(endpoint);
+    if (!task) {
+      const state = { cancelled: false };
+      let cancel;
+      const cancelled = new Promise((_, reject) => {
+        cancel = () => {
+          state.cancelled = true;
+          reject(new Cancelled());
+        };
+      });
+      task = Promise.race([this.#connect(endpoint, req, state), cancelled]);
+      task.cancel = cancel;
+      task.done = false;
+      task.then(
+        () => {
+          task.done = true;
+        },
+        () => {
+          task.done = true;
+        },
+      );
+      this.connectTasks.set(endpoint, task);
+    }
+    try {
+      return await withTimeout(task, limits.CONNECT_WAIT_SECONDS);
+    } catch (error) {
+      if (error instanceof DeadlineExceeded) {
+        throw new ValueError(
+          "Chrome 연결을 기다리고 있어요. 기존 연결 요청을 유지하므로 새 승인 요청이나 앱 재시작 없이 status로 다시 확인하세요. 아직 페이지 작업은 실행하지 않았어요.",
+        );
+      }
+      if (this.connectTasks.get(endpoint) === task) this.connectTasks.delete(endpoint);
+      if (req?.extensionTransport)
+        throw new ValueError(
+          "Chrome 확장 연결이 종료됐어요. 같은 조직의 확장 연결을 확인하세요. 원격 디버깅 승인은 필요하지 않아요. 변경은 결과 확인 전 재전송하지 마세요.",
+        );
+      throw new ValueError(
+        "Chrome 연결이 종료됐어요. 등록된 프로필로 다시 연결해야 해요. Chrome이 새 연결 승인을 요구할 수 있어요. 변경 요청은 재전송 전에 결과를 확인하세요.",
+      );
+    }
+  }
+
+  async #connect(endpoint, req, state = { cancelled: false }) {
+    const local = Boolean(req?.extensionTransport);
+    const browser = await this.pw.chromium.connectOverCDP(endpoint, {
+      timeout: CONNECT_TIMEOUT_MS,
+      isLocal: local,
+    });
+    if (state.cancelled) {
+      await releaseRemote(browser.close?.());
+      throw new Cancelled();
+    }
+    if (local) this.extensionBrowsers.add(browser);
+    this.connections.set(endpoint, browser);
+    this.connectTasks.delete(endpoint);
+    return browser;
+  }
+
+  async close() {
+    const tasks = [...this.connectTasks.values()];
+    this.connectTasks.clear();
+    for (const task of tasks) task.cancel?.();
+    await Promise.allSettled(tasks);
+  }
+
+  async targets(browser, { registration = false } = {}) {
+    const cdp = await browser.newBrowserCDPSession();
+    try {
+      let tabs = (await withTimeout(cdp.send("Target.getTargets"), 5)).targetInfos;
+      let contexts = (await withTimeout(cdp.send("Target.getBrowserContexts"), 5))
+        .browserContextIds;
+      const pages = tabs.filter((t) => t.type === "page");
+      contexts = [...new Set([...contexts, ...pages.map((t) => t.browserContextId ?? "default")])];
+      tabs = pages.filter(
+        (t) =>
+          t.url === "about:blank" ||
+          t.url.startsWith("http://") ||
+          t.url.startsWith("https://") ||
+          (registration && t.url.startsWith("chrome://")),
+      );
+      for (const t of tabs) t.browserContextId ??= "default";
+      return [tabs, contexts];
+    } finally {
+      await releaseRemote(cdp.detach());
+    }
+  }
+
+  focus(browser) {
+    return setDefault(this.focusSessions, browser, () => new Map());
+  }
+
+  async pageFor(browser, target) {
+    for (const [b, sessions] of [...this.focusSessions]) {
+      for (const [t, [page, cdp]] of [...sessions]) {
+        if (page.isClosed() || !b.isConnected()) {
+          sessions.delete(t);
+          try {
+            await releaseRemote(cdp.detach());
+          } catch {}
+        }
+      }
+    }
+    const cached = this.focus(browser).get(target);
+    if (cached) return cached[0];
+    const extension = this.extensionBrowsers.has(browser);
+    if (extension) {
+      const root = await browser.newBrowserCDPSession();
+      try {
+        await root.send("AgentKit.attach", { targetId: target });
+      } finally {
+        await releaseRemote(root.detach());
+      }
+    }
+    for (let attempt = 0; attempt < (extension ? 50 : 1); attempt++) {
+      for (const context of browser.contexts()) {
+        for (const page of context.pages()) {
+          if (page.isClosed()) continue;
+          const cdp = await context.newCDPSession(page);
+          let retained = false;
+          try {
+            const info = (await cdp.send("Target.getTargetInfo")).targetInfo;
+            if (info.targetId === target) {
+              this.focus(browser).set(target, [page, cdp]);
+              retained = true;
+              return page;
+            }
+          } finally {
+            if (!retained) await releaseRemote(cdp.detach());
+          }
+        }
+      }
+      if (extension) await sleep(0.02);
+    }
+    throw new ValueError("Selected tab closed; inspect tabs or explicitly reopen");
+  }
+
+  async activePage(browser, target, action, fn) {
+    const cdp = this.focus(browser).get(target)[1];
+    const enabled = ["execute", "publish", "upload", "screen"].includes(action);
+    try {
+      if (enabled) await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      return await fn();
+    } finally {
+      if (enabled) {
+        try {
+          await withTimeout(cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false }), 1);
+        } catch {
+          this.focus(browser).delete(target);
+          await releaseRemote(cdp.detach());
+        }
+      }
+    }
+  }
+
+  async snapshot(key, page, target, wanted = null, { req = null, baseRevision = null } = {}) {
+    const options = wanted || snapshotOptions({});
+    await this.fitViewport(page);
+    const [state, fingerprint, guard] = await measured("snapshotMs", capture(page, options));
+    const previous = this.snapshots.get(key);
+    if (previous) await releaseRemote(previous[3].dispose());
+    const revision = randomUUID();
+    this.snapshots.set(key, [target, revision, fingerprint, guard, options]);
+    this.selected.set(key, [target, state.url]);
+    if (options.view) {
+      const protocol = this.views.get(key) ?? new ObservationProtocol();
+      this.views.delete(key);
+      this.views.set(key, protocol);
+      while (this.views.size > 128) this.views.delete(this.views.keys().next().value);
+      return {
+        revision,
+        targetId: target,
+        ...protocol.encode(state, revision, target, { baseRevision }),
+        ...attention(state.securityChallenge),
+      };
+    }
+    this.views.delete(key);
+    const hints = await this.selectorMemory.hints([...JSON.parse(key), target], guard);
+    let skills = [];
+    if (req?.browserSkillsRoot && req?.org) {
+      try {
+        const store = new SkillStore(req.browserSkillsRoot);
+        skills = store.list(SkillStore.scope(req, page.url()));
+      } catch {}
+    }
+    const rule = workflow(page.url());
+    const contract = rule
+      ? {
+          id: rule.id,
+          version: rule.version,
+          entityTypes: rule.entities.types.map((item) => item.type),
+          accountQuery: rule.commit.scopeQuery,
+          execution: "structured-only",
+        }
+      : null;
+    return {
+      publicationWorkflow: contract,
+      learnedSkills: skills,
+      revision,
+      targetId: target,
+      page: state,
+      ...attention(state.securityChallenge),
+      rememberedSelectors: hints,
+      guidance:
+        "Reuse rememberedSelectors only with this fresh revision; they are verified hints, not authorization. Use scope for a specific region or detail:full if truncated. Use inspect for live DOM reading. Batch known steps in execute and verify with assert/text; new menus need another snapshot. evaluate/navigate need an unscoped detail:full snapshot.",
+      fileInputs: state.controls.filter((x) => x.type === "file"),
+    };
+  }
+
+  async fitViewport(page) {
+    if (!this.extensionBrowsers.has(page.context().browser())) return;
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send("AgentKit.fitViewport");
+    } catch {
+    } finally {
+      await releaseRemote(cdp.detach());
+    }
+  }
+
+  async screenSnapshot(key, page, target, req = null) {
+    const result = await this.snapshot(
+      key,
+      page,
+      target,
+      { detail: "full", scope: null, view: "visual" },
+      { req },
+    );
+    result.page = Object.fromEntries(
+      Object.entries(result.page).filter(([k]) =>
+        ["url", "title", "securityChallenge", "view"].includes(k),
+      ),
+    );
+    this.views.delete(key);
+    const guard = this.snapshots.get(key)[3];
+    result.screen = await guard.evaluate((g) => g.initScreen());
+    const cdp = await page.context().newCDPSession(page);
+    let png;
+    try {
+      png = await boundedPng((method, params) => cdp.send(method, params));
+    } finally {
+      await releaseRemote(cdp.detach());
+    }
+    const [width, height] = pngSize(png);
+    Object.assign(result.screen, {
+      imageWidth: width,
+      imageHeight: height,
+      coordinateSpace: "image pixels",
+    });
+    await guard.evaluate((g, size) => g.setScreenSize(size), { width, height });
+    result.image = { mimeType: "image/png", data: png.toString("base64") };
+    return result;
+  }
+
+  async visualRecovery(key, page, target, req, results, step, searchInfo) {
+    const recovery = {
+      status: "needs_visual_target",
+      results,
+      resumeFromStep: step,
+      search: searchInfo,
+      guidance:
+        "Inspect the attached fresh image. Use inspect with x/y and this revision to identify the target, then execute only the remaining steps. Completed steps must not be replayed. If offscreen, inspect a scroll container and scroll it. If ambiguous, resolve the ambiguity before clicking. A screenshot is not completion evidence.",
+    };
+    try {
+      const observed = await this.screenSnapshot(key, page, target, req);
+      if ("candidates" in searchInfo)
+        observed.page.lookup = { ...searchInfo, beforeRecoveryScreen: true };
+      return { ...observed, ...recovery };
+    } catch {
+      return {
+        ...recovery,
+        needsSnapshot: true,
+        guidance:
+          "Discovery did not click its target. Completed steps are listed and must not be replayed. The recovery screenshot was unavailable; read screen before continuing.",
+      };
+    }
+  }
+
+  async handle(request) {
+    const req = request.extensionTransport
+      ? { ...request, args: tabArguments(request.args) }
+      : request;
+    if (req.control === "ping") return { responsive: true };
+    if (req.control === "connection_state") {
+      const browser = this.connections.get(req.endpoint);
+      const pending = this.connectTasks.get(req.endpoint);
+      return {
+        connected: Boolean(browser?.isConnected()),
+        connecting: Boolean(pending && !pending.done),
+      };
+    }
+    if (req.args?.action === "learning_flush") {
+      const { finishBatch } = await import("./learning-batch.mjs");
+      const report = finishBatch(req);
+      try {
+        report.procedures =
+          procedureStore(req)?.finish(req, req.args.runStatus === "completed") ?? [];
+      } catch {
+        report.procedures = [];
+      }
+      return report;
+    }
+    const scope = newScope();
+    const metrics = scope.metrics;
+    const start = performance.now();
+    const action = req.args?.action;
+    const read = READ_ACTIONS.has(action);
+    const pageLimit = read ? Math.min(limits.ACTION_TIMEOUT, 15) : limits.ACTION_TIMEOUT;
+    const limit = req.control ? CONTROL_TIMEOUT : pageLimit;
+    return runScope(scope, async () => {
+      try {
+        let result;
+        try {
+          result = await cancellable(limit, () => this.#handle(req));
+        } catch (error) {
+          if (!(read && req.extensionTransport && this.transportDropped(req.endpoint, error)))
+            throw error;
+          await this.dropConnection(req.endpoint);
+          await sleep(0.3);
+          metrics.transportRetried = true;
+          result = await cancellable(limit, () => this.#handle(req));
+        }
+        Reflect.deleteProperty(metrics, "_ownsSession");
+        Reflect.deleteProperty(metrics, "_phase");
+        metrics.totalMs = round2(performance.now() - start);
+        metrics.payloadBytes = byteLength(result);
+        return { ...result, metrics };
+      } catch (error) {
+        if (!(error instanceof DeadlineExceeded || error instanceof Cancelled)) throw error;
+        const key = keyOf(req.endpoint, req.browserContextId, req.sid);
+        const saved = metrics._ownsSession ? this.snapshots.get(key) : null;
+        if (saved) {
+          this.snapshots.delete(key);
+          await releaseRemote(saved[3].dispose());
+        }
+        if (req.extensionTransport) {
+          const phase = metrics._phase ?? "page";
+          if (read && ["snapshot", "find", "inspect", "screen"].includes(action)) {
+            try {
+              return await withTimeout(this.fallbackScreen(req, phase), 5);
+            } catch {}
+          }
+          if (read)
+            throw new ValueError(
+              `페이지 읽기 시간 초과 (단계: ${phase}). 탭 목록 연결과 페이지 응답은 별개예요. 이 읽기 요청은 클릭·입력을 실행하지 않았어요. 탭을 확인한 뒤 reload로 같은 탭을 새로고침할 수 있어요. 미저장 내용이 있으면 먼저 확인하세요.`,
+            );
+          throw new ValueError(
+            `페이지 작업 시간 초과 (단계: ${phase}). 일부 변경이 실행됐을 수 있으니 결과를 읽기 전 재전송하지 마세요. 새로고침은 reload를 사용하며 이전 동작을 반복하지 않아요.`,
+          );
+        }
+        throw new ValueError(
+          "Chrome 응답 시간이 지났어요. 승인창 또는 멈춘 탭을 확인해 주세요. 변경이 일부 실행됐을 수 있으니 새 화면을 읽기 전에는 재전송하지 마세요.",
+        );
+      }
+    });
+  }
+
+  transportDropped(endpoint, error) {
+    if (
+      error instanceof ValueError ||
+      error instanceof DeadlineExceeded ||
+      error instanceof Cancelled
+    )
+      return false;
+    const browser = this.connections.get(endpoint);
+    return (
+      !browser?.isConnected() ||
+      /확장 연결이 (바뀌|끊)|has been closed|Target closed|Session closed|Connection closed/i.test(
+        String(error?.message ?? ""),
+      )
+    );
+  }
+
+  async dropConnection(endpoint) {
+    const browser = this.connections.get(endpoint);
+    this.connections.delete(endpoint);
+    if (browser) {
+      this.focusSessions.delete(browser);
+      await withTimeout(browser.close(), 2).catch(() => {});
+    }
+  }
+
+  async fallbackScreen(req, phase) {
+    const browser = this.connections.get(req.endpoint);
+    if (!browser || !this.extensionBrowsers.has(browser))
+      throw new ValueError("No extension screenshot transport");
+    const key = keyOf(req.endpoint, req.browserContextId, req.sid);
+    const target = req.args?.tabId || this.selected.get(key)?.[0];
+    if (!target) throw new ValueError("No observed target");
+    const root = await browser.newBrowserCDPSession();
+    let png;
+    try {
+      png = Buffer.from(
+        (await root.send("AgentKit.captureScreenshot", { targetId: target })).data,
+        "base64",
+      );
+      const [w, h] = pngSize(png);
+      if (Math.max(w, h) > MAX_SIDE || png.length > MAX_BYTES) {
+        const scale = Math.min(MAX_SIDE / Math.max(w, h), Math.sqrt(MAX_BYTES / png.length));
+        png = Buffer.from(
+          (await root.send("AgentKit.captureScreenshot", { targetId: target, scale })).data,
+          "base64",
+        );
+      }
+    } finally {
+      await releaseRemote(root.detach());
+    }
+    const [width, height] = pngSize(png);
+    return {
+      targetId: target,
+      observationOnly: true,
+      needsSnapshot: true,
+      image: { mimeType: "image/png", data: png.toString("base64") },
+      screen: { imageWidth: width, imageHeight: height },
+      recovery: { reason: "page_read_timeout", phase, method: "extension_screenshot" },
+      guidance:
+        "DOM reading timed out; this image bypassed DOM traversal. It is observation only, not an input authorization or completion proof. Use a targeted fresh read to obtain usable refs. If the page is stuck, an explicitly authorized reload keeps this tab; never replay completed writes.",
+    };
+  }
+
+  async readBatch(page, args) {
+    const steps = args.steps;
+    if (!Array.isArray(steps) || steps.length < 1 || steps.length > 16)
+      throw new ValueError(
+        'read needs 1–16 steps: {"op":"text|inspect|wait|assert","selector":...}. Nothing was read.',
+      );
+    const fields = {
+      text: ["timeoutMs"],
+      inspect: ["ancestors"],
+      wait: ["timeoutMs", "state"],
+      assert: ["timeoutMs", "text"],
+    };
+    steps.forEach((s, index) => {
+      if (!s || typeof s !== "object" || !(s.op in fields))
+        throw new ValueError(
+          `Invalid read step ${index}: op must be text, inspect, wait or assert. Nothing was read.`,
+        );
+      if (!validSelector(s.selector))
+        throw new ValueError(`Read step ${index} needs a CSS selector or observed reference`);
+      if (Object.keys(s).some((k) => !["op", "selector", ...fields[s.op]].includes(k)))
+        throw new ValueError(`Unsupported field in read step ${index}`);
+      const t = s.timeoutMs ?? 2000;
+      if (!Number.isInteger(t) || t < 100 || t > 8000)
+        throw new ValueError("Read step timeout must be 100–8000ms");
+      if (
+        s.op === "wait" &&
+        !["visible", "hidden", "attached", "detached"].includes(s.state ?? "visible")
+      )
+        throw new ValueError("wait state must be visible, hidden, attached or detached");
+      if (
+        s.op === "assert" &&
+        (typeof s.text !== "string" || s.text.length < 1 || s.text.length > 2000)
+      )
+        throw new ValueError("assert needs text of 1–2000 characters");
+    });
+    const deadline = monotonic() + 12;
+    const results = [];
+    for (const [index, s] of steps.entries()) {
+      const remaining = deadline - monotonic();
+      if (remaining < 0.2) {
+        results.push({ step: index, error: "not_run_time_limit" });
+        continue;
+      }
+      const timeout = Math.min(s.timeoutMs ?? 2000, remaining * 1000);
+      try {
+        if (s.op === "inspect") {
+          results.push({
+            step: index,
+            page: await withTimeout(inspectDom(page, s), timeout / 1000),
+          });
+          continue;
+        }
+        const loc = page.locator(s.selector);
+        if (s.op === "text")
+          results.push({ step: index, text: (await loc.innerText({ timeout })).slice(0, 8000) });
+        else if (s.op === "wait") {
+          await loc.waitFor({ state: s.state ?? "visible", timeout });
+          results.push({ step: index, status: "reached" });
+        } else {
+          await expectContainText(loc, s.text, timeout);
+          results.push({ step: index, status: "verified" });
+        }
+      } catch (error) {
+        if (error instanceof DeadlineExceeded || error instanceof AssertionError)
+          results.push({ step: index, error: "not_met_within_timeout" });
+        else
+          results.push({
+            step: index,
+            error: /Timeout/.test(error?.name ?? "") ? "timeout" : "missing_or_ambiguous_target",
+          });
+      }
+    }
+    const challenge = await readChallenge(page);
+    return {
+      readOnly: true,
+      results,
+      securityChallenge: challenge,
+      ...attention(challenge),
+      guidance:
+        "Read results only; nothing was clicked or typed and the current revision is unchanged. A failed item means that one condition was not observed, not that the page is broken.",
+    };
+  }
+
+  async #handle(req) {
+    const endpoint = req.endpoint;
+    const browser = await measured("connectionMs", this.connection(endpoint, req));
+    let [tabs, contexts] = await measured(
+      "tabsMs",
+      this.targets(browser, { registration: ["status", "discover", "bind"].includes(req.control) }),
+    );
+    if (req.control) {
+      if (["profile_identity", "resolve_profile"].includes(req.control))
+        throw new ValueError(
+          "Legacy profile identification is not available; Chrome is connected through the paired extension",
+        );
+      if (req.control === "bind" && !tabs.some((t) => t.targetId === req.target))
+        throw new ValueError("Requested tab is not present");
+      const visibleTabs =
+        req.control === "status" ? tabs.filter((t) => !t.url.startsWith("chrome://")) : tabs;
+      return {
+        tabs: visibleTabs,
+        contexts,
+        profileWindows: [...new Set(tabs.map((t) => t.browserContextId))].sort(),
+        engine: "playwright",
+      };
+    }
+    let args = req.args;
+    if (
+      req.observationProtocol === 2 &&
+      ["snapshot", "find", "open", "reopen"].includes(args.action) &&
+      !has(args, "view") &&
+      args.detail !== "full"
+    ) {
+      args = { ...args, view: "controls" };
+    }
+    const mode = responseMode(args);
+    if (
+      has(args, "observe") &&
+      (args.observe === null || typeof args.observe !== "object" || Array.isArray(args.observe))
+    )
+      throw new ValueError("observe must be a snapshot options object");
+    const action = args.action;
+    const contextId = req.browserContextId;
+    if (!contextId || !contexts.includes(contextId))
+      throw new ValueError("Registered Chrome profile unavailable; do not choose another profile");
+    tabs = tabs.filter((t) => t.browserContextId === contextId);
+    const key = keyOf(endpoint, contextId, req.sid);
+    try {
+      args = (this.views.get(key) ?? new ObservationProtocol()).resolve(args);
+    } catch (error) {
+      if (!(error instanceof ExpiredReference)) throw error;
+      const selected = this.selected.get(key)?.[0] ?? null;
+      if (
+        action !== "execute" ||
+        !selected ||
+        (has(args, "tabId") ? args.tabId : selected) !== selected
+      )
+        throw error;
+      const fresh = await this.#handle({
+        ...req,
+        args: { action: "snapshot", view: "controls", tabId: selected },
+      });
+      return {
+        ...fresh,
+        notExecuted: true,
+        results: [],
+        recovery: {
+          reason: "expired_reference",
+          next: "No steps from this request ran. Use the fresh revision and refs above for ONLY the still-unfinished actions. Do not repeat actions completed by an earlier request.",
+        },
+      };
+    }
+    if (action === "tabs") {
+      return {
+        tabs,
+        selectedTabId: this.selected.get(key)?.[0] ?? null,
+        ownedWorkTabIds: [...this.workTabs.state(req, tabs)[0]].sort(),
+        guidance:
+          "Reuse an existing matching tab. Call finish_tab for completed owned tabs; original user tabs are kept.",
+      };
+    }
+    const readTarget = args.tabId;
+    if (
+      action === "inspect" &&
+      !has(args, "x") &&
+      !has(args, "y") &&
+      readTarget &&
+      readTarget !== (this.selected.get(key)?.[0] ?? null)
+    ) {
+      if (!tabs.some((t) => t.targetId === readTarget))
+        throw new ValueError("Requested inspection tab is not in the registered profile");
+      const page = await this.pageFor(browser, readTarget);
+      return timedLock(
+        setDefault(this.pageLocks, JSON.stringify([endpoint, readTarget]), () => new Lock()),
+        "tabQueueMs",
+        async () => {
+          const state = await inspectDom(page, args);
+          const challenge = await readChallenge(page);
+          return {
+            readOnly: true,
+            targetId: readTarget,
+            page: state,
+            securityChallenge: challenge,
+            ...attention(challenge),
+          };
+        },
+      );
+    }
+    return timedLock(
+      setDefault(this.sessionLocks, key, () => new Lock()),
+      "sessionQueueMs",
+      () => this.#session(req, browser, tabs, contextId, key, args, mode),
+    );
+  }
+
+  async #session(req, browser, tabs, contextId, key, args, mode) {
+    const endpoint = req.endpoint;
+    const action = args.action;
+    currentScope().metrics._ownsSession = true;
+    await this.selectorMemory.prune();
+    if (["decide", "act"].includes(action))
+      throw new ValueError(
+        "Jev has been replaced. Use snapshot then execute with Playwright steps; no API key is needed",
+      );
+    if (req.readonly && !READONLY_ACTIONS.has(action))
+      throw new ValueError("Read-only conversation");
+    let target = args.tabId || this.selected.get(key)?.[0] || null;
+    const pageLock = (t) =>
+      setDefault(this.pageLocks, JSON.stringify([endpoint, t]), () => new Lock());
+    if (action === "reload") {
+      target = args.tabId;
+      if (!target || !tabs.some((t) => t.targetId === target))
+        throw new ValueError("Reload requires an explicit tabId from this profile tabs list");
+      return timedLock(pageLock(target), "tabQueueMs", async () => {
+        const stale = this.snapshots.get(key);
+        this.snapshots.delete(key);
+        this.views.delete(key);
+        if (stale) await releaseRemote(stale[3].dispose());
+        await this.selectorMemory.discard([...JSON.parse(key), target]);
+        const cached = this.focus(browser).get(target);
+        this.focus(browser).delete(target);
+        if (cached) await releaseRemote(cached[1].detach());
+        const root = await browser.newBrowserCDPSession();
+        try {
+          if (this.extensionBrowsers.has(browser))
+            await measured(
+              "reloadMs",
+              root.send("AgentKit.reload", {
+                targetId: target,
+                bypassCache: args.bypassCache === true,
+              }),
+            );
+          else {
+            const page = await measured("pageAttachMs", this.pageFor(browser, target));
+            await measured("reloadMs", page.reload({ waitUntil: "commit", timeout: 10000 }));
+          }
+        } finally {
+          await releaseRemote(root.detach());
+        }
+        this.selected.set(key, [target, tabs.find((t) => t.targetId === target).url]);
+        try {
+          const page = await measured("pageAttachMs", this.pageFor(browser, target));
+          await page.waitForLoadState("domcontentloaded", { timeout: 8000 });
+          const observed = await withTimeout(
+            this.snapshot(key, page, target, snapshotOptions(args), { req }),
+            8,
+          );
+          return { ...observed, results: [{ status: "reloaded" }], replayedActions: false };
+        } catch {
+          return {
+            targetId: target,
+            results: [{ status: "reload_requested" }],
+            needsSnapshot: true,
+            replayedActions: false,
+            guidance:
+              "Reload was requested once. Page observation is not ready. Read this tab again; do not reload or replay prior actions automatically.",
+          };
+        }
+      });
+    }
+    let page;
+    if (["open", "reopen"].includes(action)) {
+      const url = httpUrl(args.url || this.selected.get(key)?.[1] || "");
+      const others = new Set(
+        [...this.selected]
+          .filter(([k]) => k !== key && endpointOf(k) === endpoint)
+          .map(([, s]) => s[0]),
+      );
+      target = this.workTabs.choose(req, tabs, url, this.selected.get(key)?.[0] ?? null, others);
+      const created = target === null;
+      if (created) {
+        const cdp = await browser.newBrowserCDPSession();
+        try {
+          target = await createProfileTab(cdp, contextId, tabs);
+          this.workTabs.created(req, tabs, target);
+        } finally {
+          await releaseRemote(cdp.detach());
+        }
+      }
+      this.selected.set(key, [target, url]);
+      for (let attempt = 0; attempt < 30; attempt++) {
+        try {
+          page = await measured("pageAttachMs", this.pageFor(browser, target));
+          break;
+        } catch (error) {
+          if (!(error instanceof ValueError) || attempt === 29) throw error;
+          await sleep(0.05);
+        }
+      }
+      if (created) await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
+    } else {
+      if (!target) throw new ValueError("Select an observed tabId or open a dedicated work tab");
+      if (!tabs.some((t) => t.targetId === target))
+        return {
+          tabClosed: true,
+          next: "Inspect tabs or explicitly reopen; no action was replayed",
+        };
+      page = await measured("pageAttachMs", this.pageFor(browser, target));
+    }
+    return timedLock(pageLock(target), "tabQueueMs", () =>
+      this.activePage(browser, target, action, () =>
+        this.#onPage(req, browser, tabs, key, args, mode, page, target),
+      ),
+    );
+  }
+
+  async #onPage(req, browser, tabs, key, given, mode, page, target) {
+    let args = given;
+    const endpoint = req.endpoint;
+    const action = args.action;
+    if (action === "find" && !args.query) throw new ValueError("find requires query");
+    if (["open", "reopen", "snapshot", "find"].includes(action)) {
+      const observed = await this.snapshot(key, page, target, snapshotOptions(args), {
+        req,
+        baseRevision: mode === "delta" && action !== "find" ? (args.revision ?? null) : null,
+      });
+      const lookup = observed.page.lookup ?? {};
+      if (action === "find" && !lookup.selected && !observed.userAttention)
+        return this.visualRecovery(key, page, target, req, [], 0, lookup);
+      return observed;
+    }
+    if (["skills", "forget_skill"].includes(action)) {
+      if (!req.browserSkillsRoot) throw new ValueError("Browser skill storage is not configured");
+      const store = new SkillStore(req.browserSkillsRoot);
+      const scope = SkillStore.scope(req, page.url());
+      if (action === "forget_skill") return { deleted: store.forget(scope, args.skillId ?? "") };
+      return {
+        skills: store.list(scope),
+        guidance:
+          "Reuse only for the current user task. Submit execute with skillId or concrete steps and a fresh revision; stored procedures do not authorize autonomous replay.",
+      };
+    }
+    if (action === "publication_status") {
+      workflow(page.url(), true);
+      await checkChallenge(page);
+      return publicationStatus(page, args, req.publicationRoot);
+    }
+    if (action === "evaluate" && workflow(page.url()))
+      throw new ValueError(
+        "Unrestricted scripts cannot constrain this registered commit workflow. Use inspect/find for reads, execute for edits, and publish with expectedItems for the final commit.",
+      );
+    if (action === "inspect" && !has(args, "x") && !has(args, "y")) {
+      const state = await inspectDom(page, args);
+      const challenge = await readChallenge(page);
+      return { readOnly: true, page: state, securityChallenge: challenge, ...attention(challenge) };
+    }
+    if (action === "read") return this.readBatch(page, args);
+    if (action === "screen") return this.screenSnapshot(key, page, target);
+    const saved = this.snapshots.get(key);
+    if (!saved || saved[0] !== target || saved[1] !== args.revision)
+      throw new ValueError("Read a fresh snapshot in this conversation before changing this tab");
+    await measured("validationMs", validateDocument(saved[3]));
+    if (["navigate", "evaluate"].includes(action)) {
+      if (
+        saved[4].detail !== "full" ||
+        saved[4].scope !== null ||
+        Object.keys(saved[4]).length !== 2
+      )
+        throw new ValueError(
+          "Script/navigation needs an unscoped detail:full snapshot; nothing was executed. For DOM/text reading use inspect",
+        );
+      const [, fingerprint] = await measured("validationMs", observe(page));
+      if (saved[2] !== fingerprint)
+        throw new ValueError(
+          "Page changed before script/navigation execution; nothing was executed. For DOM/text reading use inspect with selector and optional ancestors (0–6), without a revision. For clicks use snapshot then execute, not evaluate.",
+        );
+    }
+    await measured("validationMs", checkChallenge(page));
+    if (action === "inspect") {
+      validateNavigation({ op: "click_point", x: args.x, y: args.y });
+      const point = await saved[3].evaluate((g, p) => g.screenCoordinates(p), {
+        x: args.x,
+        y: args.y,
+      });
+      const found = await saved[3].evaluate((g, p) => p && g.inspectPoint(p), point);
+      if (!found)
+        throw new ValueError(
+          "Screenshot point changed, is outside the captured region, or was not captured; take a fresh screen",
+        );
+      return {
+        readOnly: true,
+        revision: args.revision,
+        targetId: target,
+        ...found,
+        guidance:
+          "Inspected the current screenshot point; nothing clicked. Only target.selector is retained for execute. Inspect ancestors for context; do not infer authorization from a UI label.",
+      };
+    }
+    if (["close", "finish_tab"].includes(action)) {
+      if (args.tabId !== target)
+        throw new ValueError("Closing requires an explicit observed tabId");
+      if (action === "finish_tab" && !this.workTabs.state(req, tabs)[0].has(target))
+        return { closed: false, keptUserTab: true, targetId: target };
+      if (
+        [...this.selected].some(
+          ([k, s]) => k !== key && endpointOf(k) === endpoint && s[0] === target,
+        )
+      )
+        throw new ValueError("Another conversation is using this tab; it was not closed");
+    }
+    let options = ["scope", "detail", "view"].some((k) => has(args, k))
+      ? snapshotOptions(args)
+      : saved[4];
+    options = Object.fromEntries(
+      Object.entries(options).filter(([k]) => !["query", "targetRole"].includes(k)),
+    );
+    if (has(args, "observe")) options = snapshotOptions(args.observe);
+    if (action === "publish") {
+      workflow(page.url(), true);
+      await validateTarget(page, saved[3], args.selector ?? "");
+    }
+    if (action === "execute") {
+      if (args.skillId !== undefined && args.skillId !== null) {
+        if (has(args, "steps") || !req.browserSkillsRoot)
+          throw new ValueError(
+            "Use either a saved skillId or explicit steps, with skill storage available",
+          );
+        const store = new SkillStore(req.browserSkillsRoot);
+        args = {
+          ...args,
+          steps: store.resolve(
+            SkillStore.scope(req, page.url()),
+            args.skillId,
+            args.params ?? null,
+          ),
+        };
+        const condition = args.steps[args.steps.length - 1];
+        const outcome = page.locator(condition.selector);
+        if (
+          (await outcome.count()) === 1 &&
+          (await outcome.innerText({ timeout: 1000 })).includes(condition.text)
+        ) {
+          throw new ValueError(
+            "Saved procedure postcondition is already present. No steps ran; inspect whether this task is already complete or needs a different plan.",
+          );
+        }
+      }
+      validateSteps(args.steps);
+      const selectors = new Map();
+      for (const step of args.steps)
+        if (!READ_OPS.has(step.op) && !NAV_OPS.has(step.op) && step.op !== "select_rows")
+          selectors.set(JSON.stringify([step.selector, step.op === "scroll"]), [
+            step.selector,
+            step.op === "scroll",
+          ]);
+      for (const [selector, scroll] of selectors.values())
+        await measured("validationMs", validateTarget(page, saved[3], selector, { scroll }));
+      for (const step of args.steps) {
+        if (FIND_OPS.has(step.op) && step.container)
+          await validateTarget(page, saved[3], step.container, { scroll: true });
+        else if (step.op === "click_point") {
+          const [element] = await pointTarget(page, saved[3], step);
+          await releaseRemote(element.dispose());
+        }
+      }
+    } else if (action === "upload") {
+      await validateTarget(page, saved[3], args.inputId);
+    }
+    const consumed = [...this.snapshots].filter(
+      ([k, v]) => endpointOf(k) === endpoint && v[0] === target,
+    );
+    for (const [k] of consumed) this.snapshots.delete(k);
+    let learning = null;
+    let learningResult = null;
+    let results;
+    try {
+      if (["close", "finish_tab"].includes(action)) {
+        await page.close({ runBeforeUnload: false });
+        const [remaining] = await this.targets(browser);
+        if (remaining.some((t) => t.targetId === target))
+          throw new ValueError("Tab close was not confirmed; inspect tabs before retrying");
+        this.workTabs.forget(req, tabs, target);
+        this.selected.delete(key);
+        this.views.delete(key);
+        const focus = this.focus(browser).get(target);
+        this.focus(browser).delete(target);
+        if (focus) await releaseRemote(focus[1].detach());
+        await this.selectorMemory.discard([...JSON.parse(key), target]);
+        return { closed: true, targetId: target };
+      }
+      if (action === "publish") {
+        try {
+          procedureStore(req)?.breakAt(req);
+        } catch {}
+        const button = await observedTarget(page, saved[3], args.selector);
+        let proof = null;
+        try {
+          const label = await button.innerText();
+          const rule = workflow(page.url(), true);
+          if (!new RegExp(`^(?:${rule.commit.labelPattern})$`, "i").test(label.trim()))
+            throw new ValueError("Select the final Publish button in the review dialog");
+          proof = await review(page, args, button);
+          const intended = proof.items;
+          const count = label.match(/\((\d+)\)/);
+          if (count && Number(count[1]) !== intended.length)
+            throw new ValueError(
+              "Publish button count differs from the intended item count; nothing published",
+            );
+          const account = accountId(page.url(), rule);
+          if (!account || account !== args.accountId)
+            throw new ValueError(
+              "Observed workflow account does not match accountId; nothing published",
+            );
+          const scope = ledgerScope(page.url(), rule);
+          reserve(req.publicationRoot, req.sid, account, intended, scope);
+          try {
+            await publishChecked(page, button, proof, account, label);
+          } catch (error) {
+            if (error instanceof PublicationBlocked)
+              releaseBlocked(req.publicationRoot, req.sid, account, intended, scope);
+            throw error;
+          }
+          results = [
+            {
+              state: "attempted_unverified",
+              published: false,
+              items: intended,
+              next: "Use publication_status with the same typed expectedItems on the matching table (expectedText for budget edits). A click or success toast alone is not publication evidence.",
+            },
+          ];
+        } finally {
+          if (proof !== null) await proof.dispose();
+          await releaseRemote(button.dispose());
+        }
+      } else if (action === "navigate") {
+        try {
+          procedureStore(req)?.breakAt(req);
+        } catch {}
+        const url = httpUrl(args.url);
+        const reused = page.url() === url;
+        if (!reused) await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
+        results = [{ status: reused ? "already_at_url" : "navigated" }];
+      } else if (action === "execute") {
+        learning = new LearningRun(req, page.url(), args.steps);
+        await learning.before(page);
+        const procedures = BatchStore.key(req) ? procedureStore(req) : null;
+        const trace = procedures ? [] : null;
+        const startUrl = page.url();
+        try {
+          results = await measured(
+            "executionMs",
+            cancellable(45, () =>
+              executeSteps(
+                page,
+                args.steps,
+                req.uploadFiles ?? null,
+                false,
+                saved[3],
+                learning.hints(),
+                trace,
+              ),
+            ),
+          );
+        } catch (error) {
+          try {
+            procedures?.record(req, startUrl, [
+              ...trace.map((t) => semanticStep(t.step, t.identity)).filter((x) => x !== undefined),
+              null,
+            ]);
+          } catch {}
+          learning.finish();
+          if (error instanceof DiscoveryNeedsObservation) {
+            return this.visualRecovery(key, page, target, req, error.completed, error.step, {
+              query: args.steps[error.step].query,
+              reason: error.reason,
+              scrolls: error.scrolls,
+              observations: error.observations,
+            });
+          }
+          throw error;
+        }
+        learningResult = learning.finish(results);
+        try {
+          procedures?.record(
+            req,
+            startUrl,
+            trace.map((t) => semanticStep(t.step, t.identity)).filter((x) => x !== undefined),
+          );
+        } catch {}
+      } else if (action === "upload") {
+        try {
+          procedureStore(req)?.breakAt(req);
+        } catch {}
+        results = await executeSteps(
+          page,
+          [{ op: "upload", selector: args.inputId }],
+          req.uploadFiles ?? null,
+          false,
+          saved[3],
+        );
+      } else if (action === "evaluate") {
+        try {
+          procedureStore(req)?.breakAt(req);
+        } catch {}
+        const script = args.script ?? "";
+        if (typeof script !== "string" || script.length < 1 || script.length > 24000)
+          throw new ValueError("Provide a bounded page script");
+        const body = `async () => {${script}\n}`;
+        results = await cancellable(5, () =>
+          args.page === true ? page.evaluate(pageFn(body)) : worldOf(page).evaluate(body),
+        );
+      } else {
+        throw new ValueError("Unsupported Playwright action");
+      }
+      if (["execute", "upload"].includes(action)) {
+        const steps =
+          action === "execute" ? args.steps : [{ op: "upload", selector: args.inputId }];
+        try {
+          await this.selectorMemory.remember(
+            [...JSON.parse(key), target],
+            page,
+            saved[3],
+            steps.filter((s) => "selector" in s),
+          );
+        } catch {
+          await this.selectorMemory.discard([...JSON.parse(key), target]);
+        }
+      }
+    } finally {
+      await Promise.all(consumed.map(([, item]) => releaseRemote(item[3].dispose())));
+    }
+    try {
+      if (action === "execute" && args.steps[args.steps.length - 1].op === "screenshot") {
+        const observed = await this.screenSnapshot(key, page, target);
+        results[results.length - 1].status = "captured";
+        return { results, ...observed };
+      }
+      if (mode === "result") {
+        this.views.delete(key);
+        return {
+          results,
+          needsSnapshot: true,
+          observation: { version: 2, mode: "result" },
+          guidance:
+            "Batch results only. No fresh revision. Use assertion/text evidence to assess the outcome; do not replay completed steps.",
+        };
+      }
+      const base = options.view && mode !== "full" ? (args.revision ?? null) : null;
+      return {
+        results,
+        learning: learningResult,
+        ...(await this.snapshot(key, page, target, options, { req, baseRevision: base })),
+      };
+    } catch {
+      return {
+        results,
+        needsSnapshot: true,
+        guidance:
+          "Execution finished but the result snapshot is unavailable. Read a fresh snapshot; do not replay the action.",
+      };
+    }
+  }
+}
+
+export async function main() {
+  const playwright = await import("playwright-core");
+  const service = new Service(playwright);
+  const write = (value) => {
+    let encoded = JSON.stringify(value);
+    if (Buffer.byteLength(encoded) > 950000)
+      encoded = JSON.stringify({
+        id: value.id ?? null,
+        ok: false,
+        error: "Result too large; inspect before retrying",
+      });
+    process.stdout.write(`${encoded}\n`);
+  };
+  const respond = async (request) => {
+    try {
+      const value = await service.handle(request);
+      write({ id: request.id ?? null, ok: true, value });
+    } catch (error) {
+      write({ id: request.id ?? null, ok: false, error: safeBrowserError(error).slice(0, 500) });
+    }
+  };
+  const input = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
+  for await (const line of input) {
+    try {
+      if (Buffer.byteLength(line) > 1000000) throw new Error("Request too large");
+      void respond(JSON.parse(line));
+    } catch {
+      process.stdout.write(`${JSON.stringify({ ok: false, error: "Invalid request" })}\n`);
+    }
+  }
+  await service.close();
+  process.exit(0);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)
+  main();
