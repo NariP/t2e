@@ -58,19 +58,17 @@ const crates = [
   "quality/rust-properties/Cargo.toml",
 ];
 const cargo = (manifest, ...flags) => ["cargo", ...flags, "--manifest-path", manifest];
-const checks =
-  command === "verify"
-    ? [
-        ...crates.map((m) => cargo(m, "fmt", "--check")),
-        ...crates.map((m) => [
-          ...cargo(m, "clippy", "--locked", "--all-targets"),
-          "--",
-          "-D",
-          "warnings",
-        ]),
-      ]
-    : [];
-const record = ["verify", "test-records"].includes(command);
+let checks = [];
+if (command === "format") checks = crates.map((m) => cargo(m, "fmt", "--check"));
+if (command === "verify") {
+  checks = crates.map((m) => [
+    ...cargo(m, "clippy", "--locked", "--all-targets"),
+    "--",
+    "-D",
+    "warnings",
+  ]);
+}
+const record = ["format", "verify", "test-records"].includes(command);
 function cargoFailure(exit, signal, out) {
   if (signal) return String(signal);
   if (!exit) return null;
@@ -122,7 +120,7 @@ const checkRows = [];
 for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
   const startedAt = Date.now();
   const result = spawnSync(program, parameters, { stdio: "inherit", env });
-  if (command === "verify") {
+  if (checks.length) {
     const manifest = parameters[parameters.indexOf("--manifest-path") + 1];
     checkRows.push(
       checkObservation(
@@ -132,7 +130,12 @@ for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
         Date.now() - startedAt,
       ),
     );
-    await saveSuite(run, "check-rust", checkRows.find((row) => row.exit)?.exit ?? 0, checkRows);
+    await saveSuite(
+      run,
+      command === "format" ? "check-rust-format" : "check-rust",
+      checkRows.find((row) => row.exit)?.exit ?? 0,
+      checkRows,
+    );
   }
   if (result.error) {
     if (!record) throw result.error;
@@ -140,10 +143,10 @@ for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
   }
   if (result.status !== 0) {
     process.exitCode = result.status ?? 1;
-    if (!record) break;
+    if (!record || command === "format") break;
   }
 }
-if (record) {
+if (command === "verify" || command === "test-records") {
   for (const manifest of crates) {
     const code = await rustTests(manifest, run);
     if (code) process.exitCode = code;

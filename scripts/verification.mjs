@@ -283,13 +283,18 @@ if (import.meta.main) {
     let status = 0;
     const phases = [];
     const checks = [];
-    for (const [cmd, args] of [
-      ["pnpm", ["build"]],
+    const preflight = [
+      [process.execPath, ["scripts/toolchain.mjs", "format"]],
       ["pnpm", ["lint"]],
+      ["pnpm", ["typecheck"]],
+    ];
+    for (const [index, [cmd, args]] of [
+      ...preflight,
+      ["pnpm", ["build"]],
       ["pnpm", ["compiler:report"]],
       ["pnpm", ["test"]],
       [process.execPath, ["scripts/toolchain.mjs", "verify"]],
-    ]) {
+    ].entries()) {
       const startedAt = Date.now();
       const p = spawnSync(cmd, args, { stdio: "inherit", env });
       const exit = p.status ?? 1;
@@ -301,13 +306,14 @@ if (import.meta.main) {
         durationMs,
         problem: p.error?.message ?? null,
       });
-      if (cmd === "pnpm" && ["build", "lint", "compiler:report"].includes(args[0])) {
+      if (cmd === "pnpm" && ["build", "lint", "typecheck", "compiler:report"].includes(args[0])) {
         checks.push(checkObservation("package.json", argv, exit, durationMs));
         await saveSuite(run, "check-node", checks.find((row) => row.exit)?.exit ?? 0, checks);
       }
       await atomic(join(run.dir, "phases.json"), { kind: "verification-phases", phases });
       if (p.error) console.error(p.error.message);
-      status ||= p.status ?? 1;
+      status ||= exit;
+      if (exit && index < preflight.length) break;
     }
     const summary = await summarize(run);
     const end = await sourceStamp();

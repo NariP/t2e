@@ -57,6 +57,14 @@
   },
   {
     "suite": "check",
+    "file": "package.json",
+    "name": "pnpm typecheck",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "check",
     "file": "quality/rust-properties/Cargo.toml",
     "name": "cargo clippy --locked --all-targets --manifest-path quality/rust-properties/Cargo.toml -- -D warnings",
     "ids": [
