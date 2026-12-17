@@ -62,9 +62,13 @@ test("F17-04 packaging builds from an allowlist and binds the extension ID to th
     "activeTab",
     "alarms",
     "contextMenus",
+    "debugger",
     "nativeMessaging",
     "storage",
+    "tabGroups",
+    "tabs",
   ]);
+  assert.deepEqual(manifest.optional_permissions, ["scripting"]);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal((await readFile(built.archive)).subarray(0, 2).toString(), "PK");
   for (const f of [
@@ -284,12 +288,15 @@ test("an active paired extension opens only the requested ordinary tab and ackno
   );
 });
 
-test("desktop revocation closes the extension channel and suppresses reconnect alarms", async (t) => {
+test("desktop revocation lets go of every tab, closes the extension channel and suppresses reconnect alarms", async (t) => {
   const target = { token: "old", paused: false };
   let onMessage;
   let onDisconnect;
   let disconnected = 0;
   const alarms = [];
+  const sent = [];
+  const held = new Set();
+  const tab = { id: 7, url: "https://example.invalid/", title: "Example", windowId: 1 };
   const event = { addListener() {} };
   const port = {
     onMessage: {
@@ -302,7 +309,9 @@ test("desktop revocation closes the extension channel and suppresses reconnect a
         onDisconnect = f;
       },
     },
-    postMessage() {},
+    postMessage(message) {
+      sent.push(message);
+    },
     disconnect() {
       disconnected++;
       onDisconnect?.();
@@ -314,7 +323,18 @@ test("desktop revocation closes the extension channel and suppresses reconnect a
     alarms: { clear: async () => {}, onAlarm: event, create: async (...args) => alarms.push(args) },
     storage: {
       local: { get: async () => ({ ...target }), set: async (v) => Object.assign(target, v) },
+      session: { get: async () => ({}), set: async () => {} },
       onChanged: event,
+    },
+    tabs: { onRemoved: event, get: async () => tab, query: async () => [tab] },
+    tabGroups: {},
+    debugger: {
+      onEvent: event,
+      onDetach: event,
+      getTargets: async () => [{ id: "page", tabId: tab.id }],
+      attach: async ({ tabId }) => held.add(tabId),
+      detach: async ({ tabId }) => held.delete(tabId),
+      sendCommand: async () => ({}),
     },
   };
   t.after(() => {
@@ -322,9 +342,23 @@ test("desktop revocation closes the extension channel and suppresses reconnect a
   });
   await import("../../integrations/chrome-extension/background.mjs?revocation");
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent[0].control, 1);
+  const command = { method: "AgentKit.attach", params: { targetId: "page" } };
+  const request = { type: "request", kind: "command", sid: "talk", deadlineMs: Date.now() + 9000 };
+  onMessage({ ...request, id: "one", command });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(sent.at(-1), { type: "result", id: "one", value: {} });
+  assert.deepEqual([...held], [tab.id]);
   onMessage({ ok: false, code: "revoked" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(target.token, null);
   assert.equal(disconnected, 1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(held.size, 0);
+  const answered = sent.length;
+  onMessage({ ...request, id: "late", command });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(sent.length, answered);
+  assert.equal(held.size, 0);
   assert.deepEqual(alarms, []);
 });

@@ -75,10 +75,4 @@ el("shareTab").onclick = () =>
     const { origin } = await client.shareTab(tab.url);
     el("error").textContent = `공유 완료: ${origin}`;
   });
-el("allowGroups").onclick = () =>
-  act(async () => {
-    const allowed = await chrome.permissions.request({ permissions: ["tabGroups"] });
-    el("error").toggleAttribute("data-error", !allowed);
-    el("error").textContent = allowed ? "대화 탭 그룹을 허용했어요." : "탭 그룹 권한이 거절됐어요.";
-  });
 void act();
