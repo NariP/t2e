@@ -150,3 +150,28 @@
 .build-approval-note {
   font-size: 13px;
 }
+
+.remote-app .build-approvals {
+  min-width: 0;
+  max-width: 100%;
+}
+.remote-app .build-region input {
+  font-size: 16px;
+}
+@media (max-width: 520px) {
+  .build-approval-dialog {
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+  }
+  .build-approval-details > :is(div, [data-block="div"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .build-approval-details dd {
+    overflow-wrap: anywhere;
+  }
+}
+
+.deployment-dashboard .build-approval-note {
+  font-size: 13px;
+}
