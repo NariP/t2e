@@ -1,0 +1,20 @@
+{
+  "desktop-ui/src/features/browser/Procedure.tsx": "Saving a browser procedure as a skill has no place to open it; waiting for a product decision.",
+  "desktop-ui/src/features/onboarding/AccountMapping.tsx": "Account step of the data move (N-15); the move has no opening screen yet.",
+  "desktop-ui/src/features/onboarding/PreferenceImport.tsx": "Settings step of the data move (N-15); the move has no opening screen yet.",
+  "desktop-ui/src/features/onboarding/mapping.ts": "Account mapping rules of the data move (N-15), covered by its tests.",
+  "desktop-ui/src/features/remote/SharePreview.tsx": "Timed share links for a file or local page (F11-04) have no button; waiting for a product decision.",
+  "remote_share_preview": "Command behind the timed share links (F11-04).",
+  "remote_deployment_ticket": "Creates the deployment approval a phone confirms (F11-05); nothing issues it yet.",
+  "migration_preview": "Data move (N-15): first look at a backup.",
+  "migration_last_report": "Data move (N-15): the last saved report.",
+  "migration_id_page": "Data move (N-15): pages of matched records.",
+  "migration_apply": "Data move (N-15): applies the reviewed plan.",
+  "migration_cancel": "Data move (N-15): stops a running move.",
+  "external_stop": "Stops following an attached runner log (F01-11); there is no button for it.",
+  "clone_git_repository": "Clones with the chosen Git profile before the first commit; waiting for a product decision.",
+  "project_process": "Typing into a process an answer started; waiting for a product decision.",
+  "skill_delivery": "Routing a topic to a project skill; waiting for a product decision.",
+  "inbox_automation": "Inquiry reply rules for an addon (F05-10); the rules have no screen.",
+  "pet_track": "Called by the native desktop pet window, not by a screen."
+}

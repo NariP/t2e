@@ -86,8 +86,6 @@ export function installHostDouble() {
       clientInbox: [],
     }),
     collector_status: { enabled: false, failed: 0, lastAttempt: null },
-    archived_report: [],
-    storage_report: { items: [], totals: {}, reclaimable: 0 },
     sleep_settings: {
       settings: { duringWork: true, window: null },
       manual: "off",

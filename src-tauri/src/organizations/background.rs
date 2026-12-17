@@ -396,28 +396,6 @@ pub fn headless() -> Option<Result<()>> {
         work(&path, &id, &std::env::current_exe().map_err(err)?)
     })())
 }
-#[tauri::command]
-pub async fn project_background(
-    app: tauri::AppHandle,
-    root: tauri::State<'_, crate::profile::ProfileRoot>,
-    thread: String,
-    action: Action,
-) -> Result<Value> {
-    let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let result = handle_with(
-            &root,
-            &thread,
-            action,
-            &std::env::current_exe().map_err(err)?,
-            Some(&app),
-        );
-        crate::jobs::start_wakes(&app, &root);
-        result
-    })
-    .await
-    .map_err(err)?
-}
 
 fn installed(db: &Connection) -> Result<bool> {
     db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='background_commands')",[],|r|r.get(0)).map_err(err)

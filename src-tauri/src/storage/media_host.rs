@@ -170,10 +170,6 @@ pub fn media_chunk(
         index,
     )?))
 }
-#[tauri::command(async)]
-pub fn archived_report(root: State<ProfileRoot>) -> Result<Vec<media::Session>> {
-    media::archived(&db(&root.0)?)
-}
 #[derive(Serialize)]
 pub struct ArchiveReview {
     ticket: String,

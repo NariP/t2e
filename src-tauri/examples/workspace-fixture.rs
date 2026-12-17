@@ -647,7 +647,6 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::storage::media_host::media_list,
             t2e::storage::media_host::media_chunk,
             t2e::usage::catalog::model_catalog,
-            t2e::usage::usage_tokens,
             t2e::usage::renderer_report::get_usage,
             t2e::renderer::read_app_data,
             t2e::renderer::save_app_data,
@@ -694,7 +693,6 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::renderer::catalog::add_connector,
             t2e::storage::renderer_files::project_artifacts,
             t2e::storage::sleep_settings,
-            t2e::storage::sleep_save,
             t2e::storage::sleep_manual,
             t2e::storage::system_status,
             t2e::storage::storage_notice,
@@ -992,11 +990,9 @@ fn main() -> Result<(), String> {
                 ),
                 "choose_vault_transfer"=>{let preview=t2e::organizations::vault_transfer::Transfer::review(&root.0,&root.0.join("transfer-source"))?;let value=preview.summary();transfer=Some(preview);Ok(value)},
                 "apply_vault_transfer"=>{let p=transfer.as_ref().ok_or("Missing selected source")?;if p.summary()["ticket"]!=args["ticket"]{return Err("Bad ticket".into())}p.apply(&root.0,&organization_fixture::TestKey,&organization_fixture::TestKey,&serde_json::from_value::<Vec<String>>(args["ids"].clone()).map_err(|e|e.to_string())?)?;Ok(Value::Null)},
-                "project_github_account" | "vault_control" | "choose_env_credentials" | "choose_password_csv"
+                "vault_control" | "choose_env_credentials" | "choose_password_csv"
                 | "import_env_credentials"
-                | "store_key"
-                | "choose_git_repository"
-                | "apply_git_profile" => {
+                | "store_key" => {
                     organization_fixture::invoke(&root.0, &mut env_preview, &request.command, args)
                 }
                 "jobs_control" if args["action"]["kind"]=="worker"=>{

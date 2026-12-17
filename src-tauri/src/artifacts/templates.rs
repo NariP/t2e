@@ -19,25 +19,6 @@ pub fn folder() -> Result<&'static Path, String> {
         .ok_or_else(|| "Connector templates are unavailable".into())
 }
 
-#[tauri::command]
-pub async fn connector_templates() -> Result<Vec<Value>, String> {
-    let path = folder()?;
-    tauri::async_runtime::spawn_blocking(move || list(path))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn connector_template_bundle(
-    id: String,
-    region: Option<String>,
-) -> Result<Bundle, String> {
-    let path = folder()?;
-    tauri::async_runtime::spawn_blocking(move || bundle(path, &id, region.as_deref()))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
 struct Template {
     manifest: Manifest,
     regions: Vec<(String, String)>,

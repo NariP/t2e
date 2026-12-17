@@ -28,10 +28,6 @@ pub(crate) fn project_folder(root: &Path, id: &str) -> Result<PathBuf> {
     Ok(s.into())
 }
 #[tauri::command(async)]
-pub fn output_list(root: State<ProfileRoot>, project: String) -> Result<Vec<Output>> {
-    outputs::outputs(&project_folder(&root.0, &project)?)
-}
-#[tauri::command(async)]
 pub fn output_chunk(
     root: State<ProfileRoot>,
     project: String,
