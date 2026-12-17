@@ -1,0 +1,121 @@
+use super::{
+    err, kit, live, now, settle_watchers, Connection, Path, Result, Selected, State, Store,
+};
+use crate::workspace::model;
+use rusqlite::params;
+use serde_json::json;
+
+pub(crate) const REASON: &str = "실행이 중단됐어요. 이미 처리된 작업이 있는지 확인해 주세요.";
+const NOTICE: &str = r#"실행이 중단됐어요. 지금까지 받은 내용을 확인한 뒤 이어갈 수 있어요.
+```t2e-next
+{"exclusive":true,"options":[{"type":"reply","label":"이어서 진행","prompt":"중단된 작업의 대화와 실행 기록을 확인하고 남은 일만 진행해 주세요. 이미 끝난 작업은 반복하지 마세요. 외부 전송 등 결과가 불분명한 동작은 재실행하지 말고 먼저 사용자에게 확인해 주세요."}]}
+```"#;
+const PENDING: &str = "SELECT d.thread,d.request FROM deliveries d JOIN run_jobs j ON j.id=d.request AND j.thread=d.thread
+WHERE d.state='submitted' AND (json_extract(j.record,'$.state')='running'
+OR (json_extract(j.record,'$.state')='uncertain' AND json_extract(j.record,'$.result.reason')='execution_interrupted'))";
+
+pub(crate) fn finish(tx: &Connection, thread: &str, request: &str) -> Result<bool> {
+    let changed = tx.execute(
+        "UPDATE deliveries SET state='uncertain' WHERE thread=? AND request=? AND state='submitted'",
+        params![thread,request],
+    ).map_err(err)?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    crate::workspace::bridge::expire(tx, thread)?;
+    let store = Selected {
+        db: tx,
+        id: request,
+    };
+    if let Some(job) = store.list()?.pop() {
+        if job.scope != thread {
+            return Err("작업과 대화가 일치하지 않아요.".into());
+        }
+        kit::finish(
+            &store,
+            &job,
+            State::Uncertain,
+            json!({"reason":"execution_interrupted","retry":"reconcile_first"}),
+            0,
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
+        params![thread, NOTICE],
+    )
+    .map_err(err)?;
+    let original = model::decisions::root_request(tx, thread, request)?;
+    crate::today::bots::autonomy::settle(tx, &original, "failed", false)?;
+    model::relay::report(tx, thread, &original, REASON, "failed")?;
+    model::delegation::report(tx, thread, &original, REASON, "failed")?;
+    settle_watchers(
+        tx,
+        thread,
+        &original,
+        State::Uncertain,
+        &format!("Interrupted: {REASON}"),
+    )?;
+    Ok(true)
+}
+
+pub(crate) fn due(db: &Connection) -> Result<Option<i64>> {
+    let pending: bool = db
+        .query_row(&format!("SELECT EXISTS({PENDING})"), [], |r| r.get(0))
+        .map_err(err)?;
+    Ok(pending.then(|| now() + 10))
+}
+
+pub(crate) fn recover_thread(tx: &Connection, thread: &str) -> Result<bool> {
+    let mut q = tx
+        .prepare(&format!("{PENDING} AND d.thread=?"))
+        .map_err(err)?;
+    let requests = q
+        .query_map([thread], |row| row.get::<_, String>(1))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut recovered = false;
+    for request in requests {
+        if !live(&request) {
+            recovered |= finish(tx, thread, &request)?;
+        }
+    }
+    Ok(recovered)
+}
+
+pub(crate) fn sweep(root: &Path, db: &Connection) -> Result<Vec<String>> {
+    let mut q = db.prepare(PENDING).map_err(err)?;
+    let rows = q
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut recovered = vec![];
+    for (thread, request) in rows {
+        if live(&request) {
+            continue;
+        }
+        let Ok(lock) = crate::workspace::thread_lock(root, &thread) else {
+            continue;
+        };
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        match recover_locked(db, &thread) {
+            Ok(true) => recovered.push(thread),
+            Ok(false) => (),
+            Err(error) => eprintln!("중단된 대화 복구 실패: {error}"),
+        }
+    }
+    Ok(recovered)
+}
+
+fn recover_locked(db: &Connection, thread: &str) -> Result<bool> {
+    let tx = model::completion_transaction(db, "중단된 작업 상태를")?;
+    if !recover_thread(&tx, thread)? {
+        return Ok(false);
+    }
+    model::followups::recover(&tx, thread)?;
+    tx.commit().map_err(err)?;
+    Ok(true)
+}

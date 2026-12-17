@@ -254,3 +254,112 @@ fn a_task_interrupted_long_ago_frees_its_bot_and_reports_once() {
     assert!(desk.reopen().is_empty());
     assert_eq!(desk.reports(), 1);
 }
+
+#[test]
+fn abandoned_tasks_report_once_and_wake_the_waiting_bot() {
+    let mut desk = desk();
+    let child = desk.task("interrupted-child");
+    let turn = Turn {
+        id: child.clone(),
+        request: "interrupted-child".into(),
+        text: "task".into(),
+    };
+    let at = core::now();
+    core::enroll(&mut desk.db, &turn, options().runner, true, at).unwrap();
+    core::admit(&mut desk.db, &turn.request, at)
+        .unwrap()
+        .unwrap();
+    desk.db
+        .execute(
+            "INSERT INTO deliveries VALUES(?,?,'task','submitted')",
+            params![turn.request, child],
+        )
+        .unwrap();
+    core::register_watch(
+        &mut desk.db,
+        "parent".into(),
+        &WaitFor::Conversation { id: child.clone() },
+        None,
+        at,
+    )
+    .unwrap();
+    desk.db.execute("UPDATE run_jobs SET record=json_set(record,'$.state','uncertain','$.result',json_object('reason','execution_interrupted')) WHERE id=?",[&turn.request]).unwrap();
+    assert!(core::next_due(desk.root.path())
+        .unwrap()
+        .is_some_and(|time| time <= at + 30));
+    model::recover_interrupted(&mut desk.db, &child).unwrap();
+    model::recover_interrupted(&mut desk.db, &child).unwrap();
+    assert_eq!(desk.state(&turn.request), "failed");
+    assert_eq!(desk.reports(), 1);
+    let result: String = desk
+        .db
+        .query_row(
+            "SELECT result FROM run_jobs WHERE thread='parent'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(result.contains("중단"), "{result}");
+    assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 1);
+    assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 0);
+}
+
+#[test]
+fn interrupted_conversations_are_recovered_independently_of_silent_live_work() {
+    let mut desk = desk();
+    let mut turns = Vec::new();
+    let at = core::now();
+    for key in [
+        "quiet-live",
+        "gone-one",
+        "gone-two",
+        "gone-three",
+        "still-locked",
+    ] {
+        let turn = Turn {
+            id: model::new_thread(&desk.db, "p", key).unwrap(),
+            request: key.into(),
+            text: "input".into(),
+        };
+        core::enroll(&mut desk.db, &turn, options().runner, false, at).unwrap();
+        core::admit(&mut desk.db, key, at).unwrap().unwrap();
+        desk.db
+            .execute(
+                "INSERT INTO deliveries VALUES(?,?,'task','submitted')",
+                params![key, turn.id],
+            )
+            .unwrap();
+        turns.push(turn);
+    }
+    let _guard = core::Running::hold(&turns[0].request);
+    let lock = crate::workspace::thread_lock(desk.root.path(), &turns[4].id).unwrap();
+    lock.lock().unwrap();
+    desk.db.execute("UPDATE run_jobs SET started=0,record=json_set(record,'$.leaseUntil',0) WHERE id='quiet-live'",[]).unwrap();
+    let sweep = || super::interruption::sweep(desk.root.path(), &desk.db).unwrap();
+    let closed = sweep();
+    assert_eq!(closed.len(), 3);
+    for turn in &turns[1..4] {
+        assert!(closed.contains(&turn.id));
+    }
+    assert!(sweep().is_empty());
+    lock.unlock().unwrap();
+    assert_eq!(sweep(), [turns[4].id.clone()]);
+    let state: String = desk
+        .db
+        .query_row(
+            "SELECT state FROM deliveries WHERE request='quiet-live'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "submitted");
+    let notices: i64 = desk
+        .db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE body LIKE '%이어서 진행%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(notices, 4);
+}

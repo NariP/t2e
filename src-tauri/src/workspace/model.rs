@@ -68,21 +68,35 @@ pub(crate) fn configure_connection(db: &Connection) -> Result<()> {
         .map_err(error)
 }
 
+fn write_locked(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
+pub(crate) fn interrupted_transaction(db: &Connection) -> Result<rusqlite::Transaction<'_>> {
+    let start = std::time::Instant::now();
+    loop {
+        match rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate) {
+            Err(e) if write_locked(&e) && start.elapsed() < Duration::from_secs(8) => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) if write_locked(&e) => return Err("다른 작업이 저장 중이라 중단된 답변을 저장하지 못했어요. 작업 기록을 확인해 주세요.".into()),
+            result => return result.map_err(error),
+        }
+    }
+}
+
 pub(crate) fn completion_transaction<'a>(
     db: &'a Connection,
     item: &str,
 ) -> Result<rusqlite::Transaction<'a>> {
     let begin =
         || rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate);
-    let locked = |e: &rusqlite::Error| {
-        matches!(
-            e.sqlite_error_code(),
-            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
-        )
-    };
     match begin() {
-        Err(e) if locked(&e) => begin().map_err(|e| {
-            if locked(&e) {
+        Err(e) if write_locked(&e) => begin().map_err(|e| {
+            if write_locked(&e) {
                 format!("다른 작업이 저장 중이라 {item} 저장하지 못했어요. 잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요.")
             } else {
                 error(e)
@@ -1031,7 +1045,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
     let mut stmt = db
         .prepare(&format!(
             "SELECT d.thread,d.request,
- t.archived=0 AND NOT {review} AND NOT EXISTS(SELECT 1 FROM restart_resumes x WHERE x.request=d.request),
+ t.archived=0 AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.id=d.request AND json_extract(j.record,'$.result.reason')='execution_interrupted') AND NOT {review} AND NOT EXISTS(SELECT 1 FROM restart_resumes x WHERE x.request=d.request),
  max(coalesce((SELECT started FROM run_jobs j WHERE j.id=d.request),0),coalesce((SELECT max(at) FROM run_activities a WHERE a.request=d.request),0)),
  (SELECT settings FROM thread_run_settings s WHERE s.thread=d.thread)
  FROM deliveries d JOIN threads t ON t.id=d.thread WHERE d.state='submitted'"
@@ -1115,6 +1129,7 @@ pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
+    crate::jobs::interruption::recover_thread(&tx, thread)?;
     let n = tx
         .execute(
             "UPDATE deliveries SET state='uncertain' WHERE thread=? AND state='submitted'",
@@ -1388,7 +1403,30 @@ pub fn turn_with_options(
     } else {
         None
     };
-    let tx = completion_transaction(db, "대화 답변과 처리 결과를")?;
+    let tx = match completion_transaction(db, "대화 답변과 처리 결과를") {
+        Ok(tx) => tx,
+        Err(reason) => {
+            let tx = interrupted_transaction(db).map_err(|_| reason.clone())?;
+            if let Ok(partial) = &result {
+                tx.execute(
+                    "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+                    params![request.id, partial],
+                )
+                .map_err(error)?;
+            }
+            crate::jobs::interruption::finish(&tx, &request.id, &request.request)?;
+            tx.commit().map_err(error)?;
+            return Err(reason);
+        }
+    };
+    if result
+        .as_ref()
+        .is_err_and(|reason| reason == crate::jobs::interruption::REASON)
+    {
+        crate::jobs::interruption::finish(&tx, &request.id, &request.request)?;
+        tx.commit().map_err(error)?;
+        return Err(crate::jobs::interruption::REASON.into());
+    }
     let fallback = prepared
         .map(|plan| plan.record(&tx, request))
         .transpose()?

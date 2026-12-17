@@ -87,7 +87,9 @@ const MessageRow = memo(
     variant: "desktop" | "remote";
     bot?: BotRow;
   }) {
-    if (message.author === "system") {
+    const isNextNotice =
+      message.role === "system" && /^[^\n]+\n```t2e-next\n[^\n]+\n```$/u.test(message.text);
+    if (message.author === "system" || isNextNotice) {
       const cut = message.text.indexOf("\n");
       const head = cut < 0 ? message.text : message.text.slice(0, cut);
       const rest = cut < 0 ? "" : message.text.slice(cut + 1).trim();

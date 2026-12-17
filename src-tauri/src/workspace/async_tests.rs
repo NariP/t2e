@@ -7,7 +7,7 @@ use tauri::{
 
 struct Runner {
     entered: mpsc::Sender<String>,
-    resume: Mutex<mpsc::Receiver<()>>,
+    resume: Mutex<mpsc::Receiver<Result<(), String>>>,
 }
 impl TurnRuntime for MockRuntime {
     fn enabled() -> bool {
@@ -27,13 +27,22 @@ impl TurnRuntime for MockRuntime {
             .lock()
             .unwrap()
             .recv_timeout(Duration::from_secs(8))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())??;
         Ok(format!("Handled {}", turn.text))
     }
     fn wake(_: &tauri::AppHandle<Self>, _: &Path) {}
 }
 #[tokio::test]
 async fn p71_commands_acknowledge_start_then_drain_in_order_without_overlapping() {
+    verify_command_queue(false).await;
+}
+
+#[tokio::test]
+async fn an_interrupted_run_drains_waiting_messages_without_reopening_or_replay() {
+    verify_command_queue(true).await;
+}
+
+async fn verify_command_queue(interrupted: bool) {
     let home = tempfile::tempdir().unwrap();
     let mut db = database(home.path()).unwrap();
     let thread = model::new_thread(&db, "today", "Today").unwrap();
@@ -112,16 +121,21 @@ async fn p71_commands_acknowledge_start_then_drain_in_order_without_overlapping(
     assert_eq!(events.recv_timeout(limit).unwrap(), "first");
     assert!(start("collision").await.is_err());
     queue(&mut db, "second");
-    release.send(()).unwrap();
+    let first = if interrupted {
+        Err(crate::jobs::interruption::REASON.into())
+    } else {
+        Ok(())
+    };
+    release.send(first).unwrap();
     assert_eq!(events.recv_timeout(limit).unwrap(), "second");
     queue(&mut db, "third");
     for _ in 0..2 {
         tokio::time::timeout(limit, drain()).await.unwrap().unwrap();
     }
     assert!(events.try_recv().is_err());
-    release.send(()).unwrap();
+    release.send(Ok(())).unwrap();
     assert_eq!(events.recv_timeout(limit).unwrap(), "third");
-    release.send(()).unwrap();
+    release.send(Ok(())).unwrap();
     let until = Instant::now() + limit;
     while unfinished(&db) > 0 {
         assert!(Instant::now() < until);
@@ -133,7 +147,7 @@ async fn p71_commands_acknowledge_start_then_drain_in_order_without_overlapping(
         .expect("standalone drain must acknowledge before the model returns")
         .unwrap();
     assert_eq!(events.recv_timeout(limit).unwrap(), "fourth");
-    release.send(()).unwrap();
+    release.send(Ok(())).unwrap();
     let until = Instant::now() + limit;
     while unfinished(&db) > 0 {
         assert!(Instant::now() < until);
@@ -146,7 +160,15 @@ async fn p71_commands_acknowledge_start_then_drain_in_order_without_overlapping(
             |r| r.get::<_, i64>(0)
         )
         .unwrap(),
-        4
+        if interrupted { 3 } else { 4 }
     );
+    if interrupted {
+        let count: i64 = db.query_row(
+            "SELECT count(*) FROM deliveries d JOIN run_jobs j ON d.request=j.id WHERE d.text='first' AND d.state='uncertain' AND json_extract(j.record,'$.state')='uncertain'",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(count, 1);
+    }
     assert!(events.try_recv().is_err());
 }

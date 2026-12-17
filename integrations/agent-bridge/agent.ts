@@ -97,14 +97,17 @@ let config!: RunConfig,
   cleanup = () => {},
   finished = false;
 const input = createInterface({ input: process.stdin });
-const finish: Finish = async (status, error) => {
+const finish: Finish = async (status, error, reason) => {
   if (finished) return;
   finished = true;
   runAbort.abort();
-  await browserLearning.finish(status, appRequest);
-  await browserLearning.closeFinishedTabs(status,outcome,appRequest);
+  const code = reason ?? (status === "failed" && isUsageLimit(error) ? "usage_limit" : undefined);
+  if (code !== "execution_interrupted") {
+    await browserLearning.finish(status, appRequest);
+    await browserLearning.closeFinishedTabs(status,outcome,appRequest);
+  }
   const exit = () => process.exit(status === "failed" ? 1 : 0);
-  process.stdout.write(JSON.stringify({ type: "done", status, error, ...(status==="failed"&&isUsageLimit(error)?{code:"usage_limit"}:{}), outcome: status==="completed"?outcome:null }) + "\n", exit);
+  process.stdout.write(JSON.stringify({ type: "done", status, error, code, outcome: status==="completed"?outcome:null }) + "\n", exit);
   setTimeout(exit, 120000).unref();
   try {
     cleanup();
@@ -157,7 +160,9 @@ input.on("line", async (line) => {
       setTimeout(() => finish("stopped"), 1500);
     }
   } catch (error) {
-    finish(stopped ? "stopped" : "failed", errorText(error));
+    const detail = errorText(error);
+    const interrupted = !stopped && /process (?:terminated by signal|exited with code) /i.test(detail) && !isUsageLimit(detail);
+    finish(stopped ? "stopped" : "failed", detail, interrupted ? "execution_interrupted" : undefined);
   }
 });
 input.on("close", () => {

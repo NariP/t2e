@@ -33,9 +33,9 @@ export async function runGemini(host: RunHost) {
     interrupting = true;
     interrupt(current);
   };
-  const end = (status: 'completed' | 'failed' | 'stopped', error?: string) => {
+  const end: RunHost["finish"] = (status, error, reason) => {
     for (const message of waiting.splice(0)) host.steerAck(message.id, 'defer');
-    return finish(status, error);
+    return finish(status, error, reason);
   };
   const launch = async (text: string, accepted: Inbound[]) => {
     const tools = offersTools ? await startGeminiTools(appTool) : null;
@@ -68,7 +68,14 @@ export async function runGemini(host: RunHost) {
       takeOver();
     });
     child.on('error', e => { waiting.unshift(...(ready ? [] : accepted)); end('failed', e.message); });
+    child.on('exit', (_, signal) => {
+      if (signal && !stopped && !interrupting && !state.result) {
+        tools?.close();
+        end('failed', '실행기가 완료 결과 없이 종료되었습니다.', 'execution_interrupted');
+      }
+    });
     child.on('close', code => {
+      if (host.finished) return;
       tools?.close();
       const skipped = !stopped && !interrupting && commandDenied(errors) ? refused : undefined;
       runningSteps.clear();
@@ -90,6 +97,7 @@ export async function runGemini(host: RunHost) {
         if ((config.conversationHistory || config.contextUpdate) && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
         return end('completed');
       }
+      if (!r && !errors.trim()) return end('failed', '실행기가 완료 결과 없이 종료되었습니다.', 'execution_interrupted');
       end('failed', r?.error || errors.trim().split('\n').slice(-3).join('\n') || `Gemini 실행이 끝났어요 (코드 ${code}).`);
     });
   };

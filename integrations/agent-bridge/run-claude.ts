@@ -324,5 +324,6 @@ export async function runClaude(host: RunHost) {
     finish(
       host.stopped ? "stopped" : "failed",
       "실행기가 완료 결과 없이 종료되었습니다.",
+      host.stopped ? undefined : "execution_interrupted",
     );
 }

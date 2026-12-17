@@ -504,7 +504,7 @@ impl Drop for Registered<'_> {
     }
 }
 
-fn expire(db: &Connection, thread: &str) -> Result<(), String> {
+pub(crate) fn expire(db: &Connection, thread: &str) -> Result<(), String> {
     db.execute(
         "UPDATE followups SET state='failed',error=? WHERE thread=? AND state='sending'",
         params![UNCONFIRMED, thread],
@@ -1124,12 +1124,16 @@ pub(crate) fn run_with_tool(
         }
         let event = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(event) => event?,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(mpsc::RecvTimeoutError::Timeout)
+                if child.0.try_wait().map_err(|e| e.to_string())?.is_none() =>
+            {
+                continue
+            }
+            Err(_) => {
                 return Err(if stopping.is_some() {
                     "사용자가 작업을 중단했어요.".into()
                 } else {
-                    "The runner ended without reporting a result.".into()
+                    crate::jobs::interruption::REASON.into()
                 })
             }
         };
@@ -1260,6 +1264,9 @@ pub(crate) fn run_with_tool(
                         meter: std::mem::take(&mut usage),
                     }),
                     Some("stopped") => Err("사용자가 작업을 중단했어요.".into()),
+                    _ if event["code"] == "execution_interrupted" => {
+                        Err(crate::jobs::interruption::REASON.into())
+                    }
                     _ if event["code"] == "usage_limit" => {
                         Err(crate::workspace::USAGE_LIMIT.into())
                     }
@@ -1278,7 +1285,7 @@ pub(crate) fn run_with_tool(
     if outcome.is_err() {
         let partial = transcript.text();
         if !partial.is_empty() {
-            let tx = super::model::completion_transaction(&db, "작성 중이던 답변을")?;
+            let tx = super::model::interrupted_transaction(&db)?;
             tx.execute(
                 "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
                 params![request.thread, partial],

@@ -140,6 +140,8 @@ pub(super) fn keep_request(
     .map_err(err)?;
     Ok(())
 }
+#[path = "interruption.rs"]
+pub(crate) mod interruption;
 const LEASE: i64 = 1200;
 static LIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
@@ -411,6 +413,11 @@ fn execute_bound(
         Err(error) => Err(error),
     };
     let tx = crate::workspace::model::completion_transaction(&db, "작업 완료 상태를")?;
+    if result.is_err() && interruption::finish(&tx, &turn.id, &turn.request)? {
+        tx.commit().map_err(err)?;
+        CHANGED.1.notify_all();
+        return Err(interruption::REASON.into());
+    }
     let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND source=? AND state='pending')",params![turn.id,turn.request],|row|row.get(0)).map_err(err)?;
     let state = if pending {
         State::Waiting
@@ -420,6 +427,10 @@ fn execute_bound(
         State::Failed
     };
     let claimed = load(&tx, &claimed.id)?;
+    if claimed.state == State::Uncertain {
+        CHANGED.1.notify_all();
+        return result;
+    }
     kit::finish(
         &Selected {
             db: &tx,
@@ -464,7 +475,7 @@ fn settle_watchers(
                 0,
             )?;
         }
-        if job.kind == "delegated" {
+        if job.kind == "delegated" || state == State::Uncertain {
             signal_tx(
                 db,
                 &WaitFor::Background {
@@ -475,8 +486,9 @@ fn settle_watchers(
             )?;
         }
     }
-    if super::resume::review_pending(db, thread)?
-        || !crate::routines::model::agent_settled(db, thread)?
+    if state != State::Uncertain
+        && (super::resume::review_pending(db, thread)?
+            || !crate::routines::model::agent_settled(db, thread)?)
     {
         return Ok(());
     }
@@ -722,8 +734,14 @@ pub(super) fn next_due(root: &Path) -> Result<Option<i64>> {
     } else {
         None
     };
+    let check = if exists("run_jobs")? && exists("deliveries")? {
+        interruption::due(&db)?
+    } else {
+        None
+    };
     Ok(waits
         .into_iter()
+        .chain(check)
         .chain(super::resume::next(&db)?)
         .chain(crate::organizations::background::next(&db)?)
         .chain(archive)

@@ -564,10 +564,7 @@ printf '%s\n' '{"type":"done","status":"failed","error":"limit","code":"usage_li
         &request(&fixture, &agent, RunnerId::Claude),
         |_, _| {},
     );
-    assert_eq!(
-        silent.err().unwrap(),
-        "The runner ended without reporting a result."
-    );
+    assert_eq!(silent.err().unwrap(), crate::jobs::interruption::REASON);
 }
 #[test]
 fn a_tool_result_that_opens_a_panel_is_recorded_for_the_screen() {
@@ -1387,4 +1384,64 @@ fn an_image_the_runner_made_opens_from_the_reply_after_the_profile_is_gone() {
         path.to_str().unwrap(),
     );
     assert_eq!(opened.unwrap(), (b"apple".to_vec(), "image/png"));
+}
+
+#[test]
+fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records() {
+    let runner_exit = r#"sh -c 'exit 7' || printf '%s\n' '{"type":"done","status":"failed","code":"execution_interrupted"}'"#;
+    for script in ["sleep 20 & exit 1", runner_exit] {
+        let f = fixture();
+        let root = f.profile.path();
+        let agent = agent("allow");
+        let mut req = request(&f, &agent, RunnerId::Claude);
+        req.request = "bridge-interrupted";
+        let turn = model::Turn {
+            id: f.thread.clone(),
+            request: req.request.into(),
+            text: "fixture".into(),
+        };
+        let cmd=fake(root,&format!("IFS= read -r start\nprintf '%s\\n' '{{\"type\":\"message\",\"text\":\"partial\"}}'\n{script}"));
+        let mut db = database(root).unwrap();
+        let start = Instant::now();
+        let result = crate::jobs::with_options(root, &turn, &f.options, false, || {
+            model::turn_with_options(&mut db, &turn, &f.options, |_| {
+                model::followups::add(&database(root)?, &turn.id, "queued", f.options.clone())?;
+                run(cmd, &req, |_, _| {}).map(|v| v.reply)
+            })
+        });
+        assert!(result.is_err());
+        let state:(String,String,String)=db.query_row("SELECT d.state,json_extract(j.record,'$.state'),json_extract(j.record,'$.result.reason') FROM deliveries d JOIN run_jobs j ON j.id=d.request WHERE j.id=?",[req.request],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?.unwrap_or_default()))).unwrap();
+        assert_eq!(
+            state,
+            (
+                "uncertain".into(),
+                "uncertain".into(),
+                "execution_interrupted".into()
+            )
+        );
+        assert!(start.elapsed() < Duration::from_secs(10));
+        let text: String = db
+            .query_row(
+                "SELECT group_concat(body) FROM messages WHERE thread=?",
+                [&f.thread],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(text.matches("partial").count(), 1);
+        assert_eq!(text.matches("이어서 진행").count(), 1);
+        let mut ran = vec![];
+        model::followups::drain(
+            &mut db,
+            &turn.id,
+            |db, next, options| {
+                model::turn_with_options(db, next, &options, |_| {
+                    ran.push(next.text.clone());
+                    Ok("follow-up".into())
+                })
+            },
+            || {},
+        )
+        .unwrap();
+        assert_eq!(ran, ["queued"]);
+    }
 }

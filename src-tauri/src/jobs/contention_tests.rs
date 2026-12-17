@@ -366,3 +366,48 @@ fn briefing_survives_another_process_saving() {
         1
     );
 }
+
+#[test]
+fn interrupted_saves_do_not_block_the_next_message_or_replay_the_first() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let mut turn = conversation(&mut db);
+    turn.request = "interrupted-save".into();
+    let opts: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"codex","model":"fixture"})).unwrap();
+    let mut writer = None;
+    db.busy_timeout(Duration::from_millis(80)).unwrap();
+    let start = std::time::Instant::now();
+    let result = with_options(root.path(), &turn, &opts, false, || {
+        model::turn_with_options(&mut db, &turn, &opts, |_| {
+            model::followups::add(&database(root.path())?, &turn.id, "queued", opts.clone())?;
+            writer = Some(Writer::start(root.path(), true));
+            Ok("already executed".into())
+        })
+    });
+    assert!(result.is_err());
+    writer.unwrap().finish();
+    assert!(start.elapsed() < Duration::from_secs(60));
+    let (job,state):(String,String)=db.query_row("SELECT json_extract(j.record,'$.state'),d.state FROM run_jobs j JOIN deliveries d ON j.id=d.request WHERE j.id=?",[&turn.request],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(
+        (job, state),
+        ("uncertain".to_owned(), "uncertain".to_owned())
+    );
+    let answers:i64=db.query_row("SELECT count(*) FROM messages WHERE thread=? AND role='assistant' AND body='already executed'",[&turn.id],|r|r.get(0)).unwrap();
+    assert_eq!(answers, 1);
+    let mut ran = vec![];
+    model::followups::drain(
+        &mut db,
+        &turn.id,
+        |db, next, options| {
+            model::turn_with_options(db, next, &options, |_| {
+                ran.push(next.text.clone());
+                Ok("next answer".into())
+            })
+        },
+        || {},
+    )
+    .unwrap();
+    assert_eq!(ran, ["queued"]);
+    assert!(with_options(root.path(), &turn, &opts, false, || panic!("replayed")).is_err());
+}
