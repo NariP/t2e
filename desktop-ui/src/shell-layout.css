@@ -326,3 +326,16 @@
   color: var(--brand);
   fill: none;
 }
+
+.app-history {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.app-history button {
+  width: 26px;
+  height: 26px;
+}
+.app-history button:disabled {
+  opacity: 0.35;
+}

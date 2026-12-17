@@ -58,6 +58,7 @@ pub(super) fn try_private(
     )?;
     let mut cmd = Command::new(executable);
     auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
+    cmd.env("TMPDIR", super::scratch::prepare(root, thread)?);
     match chat(
         cmd,
         cwd,

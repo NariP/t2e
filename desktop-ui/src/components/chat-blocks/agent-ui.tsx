@@ -284,7 +284,7 @@ const { registry } = defineRegistry(agentUiCatalog, {
         {props.caption && <figcaption>{props.caption}</figcaption>}
       </figure>
     ),
-    BotTasks: ({ props }) => <ChatBotTasks id={props.id} />,
+    BotTasks: ({ props }) => <ChatBotTasks id={props.id} sessionId={useContext(View).sessionId} />,
     Choices: ({ props }) => {
       const c = useContext(View);
       const [picked, setPicked] = useState("");

@@ -32,6 +32,7 @@ test("a folder connected with an organization tag is listed under that organizat
     { name: "sample-app", org: "company", path },
   );
   await ui.shows(`Company · ${path}`);
+  await ui.button(`${project.name} Finder에서 열기`);
   await ui.send("Summarize the project");
   await ui.shows("Local runner response");
   const [thread] = await ask(app, {
@@ -92,5 +93,6 @@ test("with an organization selected, adding a project opens the folder picker at
   assert.deepEqual([project.org, project.path], ["company", path]);
   assert.ok(!ui.text().includes("프로젝트에 붙일 태그를 선택하세요."), "no tag dialog");
   await ui.shows(`Company · ${path}`);
+  await ui.button(`${project.name} Finder에서 열기`);
   assert.deepEqual(problems(app), []);
 });

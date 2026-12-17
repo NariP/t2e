@@ -3,7 +3,9 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
+pub mod folders;
 mod managed;
+mod transfer;
 
 const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS project_manage_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM project_manage_approvals WHERE expires<unixepoch()";
 
@@ -13,15 +15,16 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     }
     let action = word(args, "action");
     let bot = crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?;
-    if bot.is_some() && action != "create" {
-        return Err("Bot chats can only create managed projects. Use bot_run to delegate work; connecting or disconnecting folders is unavailable.".into());
+    if bot.is_some() && !matches!(action.as_str(), "create" | "folder") {
+        return Err("Bot chats can only create projects or set their default folder. Use bot_run to delegate work; connecting or disconnecting folders is unavailable.".into());
     }
     match action.as_str() {
+        "folder" => folders::change(ctx, scope, args),
         "create" => managed::create(ctx, scope, args, bot.as_ref().map(|(id, _)| id.as_str())),
         "" | "start" => start(ctx, scope, args),
         "connect" => connect(ctx, scope, args),
         "disconnect" => disconnect(ctx, scope, args),
-        _ => Err("Choose action: start, create, connect or disconnect.".into()),
+        _ => Err("Choose action: start, create, folder, connect or disconnect.".into()),
     }
 }
 

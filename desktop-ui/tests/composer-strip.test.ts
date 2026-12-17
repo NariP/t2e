@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
@@ -47,4 +48,19 @@ test("the strip caps counts, hides zero, and opens only the chosen drawer", asyn
   assert.doesNotMatch(view.doc.body.textContent, /Close First/);
   await view.click("Close Second");
   await view.find(() => !view.doc.querySelector('[role="dialog"]'), "closed drawer");
+});
+
+test("the count badge never shares its background with the drawer button", () => {
+  const read = (file: string) =>
+    readFileSync(resolve(import.meta.dirname, "../src/components", file), "utf8");
+  const fill = (css: string, selector: string) =>
+    css
+      .split(`${selector} {`)[1]
+      ?.split("}")[0]
+      .match(/background:\s*([^;]+);/u)?.[1];
+  const badge = fill(read("count-badge.css"), ".count-badge");
+  const strip = read("composer-strip.css");
+  assert.ok(badge);
+  assert.notEqual(badge, fill(strip, ".composer-strip > button"));
+  assert.notEqual(badge, fill(strip, '.composer-strip > button[aria-expanded="true"]'));
 });

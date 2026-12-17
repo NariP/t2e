@@ -1,5 +1,5 @@
 import { attempt } from "@/lib/attempt";
-import { refreshBots, sessionIndex, useBotView } from "@/lib/bots";
+import { refreshBots, sessionIndex, useBotView, useBotViewOfChat } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { showTaskPanel } from "@/lib/task-panel";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -10,8 +10,9 @@ import { botTaskSummary, useBotTaskRows } from "../bot-flows-live";
 import { Button } from "../ui/button";
 import { useWorkbench } from "../workbench";
 
-export function ChatBotTasks({ id }: { id: string }) {
+export function ChatBotTasks({ id, sessionId: chatId }: { id: string; sessionId: string }) {
   const data = useBotView(id);
+  const isOwnChat = useBotViewOfChat(chatId).bot?.id === id;
   const workbench = useWorkbench();
   const bot = data.bot;
   const { open, counts } = useBotTaskRows(data);
@@ -23,7 +24,8 @@ export function ChatBotTasks({ id }: { id: string }) {
       </div>
     );
   const sessions = sessionIndex(data.sessions);
-  const pending = nativeWorkspace
+  const canAnswerHere = nativeWorkspace && !isOwnChat;
+  const pending = canAnswerHere
     ? open.flatMap((row) => {
         const session = row.sessionId ? sessions.get(row.sessionId) : undefined;
         if (!session || session.archived) return [];

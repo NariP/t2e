@@ -72,6 +72,7 @@ test("a bot's chat lists the tasks it handed off, a task started from another ta
     "chain from parent to child",
   );
 
+  await s.button("Finder에서 열기", list);
   await s.click("크게 보기", list);
   const panel = () => s.doc().querySelector(".task-panel");
   await until(() => lines(panel()).length === 3, "task panel rows");

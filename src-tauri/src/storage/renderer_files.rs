@@ -41,7 +41,12 @@ pub(crate) fn artifacts(root: &Path, project_id: &str, date: &str) -> Result<Vec
     }
     Ok(rows)
 }
-fn conversation_folders(root: &Path, space: &str, thread: &str) -> Result<Vec<PathBuf>> {
+fn conversation_folders(
+    root: &Path,
+    space: &str,
+    thread: &str,
+    requested: &mut PathBuf,
+) -> Result<Vec<PathBuf>> {
     let db = database(root)?;
     let source: Option<String> = db
         .query_row(
@@ -53,11 +58,55 @@ fn conversation_folders(root: &Path, space: &str, thread: &str) -> Result<Vec<Pa
     let running = crate::organizations::project_git::run_directory(&db, thread, source.clone())
         .ok()
         .flatten();
+    let home = root.join("agent-home").join(thread);
+    let mut redirected = vec![];
+    let mut stmt=db.prepare("SELECT m.entry,p.path FROM project_transfers m JOIN spaces p ON p.id=m.project JOIN spaces s ON s.id=? AND s.org=p.org WHERE m.thread=? AND p.connected=1").map_err(err)?;
+    for row in stmt
+        .query_map(params![space, thread], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                PathBuf::from(r.get::<_, String>(1)?),
+            ))
+        })
+        .map_err(err)?
+    {
+        let (name, base) = row.map_err(err)?;
+        let link = home.join(&name);
+        if crate::workspace::scratch::safe_id(&name)
+            && link.is_symlink()
+            && link
+                .canonicalize()
+                .is_ok_and(|actual| actual == base.join(&name))
+        {
+            redirected.push((link, base.join(name)));
+        }
+    }
+    for (link, target) in redirected {
+        let canonical_parent = link
+            .parent()
+            .and_then(|p| p.canonicalize().ok())
+            .and_then(|p| link.file_name().map(|name| p.join(name)));
+        if let Some(rest) = std::iter::once(&link)
+            .chain(canonical_parent.iter())
+            .find_map(|alias| requested.strip_prefix(alias).ok())
+        {
+            *requested = if rest.as_os_str().is_empty() {
+                target.clone()
+            } else {
+                target.join(rest)
+            };
+            return Ok(vec![target
+                .parent()
+                .ok_or("대상 폴더가 없어요.")?
+                .to_owned()]);
+        }
+    }
     Ok(running
         .into_iter()
         .chain(source)
         .map(PathBuf::from)
-        .chain([root.join("agent-home").join(thread)])
+        .chain([home])
+        .chain(crate::workspace::scratch::folder(root, thread).ok())
         .collect())
 }
 pub(crate) fn conversation_media(
@@ -66,11 +115,12 @@ pub(crate) fn conversation_media(
     thread: Option<&str>,
     path: &str,
 ) -> Result<(Vec<u8>, &'static str)> {
+    let mut requested = PathBuf::from(path);
     let folders = match thread {
-        Some(thread) => conversation_folders(root, space, thread)?,
+        Some(thread) => conversation_folders(root, space, thread, &mut requested)?,
         None => vec![project_folder(root, space)?],
     };
-    let requested = Path::new(path);
+    let requested = requested.as_path();
     let (folder, relative) = folders
         .iter()
         .find_map(|folder| {

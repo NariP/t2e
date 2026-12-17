@@ -2,6 +2,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
+  gap: 4px;
   width: 100%;
   margin: 0 auto;
   box-sizing: border-box;
@@ -9,13 +10,13 @@
 .composer-strip > button {
   max-width: 100%;
   pointer-events: auto;
-  height: 30px;
-  padding: 0 12px;
-  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  gap: 4px;
   border: 1px solid var(--border);
   border-bottom: 0;
-  border-top-left-radius: 12px;
-  border-top-right-radius: 12px;
+  border-top-left-radius: 10px;
+  border-top-right-radius: 10px;
   border-bottom-left-radius: 0px;
   border-bottom-right-radius: 0px;
   background: var(--secondary);

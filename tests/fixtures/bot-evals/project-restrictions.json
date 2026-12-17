@@ -29,5 +29,5 @@
     }
   ],
   "expectedToolErrors": 3,
-  "errorIncludes": "Bot chats can only create managed projects"
+  "errorIncludes": "Bot chats can only create projects or set their default folder"
 }

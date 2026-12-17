@@ -771,3 +771,57 @@ fn bot_run_isolates_or_releases_the_slot_without_starting_in_the_source() {
 
 #[path = "bot_core_tests.rs"]
 mod core;
+
+#[test]
+fn project_folder_blocks_outside_writes_before_start_or_resume_but_allows_references() {
+    let f = fixture();
+    core::direct(&f.db);
+    let run = |id: &str, prompt: &str, child: Option<&str>| {
+        let mut args = json!({"requestId":id,"projectId":f.project,"prompt":prompt});
+        if let Some(session) = child {
+            args["sessionId"] = json!(session);
+        }
+        call(&f.db, "chat", "bot_run", args)
+    };
+    std::os::unix::fs::symlink(f._folders[1].path(), f._folders[0].path().join("outside")).unwrap();
+    for prompt in [
+        "Save to /tmp/out.png",
+        "/private/Application Support/agent-home/other/out.png에 저장해",
+        "Write to file:///tmp/scene.png",
+        "cp ./in.png /tmp/copy.png",
+        "생성 위치: /tmp/art",
+        "Save to ./outside/result.png",
+        "../other/out.png에 저장해",
+        "Write into \"/private/Application Support/agent-home/other/final\"",
+        "결과는 ~/elsewhere/out.png에 만들어",
+    ] {
+        assert!(
+            refused(&run("bad", prompt, None)).contains("project"),
+            "{prompt}"
+        );
+    }
+    let reason = refused(&run("bad", "Save to /tmp/out.png", None));
+    assert!(
+        reason.contains("/tmp/out.png") && reason.contains("Read-only reference:"),
+        "{reason}"
+    );
+    assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 0);
+    for prompt in [
+        "생성된 /tmp/clip.mp4를 분석해",
+        "결과 비교\nRead-only reference: /tmp/output/render.png",
+    ] {
+        assert!(
+            !super::super::write_paths::blocked(f._folders[0].path(), prompt),
+            "{prompt}"
+        );
+    }
+    let result = run(
+        "good",
+        "Read /tmp/input.png as reference and save to ./out.png",
+        None,
+    );
+    assert_eq!(result["started"], true, "{result}");
+    let child = result["sessionId"].as_str().unwrap();
+    assert!(refused(&run("outside", "save to /tmp/copy", Some(child))).contains("project"));
+    assert_eq!(count(&f.db, "SELECT count(*) FROM followups"), 0);
+}

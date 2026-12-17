@@ -96,6 +96,7 @@ import { GitActions } from "./git-actions";
 import { SessionGitLine } from "./session-git-line";
 
 export type WorkSeed = {
+  historyPane?: string;
   projectId?: string;
   sessionId?: string;
   prompt: string;
@@ -381,7 +382,7 @@ export function ProjectWorkspace({
         setSeedDraft({ key, text: seed.prompt });
         setShownDraftKey(key);
       }
-      setPrompt(seed.prompt || readStored(key) || "");
+      setPrompt(seed.prompt || readDraft(key) || "");
       setProvider(seed.provider);
       setModel(seed.model ?? savedModelSelection(seed.provider).model);
       setEffort(seed.effort ?? savedModelSelection(seed.provider).effort);

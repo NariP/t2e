@@ -43,4 +43,6 @@ export async function mutate<T = undefined>(request: Request) {
   reads = queryReader();
   return result;
 }
+export const projectFolder = <T = unknown>(request: Record<string, unknown>) =>
+  invoke<T>("workspace_project_folder", { request });
 export const pickFolder = () => invoke<string | null>("workspace_pick_folder");

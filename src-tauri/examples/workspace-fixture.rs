@@ -126,7 +126,10 @@ fn hold_for_approval(
     item: &Value,
     request: &Value,
 ) -> Result<(), String> {
-    let id = uuid::Uuid::new_v4().to_string();
+    let id = request["projectDecision"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let prompt = format!(
         "{}\n{}",
         request["title"].as_str().unwrap_or(""),
@@ -631,6 +634,7 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::storage::media_host::archived_preview,
             t2e::storage::media_host::archived_clean,
             t2e::workspace::stop_work,
+            t2e::workspace::tools::projects::folders::workspace_project_folder,
             t2e::tickets::ticket_review,
             t2e::tickets::ticket_commit,
             t2e::tickets::ticket_cancel,
