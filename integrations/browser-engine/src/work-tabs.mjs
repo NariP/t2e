@@ -29,6 +29,20 @@ export class WorkTabs {
     return [owned, path];
   }
 
+  usedElsewhere(req, target) {
+    for (const [key, ids] of this.owned) {
+      const [endpoint, context, sid] = JSON.parse(key);
+      if (
+        endpoint === req.endpoint &&
+        context === req.browserContextId &&
+        sid !== req.sid &&
+        ids.has(target)
+      )
+        return true;
+    }
+    return false;
+  }
+
   save(owned, path) {
     if (!path) return;
     mkdirSync(dirname(path), { recursive: true });

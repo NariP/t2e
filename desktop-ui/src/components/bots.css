@@ -541,11 +541,28 @@
 }
 
 .chat-next {
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 12px 0;
+}
+.chat-next > button {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chat-next > button[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+@media (pointer: coarse) {
+  .chat-next > button {
+    min-height: 44px;
+  }
 }
 .chat-next :is(small, [data-inline="small"]) {
   font-size: 12px;

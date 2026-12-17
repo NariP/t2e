@@ -34,6 +34,8 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[cfg(test)]
+mod contention_tests;
+#[cfg(test)]
 mod task_wait_tests;
 #[cfg(test)]
 mod tests;

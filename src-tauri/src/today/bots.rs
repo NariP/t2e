@@ -353,7 +353,13 @@ pub(super) fn reads_suggestions(action: &Action) -> bool {
 }
 
 pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]) -> Result<Value> {
-    let behavior = if reads_suggestions(&action) {
+    let read_only = reads_suggestions(&action)
+        || matches!(
+            &action,
+            Action::Details { .. } | Action::Proposals { .. } | Action::DismissedCreations
+        )
+        || matches!(&action, Action::RendererSettings { op, .. } if op=="get");
+    let behavior = if read_only {
         rusqlite::TransactionBehavior::Deferred
     } else {
         rusqlite::TransactionBehavior::Immediate

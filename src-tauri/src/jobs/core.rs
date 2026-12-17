@@ -396,9 +396,7 @@ fn execute_bound(
                     short_wait(&mut db, &claimed.id, value)?;
                     std::thread::sleep(Duration::from_secs(value as u64));
                 }
-                let tx = db
-                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                    .map_err(err)?;
+                let tx = crate::workspace::model::completion_transaction(&db, "대기 완료 기록을")?;
                 tx.execute(
                     "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
                     params![turn.id, turn.text],
@@ -412,9 +410,7 @@ fn execute_bound(
         },
         Err(error) => Err(error),
     };
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
+    let tx = crate::workspace::model::completion_transaction(&db, "작업 완료 상태를")?;
     let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND source=? AND state='pending')",params![turn.id,turn.request],|row|row.get(0)).map_err(err)?;
     let state = if pending {
         State::Waiting

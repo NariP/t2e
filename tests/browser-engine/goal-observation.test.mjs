@@ -192,7 +192,7 @@ browserTest("refs reject other session tab and recycled identity", async (f) => 
   await f.page.locator("button").evaluate((e) => {
     e.replaceWith(e.cloneNode(true));
   });
-  await assert.rejects(call(f, args), /Target changed/);
+  assert.match((await call(f, args)).recovery.reason, /Target changed/);
   assert.equal(await f.page.evaluate("window.count"), undefined);
 });
 

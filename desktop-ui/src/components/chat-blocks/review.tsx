@@ -59,6 +59,7 @@ export function ChatReview({
       )}
       {decide && (
         <ChatNext
+          exclusive
           sessionId={sessionId}
           messageId={messageId}
           canExecute={canExecute}

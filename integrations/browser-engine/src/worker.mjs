@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { DiscoveryNeedsObservation, pointTarget, validateNavigation } from "./batch-navigation.mjs";
 import { safeBrowserError } from "./browser-errors.mjs";
 import { attention, checkChallenge, readChallenge } from "./challenges.mjs";
+import { UNSAVED } from "./dom-observation.mjs";
 import { validSelector } from "./dom-selectors.mjs";
 import { FIND_OPS, NAV_OPS, READ_OPS, executeSteps, validateSteps } from "./executor.mjs";
 import { inspectDom } from "./inspection.mjs";
@@ -13,8 +14,8 @@ import { LearningRun, SkillStore } from "./learned-skills.mjs";
 import { BatchStore } from "./learning-batch.mjs";
 import { ExpiredReference, ObservationProtocol, responseMode } from "./observation-protocol.mjs";
 import {
+  TargetMismatch,
   capture,
-  observe,
   observedTarget,
   snapshotOptions,
   validateDocument,
@@ -319,7 +320,7 @@ export class Service {
       ...attention(state.securityChallenge),
       rememberedSelectors: hints,
       guidance:
-        "Reuse rememberedSelectors only with this fresh revision; they are verified hints, not authorization. Use scope for a specific region or detail:full if truncated. Use inspect for live DOM reading. Batch known steps in execute and verify with assert/text; new menus need another snapshot. evaluate/navigate need an unscoped detail:full snapshot.",
+        "Reuse rememberedSelectors only with this fresh revision; they are verified hints, not authorization. Use scope for a specific region or detail:full if truncated. Use inspect for live DOM reading. Batch known steps in execute and verify with assert/text; new menus need another snapshot. evaluate needs this document revision. navigate and owned-tab cleanup need no revision.",
       fileInputs: state.controls.filter((x) => x.type === "file"),
     };
   }
@@ -835,9 +836,31 @@ export class Service {
       page = await measured("pageAttachMs", this.pageFor(browser, target));
     }
     return timedLock(pageLock(target), "tabQueueMs", () =>
-      this.activePage(browser, target, action, () =>
-        this.#onPage(req, browser, tabs, key, args, mode, page, target),
-      ),
+      this.activePage(browser, target, action, async () => {
+        try {
+          return await this.#onPage(req, browser, tabs, key, args, mode, page, target);
+        } catch (error) {
+          if (action !== "execute" || !(error instanceof TargetMismatch)) throw error;
+          const fresh = await this.snapshot(
+            key,
+            page,
+            target,
+            { view: "controls", detail: "compact", scope: null },
+            { req },
+          );
+          const results = error.completed ?? [];
+          return {
+            ...fresh,
+            results,
+            notExecuted: results.length === 0,
+            recovery: {
+              reason: error.message,
+              step: error.step,
+              next: "Check the new observation. Call execute with its revision and refs for unfinished steps only. Never repeat completed steps.",
+            },
+          };
+        }
+      }),
     );
   }
 
@@ -879,23 +902,37 @@ export class Service {
     if (action === "read") return this.readBatch(page, args);
     if (action === "screen") return this.screenSnapshot(key, page, target);
     const saved = this.snapshots.get(key);
-    if (!saved || saved[0] !== target || saved[1] !== args.revision)
-      throw new ValueError("Read a fresh snapshot in this conversation before changing this tab");
-    await measured("validationMs", validateDocument(saved[3]));
-    if (["navigate", "evaluate"].includes(action)) {
-      if (
-        saved[4].detail !== "full" ||
-        saved[4].scope !== null ||
-        Object.keys(saved[4]).length !== 2
-      )
+    const closing = action === "close" || action === "finish_tab";
+    const leaving = closing || action === "navigate";
+    if (leaving) {
+      if (closing && args.tabId !== target)
         throw new ValueError(
-          "Script/navigation needs an unscoped detail:full snapshot; nothing was executed. For DOM/text reading use inspect",
+          "Closing needs an explicit tabId. Call tabs, then finish_tab with its tabId.",
         );
-      const [, fingerprint] = await measured("validationMs", observe(page));
-      if (saved[2] !== fingerprint)
+      const shared =
+        this.workTabs.usedElsewhere(req, target) ||
+        [...this.selected].some(
+          ([k, s]) => k !== key && endpointOf(k) === endpoint && s[0] === target,
+        );
+      if (shared)
         throw new ValueError(
-          "Page changed before script/navigation execution; nothing was executed. For DOM/text reading use inspect with selector and optional ancestors (0–6), without a revision. For clicks use snapshot then execute, not evaluate.",
+          "Another conversation is using this tab. Call tabs and choose your own tab.",
         );
+      if (closing && !this.workTabs.state(req, tabs)[0].has(target)) {
+        if (action === "finish_tab") return { closed: false, keptUserTab: true, targetId: target };
+        throw new ValueError("Cannot close a user tab. Call finish_tab to leave it open.");
+      }
+      const discarding = closing || page.url() !== httpUrl(args.url);
+      if (discarding && args.discardChanges !== true && (await worldOf(page).evaluate(UNSAVED)))
+        throw new ValueError(
+          `This tab has unsaved input. Ask before discarding it, then call ${action} with the same tabId and discardChanges:true only if confirmed.`,
+        );
+    } else {
+      if (!saved || saved[0] !== target || saved[1] !== args.revision)
+        throw new ValueError(
+          "Missing or stale revision. Read a fresh snapshot in this conversation before changing this tab.",
+        );
+      await measured("validationMs", validateDocument(saved[3], action === "evaluate"));
     }
     await measured("validationMs", checkChallenge(page));
     if (action === "inspect") {
@@ -918,27 +955,14 @@ export class Service {
           "Inspected the current screenshot point; nothing clicked. Only target.selector is retained for execute. Inspect ancestors for context; do not infer authorization from a UI label.",
       };
     }
-    if (["close", "finish_tab"].includes(action)) {
-      if (args.tabId !== target)
-        throw new ValueError("Closing requires an explicit observed tabId");
-      if (action === "finish_tab" && !this.workTabs.state(req, tabs)[0].has(target))
-        return { closed: false, keptUserTab: true, targetId: target };
-      if (
-        [...this.selected].some(
-          ([k, s]) => k !== key && endpointOf(k) === endpoint && s[0] === target,
-        )
-      )
-        throw new ValueError("Another conversation is using this tab; it was not closed");
-    }
-    let options = ["scope", "detail", "view"].some((k) => has(args, k))
-      ? snapshotOptions(args)
-      : saved[4];
+    let options = saved?.[0] === target ? saved[4] : snapshotOptions({});
+    if (["scope", "detail", "view"].some((k) => has(args, k))) options = snapshotOptions(args);
     options = Object.fromEntries(
       Object.entries(options).filter(([k]) => !["query", "targetRole"].includes(k)),
     );
     if (has(args, "observe")) options = snapshotOptions(args.observe);
     if (action === "publish") {
-      await validateTarget(page, saved[3], args.selector ?? "");
+      await validateTarget(page, saved[3], args.selector ?? "", { publication: true });
     }
     if (action === "execute") {
       if (args.skillId !== undefined && args.skillId !== null) {
@@ -1013,9 +1037,9 @@ export class Service {
         try {
           procedureStore(req)?.breakAt(req);
         } catch {}
-        const button = await observedTarget(page, saved[3], args.selector);
+        const button = await observedTarget(page, saved[3], args.selector, { publication: true });
         try {
-          results = [await publishOnce(page, button, args, req.publicationRoot, req.sid)];
+          results = [await publishOnce(page, button, args, req, saved[3])];
         } finally {
           await releaseRemote(button.dispose());
         }
@@ -1094,7 +1118,11 @@ export class Service {
           throw new ValueError("Provide a bounded page script");
         const body = `async () => {${script}\n}`;
         results = await cancellable(5, () =>
-          args.page === true ? page.evaluate(pageFn(body)) : worldOf(page).evaluate(body),
+          args.page === true
+            ? page.evaluate(pageFn(body))
+            : saved[3].evaluate(
+                `(g)=>{if(!g.currentDocument()) throw Error("Page changed; call snapshot"); return (${body})();}`,
+              ),
         );
       } else {
         throw new ValueError("Unsupported Playwright action");

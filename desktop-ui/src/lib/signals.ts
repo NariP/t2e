@@ -28,6 +28,7 @@ export const signals = {
   connectorsChange: signal("t2e-connectors-change"),
   deploymentsChange: signal("t2e-deployments-change"),
   sessionsDeleted: signal<string[]>("t2e-sessions-deleted"),
+  openRemotePage: signal<"deployments" | "memory" | "artifacts">("t2e-open-remote-page"),
   openBot: signal<string>("t2e-open-bot"),
   openBrowser: signal<{ org: string; url: string; id?: string; autofill?: boolean }>(
     "t2e-open-browser",

@@ -28,13 +28,20 @@ pub fn preface(all: bool) -> String {
     rules.join("\n")
 }
 
-pub fn scope(db: &Connection, thread: &str, org: &str, all: bool) -> Result<String> {
-    let info:String=db.query_row("SELECT json_object('id',s.id,'name',s.name,'kind',s.kind,'path',s.path,'thread',t.id,'title',t.title) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?",[thread],|r|r.get(0)).map_err(error)?;
-    let mut organizations = db
-        .path()
+pub fn organizations(db: &Connection) -> Value {
+    db.path()
         .and_then(|file| Path::new(file).parent())
         .map(crate::workspace::bridge::organizations)
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+pub fn scope(
+    db: &Connection,
+    thread: &str,
+    org: &str,
+    all: bool,
+    mut organizations: Value,
+) -> Result<String> {
+    let info:String=db.query_row("SELECT json_object('id',s.id,'name',s.name,'kind',s.kind,'path',s.path,'thread',t.id,'title',t.title) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?",[thread],|r|r.get(0)).map_err(error)?;
     if let Some(rows) = organizations.as_array_mut() {
         rows.retain(|row| all || row["id"] == org);
     }

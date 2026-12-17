@@ -7,6 +7,7 @@ mod background;
 mod bot_calls;
 mod bot_handoff;
 mod bots;
+pub(super) use bots::install_profiles;
 mod briefing;
 mod browser;
 mod browser_control;

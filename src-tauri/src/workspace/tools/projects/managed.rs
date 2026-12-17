@@ -101,10 +101,6 @@ pub(super) fn create(
         return Ok(card);
     }
 
-    let tx = Transaction::new_unchecked(ctx.db, TransactionBehavior::Immediate).map_err(error)?;
-    if registered(&tx, path)? {
-        return Err("This folder has already been connected. Ask for approval again.".into());
-    }
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut dir = open(&root, flags, Mode::empty()).map_err(error)?;
     for part in ["workspaces", org_slug.as_str()] {
@@ -121,7 +117,13 @@ pub(super) fn create(
         {
             return Err("Managed project path changed. Ask for approval again.".into());
         }
-        let connected = crate::workspace::model::imported_folders::connect(&tx, &org, path, None)?;
+        let tx =
+            Transaction::new_unchecked(ctx.db, TransactionBehavior::Immediate).map_err(error)?;
+        if registered(&tx, path)? {
+            return Err("This folder has already been connected. Ask for approval again.".into());
+        }
+        let connected =
+            crate::workspace::model::imported_folders::connect_folder(&tx, &org, &canonical, None)?;
         let id = connected["id"]
             .as_str()
             .ok_or("Failed to connect project.")?;
@@ -148,7 +150,7 @@ pub(super) fn create(
             }
         }))
     })();
-    if result.is_err() {
+    if result.is_err() && matches!(registered(ctx.db, path), Ok(false)) {
         let _ = unlinkat(&dir, project.as_str(), AtFlags::REMOVEDIR);
     }
     result

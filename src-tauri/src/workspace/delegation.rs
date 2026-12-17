@@ -60,6 +60,7 @@ pub fn create(
     .map_err(error)?;
     Ok(json!({"id":id}))
 }
+pub(crate) const BOT_AT_CAPACITY: &str = "This bot already has three active assignments.";
 fn check_bot(db: &Connection, space: &str, org: &str, project: &str, except: &str) -> Result<()> {
     let paused: bool = db
         .query_row(
@@ -76,7 +77,7 @@ fn check_bot(db: &Connection, space: &str, org: &str, project: &str, except: &st
     }
     let count:i64=db.query_row("SELECT count(*) FROM tasks JOIN threads ON tasks.parent=threads.id WHERE threads.space=? AND state='ready' AND child<>?",params![space,except],|r|r.get(0)).map_err(error)?;
     if count >= 3 {
-        return Err("This bot already has three active assignments.".into());
+        return Err(BOT_AT_CAPACITY.into());
     }
     Ok(())
 }

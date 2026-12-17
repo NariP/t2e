@@ -92,9 +92,10 @@ browserTest("dynamic file chooser upload without native dialog", async (f) => {
   );
 });
 
-browserTest("close only explicit fresh same profile tab and preserve other tabs", async (f) => {
+browserTest("close only explicit owned same profile tab and preserve other tabs", async (f) => {
   const other = await f.context.newPage();
   const snap = await f.snapshot();
+  f.service.workTabs.created(f.req, [{ targetId: f.target }], f.target);
   const close = { ...f.req, args: { action: "close", tabId: f.target, revision: snap.revision } };
   await assert.rejects(f.service.handle({ ...close, readonly: true }), valueError());
   await assert.rejects(
@@ -401,7 +402,10 @@ browserTest("changed target identity label destination or item is rejected", asy
       await f.page.evaluate("window.clicked=false");
       const snap = await f.snapshot();
       await f.page.evaluate(mutation);
-      await assert.rejects(f.execute(snap, [{ op: "click", selector: "a" }]), valueError(/Target/));
+      const changed = await f.execute(snap, [{ op: "click", selector: "a" }]);
+      assert.equal(changed.notExecuted, true);
+      assert.match(changed.recovery.reason, /Target/);
+      assert.ok(changed.page.controls);
       assert.equal(await f.page.evaluate("window.clicked"), false);
     });
   }
@@ -421,10 +425,8 @@ browserTest("nested unlabelled menu button tracks its song", async (f) => {
   await f.page.locator("#song").evaluate((e) => {
     e.textContent = "Different song";
   });
-  await assert.rejects(
-    f.execute(snap, [{ op: "click", selector: "button" }]),
-    valueError(/Target changed/),
-  );
+  const changed = await f.execute(snap, [{ op: "click", selector: "button" }]);
+  assert.match(changed.recovery.reason, /Target changed/);
   assert.equal(await f.page.evaluate("window.clicked"), false);
 });
 
@@ -440,7 +442,7 @@ browserTest("plain text popup menu is observed without page scripts", async (f) 
   assert.equal(await f.page.evaluate("window.selected"), "download");
 });
 
-browserTest("live inspection after script staleness without mutation or secrets", async (f) => {
+browserTest("live inspection after a timer changes without mutation or secrets", async (f) => {
   await f.page.setContent(`<p id="timer">1</p><article><span>Song one</span>
     <button aria-label="more" onclick="window.clicked=true">More</button>
     <input type="password" value="PASSWORD_FIXTURE"><textarea>TEXTAREA_FIXTURE</textarea>
@@ -449,17 +451,15 @@ browserTest("live inspection after script staleness without mutation or secrets"
   await f.page.locator("#timer").evaluate((e) => {
     e.textContent = "2";
   });
-  await assert.rejects(
-    f.service.handle({
-      ...f.req,
-      args: {
-        action: "evaluate",
-        revision: snap.revision,
-        script: "return document.querySelector('article').outerHTML;",
-      },
-    }),
-    valueError(/For DOM\/text reading use inspect/),
-  );
+  const evaluated = await f.service.handle({
+    ...f.req,
+    args: {
+      action: "evaluate",
+      revision: snap.revision,
+      script: "return document.querySelector('#timer').textContent",
+    },
+  });
+  assert.equal(evaluated.results, "2");
   const read = await f.service.handle({
     ...f.req,
     readonly: true,
@@ -492,10 +492,9 @@ browserTest("live inspection after script staleness without mutation or secrets"
 browserTest("reloaded document and security challenge are rejected", async (f) => {
   let snap = await f.snapshot();
   await f.page.reload();
-  await assert.rejects(
-    f.execute(snap, [{ op: "text", selector: "body" }]),
-    valueError(/Page changed/),
-  );
+  const changed = await f.execute(snap, [{ op: "text", selector: "body" }]);
+  assert.match(changed.recovery.reason, /Page changed/);
+  assert.equal(changed.notExecuted, true);
   snap = await f.snapshot();
   await f.page.evaluate(() => {
     const e = document.createElement("input");
@@ -509,17 +508,16 @@ browserTest("reloaded document and security challenge are rejected", async (f) =
   assert.ok(isNone(await f.page.evaluate("window.count")));
 });
 
-browserTest("page script keeps full page guard", async (f) => {
+browserTest("page script rejects a different document", async (f) => {
   const snap = await f.snapshot();
-  await f.page.locator("#result").evaluate((e) => {
-    e.textContent = "changed";
-  });
+  await f.page.reload();
   await assert.rejects(
     f.service.handle({
       ...f.req,
       args: {
         action: "evaluate",
         revision: snap.revision,
+        page: true,
         script: "window.clicked=true",
       },
     }),

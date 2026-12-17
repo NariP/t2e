@@ -69,17 +69,26 @@ export async function capture(page, options = null) {
   }
 }
 
-export async function validateDocument(guard) {
+export class TargetMismatch extends ValueError {}
+
+export async function validateDocument(guard, documentOnly = false) {
   let unchanged;
   try {
-    unchanged = await guard.evaluate((g) => g.sameDocument());
+    unchanged = await guard.evaluate(
+      (g, only) => (only ? g.currentDocument() : g.sameDocument()),
+      documentOnly,
+    );
   } catch {
     unchanged = false;
   }
-  if (!unchanged) throw new ValueError("Page changed; read a fresh snapshot before executing");
+  if (!unchanged) throw new TargetMismatch("Page changed; read a fresh snapshot before executing");
 }
 
-export async function matchesObserved(guard, selector, { scroll = false } = {}) {
+export async function matchesObserved(
+  guard,
+  selector,
+  { scroll = false, publication = false } = {},
+) {
   try {
     return await guard.evaluate(
       (g, a) => {
@@ -89,30 +98,38 @@ export async function matchesObserved(guard, selector, { scroll = false } = {}) 
         } catch {
           return false;
         }
-        return found.length === 1 && (a.scroll ? g.matchesScroll(found[0]) : g.matches(found[0]));
+        return (
+          found.length === 1 &&
+          (a.scroll ? g.matchesScroll(found[0]) : g.actionMatches(found[0], a.publication))
+        );
       },
-      { selector, scroll },
+      { selector, scroll, publication },
     );
   } catch {
     return false;
   }
 }
 
-export async function observedTarget(page, guard, selector, { scroll = false } = {}) {
+export async function observedTarget(
+  page,
+  guard,
+  selector,
+  { scroll = false, publication = false } = {},
+) {
   if (!validSelector(selector))
     throw new ValueError("Provide a CSS selector of 1–16384 characters");
   const loc = page.locator(selector);
   if ((await loc.count()) !== 1)
-    throw new ValueError("Target missing or ambiguous; read a fresh snapshot before executing");
+    throw new TargetMismatch("Target missing or ambiguous; read a fresh snapshot before executing");
   let element = null;
   try {
     element = await loc.elementHandle({ timeout: 1500 });
   } catch {
     element = null;
   }
-  if (element === null || !(await matchesObserved(guard, selector, { scroll }))) {
+  if (element === null || !(await matchesObserved(guard, selector, { scroll, publication }))) {
     if (element !== null) await releaseRemote(element.dispose());
-    throw new ValueError(
+    throw new TargetMismatch(
       "Target changed or was not observed; read a fresh snapshot before executing",
     );
   }
@@ -121,8 +138,13 @@ export async function observedTarget(page, guard, selector, { scroll = false } =
 
 export const SELECTOR_OF = TEMPLATES.selector;
 
-export async function validateTarget(page, guard, selector, { scroll = false } = {}) {
-  const element = await observedTarget(page, guard, selector, { scroll });
+export async function validateTarget(
+  page,
+  guard,
+  selector,
+  { scroll = false, publication = false } = {},
+) {
+  const element = await observedTarget(page, guard, selector, { scroll, publication });
   await releaseRemote(element.dispose());
 }
 

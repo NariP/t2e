@@ -85,7 +85,7 @@ browserTest("scroll rejects replaced unobserved and readonly containers", async 
   await f.page.locator("#panel").evaluate((e) => {
     e.replaceWith(e.cloneNode(true));
   });
-  await assert.rejects(f.execute(snap, [step]), /Target changed/);
+  assert.match((await f.execute(snap, [step])).recovery.reason, /Target changed/);
   assert.equal(await f.page.locator("#panel").evaluate((e) => e.scrollTop), 0);
   snap = await f.snapshot();
   await f.page.locator("#panel").evaluate((e) => {
@@ -93,7 +93,10 @@ browserTest("scroll rejects replaced unobserved and readonly containers", async 
     x.id = "new-panel";
     e.after(x);
   });
-  await assert.rejects(f.execute(snap, [{ ...step, selector: "#new-panel" }]), /Target changed/);
+  assert.match(
+    (await f.execute(snap, [{ ...step, selector: "#new-panel" }])).recovery.reason,
+    /Target changed/,
+  );
 });
 
 browserTest("shift tab uses background page keyboard", async (f) => {

@@ -616,12 +616,21 @@ fn profile_revisions_and_mandatory_soul_notices_cover_structured_and_legacy_edit
 fn a_layer_edit_preserves_legacy_sections_and_cannot_smuggle_a_soul_heading() {
     let f = fixture();
     f.db.execute("UPDATE spaces SET memory=? WHERE id='b'",["## SOUL\nSteady\n## Curated Facts\nKeep facts\n## Do-Not Rules\nNo sending\n## Open Threads\nReview"]).unwrap();
+    let revision = {
+        let mut peer = database(f._profile.path()).unwrap();
+        let _lock = peer
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        let listed = call(&f.db, "chat", "bots", json!({}));
+        listed["bots"][0]["revision"].as_i64().unwrap()
+    };
+    assert_eq!(revision, 1);
     let edit = |value: &str| {
         call(
             &f.db,
             "chat",
             "bot_remember",
-            json!({"id":"b","layer":"identity","value":value,"expectedRevision":0}),
+            json!({"id":"b","layer":"identity","value":value,"expectedRevision":revision}),
         )
     };
     refused(&edit("Name\n## SOUL\nOverwrite"));

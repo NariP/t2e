@@ -68,6 +68,30 @@ pub(crate) fn configure_connection(db: &Connection) -> Result<()> {
         .map_err(error)
 }
 
+pub(crate) fn completion_transaction<'a>(
+    db: &'a Connection,
+    item: &str,
+) -> Result<rusqlite::Transaction<'a>> {
+    let begin =
+        || rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate);
+    let locked = |e: &rusqlite::Error| {
+        matches!(
+            e.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        )
+    };
+    match begin() {
+        Err(e) if locked(&e) => begin().map_err(|e| {
+            if locked(&e) {
+                format!("다른 작업이 저장 중이라 {item} 저장하지 못했어요. 잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요.")
+            } else {
+                error(e)
+            }
+        }),
+        result => result.map_err(error),
+    }
+}
+
 pub fn database(root: &Path) -> Result<Connection> {
     std::fs::create_dir_all(root).map_err(error)?;
     use std::{
@@ -101,13 +125,13 @@ pub fn database(root: &Path) -> Result<Connection> {
         if mode != "wal" {
             return Err("Workspace requires WAL support.".into());
         }
-        initialize(&mut db, root)?;
+        initialize(&mut db)?;
         *ready = Some(identity);
     }
     Ok(db)
 }
 
-fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
+fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch("
         CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
@@ -158,7 +182,8 @@ fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
         .map_err(error)?;
     db.execute_batch(crate::organizations::run_records::SCHEMA)
         .map_err(error)?;
-    crate::organizations::run_records::prune_due(db, root)?;
+    let retention = crate::organizations::run_records::pending_retention(db)?;
+    crate::organizations::run_records::prune_due(db, retention)?;
     imported_folders::setup(db)?;
     crate::migration::recover_imported_bots(db)?;
     sync::install(db)?;
@@ -172,6 +197,9 @@ fn initialize(db: &mut Connection, root: &Path) -> Result<()> {
     crate::jobs::prepare_overview(db)?;
     crate::today::bots::autonomy::install(db)?;
     crate::routines::model::install(db)?;
+    db.execute_batch(crate::skill_delivery::improvement::SCHEMA)
+        .map_err(error)?;
+    super::tools::install_profiles(db)?;
     db.execute_batch(crate::skill_delivery::SCHEMA)
         .map_err(error)?;
     db.execute_batch(crate::organizations::background::SCHEMA)
@@ -670,6 +698,12 @@ pub(crate) fn new_thread(tx: &Connection, space: &str, title: &str) -> Result<St
     Ok(id)
 }
 pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
+    let folder = match &m {
+        Mutation::ConnectProject { path, .. } | Mutation::ReconnectImportedProject { path, .. } => {
+            Some(imported_folders::validate_folder(path)?)
+        }
+        _ => None,
+    };
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
@@ -727,8 +761,8 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             json!({"id":saved})
         }
         Mutation::DeleteMemory{id,space}=>changed(tx.execute("DELETE FROM memories WHERE id=? AND space=?",params![id,space]).map_err(error)?)?,
-        Mutation::ConnectProject { path, org } => imported_folders::connect(&tx,&org,&path,None)?,
-        Mutation::ReconnectImportedProject { id, path, org } => imported_folders::connect(&tx,&org,&path,Some(&id))?,
+        Mutation::ConnectProject { org, .. } => imported_folders::connect_folder(&tx,&org,folder.as_deref().ok_or("Choose a folder.")?,None)?,
+        Mutation::ReconnectImportedProject { id, org, .. } => imported_folders::connect_folder(&tx,&org,folder.as_deref().ok_or("Choose a folder.")?,Some(&id))?,
         Mutation::DisconnectProject { id } => changed(
             tx.execute(
                 "UPDATE spaces SET connected=0 WHERE id=? AND kind='project'",
@@ -1100,17 +1134,7 @@ pub fn turn(
     let options = super::Options::builtin(crate::onboarding::RunnerId::Codex);
     turn_with_options(db, request, &options, run)
 }
-pub fn turn_with_options(
-    db: &mut Connection,
-    request: &Turn,
-    options: &super::Options,
-    run: impl FnOnce(RunContext) -> Result<String>,
-) -> Result<()> {
-    let text = required(&request.text, 64000)?;
-    required(&request.request, 128)?;
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(error)?;
+fn delivered(tx: &Connection, request: &Turn, text: &str) -> Result<bool> {
     let existing: Option<(String, String, String)> = tx
         .query_row(
             "SELECT thread,text,state FROM deliveries WHERE request=?",
@@ -1121,9 +1145,60 @@ pub fn turn_with_options(
         .map_err(error)?;
     if let Some((thread, body, status)) = existing {
         if thread == request.id && body == text && status == "done" {
-            return Ok(());
+            return Ok(true);
         }
         return Err("This request was already submitted. Check its conversation history.".into());
+    }
+    Ok(false)
+}
+
+pub fn turn_with_options(
+    db: &mut Connection,
+    request: &Turn,
+    options: &super::Options,
+    run: impl FnOnce(RunContext) -> Result<String>,
+) -> Result<()> {
+    let text = required(&request.text, 64000)?;
+    required(&request.request, 128)?;
+    if delivered(db, request, text)? {
+        return Ok(());
+    }
+    let location = |conn: &Connection| {
+        conn.query_row(
+            "SELECT s.path,w.state,s.id,s.org FROM threads t JOIN spaces s ON t.space=s.id
+             LEFT JOIN project_worktrees w ON w.thread=t.id
+             WHERE t.id=? AND s.connected=1 AND t.archived=0",
+            [&request.id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(error)
+    };
+    let read = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+        .map_err(error)?;
+    let initial = location(&read)?.ok_or("Conversation unavailable.")?;
+    let project_memory = saved_notes(&read, &request.id)?;
+    read.commit().map_err(error)?;
+    let cwd = crate::organizations::project_git::resolve_directory(
+        db,
+        &request.id,
+        initial.0.clone(),
+        initial.1.as_deref(),
+    )?;
+    let organizations = run_context::organizations(db);
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    if delivered(&tx, request, text)? {
+        return Ok(());
     }
     let cancelled: bool = tx
         .query_row(
@@ -1135,9 +1210,17 @@ pub fn turn_with_options(
     if cancelled {
         return Err("The assignment is no longer active.".into());
     }
-    let (cwd,memory):(Option<String>,String)=tx.query_row("SELECT s.path,s.memory FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.connected=1 AND t.archived=0",[&request.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?.ok_or("Conversation unavailable.")?;
-    let cwd = crate::organizations::project_git::run_directory(&tx, &request.id, cwd)?;
-    let project_memory = saved_notes(&tx, &request.id)?;
+    if Some(initial) != location(&tx)? {
+        return Err("작업 폴더가 바뀌었어요. 대화를 다시 열고 확인해 주세요.".into());
+    }
+
+    let memory: String = tx
+        .query_row(
+            "SELECT s.memory FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=?",
+            [&request.id],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
     let mut sections = crate::today::bots::sections(&tx, &request.id)?;
     sections.extend([
         ("workspace_memory", memory),
@@ -1184,7 +1267,10 @@ pub fn turn_with_options(
             )
             .map_err(error)?;
         let all = kind == "today" && org.is_empty();
-        sections.push(("scope", run_context::scope(&tx, &request.id, &org, all)?));
+        sections.push((
+            "scope",
+            run_context::scope(&tx, &request.id, &org, all, organizations)?,
+        ));
         sections.push(("feedback", run_context::feedback(&tx, &request.id)?));
         Some(crate::workspace::bridge::Agent {
             message: text.to_owned(),
@@ -1297,9 +1383,12 @@ pub fn turn_with_options(
     } else {
         None
     };
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(error)?;
+    let retention = if !compact && result.is_ok() {
+        crate::organizations::run_records::pending_retention(db)?
+    } else {
+        None
+    };
+    let tx = completion_transaction(db, "대화 답변과 처리 결과를")?;
     let fallback = prepared
         .map(|plan| plan.record(&tx, request))
         .transpose()?
@@ -1347,7 +1436,7 @@ pub fn turn_with_options(
         && fallback.is_none()
         && memory_reply.is_none()
     {
-        crate::organizations::run_records::record(&tx, &request.id, &root, text, body)?;
+        crate::organizations::run_records::record(&tx, &request.id, &root, text, body, retention)?;
     }
     let parked = status == "done" && crate::jobs::parked(&tx, &request.id, &root)?;
     let unfinished = pending.is_some() || fallback.is_some() || parked;
