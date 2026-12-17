@@ -1633,3 +1633,29 @@ fn personal_search_reports_only_my_reply_coordinates_including_dms() {
         json!([{"channel":"C1","root":"20.0","ts":"22.0"},{"channel":"D1","root":"23.0","ts":"23.0"}])
     );
 }
+
+#[test]
+fn workflow_definition_validates_tools_and_previous_step_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut value = bundle("workflow", "Example");
+    value["manifest"]["inputs"] = json!({"items":{"type":"list","label":"Items"}});
+    value["manifest"]["steps"] = json!([
+        {"id":"read","do":"sessions","each":"{{inputs.items}}","input":{"query":"{{item.query}}"}},
+        {"id":"review","check":"{{steps.read.results}}","redo":"read"}
+    ]);
+    let preview = |bundle: Value| request(dir.path(), json!({"op":"preview","bundle":bundle}));
+    assert_eq!(preview(value.clone()).unwrap(), value);
+    for invalid in [
+        json!({"id":"read","do":"sessions","input":{}}),
+        json!({"id":"other","do":"missing","input":{}}),
+        json!({"id":"other","do":"sessions","input":{"query":"{{steps.other.name}}"}}),
+        json!({"id":"other","do":"sessions","input":{"query":"{{inputs.missing}}"}}),
+        json!({"id":"other","check":"{{steps.read.results}}","redo":"missing"}),
+    ] {
+        let mut changed = value.clone();
+        changed["manifest"]["steps"][1] = invalid;
+        let error = preview(changed).unwrap_err();
+        assert!(error.contains("other") || error.contains("read"), "{error}");
+    }
+    assert!(preview(bundle("workflow", "Legacy")).is_ok());
+}

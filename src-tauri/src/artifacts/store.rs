@@ -30,6 +30,8 @@ pub mod script;
 pub mod weather;
 #[path = "workflow.rs"]
 pub(crate) mod workflow;
+#[path = "workflow_definition.rs"]
+pub(crate) mod workflow_definition;
 use manifest::{Bundle, Content, Manifest};
 use rustix::fs::{flock, renameat_with, FlockOperation, RenameFlags, CWD};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};

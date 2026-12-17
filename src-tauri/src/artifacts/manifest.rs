@@ -1,4 +1,6 @@
+use super::workflow_definition::{self, Steps};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use url::Url;
@@ -59,7 +61,9 @@ pub enum Content {
         settings: Vec<AddonSetting>,
     },
     Workflow {
-        steps: Vec<String>,
+        steps: Steps,
+        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        inputs: Map<String, Value>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         calls: Vec<ToolStep>,
     },
@@ -578,15 +582,34 @@ impl Manifest {
                     }
                 }
             }
-            Content::Script { steps, calls } | Content::Workflow { steps, calls }
-                if !valid_calls(steps, calls) =>
-            {
+            Content::Script { steps, calls }
+            | Content::Workflow {
+                steps: Steps::Legacy(steps),
+                calls,
+                ..
+            } if !valid_calls(steps, calls) => {
                 return Err("Choose one valid connector action per script step (up to 30).".into())
             }
-            Content::Workflow { steps, .. } | Content::Script { steps, .. } => {
+            Content::Workflow {
+                steps: Steps::Legacy(steps),
+                ..
+            }
+            | Content::Script { steps, .. } => {
                 if steps.is_empty() || !lines(steps) {
                     return Err("Specify at least one valid step".into());
                 }
+            }
+            Content::Workflow {
+                steps: Steps::Sequence(steps),
+                inputs,
+                calls,
+            } => {
+                if !calls.is_empty() {
+                    return Err(
+                        "Legacy connector calls cannot be mixed with workflow steps.".into(),
+                    );
+                }
+                workflow_definition::validate(steps, inputs)?;
             }
             Content::Addon {
                 panels,
