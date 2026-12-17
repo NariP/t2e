@@ -5,6 +5,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { localDateKey } from "@/lib/format";
 import { publishOnSuccess } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -576,12 +577,7 @@ function OrganizationInbox({
                     disabled={busy || Boolean(n.todo)}
                     onClick={() =>
                       void task(() => {
-                        const now = new Date();
-                        const day = [
-                          now.getFullYear(),
-                          String(now.getMonth() + 1).padStart(2, "0"),
-                          String(now.getDate()).padStart(2, "0"),
-                        ].join("-");
+                        const day = localDateKey();
                         return local("todo", { id: n.id, day });
                       })
                     }

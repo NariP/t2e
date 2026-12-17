@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { OrganizationName } from "@/lib/orgs";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -439,8 +440,8 @@ export function GitHubActions({
           {data && (
             <>
               <p className="build-approval-note">
-                {new Date(data.checkedAt).toLocaleString("ko-KR")} 확인 · 실행 결과는 서비스 정상
-                동작을 보장하지 않아요.
+                {formatDateTime(data.checkedAt)} 확인 · 실행 결과는 서비스 정상 동작을 보장하지
+                않아요.
               </p>
               <section className="github-action-section">
                 <h4>

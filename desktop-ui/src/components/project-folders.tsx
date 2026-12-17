@@ -2,6 +2,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { pickFolder, projectFolder } from "@/features/workspace/api";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatBytes } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { Folder } from "lucide-react";
@@ -102,16 +103,6 @@ type Preview = {
   org: string;
   warning?: string;
 };
-function size(bytes: number) {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  let value = bytes;
-  while (value >= 1024 && i < units.length - 1) {
-    value /= 1024;
-    i++;
-  }
-  return `${value.toLocaleString("ko-KR", { maximumFractionDigits: 1 })} ${units[i]}`;
-}
 export function ProjectCreationCard({
   decision,
   title,
@@ -184,7 +175,7 @@ export function ProjectCreationCard({
           {preview.names.length > 0 && (
             <>
               <p className="break-all">
-                {preview.names.join(", ")} · 파일 {preview.count}개 · {size(preview.bytes)}
+                {preview.names.join(", ")} · 파일 {preview.count}개 · {formatBytes(preview.bytes)}
               </p>
               <Checkbox
                 checked={moveFiles}

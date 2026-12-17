@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { call } from "@/lib/workspace";
 import { Clock3, Pause, Play, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -39,7 +40,7 @@ const labels: Record<string, string> = {
   ready: "대기 중",
 };
 const date = (value: string) =>
-  new Date(value).toLocaleString("ko-KR", {
+  formatDateTime(value, {
     month: "short",
     day: "numeric",
     hour: "2-digit",

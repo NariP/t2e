@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
+import { formatDateTime } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -49,8 +50,7 @@ export function Collector({ org, language }: { org: string; language: Language }
           </Button>
           {status.lastAttempt !== null && (
             <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {t("Last checked", "마지막 확인")} ·{" "}
-              {new Date(status.lastAttempt * 1000).toLocaleString(language)}
+              {t("Last checked", "마지막 확인")} · {formatDateTime(status.lastAttempt * 1000)}
             </p>
           )}
           {status.failed > 0 && (

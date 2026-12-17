@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { signals } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
@@ -198,7 +199,7 @@ export function BrowserRequestCard({
         <div className="flex flex-col items-start gap-2">
           <p className="text-[13px]">
             {t("Latest result shared in this conversation", "대화에서 공유한 최근 결과")} ·{" "}
-            {new Date(receipt.at * 1000).toLocaleString()} ·{" "}
+            {formatDateTime(receipt.at * 1000)} ·{" "}
             {[receipt.origin, receipt.step, receipt.state].join(" · ")}
           </p>
           <Button

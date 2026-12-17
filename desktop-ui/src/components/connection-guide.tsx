@@ -2,7 +2,7 @@ import { notifyFailure } from "@/components/ui/toast";
 import { guide } from "@/features/onboarding/bridge";
 import { type Language, runnerChoices } from "@/features/onboarding/model";
 import { attempt } from "@/lib/attempt";
-import { ignoreOptional } from "@/lib/error-text";
+import { ignoreOptional, setDisplayLanguage } from "@/lib/error-text";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   type ReactNode,
@@ -60,6 +60,7 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       const current = revision;
       const state = await guide.load();
       if (current !== revision) return;
+      if (state.language) setDisplayLanguage(state.language);
       setLanguage(state.language ?? defaultLanguage());
       const finished = state?.guideFinished === true;
       if (reason === "manual") setOpen(true);

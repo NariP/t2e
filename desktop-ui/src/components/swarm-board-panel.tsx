@@ -1,4 +1,5 @@
 import { errorText } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { useKept } from "@/lib/kept-state";
 import {
   type Board,
@@ -92,7 +93,7 @@ function TaskRow({
       </small>
       {live && task.leaseUntil && (
         <small>
-          @{task.claimedBy} · {new Date(task.leaseUntil * 1000).toLocaleString("ko-KR")}까지
+          @{task.claimedBy} · {formatDateTime(task.leaseUntil * 1000)}까지
         </small>
       )}
       {done && (

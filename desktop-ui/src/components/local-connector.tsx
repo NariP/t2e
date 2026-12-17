@@ -1,5 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
+import { gigabytes } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useState } from "react";
@@ -13,7 +14,6 @@ type SystemStatus = {
   diskTotal?: number | null;
   batteryPercent?: number | null;
 };
-const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
 export function LocalConnector({ service, org }: { service: string; org: string }) {
   if (service === "keep-awake") return <EnergyControl />;
   if (service === "git-profiles") return <GitProfileSummary org={org} />;
@@ -65,12 +65,12 @@ function SystemStatusCard() {
       <ErrorLine>{error}</ErrorLine>
       {data?.diskTotal ? (
         <p>
-          디스크 여유 {gb(data.diskAvailable ?? 0)} / {gb(data.diskTotal)} GB
+          디스크 여유 {gigabytes(data.diskAvailable ?? 0)} / {gigabytes(data.diskTotal)} GB
         </p>
       ) : null}
       {data?.memoryBytes ? (
         <p>
-          메모리 {gb(data.memoryUsed ?? 0)} / {gb(data.memoryBytes)} GB
+          메모리 {gigabytes(data.memoryUsed ?? 0)} / {gigabytes(data.memoryBytes)} GB
         </p>
       ) : null}
       {data?.batteryPercent != null && <p>배터리 {data.batteryPercent}%</p>}

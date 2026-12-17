@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { type Notice, isTodayUnread, useInbox } from "@/lib/inbox-store";
 import { type NoticeGroup, groupNotices, noticeCardDisplay } from "@/lib/notice-display";
 import { type TalkBucket, talkBucket } from "@/lib/notice-policy";
@@ -128,9 +129,7 @@ export function NoticeChatCard({
     );
   }
   const parsedTimestamp = n.timestamp ? Date.parse(n.timestamp) : Number.NaN;
-  const timeTitle = Number.isFinite(parsedTimestamp)
-    ? new Date(parsedTimestamp).toLocaleString("ko-KR")
-    : undefined;
+  const timeTitle = Number.isFinite(parsedTimestamp) ? formatDateTime(parsedTimestamp) : undefined;
   return (
     <article
       className={`notice-chat-card${grouped ? " is-grouped" : ""}${n.read ? " is-read" : ""}`}

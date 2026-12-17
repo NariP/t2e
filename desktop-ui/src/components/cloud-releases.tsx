@@ -2,6 +2,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { OrganizationName } from "@/lib/orgs";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { call } from "@/lib/workspace";
@@ -326,7 +327,7 @@ export function CloudReleases({
       {queue && (
         <>
           <p className="build-approval-note">
-            {new Date(queue.checkedAt).toLocaleString("ko-KR")} 확인
+            {formatDateTime(queue.checkedAt)} 확인
             {queue.limited ? " · 일부 목록만 표시" : ""}
           </p>
           {service === "oci" && (

@@ -1,5 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { useHostEvent } from "@/lib/host-events";
 import type { Provider } from "@/lib/providers";
 import { useAction } from "@/lib/use-action";
@@ -480,7 +481,7 @@ export function RoutinesPanel({
                   `${items.find((item) => item.id === r.afterRoutine)?.name || "선행 루틴"} · ${({ success: "성공 후", failure: "실패·중단 후", always: "종료 후" } as Record<string, string>)[r.afterStatus || "success"]}`
                 ) : (
                   <>
-                    {new Date(r.nextRun).toLocaleString("ko-KR")} ·{" "}
+                    {formatDateTime(r.nextRun)} ·{" "}
                     {
                       (
                         {

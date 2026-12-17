@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
+import { formatDate } from "@/lib/format";
 import { TAGS, tagLabel } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
@@ -318,8 +319,7 @@ export function RemoteSettings() {
         <article className="tool-card" key={d.id}>
           <strong>{d.name}</strong>
           <p>
-            {devicePermission(d)} · {new Date(d.expires * 1000).toLocaleDateString("ko-KR")}까지 ·
-            사용 시 30일 자동 연장
+            {devicePermission(d)} · {formatDate(d.expires * 1000)}까지 · 사용 시 30일 자동 연장
           </p>
           <p>{deviceScope(d, projects)}</p>
           <Button

@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { OrganizationName } from "@/lib/orgs";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Check, RefreshCw, ShieldCheck, TriangleAlert, X } from "lucide-react";
@@ -55,7 +56,6 @@ type Outcome = {
   error?: string | null;
   auditSaved: boolean;
 };
-const stamp = (value: string) => new Date(value).toLocaleString("ko-KR");
 function ConsoleLink({ build }: { build: Build }) {
   let href: string | undefined;
   optionalSync(() => {
@@ -400,7 +400,7 @@ export function CloudBuildApprovals({
           {queue && !loading && (
             <>
               <p className="build-approval-note">
-                {stamp(queue.checkedAt)} 확인 · {queue.region} · {queue.rows.length}
+                {formatDateTime(queue.checkedAt)} 확인 · {queue.region} · {queue.rows.length}
                 {queue.limited ? "+" : ""}개 대기
               </p>
               {!queue.canApprove && (

@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatBytes, formatDateTime, localDateKey } from "@/lib/format";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "./ui/button";
@@ -54,7 +55,7 @@ function renderPreview(opened: OpenPreview, text: string) {
 }
 
 export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
-  const [date, setDate] = useState(() => new Date().toLocaleDateString("en-CA"));
+  const [date, setDate] = useState(localDateKey);
   const [items, setItems] = useState<Artifact[]>([]);
   const [saved, setSaved] = useState<Preview[]>([]);
   const [opened, setOpened] = useState<OpenPreview | null>(null);
@@ -235,7 +236,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
               <div>
                 <strong>{p.name}</strong>
                 <small>
-                  {p.files.length}개 파일 · {new Date(p.modified * 1000).toLocaleString("ko-KR")}
+                  {p.files.length}개 파일 · {formatDateTime(p.modified * 1000)}
                 </small>
               </div>
               <Button variant="ghost" disabled={busy} onClick={() => void show(p.id)}>
@@ -273,7 +274,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
             <div>
               <strong>{item.name}</strong>
               <small>
-                {item.kind} · {(item.size / 1024).toFixed(0)} KB
+                {item.kind} · {formatBytes(item.size)}
               </small>
             </div>
             {canEdit && (

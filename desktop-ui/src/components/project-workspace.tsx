@@ -6,6 +6,7 @@ import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage } from "@/lib/error-text";
+import { formatTime } from "@/lib/format";
 import { tagLabel, visibleIn } from "@/lib/orgs";
 import { type Provider, providerName } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
@@ -183,7 +184,7 @@ function SettingsHistory({ entries }: { entries: SettingsEntry[] }) {
       {open &&
         withKeys(entries, (s) => JSON.stringify(s)).map(({ key, item: s }) => (
           <p key={key}>
-            {new Date(s.at).toLocaleTimeString("ko-KR")} · {describeSetting(s)}
+            {formatTime(s.at)} · {describeSetting(s)}
           </p>
         ))}
     </details>

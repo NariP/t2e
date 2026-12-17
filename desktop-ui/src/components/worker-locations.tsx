@@ -15,6 +15,7 @@ import {
   workerRun,
 } from "@/features/jobs/worker";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
 import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "./ui/button";
@@ -301,13 +302,13 @@ export function WorkerLocations({ org }: { org: string }) {
             <ul className="worker-results" aria-label="처리 결과">
               {state.results.map((row, index) => (
                 <li key={`${row.id}-${row.at}-${index}`}>
-                  {new Date(row.at * 1000).toLocaleString()} · {row.value}
+                  {formatDateTime(row.at * 1000)} · {row.value}
                 </li>
               ))}
             </ul>
             {state.jobs.map((job) => (
               <div key={job.id} className="worker-row">
-                <span>예약 {new Date(job.due * 1000).toLocaleString()}</span>
+                <span>예약 {formatDateTime(job.due * 1000)}</span>
                 <Button
                   variant="ghost"
                   size="sm"

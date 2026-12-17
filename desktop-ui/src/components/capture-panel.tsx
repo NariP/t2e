@@ -9,6 +9,7 @@ import {
   useCaptureRecords,
 } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import {
   type JournalEntry,
   type JournalPeriod,
@@ -87,7 +88,6 @@ function getTopicOptions(entries: JournalEntry[]) {
     ).map((value) => ({ value, label: value })),
   ];
 }
-
 function ReminderList({
   routines,
   onSelect,
@@ -110,7 +110,7 @@ function ReminderList({
             <strong>{r.name}</strong>
             <span>
               {r.purpose === "reminder" ? "알림" : "작업"} · {r.enabled ? "예약 켜짐" : "예약 꺼짐"}{" "}
-              · {r.afterRoutine ? "선행 작업 완료 후" : new Date(r.nextRun).toLocaleString("ko-KR")}
+              · {r.afterRoutine ? "선행 작업 완료 후" : formatDateTime(r.nextRun)}
             </span>
           </Item>
         ))

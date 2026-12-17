@@ -1,5 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
+import { formatNumber } from "@/lib/format";
 import { useKept } from "@/lib/kept-state";
 import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -92,7 +93,7 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
         <Checkbox checked={humanize} disabled={busy} onChange={(on) => setHumanize(on)}>
           AI 휴머니저 적용
         </Checkbox>
-        <small>{text.length.toLocaleString()} / 5,000</small>
+        <small>{formatNumber(text.length)} / 5,000</small>
       </div>
       <small>선택하면 설치된 humanize-korean 스킬과 룰북을 함께 전달합니다.</small>
       <Button
@@ -124,7 +125,11 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
             복사
           </Button>
           <p className="muted">
-            {result.model} · {result.usage?.totalTokenCount?.toLocaleString() || "—"} tokens
+            {result.model} ·{" "}
+            {result.usage?.totalTokenCount == null
+              ? "—"
+              : formatNumber(result.usage.totalTokenCount)}{" "}
+            tokens
           </p>
         </section>
       )}

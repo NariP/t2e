@@ -1,10 +1,10 @@
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { FileButton } from "@/components/ui/file-button";
+import { formatBytes } from "@/lib/format";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { attempt } from "../attempt";
-import { formatBytes } from "./chat";
 import { readMediaChunk } from "./media-chunk";
 import "./media.css";
 

@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { PERSONAL, isTag } from "@/lib/orgs";
 import { type Provider, providerName } from "@/lib/providers";
 import { type Project, type Session, call, remoteWorkspace } from "@/lib/workspace";
@@ -213,7 +214,7 @@ export function ResumeSessionPicker({
                   {providerName(s.provider, true)} ·{" "}
                   {projects.find((p) => p.id === s.projectId)?.name || "오늘"}
                 </span>
-                <small>{new Date(s.updatedAt).toLocaleString("ko-KR")}</small>
+                <small>{formatDateTime(s.updatedAt)}</small>
               </Item>
             ))
           : page.sessions.map((s) => (
@@ -226,7 +227,7 @@ export function ResumeSessionPicker({
               >
                 <strong>{opening === s.id ? "대화 불러오는 중…" : s.title}</strong>
                 <span>{s.cwd}</span>
-                <small>{new Date(s.updatedAt).toLocaleString("ko-KR")}</small>
+                <small>{formatDateTime(s.updatedAt)}</small>
               </Item>
             ))}
       </div>

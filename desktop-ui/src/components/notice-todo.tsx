@@ -1,5 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
+import { localDateKey } from "@/lib/format";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
 import { OrganizationName } from "@/lib/orgs";
@@ -14,21 +15,17 @@ import { Input, Textarea } from "./ui/input";
 import "./notice-todo.css";
 
 type Todo = { id: string; title: string; date: string; content: string; done: boolean };
-const today = () => {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-};
 export function NoticeTodo({ notice }: { notice: Notice }) {
   const [open, setOpen] = useState(false);
   const { busy, error, run: execute } = useAction("");
   const [saved, setSaved] = useState<Todo | null>(null);
   const [title, setTitle] = useState("");
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(localDateKey);
   const [content, setContent] = useState("");
   async function begin() {
     const display = noticeCardDisplay(notice);
     setTitle((display.action || display.title || notice.title).slice(0, 200));
-    setDate(today());
+    setDate(localDateKey());
     setContent(
       [display.context?.sender, display.context?.location, display.body].filter(Boolean).join("\n"),
     );

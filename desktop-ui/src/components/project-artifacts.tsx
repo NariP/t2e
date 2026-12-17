@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatBytes, localDateKey } from "@/lib/format";
 import { call } from "@/lib/workspace";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { MediaPreviewButton } from "./media-preview";
@@ -29,7 +30,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
       },
     );
   }
-  const [date, setDate] = useState(() => new Date().toLocaleDateString("en-CA"));
+  const [date, setDate] = useState(localDateKey);
   const [items, setItems] = useState<Artifact[]>([]);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<Artifact | null>(null);
@@ -125,7 +126,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
         <article className="tool-card" key={item.path}>
           <strong>{item.name}</strong>
           <p>
-            {item.kind} · {(item.size / 1024).toFixed(0)}KB
+            {item.kind} · {formatBytes(item.size)}
           </p>
           {["image", "video", "audio"].includes(item.kind) && (
             <MediaPreviewButton

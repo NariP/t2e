@@ -24,6 +24,7 @@ import {
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
+import { formatDate } from "@/lib/format";
 import { hidesOrg, setHide, useHide } from "@/lib/hide-mode";
 import {
   ALL,
@@ -645,7 +646,7 @@ function DesktopApp() {
               </Button>
             </div>
             <time className="header-date" data-tauri-drag-region>
-              {new Date().toLocaleDateString("ko-KR", {
+              {formatDate(new Date(), {
                 month: "long",
                 day: "numeric",
                 weekday: "long",
@@ -741,7 +742,7 @@ function DesktopApp() {
                 </div>
                 {page === "home" && (
                   <div className="page-date">
-                    {new Date().toLocaleDateString("ko-KR", {
+                    {formatDate(new Date(), {
                       month: "long",
                       day: "numeric",
                       weekday: "long",

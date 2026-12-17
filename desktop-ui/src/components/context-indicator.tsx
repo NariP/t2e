@@ -1,4 +1,5 @@
 import { cacheRate, contextUsage, isCompacting } from "@/lib/context-usage";
+import { formatNumber } from "@/lib/format";
 import type { Session } from "@/lib/workspace";
 import { ListCollapse } from "lucide-react";
 import { useState } from "react";
@@ -91,9 +92,9 @@ export function buildContextSummary(usage: unknown): ContextUsageSummary {
 
 function usageLine({ totalUsed, limit }: ContextUsageSummary) {
   if (totalUsed === null) return "실행기 토큰 보고 대기 중";
-  const used = totalUsed.toLocaleString("ko-KR");
+  const used = formatNumber(totalUsed);
   if (limit === null) return `${used} 토큰`;
-  return `${used} / ${limit.toLocaleString("ko-KR")} 토큰`;
+  return `${used} / ${formatNumber(limit)} 토큰`;
 }
 
 function remainingLabel(percent: number | null) {
@@ -137,7 +138,7 @@ export function ContextUsagePanel({ session }: { session?: Session }) {
 
       <div className="context-usage-compaction">
         <div className="context-usage-compaction-row">
-          <span>자동 압축 기준 · {summary.compactionBoundary.toLocaleString("ko-KR")} 토큰</span>
+          <span>자동 압축 기준 · {formatNumber(summary.compactionBoundary)} 토큰</span>
           <span>{compactionLabel(summary)}</span>
         </div>
         <div className="context-usage-track" aria-hidden="true">
@@ -157,7 +158,7 @@ export function ContextUsagePanel({ session }: { session?: Session }) {
                 className="context-usage-bar-segment"
                 data-segment={seg.key}
                 style={{ width: `${seg.percent}%` }}
-                title={`${seg.label} · ${seg.tokens.toLocaleString("ko-KR")} 토큰 (${seg.percent}%)`}
+                title={`${seg.label} · ${formatNumber(seg.tokens)} 토큰 (${seg.percent}%)`}
               />
             ))}
           </div>
@@ -170,7 +171,7 @@ export function ContextUsagePanel({ session }: { session?: Session }) {
                   <small>{seg.hint}</small>
                 </span>
                 <span className="context-usage-value">
-                  {seg.tokens.toLocaleString("ko-KR")} · {seg.percent}%
+                  {formatNumber(seg.tokens)} · {seg.percent}%
                 </span>
               </li>
             ))}

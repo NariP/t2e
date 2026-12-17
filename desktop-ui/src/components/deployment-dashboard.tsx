@@ -4,6 +4,7 @@ import { useSession, useSyncedProjects } from "@/lib/bots";
 import { isDeploymentActivity } from "@/lib/deployment-activity";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage, optionalSync } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { organizationName, useOrganizations } from "@/lib/orgs";
 import { signals } from "@/lib/signals";
 import { useNow } from "@/lib/use-now";
@@ -101,7 +102,7 @@ const states: Record<string, string> = {
 };
 const when = (at: string | null) =>
   at
-    ? new Date(at).toLocaleString("ko-KR", {
+    ? formatDateTime(at, {
         month: "numeric",
         day: "numeric",
         hour: "2-digit",

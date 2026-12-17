@@ -9,6 +9,7 @@ import {
   useBots,
 } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
+import { formatNumber } from "@/lib/format";
 import { useInbox } from "@/lib/inbox-store";
 import { OrganizationName } from "@/lib/orgs";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
@@ -498,7 +499,7 @@ export function BotSettings({
             <legend>
               기억 4칸
               <small className={memoryChars > 8000 ? "is-over" : ""}>
-                {memoryChars.toLocaleString()} / 8,000자
+                {formatNumber(memoryChars)} / 8,000자
               </small>
             </legend>
             {visibleSoulNotice && (
