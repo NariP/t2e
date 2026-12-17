@@ -1,0 +1,300 @@
+[
+  {
+    "origins": [
+      "https://api.minimax.io"
+    ],
+    "paths": {
+      "health": "/v1/models",
+      "image": "/v1/image_generation",
+      "video": "/v2/video_generation",
+      "status": "/v2/query/video_generation"
+    },
+    "engine": {
+      "adapter": "http",
+      "paid": true,
+      "makes": {
+        "image": {
+          "models": [
+            "image-01"
+          ],
+          "references": 1,
+          "body": {
+            "model": "{{model}}",
+            "prompt": "{{prompt}}",
+            "aspect_ratio": "{{ratio}}",
+            "response_format": "url",
+            "n": 1,
+            "subject_reference": [
+              {
+                "$references": {
+                  "type": "character",
+                  "image_file": "{{url}}"
+                }
+              }
+            ]
+          }
+        },
+        "video": {
+          "models": [
+            "MiniMax-H3"
+          ],
+          "resolutions": [
+            "768P",
+            "2K"
+          ],
+          "duration": {
+            "min": 4,
+            "max": 15
+          },
+          "references": 3,
+          "taskAt": "/task_id",
+          "body": {
+            "model": "{{model}}",
+            "content": [
+              {
+                "type": "text",
+                "text": "{{prompt}}"
+              },
+              {
+                "$references": {
+                  "type": "{{kind}}_url",
+                  "{{kind}}_url": {
+                    "url": "{{url}}"
+                  },
+                  "role": "reference_{{kind}}"
+                }
+              }
+            ],
+            "duration": "{{duration}}",
+            "resolution": "{{resolution}}",
+            "ratio": "{{ratio}}"
+          }
+        }
+      },
+      "health": {
+        "expect": {
+          "at": "/data",
+          "is": "array"
+        }
+      },
+      "rejects": [
+        {
+          "at": "/base_resp/status_code",
+          "is": "nonZero"
+        },
+        {
+          "at": "/error",
+          "is": "object"
+        }
+      ],
+      "statusAt": [
+        "/task/status",
+        "/status"
+      ],
+      "resultsAt": [
+        "/data/image_urls/*",
+        "/choices/*/url",
+        "/task/content/url",
+        "/content/video_url"
+      ]
+    }
+  },
+  {
+    "origins": [
+      "https://api.mureka.ai"
+    ],
+    "paths": {
+      "health": "/v1/account/billing",
+      "music": "/v1/song/easy-generate",
+      "status": "/v1/song/query"
+    },
+    "engine": {
+      "adapter": "http",
+      "paid": true,
+      "makes": {
+        "music": {
+          "models": [
+            "auto"
+          ],
+          "references": 0,
+          "taskAt": "/id",
+          "body": {
+            "model": "{{model}}",
+            "prompt": "{{prompt}}",
+            "n": 1
+          }
+        }
+      },
+      "health": {
+        "expect": {
+          "at": "/balance",
+          "is": "number"
+        }
+      },
+      "rejects": [
+        {
+          "at": "/error",
+          "is": "object"
+        }
+      ],
+      "statusAt": [
+        "/status"
+      ],
+      "resultsAt": [
+        "/choices/*/url"
+      ]
+    }
+  },
+  {
+    "origins": [
+      "https://ark.cn-beijing.volces.com"
+    ],
+    "paths": {
+      "health": "/api/v3/contents/generations/tasks",
+      "video": "/api/v3/contents/generations/tasks",
+      "status": "/api/v3/contents/generations/tasks"
+    },
+    "engine": {
+      "adapter": "http",
+      "paid": true,
+      "makes": {
+        "video": {
+          "models": [
+            "doubao-seedance-2-0-260128"
+          ],
+          "resolutions": [
+            "720p",
+            "480p"
+          ],
+          "duration": {
+            "min": 4,
+            "max": 15
+          },
+          "references": 3,
+          "taskAt": "/id",
+          "body": {
+            "model": "{{model}}",
+            "content": [
+              {
+                "type": "text",
+                "text": "{{prompt}}"
+              },
+              {
+                "$references": {
+                  "type": "{{kind}}_url",
+                  "{{kind}}_url": {
+                    "url": "{{url}}"
+                  },
+                  "role": "reference_{{kind}}"
+                }
+              }
+            ],
+            "duration": "{{duration}}",
+            "resolution": "{{resolution}}",
+            "ratio": "{{ratio}}"
+          }
+        }
+      },
+      "health": {
+        "query": {
+          "page_size": "1"
+        },
+        "expect": {
+          "at": "/items",
+          "is": "array"
+        }
+      },
+      "rejects": [
+        {
+          "at": "/error",
+          "is": "object"
+        }
+      ],
+      "statusAt": [
+        "/task/status",
+        "/status"
+      ],
+      "resultsAt": [
+        "/task/content/url",
+        "/content/video_url",
+        "/content/url"
+      ]
+    }
+  },
+  {
+    "origins": [
+      "https://ark.ap-southeast.bytepluses.com"
+    ],
+    "paths": {
+      "health": "/api/v3/contents/generations/tasks",
+      "video": "/api/v3/contents/generations/tasks",
+      "status": "/api/v3/contents/generations/tasks"
+    },
+    "engine": {
+      "adapter": "http",
+      "paid": true,
+      "makes": {
+        "video": {
+          "models": [
+            "seedance-2-0"
+          ],
+          "resolutions": [
+            "720p",
+            "480p"
+          ],
+          "duration": {
+            "min": 4,
+            "max": 15
+          },
+          "references": 3,
+          "taskAt": "/id",
+          "body": {
+            "model": "{{model}}",
+            "content": [
+              {
+                "type": "text",
+                "text": "{{prompt}}"
+              },
+              {
+                "$references": {
+                  "type": "{{kind}}_url",
+                  "{{kind}}_url": {
+                    "url": "{{url}}"
+                  },
+                  "role": "reference_{{kind}}"
+                }
+              }
+            ],
+            "duration": "{{duration}}",
+            "resolution": "{{resolution}}",
+            "ratio": "{{ratio}}"
+          }
+        }
+      },
+      "health": {
+        "query": {
+          "page_size": "1"
+        },
+        "expect": {
+          "at": "/items",
+          "is": "array"
+        }
+      },
+      "rejects": [
+        {
+          "at": "/error",
+          "is": "object"
+        }
+      ],
+      "statusAt": [
+        "/task/status",
+        "/status"
+      ],
+      "resultsAt": [
+        "/task/content/url",
+        "/content/video_url",
+        "/content/url"
+      ]
+    }
+  }
+]

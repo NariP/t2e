@@ -1,11 +1,12 @@
 use super::{error, organization, Context, Result, Scope};
-use crate::artifacts::manifest::{Bundle, Content};
+use crate::artifacts::manifest::{Bundle, Content, Provider};
 use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connector_drafts(id TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,project TEXT,bundle TEXT NOT NULL,template TEXT,region TEXT,hint TEXT,state TEXT NOT NULL DEFAULT 'draft',artifact TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()))";
+const EXAMPLES: &str = include_str!("../../../declarations/generation-examples.json");
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connector_draft_targets(draft TEXT PRIMARY KEY,connector TEXT NOT NULL,revision INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS connector_drafts(id TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,project TEXT,bundle TEXT NOT NULL,template TEXT,region TEXT,hint TEXT,state TEXT NOT NULL DEFAULT 'draft',artifact TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()))";
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let folder = crate::artifacts::templates::folder().ok();
@@ -18,6 +19,11 @@ pub(super) fn call_with(
     args: &Value,
     templates: Option<&Path>,
 ) -> Result<Value> {
+    if let Some(name) = args["example"].as_str() {
+        let examples: Value = serde_json::from_str(EXAMPLES).map_err(error)?;
+        let found = examples.get(name).ok_or("example is http or workflow.")?;
+        return Ok(json!({"manifest": found}));
+    }
     if args.get("template").is_none() && args.get("manifest").is_none() {
         let folder = templates.ok_or("Connector templates are unavailable.")?;
         let listed = crate::artifacts::templates::list(folder)?;
@@ -66,9 +72,22 @@ pub(super) fn call_with(
         }
         _ => return Err("Give either template (with optional region) or manifest.".into()),
     };
-    let Content::Connector { actions, .. } = &bundle.manifest.content else {
+    let Content::Connector {
+        actions, provider, ..
+    } = &bundle.manifest.content
+    else {
         return Err("A connector draft must declare a connector.".into());
     };
+    let project = project.filter(|_| *provider != Some(Provider::Generation));
+    let target = args["connectorId"]
+        .as_str()
+        .map(|id| current(ctx.root, id, &org, project.as_deref()))
+        .transpose()?;
+    if let Some(item) = &target {
+        if item["bundle"]["manifest"]["packageId"] != bundle.manifest.package_id.as_str() {
+            return Err("Keep the package id of the connector you are changing.".into());
+        }
+    }
     let summary: Vec<Value> = actions
         .iter()
         .map(|a| json!({"id": a.id, "title": a.title, "operation": a.operation}))
@@ -90,6 +109,14 @@ pub(super) fn call_with(
             ],
         )
         .map_err(error)?;
+    if let Some(item) = &target {
+        ctx.db
+            .execute(
+                "INSERT INTO connector_draft_targets(draft,connector,revision) VALUES(?,?,?)",
+                params![id, item["id"].as_str(), item["revision"].as_i64()],
+            )
+            .map_err(error)?;
+    }
     Ok(json!({
         "draft": {"id": id, "name": bundle.manifest.name, "actions": summary},
         "show": format!("```t2e-connector-draft\n{}\n```", json!({"id": id})),
@@ -97,7 +124,16 @@ pub(super) fn call_with(
     }))
 }
 
+fn current(root: &Path, id: &str, org: &str, project: Option<&str>) -> Result<Value> {
+    crate::artifacts::handle(
+        root,
+        json!({"op":"get","id":id,"context":{"organization":org,"project":project}}),
+    )
+    .map_err(|_| "Choose a connector of this organization to change.".into())
+}
+
 struct Draft {
+    target: Option<(String, i64)>,
     org: String,
     project: Option<String>,
     bundle: Bundle,
@@ -131,7 +167,16 @@ fn load(db: &Connection, id: &str) -> Result<Draft> {
         .map_err(error)?;
     let (org, project, bundle, template, region, hint, state, artifact) =
         row.ok_or("Connector draft not found.")?;
+    let target = db
+        .query_row(
+            "SELECT connector,revision FROM connector_draft_targets WHERE draft=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(error)?;
     Ok(Draft {
+        target,
         org,
         project,
         bundle: serde_json::from_str(&bundle).map_err(error)?,
@@ -164,21 +209,35 @@ fn accounts(root: &Path, org: &str) -> Result<Vec<Value>> {
 }
 
 fn view(root: &Path, id: &str, draft: &Draft) -> Result<Value> {
-    let requires_auth = matches!(
-        &draft.bundle.manifest.content,
-        Content::Connector {
-            requires_auth: true,
-            ..
-        }
-    );
+    let Content::Connector {
+        base_url,
+        requires_auth,
+        engine,
+        ..
+    } = &draft.bundle.manifest.content
+    else {
+        return Err("A connector draft must declare a connector.".into());
+    };
     let mut out = json!({
         "id": id,
         "bundle": draft.bundle,
         "requiresAuth": requires_auth,
+        "origin": base_url,
         "accounts": accounts(root, &draft.org)?,
         "state": draft.state,
         "context": {"organization": draft.org, "project": draft.project},
     });
+    if let Some(engine) = engine {
+        out["engine"] = engine.choices();
+        out["engine"]["workflow"] = json!(engine.workflow.is_some());
+    }
+    if let Some((connector, _)) = &draft.target {
+        let before = current(root, connector, &draft.org, draft.project.as_deref())?;
+        out["changes"] = json!({
+            "name": before["bundle"]["manifest"]["name"],
+            "origin": before["bundle"]["manifest"]["baseUrl"],
+        });
+    }
     for (key, value) in [
         ("template", &draft.template),
         ("region", &draft.region),
@@ -274,9 +333,17 @@ pub fn decide(
             return Err("Choose an account available in this organization.".into());
         }
     }
+    let context = json!({"organization": draft.org, "project": draft.project});
     let created = crate::artifacts::handle(
         root,
-        json!({"op": "create", "requestId": id, "bundle": draft.bundle, "context": {"organization": draft.org, "project": draft.project}}),
+        match &draft.target {
+            Some((connector, revision)) => {
+                json!({"op":"edit","id":connector,"revision":revision,"bundle":draft.bundle,"context":context})
+            }
+            None => {
+                json!({"op": "create", "requestId": id, "bundle": draft.bundle, "context": context})
+            }
+        },
     )?;
     let artifact = created["id"]
         .as_str()

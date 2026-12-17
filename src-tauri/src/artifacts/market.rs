@@ -210,6 +210,7 @@ pub async fn artifact_market(request: Market) -> Result<Value, String> {
                     &HttpAction {
                         auth: Default::default(),
                         response: Default::default(),
+                        own_server: false,
                         oracle_cli: false,
                         public_no_credentials: true,
                         url: url.clone(),

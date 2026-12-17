@@ -378,6 +378,7 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
     let base = super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
+        own_server: false,
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://www.googleapis.com").unwrap(),
@@ -443,6 +444,7 @@ fn gmail_base() -> super::execution::HttpAction {
     super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
+        own_server: false,
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://www.googleapis.com").unwrap(),
@@ -736,6 +738,7 @@ fn comment_plan() -> super::execution::HttpAction {
     super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
+        own_server: false,
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://example.invalid").unwrap(),

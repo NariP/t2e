@@ -1,20 +1,19 @@
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/error-text";
 import { useHostEvent } from "@/lib/host-events";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
-import type { Artifact, Manifest } from "../artifacts/author";
+import type { Artifact } from "../artifacts/author";
 import { type Catalog, library, recommendedList, reviewedPackage } from "../artifacts/client";
 import { attempt } from "../attempt";
 import { ConnectorKeySettings } from "../organizations/ConnectorKeySettings";
 import { selectConnectorKey } from "../organizations/connector-keys";
 import { useDirectory } from "../organizations/store";
-import type { Asset } from "../storage/WorkspaceMedia";
+import { Composer } from "./Composer";
 import type { Library } from "./Studio";
+import type { Engine, Request } from "./engine";
 
 const generationIds = new Set([
   "1cdf423b-5ff3-5006-92e7-fd1871cc814c",
@@ -22,7 +21,6 @@ const generationIds = new Set([
   "adf954f0-d67e-55db-b81c-e6b3b78ea021",
   "dff52e9d-7c8a-572b-9217-c4beb8cea3cf",
 ]);
-const miniMaxOrigin = "https://api.minimax.io";
 type Job = {
   id: string;
   thread: string;
@@ -32,25 +30,9 @@ type Job = {
   error: string;
   due: number;
 };
-type Request = {
-  thread: string;
-  organization: string;
-  connector: string;
-  revision: number;
-  account: string;
-  model: string;
-  kind: string;
-  prompt: string;
-  references: { digest: string; name: string }[];
-  schedule: number;
-  duration: number;
-  ratio: string;
-  resolution: string;
-};
-type Review = { id: string; service: string; input: Request };
+type Review = { id: string; service: string; input: Request; asksFirst: boolean };
 const act = <T,>(request: Record<string, unknown>) => invoke<T>("creative_action", { request });
 type Props = { org: string; ko: boolean; threads: Library["threads"] };
-const today = () => Math.floor(Date.now() / 1000);
 export function Generation(props: Props) {
   return <OrganizationGeneration key={props.org} {...props} />;
 }
@@ -58,6 +40,7 @@ function OrganizationGeneration({ org, ko, threads }: Props) {
   const t = (en: string, kr: string) => (ko ? kr : en);
   const [missing, setMissing] = useState<Catalog["packages"]>([]);
   const [sources, setSources] = useState<Artifact[]>([]);
+  const [engines, setEngines] = useState<Engine[]>([]);
   const [connector, choose] = useState("");
   const [thread, selectThread] = useState("");
   const [verification, verified] = useState<{ source: string; account: string } | null>(null);
@@ -69,13 +52,15 @@ function OrganizationGeneration({ org, ko, threads }: Props) {
   const item = sources.find((r) => r.id === connector) ?? sources[0];
   const conversation = threads.find((r) => r.id === thread) ?? threads[0];
   const load = useCallback(async () => {
-    const [items, history, catalog] = await Promise.all([
+    const [items, history, catalog, available] = await Promise.all([
       library.list({ organization: org }),
       act<Job[]>({ op: "history", organization: org }),
       recommendedList(),
+      act<Engine[]>({ op: "engines", organization: org }),
     ]);
     const connectors = items.filter((r) => r.bundle.manifest.provider === "generation");
     setSources(connectors);
+    setEngines(available);
     const installed = new Set(connectors.map((r) => r.bundle.manifest.packageId));
     setMissing(
       catalog.packages.filter(
@@ -100,6 +85,13 @@ function OrganizationGeneration({ org, ko, threads }: Props) {
     );
   }
   const origin = item?.bundle.manifest.baseUrl;
+  const engine = engines.find((e) => e.connector === item?.id);
+  async function savedAccount(id: string, at: string, message: string) {
+    if (!engine?.requiresAuth) return "";
+    const key = await selectConnectorKey(id, org, at, true);
+    if (key.kind !== "ready") throw Error(message);
+    return key.id;
+  }
   const accountName = (id: string) => directory?.accounts.find((a) => a.id === id)?.label ?? id;
   return (
     <section className="flex flex-col items-start justify-items-start gap-3">
@@ -132,26 +124,28 @@ function OrganizationGeneration({ org, ko, threads }: Props) {
               options={sources.map((r) => ({ value: r.id, label: r.bundle.manifest.name }))}
             />
           </Label>
-          <ConnectorKeySettings
-            key={item.id}
-            connectorId={item.id}
-            organization={org}
-            origin={origin}
-          />
+          {engine?.requiresAuth && (
+            <ConnectorKeySettings
+              key={item.id}
+              connectorId={item.id}
+              organization={org}
+              origin={origin}
+            />
+          )}
           <Button
             variant="outline"
             disabled={blocked}
             onClick={() =>
               void perform(async () => {
                 verified(null);
-                const key = await selectConnectorKey(item.id, org, origin, true);
-                if (key.kind !== "ready")
-                  throw Error(
-                    t(
-                      "Select the saved connector account first.",
-                      "먼저 커넥터에 저장된 계정을 선택하세요.",
-                    ),
-                  );
+                const account = await savedAccount(
+                  item.id,
+                  origin,
+                  t(
+                    "Select the saved connector account first.",
+                    "먼저 커넥터에 저장된 계정을 선택하세요.",
+                  ),
+                );
                 const result = await invoke<{ verified: boolean }>("run_artifact_action", {
                   call: {
                     id: item.id,
@@ -161,12 +155,12 @@ function OrganizationGeneration({ org, ko, threads }: Props) {
                     context: { organization: org },
                     mode: "ask",
                     confirmed: true,
-                    account: key.id,
+                    account: account || null,
                   },
                 });
                 if (!result.verified)
                   throw Error(t("Connection could not be verified.", "연결을 확인할 수 없어요."));
-                verified({ source: item.id, account: key.id });
+                verified({ source: item.id, account });
               })
             }
           >
@@ -174,7 +168,9 @@ function OrganizationGeneration({ org, ko, threads }: Props) {
           </Button>
           {verification?.source === item.id && (
             <output className="text-[13px] text-muted-foreground">
-              {t("Verified", "확인됨")} · {accountName(verification.account)}
+              {[t("Verified", "확인됨"), accountName(verification.account)]
+                .filter(Boolean)
+                .join(" · ")}
             </output>
           )}
           <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
@@ -187,25 +183,25 @@ function OrganizationGeneration({ org, ko, threads }: Props) {
               options={threads.map((r) => ({ value: r.id, label: `${r.space} · ${r.title}` }))}
             />
           </Label>
-          {conversation && !draft && (
+          {conversation && engine && !draft && (
             <Composer
               key={item.id + conversation.id}
               ko={ko}
-              item={item}
+              engine={engine}
               thread={conversation.id}
               org={org}
               busy={blocked}
               submit={(r) =>
                 void perform(async () => {
-                  const key = await selectConnectorKey(item.id, org, origin, true);
-                  if (key.kind !== "ready")
-                    throw Error(
-                      t(
-                        "Choose a saved account in Connector credentials first.",
-                        "커넥터 자격 설정에서 사용할 계정을 선택하세요.",
-                      ),
-                    );
-                  review(await act<Review>({ op: "review", input: { ...r, account: key.id } }));
+                  const account = await savedAccount(
+                    item.id,
+                    origin,
+                    t(
+                      "Choose a saved account in Connector credentials first.",
+                      "커넥터 자격 설정에서 사용할 계정을 선택하세요.",
+                    ),
+                  );
+                  review(await act<Review>({ op: "review", input: { ...r, account } }));
                 })
               }
             />
@@ -223,10 +219,14 @@ function OrganizationGeneration({ org, ko, threads }: Props) {
       {draft && (
         <section aria-label={t("Generation review", "생성 검토")}>
           <h4 className="text-sm font-semibold">
-            {t("Review paid generation", "생성 과금 요청 검토")}
+            {draft.asksFirst
+              ? t("Review paid generation", "생성 과금 요청 검토")
+              : t("Review generation", "생성 요청 검토")}
           </h4>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {draft.service} · {accountName(draft.input.account)} · {draft.input.model}
+            {[draft.service, accountName(draft.input.account), draft.input.model]
+              .filter(Boolean)
+              .join(" · ")}
           </p>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
             {threads.find((v) => v.id === draft.input.thread)?.title} ·{" "}
@@ -320,175 +320,5 @@ function OrganizationGeneration({ org, ko, threads }: Props) {
         </section>
       )}
     </section>
-  );
-}
-type FormProps = {
-  org: string;
-  thread: string;
-  item: Artifact;
-  ko: boolean;
-  busy: boolean;
-  submit: (r: Omit<Request, "account">) => void;
-};
-function defaultModel(kind: string, baseUrl: Manifest["baseUrl"]) {
-  if (kind === "audio") return "auto";
-  if (kind === "image") return "image-01";
-  if (baseUrl === miniMaxOrigin) return "MiniMax-H3";
-  if (baseUrl === "https://ark.ap-southeast.bytepluses.com") return "seedance-2-0";
-  return "doubao-seedance-2-0-260128";
-}
-function Composer({ org, thread, item, ko, busy, submit }: FormProps) {
-  const t = (en: string, kr: string) => (ko ? kr : en);
-  const m = item.bundle.manifest;
-  const kinds = (m.actions ?? [])
-    .filter((v) => v.operation === "create")
-    .map((v) => (v.id === "music" ? "audio" : v.id));
-  const [kind, select] = useState(kinds[0] ?? "");
-  const [model, changeModel] = useState(defaultModel(kinds[0] ?? "", m.baseUrl));
-  const [prompt, setPrompt] = useState("");
-  const [ratio, setRatio] = useState("1:1");
-  const [duration, setDuration] = useState(6);
-  const resolutions: [string, string] =
-    m.baseUrl === miniMaxOrigin ? ["768P", "2K"] : ["720p", "480p"];
-  const [resolution, setResolution] = useState(resolutions[0]);
-  const [schedule, setTime] = useState("");
-  const [files, setFiles] = useState<Asset[]>([]);
-  const [refs, setRefs] = useState<Asset[]>([]);
-  const [error, fail] = useState("");
-  useEffect(() => {
-    let active = true;
-    void invoke<Asset[]>("media_list", { thread })
-      .then((v) => {
-        if (active) setFiles(v);
-      })
-      .catch((e) => {
-        if (active) fail(String(e));
-      });
-    return () => {
-      active = false;
-    };
-  }, [thread]);
-  return (
-    <form
-      className="flex flex-col items-start gap-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit({
-          organization: org,
-          thread,
-          connector: item.id,
-          revision: item.revision,
-          kind,
-          model,
-          prompt,
-          ratio,
-          duration,
-          resolution,
-          schedule: schedule ? Math.floor(new Date(schedule).getTime() / 1000) : today(),
-          references: refs.map(({ name, digest }) => ({ name, digest })),
-        });
-      }}
-    >
-      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-        {t("Media type", "생성 유형")}
-        <Select
-          label={t("Media type", "생성 유형")}
-          value={kind}
-          onValueChange={(k) => {
-            select(k);
-            changeModel(defaultModel(k, m.baseUrl));
-            setRefs([]);
-          }}
-          options={kinds.map((v) => ({ value: v, label: v }))}
-        />
-      </Label>
-      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-        {t("Model", "모델")}
-        <Input
-          value={model}
-          required
-          maxLength={120}
-          onChange={(e) => changeModel(e.currentTarget.value)}
-        />
-      </Label>
-      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-        {t("Generation prompt", "생성 프롬프트")}
-        <Textarea
-          maxLength={3000}
-          required
-          value={prompt}
-          onChange={(e) => setPrompt(e.currentTarget.value)}
-        />
-      </Label>
-      {kind !== "audio" && (
-        <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-          {t("Aspect ratio", "화면 비율")}
-          <Select
-            label={t("Aspect ratio", "화면 비율")}
-            value={ratio}
-            onValueChange={setRatio}
-            options={["1:1", "16:9", "9:16", "4:3", "3:4"].map((v) => ({ value: v, label: v }))}
-          />
-        </Label>
-      )}
-      {kind === "video" && (
-        <>
-          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-            {t("Duration (seconds)", "영상 길이(초)")}
-            <Input
-              type="number"
-              min={4}
-              max={15}
-              value={duration}
-              onChange={(e) => setDuration(e.currentTarget.valueAsNumber)}
-            />
-          </Label>
-          <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-            {t("Resolution", "해상도")}
-            <Select
-              label={t("Resolution", "해상도")}
-              value={resolution}
-              onValueChange={setResolution}
-              options={resolutions.map((v) => ({ value: v, label: v }))}
-            />
-          </Label>
-        </>
-      )}
-      {kind !== "audio" &&
-        files
-          .filter((f) =>
-            (kind === "image" ? /\.(png|jpe?g|webp)$/iu : /\.(png|jpe?g|webp|mp4|mp3|wav)$/iu).test(
-              f.name,
-            ),
-          )
-          .map((file) => (
-            <Checkbox
-              key={file.digest + file.name}
-              checked={refs.includes(file)}
-              disabled={!refs.includes(file) && refs.length >= (kind === "image" ? 1 : 3)}
-              onChange={(checked) =>
-                setRefs(checked ? [...refs, file] : refs.filter((v) => v !== file))
-              }
-            >
-              {t("Reference", "참조")} · {file.name}
-            </Checkbox>
-          ))}
-      <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-        {t("Schedule generation", "생성 예약")}
-        <Input
-          type="datetime-local"
-          value={schedule}
-          onChange={(e) => setTime(e.currentTarget.value)}
-        />
-      </Label>
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
-      <Button type="submit" disabled={busy || !prompt.trim()}>
-        {t("Review generation", "생성 요청 검토")}
-      </Button>
-    </form>
   );
 }

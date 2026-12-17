@@ -17,6 +17,7 @@ pub fn request(
     let call = HttpAction {
         auth: Default::default(),
         response: Default::default(),
+        own_server: false,
         oracle_cli: false,
         public_no_credentials: true,
         url: url::Url::parse(address).map_err(|e| e.to_string())?,

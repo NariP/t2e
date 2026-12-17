@@ -1,71 +1,86 @@
 use super::{
+    engine::{self, Adapter, Engine, Make, REFERENCES},
     execution::HttpAction,
-    manifest::{identifier, Action, Operation},
+    manifest::identifier,
+    workflow,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 type Result<T> = std::result::Result<T, String>;
-struct GenerateInput<'a> {
-    id: &'a str,
-    model: &'a str,
-    prompt: &'a str,
-    ratio: &'a str,
-    body: &'a Value,
-    refs: &'a [Value],
-    content: Vec<Value>,
-    subject: Vec<Value>,
+
+const UNSUPPORTED: &str = "Unsupported generation or reference selection";
+const FIELDS: [&str; 6] = ["model", "prompt", "ratio", "duration", "resolution", "seed"];
+const REFERENCE_FIELDS: [&str; 3] = ["url", "kind", "mime"];
+
+fn holes(text: &str) -> Vec<&str> {
+    text.split("{{")
+        .skip(1)
+        .filter_map(|part| part.split_once("}}").map(|(name, _)| name))
+        .collect()
 }
-impl GenerateInput<'_> {
-    fn duration(&self, allowed: std::ops::RangeInclusive<i64>) -> Result<i64> {
-        self.body["duration"]
-            .as_i64()
-            .filter(|n| allowed.contains(n))
-            .ok_or_else(|| "Select 4–15 seconds".into())
+fn check_fields(value: &Value, fields: &[&str], depth: usize) -> bool {
+    let fits = |text: &str, whole: bool| {
+        let found = holes(text);
+        found.iter().all(|name| fields.contains(name))
+            && (whole && found.len() == 1 && text == format!("{{{{{}}}}}", found[0])
+                || found.iter().all(|name| *name == "kind"))
+    };
+    depth < 24
+        && match value {
+            Value::String(text) => fits(text, true),
+            Value::Array(items) => items.iter().all(|item| match references(item) {
+                Some(template) => {
+                    !fields.contains(&"url") && check_fields(template, &REFERENCE_FIELDS, depth + 1)
+                }
+                None => check_fields(item, fields, depth + 1),
+            }),
+            Value::Object(map) => {
+                !map.contains_key("$references")
+                    && map.iter().all(|(key, item)| {
+                        fits(key, false) && check_fields(item, fields, depth + 1)
+                    })
+            }
+            _ => true,
+        }
+}
+fn references(item: &Value) -> Option<&Value> {
+    item.as_object()
+        .filter(|map| map.len() == 1)
+        .and_then(|map| map.get("$references"))
+}
+pub(super) fn check_template(body: &Value) -> Result<()> {
+    if check_fields(body, &FIELDS, 0) && body.to_string().len() <= 64_000 {
+        Ok(())
+    } else {
+        Err("A request template can only use the declared fields".into())
     }
-    fn resolution(&self, allowed: &[&str]) -> Result<String> {
-        self.body["resolution"]
-            .as_str()
-            .filter(|s| allowed.contains(s))
-            .map(str::to_owned)
-            .ok_or_else(|| "Select a supported resolution".into())
+}
+fn fill(template: &Value, fields: &Map<String, Value>, refs: &[Map<String, Value>]) -> Value {
+    let text = |text: &str| {
+        let mut out = text.to_owned();
+        if let Some(kind) = fields.get("kind").and_then(Value::as_str) {
+            out = out.replace("{{kind}}", kind);
+        }
+        out
+    };
+    match template {
+        Value::String(raw) => raw
+            .strip_prefix("{{")
+            .and_then(|rest| rest.strip_suffix("}}"))
+            .and_then(|name| fields.get(name).cloned())
+            .unwrap_or_else(|| json!(text(raw))),
+        Value::Array(items) => items
+            .iter()
+            .flat_map(|item| match references(item) {
+                Some(template) => refs.iter().map(|r| fill(template, r, &[])).collect(),
+                None => vec![fill(item, fields, refs)],
+            })
+            .collect(),
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, value)| (text(key), fill(value, fields, refs)))
+            .collect(),
+        other => other.clone(),
     }
-}
-struct Vendor {
-    origin: &'static str,
-    paths: &'static [(&'static str, &'static str)],
-    health_query: Option<(&'static str, &'static str)>,
-    healthy: fn(&Value) -> bool,
-    resolutions: &'static [&'static str],
-    check_error: fn(&Value) -> Result<()>,
-    build_request: fn(&GenerateInput<'_>, &Vendor) -> Result<Value>,
-    extract_status: fn(&Value) -> Option<&str>,
-    extract_urls: fn(&Value) -> Vec<String>,
-    extract_task_id: fn(&Value) -> Option<String>,
-}
-const TASKS: &str = "/api/v3/contents/generations/tasks";
-const SEEDANCE_PATHS: &[(&str, &str)] = &[("health", TASKS), ("video", TASKS), ("status", TASKS)];
-fn standard_error(raw: &Value) -> Result<()> {
-    if raw["error"].is_object() {
-        return Err("The generation service rejected this request".into());
-    }
-    Ok(())
-}
-fn minimax_error(raw: &Value) -> Result<()> {
-    if raw
-        .pointer("/base_resp/status_code")
-        .and_then(Value::as_i64)
-        .is_some_and(|n| n != 0)
-    {
-        return Err("The generation service rejected this request".into());
-    }
-    standard_error(raw)
-}
-fn task_or_root_status(raw: &Value) -> Option<&str> {
-    raw.pointer("/task/status")
-        .or_else(|| raw.get("status"))
-        .and_then(Value::as_str)
-}
-fn root_status(raw: &Value) -> Option<&str> {
-    raw.get("status").and_then(Value::as_str)
 }
 fn value_id(v: &Value) -> Option<String> {
     v.as_str()
@@ -73,178 +88,45 @@ fn value_id(v: &Value) -> Option<String> {
         .or_else(|| v.as_u64().map(|n| n.to_string()))
         .filter(|s| identifier(s))
 }
-fn minimax_task_id(raw: &Value) -> Option<String> {
-    raw.get("task_id").and_then(value_id)
-}
-fn id_task_id(raw: &Value) -> Option<String> {
-    raw.get("id").and_then(value_id)
-}
-fn minimax_urls(raw: &Value) -> Vec<String> {
-    let mut list = Vec::new();
-    if let Some(v) = raw.pointer("/data/image_urls").and_then(Value::as_array) {
-        list.extend(v.iter().filter_map(Value::as_str).map(str::to_owned));
+fn check_error(engine: &Engine, raw: &Value) -> Result<()> {
+    if engine.rejects.iter().any(|rule| rule.holds(raw)) {
+        return Err("The generation service rejected this request".into());
     }
-    if let Some(v) = raw["choices"].as_array() {
-        list.extend(
-            v.iter()
-                .filter_map(|v| v["url"].as_str())
-                .map(str::to_owned),
-        );
-    }
-    for p in ["/task/content/url", "/content/video_url"] {
-        if let Some(v) = raw.pointer(p).and_then(Value::as_str) {
-            list.push(v.to_owned());
-        }
-    }
-    list
+    Ok(())
 }
-fn mureka_urls(raw: &Value) -> Vec<String> {
-    raw["choices"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v["url"].as_str())
-        .map(str::to_owned)
-        .collect()
-}
-fn seedance_urls(raw: &Value) -> Vec<String> {
-    ["/task/content/url", "/content/video_url", "/content/url"]
-        .into_iter()
-        .filter_map(|p| raw.pointer(p).and_then(Value::as_str).map(str::to_owned))
-        .collect()
-}
-fn minimax_request(input: &GenerateInput<'_>, vendor: &Vendor) -> Result<Value> {
-    match input.id {
-        "image" if input.subject.len() <= 1 => Ok(json!({
-            "model": input.model,
-            "prompt": input.prompt,
-            "aspect_ratio": input.ratio,
-            "response_format": "url",
-            "n": 1,
-            "subject_reference": input.subject,
-        })),
-        "video" => Ok(json!({
-            "model": input.model,
-            "content": input.content,
-            "duration": input.duration(4..=15)?,
-            "resolution": input.resolution(vendor.resolutions)?,
-            "ratio": input.ratio,
-        })),
-        _ => Err("Unsupported generation or reference selection".into()),
-    }
-}
-fn mureka_request(input: &GenerateInput<'_>, _vendor: &Vendor) -> Result<Value> {
-    if input.id == "music" && input.refs.is_empty() {
-        Ok(json!({"model": input.model, "prompt": input.prompt, "n": 1}))
-    } else {
-        Err("Unsupported generation or reference selection".into())
-    }
-}
-fn seedance_request(input: &GenerateInput<'_>, vendor: &Vendor) -> Result<Value> {
-    if input.id == "video" {
-        Ok(json!({
-            "model": input.model,
-            "content": input.content,
-            "duration": input.duration(4..=15)?,
-            "resolution": input.resolution(vendor.resolutions)?,
-            "ratio": input.ratio,
-        }))
-    } else {
-        Err("Unsupported generation or reference selection".into())
-    }
-}
-const VENDORS: &[Vendor] = &[
-    Vendor {
-        origin: "https://api.minimax.io",
-        paths: &[
-            ("health", "/v1/models"),
-            ("image", "/v1/image_generation"),
-            ("video", "/v2/video_generation"),
-            ("status", "/v2/query/video_generation"),
-        ],
-        health_query: None,
-        healthy: |raw| raw["data"].is_array(),
-        resolutions: &["768P", "2K"],
-        check_error: minimax_error,
-        build_request: minimax_request,
-        extract_status: task_or_root_status,
-        extract_urls: minimax_urls,
-        extract_task_id: minimax_task_id,
-    },
-    Vendor {
-        origin: "https://api.mureka.ai",
-        paths: &[
-            ("health", "/v1/account/billing"),
-            ("music", "/v1/song/easy-generate"),
-            ("status", "/v1/song/query"),
-        ],
-        health_query: None,
-        healthy: |raw| raw["balance"].is_number(),
-        resolutions: &[],
-        check_error: standard_error,
-        build_request: mureka_request,
-        extract_status: root_status,
-        extract_urls: mureka_urls,
-        extract_task_id: id_task_id,
-    },
-    Vendor {
-        origin: "https://ark.cn-beijing.volces.com",
-        paths: SEEDANCE_PATHS,
-        health_query: Some(("page_size", "1")),
-        healthy: |raw| raw["items"].is_array(),
-        resolutions: &["480p", "720p"],
-        check_error: standard_error,
-        build_request: seedance_request,
-        extract_status: task_or_root_status,
-        extract_urls: seedance_urls,
-        extract_task_id: id_task_id,
-    },
-    Vendor {
-        origin: "https://ark.ap-southeast.bytepluses.com",
-        paths: SEEDANCE_PATHS,
-        health_query: Some(("page_size", "1")),
-        healthy: |raw| raw["items"].is_array(),
-        resolutions: &["480p", "720p"],
-        check_error: standard_error,
-        build_request: seedance_request,
-        extract_status: task_or_root_status,
-        extract_urls: seedance_urls,
-        extract_task_id: id_task_id,
-    },
-];
-fn vendor(origin: &str) -> Option<&'static Vendor> {
-    VENDORS.iter().find(|v| v.origin == origin)
-}
-pub(super) fn allowed(base: &str, a: &Action) -> bool {
-    let Some(path) = vendor(base).and_then(|v| {
-        v.paths
-            .iter()
-            .find(|(id, _)| *id == a.id)
-            .map(|(_, path)| *path)
-    }) else {
-        return false;
-    };
-    a.path == path
-        && a.operation
-            == if matches!(a.id.as_str(), "health" | "status") {
-                Operation::Read
-            } else {
-                Operation::Create
+fn collect(raw: &Value, path: &str, out: &mut Vec<String>) {
+    match path.split_once("/*") {
+        Some((head, tail)) => {
+            for item in raw
+                .pointer(head)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                collect(item, tail, out);
             }
+        }
+        None => out.extend(raw.pointer(path).and_then(Value::as_str).map(str::to_owned)),
+    }
 }
-fn normalized(vendor: &Vendor, raw: &Value) -> Result<Value> {
-    (vendor.check_error)(raw)?;
-    let state = (vendor.extract_status)(raw)
+fn urls(engine: &Engine, raw: &Value) -> Vec<String> {
+    let mut found = vec![];
+    for path in &engine.results_at {
+        collect(raw, path, &mut found);
+    }
+    found
+}
+fn normalized(engine: &Engine, raw: &Value) -> Result<Value> {
+    check_error(engine, raw)?;
+    let state = engine
+        .status_at
+        .iter()
+        .find_map(|path| raw.pointer(path))
+        .and_then(Value::as_str)
         .ok_or("The provider omitted its status")?
         .to_ascii_lowercase();
     match state.as_str() {
-        "succeeded" | "success" | "completed" => {
-            let urls = (vendor.extract_urls)(raw);
-            if urls.is_empty() || urls.len() > 8 {
-                return Err("The provider returned an invalid number of results".into());
-            }
-            Ok(json!({"state":"done","urls":urls}))
-        }
+        "succeeded" | "success" | "completed" => finished(urls(engine, raw)),
         "failed" | "cancelled" | "canceled" | "expired" | "failure" => {
             Ok(json!({"state":"failed"}))
         }
@@ -253,23 +135,46 @@ fn normalized(vendor: &Vendor, raw: &Value) -> Result<Value> {
         _ => Err("The provider returned an unknown job status".into()),
     }
 }
+pub(super) fn finished(urls: Vec<String>) -> Result<Value> {
+    if urls.is_empty() || urls.len() > 8 {
+        return Err("The provider returned an invalid number of results".into());
+    }
+    Ok(json!({"state":"done","urls":urls}))
+}
+fn limits(make: &Make, body: &Value) -> Result<()> {
+    if let Some(range) = make.duration {
+        body["duration"]
+            .as_i64()
+            .filter(|n| (range.min..=range.max).contains(n))
+            .ok_or_else(|| format!("Select {}–{} seconds", range.min, range.max))?;
+    }
+    if !make.resolutions.is_empty() {
+        body["resolution"]
+            .as_str()
+            .filter(|s| make.resolutions.iter().any(|r| r == s))
+            .ok_or("Select a supported resolution")?;
+    }
+    Ok(())
+}
 pub(super) fn run(
+    declared: Option<&Engine>,
     mut plan: HttpAction,
     id: &str,
     mut send: impl FnMut(&HttpAction) -> Result<Value>,
 ) -> Result<Value> {
-    let vendor =
-        vendor(&plan.url.origin().ascii_serialization()).ok_or("Unknown generation service")?;
+    let engine = engine::resolve(&plan.url.origin().ascii_serialization(), declared)
+        .ok_or("Unknown generation service")?;
+    plan.own_server = engine.own_server;
     if id == "health" {
         if plan.body.is_some() {
             return Err("A connection check takes no request body".into());
         }
-        if let Some((key, value)) = vendor.health_query {
+        for (key, value) in &engine.health.query {
             plan.url.query_pairs_mut().append_pair(key, value);
         }
         let raw = send(&plan)?;
-        (vendor.check_error)(&raw)?;
-        return if (vendor.healthy)(&raw) {
+        check_error(engine, &raw)?;
+        return if engine.health.expect.holds(&raw) {
             Ok(json!({"verified":true}))
         } else {
             Err("The service returned an unexpected account response".into())
@@ -280,13 +185,19 @@ pub(super) fn run(
         let task = body["task"]
             .as_str()
             .filter(|v| identifier(v))
-            .ok_or("Invalid generation task ID")?;
+            .ok_or("Invalid generation task ID")?
+            .to_owned();
         plan.url
             .path_segments_mut()
             .map_err(|_| "Invalid endpoint")?
-            .push(task);
-        return normalized(vendor, &send(&plan)?);
+            .push(&task);
+        let raw = send(&plan)?;
+        return match &engine.workflow {
+            Some(saved) => workflow::status(saved, &plan.url, &task, &raw),
+            None => normalized(engine, &raw),
+        };
     }
+    let make = engine.makes.get(id).ok_or(UNSUPPORTED)?;
     let model = body["model"]
         .as_str()
         .filter(|v| identifier(v))
@@ -298,15 +209,14 @@ pub(super) fn run(
     let refs = body["references"]
         .as_array()
         .ok_or("Invalid reference selection")?;
-    if refs.len() > 3 {
+    if refs.len() > REFERENCES {
         return Err("Select up to three references".into());
     }
     let ratio = body["ratio"]
         .as_str()
         .filter(|v| ["1:1", "16:9", "9:16", "4:3", "3:4"].contains(v))
         .ok_or("Select an aspect ratio")?;
-    let mut content = vec![json!({"type":"text","text":prompt})];
-    let mut subject = vec![];
+    let mut files = vec![];
     for reference in refs {
         let mime = reference["mime"].as_str().ok_or("Invalid media kind")?;
         let kind = match mime {
@@ -323,35 +233,51 @@ pub(super) fn run(
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'+' | b'='))
             })
             .ok_or("Invalid reference content")?;
-        let url = format!("data:{mime};base64,{data}");
-        let field = format!("{kind}_url");
-        content.push(json!({"type":field,&field:{"url":url},"role":format!("reference_{kind}")}));
-        if kind == "image" {
-            subject.push(json!({"type":"character","image_file":url}));
-        } else if id == "image" {
+        if kind != "image" && id == "image" {
             return Err("Image generation accepts an image reference".into());
         }
+        files.push(Map::from_iter([
+            (
+                "url".to_owned(),
+                json!(format!("data:{mime};base64,{data}")),
+            ),
+            ("kind".to_owned(), json!(kind)),
+            ("mime".to_owned(), json!(mime)),
+        ]));
     }
-    let input = GenerateInput {
-        id,
-        model,
-        prompt,
-        ratio,
-        body: &body,
-        refs,
-        content,
-        subject,
-    };
-    plan.body = Some((vendor.build_request)(&input, vendor)?);
+    if files.len() > make.references {
+        return Err(UNSUPPORTED.into());
+    }
+    limits(make, &body)?;
+    let seed = body["seed"].as_u64().unwrap_or(0);
+    if let Some(saved) = &engine.workflow {
+        plan.body = Some(workflow::request(saved, prompt, ratio, seed));
+        let raw = send(&plan)?;
+        return workflow::accepted(&raw);
+    }
+    debug_assert!(engine.adapter == Adapter::Http);
+    let mut fields = Map::from_iter([
+        ("model".to_owned(), json!(model)),
+        ("prompt".to_owned(), json!(prompt)),
+        ("ratio".to_owned(), json!(ratio)),
+        ("seed".to_owned(), json!(seed)),
+    ]);
+    for name in ["duration", "resolution"] {
+        fields.insert(name.to_owned(), body[name].clone());
+    }
+    plan.body = Some(fill(&make.body, &fields, &files));
     let raw = send(&plan)?;
-    (vendor.check_error)(&raw)?;
-    if id == "image" {
-        let urls = (vendor.extract_urls)(&raw);
+    check_error(engine, &raw)?;
+    let Some(task_at) = &make.task_at else {
+        let urls = urls(engine, &raw);
         if urls.is_empty() || urls.len() > 8 {
             return Err("The provider omitted its image results".into());
         }
         return Ok(json!({"state":"done","urls":urls}));
-    }
-    let task = (vendor.extract_task_id)(&raw).ok_or("The provider omitted its task ID")?;
+    };
+    let task = raw
+        .pointer(task_at)
+        .and_then(value_id)
+        .ok_or("The provider omitted its task ID")?;
     Ok(json!({"task":task}))
 }

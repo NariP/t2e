@@ -354,6 +354,7 @@ mod tests {
             let call = HttpAction {
                 auth: Default::default(),
                 response: Default::default(),
+                own_server: false,
                 oracle_cli: false,
                 public_no_credentials: false,
                 url: url::Url::parse(host).unwrap().join(path).unwrap(),

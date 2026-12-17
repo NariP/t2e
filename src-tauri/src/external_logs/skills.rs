@@ -334,6 +334,175 @@ pub fn handle(
     }
     Ok(result)
 }
+const PACKAGE_FILES: usize = 200;
+const PACKAGE_BYTES: u64 = 20 * 1024 * 1024;
+
+pub struct Package {
+    pub name: String,
+    pub files: Vec<PathBuf>,
+    pub bytes: u64,
+    pub digest: String,
+    dir: PathBuf,
+}
+impl Package {
+    pub fn only_text(&self) -> bool {
+        self.files.iter().all(|file| {
+            file.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "txt"))
+        })
+    }
+}
+fn open_plain(path: &Path) -> Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)
+        .map_err(|_| "A skill file could not be read.")?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("A skill can only contain ordinary files.".into());
+    }
+    Ok(file)
+}
+fn pack(dir: &Path) -> Result<Package> {
+    use sha2::{Digest, Sha256};
+    let mut files = vec![];
+    let mut bytes = 0;
+    let mut hash = Sha256::new();
+    let walk = walkdir::WalkDir::new(dir)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| !matches!(e.file_name().to_str(), Some(".git" | ".DS_Store")));
+    for entry in walk {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        if !entry.file_type().is_file() {
+            return Err(
+                "This skill contains links or special files, so it cannot be added.".into(),
+            );
+        }
+        let file = open_plain(entry.path())?;
+        bytes += file.metadata().map_err(|e| e.to_string())?.len();
+        let relative = entry.path().strip_prefix(dir).map_err(|e| e.to_string())?;
+        files.push(relative.to_owned());
+        if files.len() > PACKAGE_FILES || bytes > PACKAGE_BYTES {
+            return Err(format!(
+                "A skill can be added with up to {PACKAGE_FILES} files and 20 MB."
+            ));
+        }
+        hash.update(relative.to_string_lossy().as_bytes());
+        hash.update([0]);
+        std::io::copy(&mut file.take(PACKAGE_BYTES), &mut hash).map_err(|e| e.to_string())?;
+    }
+    Ok(Package {
+        name: dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Choose a listed skill.")?
+            .to_owned(),
+        files,
+        bytes,
+        digest: format!("{:x}", hash.finalize()),
+        dir: dir.to_owned(),
+    })
+}
+pub fn package(
+    root: &ProfileRoot,
+    project: Option<String>,
+    runner: &str,
+    scope: &str,
+    folder: &str,
+) -> Result<Package> {
+    for place in scopes(root, project, runner.to_owned())? {
+        let listed = place.kind == scope
+            && list_rows(std::slice::from_ref(&place))?.iter().any(|row| {
+                row["folder"] == folder && row["enabled"] == true && row["editable"] == true
+            });
+        if let Some((_, name)) = folder.split_once(':').filter(|_| listed) {
+            return pack(&place.base.join(place.rel).join(name));
+        }
+    }
+    Err("Choose a listed skill.".into())
+}
+pub fn installed(
+    root: &ProfileRoot,
+    project: Option<String>,
+    runner: &str,
+    scope: &str,
+    name: &str,
+) -> Result<bool> {
+    Ok(scopes(root, project, runner.to_owned())?
+        .iter()
+        .filter(|place| place.kind == scope)
+        .any(|place| fs::symlink_metadata(place.base.join(place.rel).join(name)).is_ok()))
+}
+pub fn add(
+    root: &ProfileRoot,
+    project: Option<String>,
+    runner: &str,
+    scope: &str,
+    package: &Package,
+) -> Result<()> {
+    let mut document = String::new();
+    open_plain(&package.dir.join("SKILL.md"))?
+        .take(100_001)
+        .read_to_string(&mut document)
+        .map_err(|e| e.to_string())?;
+    let change = Change {
+        op: "create".into(),
+        scope: scope.into(),
+        folder: package.name.clone(),
+        content: document,
+        revision: String::new(),
+    };
+    let created = handle(root, project.clone(), runner.into(), change)?;
+    let target = scopes(root, project, runner.to_owned())?
+        .iter()
+        .filter(|place| place.kind == scope)
+        .find_map(|place| {
+            let (rel, name) = created["folder"].as_str()?.split_once(':')?;
+            (rel == place.rel).then(|| place.base.join(rel).join(name))
+        })
+        .ok_or("The skill folder was not created.")?;
+    let copied = copy_files(package, &target).and_then(|()| {
+        if pack(&target)?.digest == package.digest {
+            Ok(())
+        } else {
+            Err("The skill changed while it was being added.".into())
+        }
+    });
+    if copied.is_err() {
+        let _ = fs::remove_dir_all(&target);
+    }
+    copied
+}
+fn copy_files(package: &Package, target: &Path) -> Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    for file in package.files.iter().filter(|f| *f != Path::new("SKILL.md")) {
+        let source = open_plain(&package.dir.join(file))?;
+        let mode = source
+            .metadata()
+            .map_err(|e| e.to_string())?
+            .permissions()
+            .mode();
+        let path = target.join(file);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(if mode & 0o100 == 0 { 0o644 } else { 0o755 })
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        std::io::copy(&mut source.take(PACKAGE_BYTES), &mut out).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
 #[tauri::command(async)]
 pub fn runner_skill_change(
     root: State<'_, ProfileRoot>,

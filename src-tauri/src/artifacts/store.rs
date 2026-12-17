@@ -4,6 +4,8 @@ mod calendar;
 mod comments;
 #[path = "deployment.rs"]
 mod deployment;
+#[path = "engine.rs"]
+pub mod engine;
 #[path = "execution.rs"]
 pub mod execution;
 #[path = "generation.rs"]
@@ -26,6 +28,8 @@ pub mod resources;
 pub mod script;
 #[path = "weather.rs"]
 pub mod weather;
+#[path = "workflow.rs"]
+pub(crate) mod workflow;
 use manifest::{Bundle, Content, Manifest};
 use rustix::fs::{flock, renameat_with, FlockOperation, RenameFlags, CWD};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -681,6 +685,9 @@ mod adapters_tests;
 #[cfg(test)]
 #[path = "credentials_tests.rs"]
 mod credentials_tests;
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod engine_tests;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

@@ -65,6 +65,7 @@ pub struct Call {
 pub const NEEDS_CONFIRMATION: &str = "This action needs confirmation in the current conversation";
 #[derive(Clone)]
 pub struct HttpAction {
+    pub own_server: bool,
     pub oracle_cli: bool,
     pub public_no_credentials: bool,
     pub url: Url,
@@ -103,6 +104,7 @@ pub fn execute(
         requires_auth,
         provider,
         auth,
+        engine,
     } = bundle.manifest.content
     else {
         return Err("Choose a connector".into());
@@ -199,6 +201,7 @@ pub fn execute(
         .and_then(|()| receipt.sync_all())
         .map_err(|e| e.to_string())?;
     let mut plan = HttpAction {
+        own_server: false,
         oracle_cli: matches!(&provider, Some(Provider::Deployment))
             && super::deployment::uses_cli(&url),
         public_no_credentials: matches!(&provider, Some(Provider::OpenMeteo)),
@@ -226,7 +229,9 @@ pub fn execute(
         }
         Some(text @ Provider::GeminiText) => super::polish::run(&text, plan, &mut send),
         Some(Provider::CloudResources) => super::resources::run(plan, &action.id, &mut send),
-        Some(Provider::Generation) => super::generation::run(plan, &action.id, &mut send),
+        Some(Provider::Generation) => {
+            super::generation::run(engine.as_deref(), plan, &action.id, &mut send)
+        }
         Some(Provider::Deployment) => super::deployment::run(plan, &action.id, &mut send),
         Some(Provider::GithubPulls) => {
             let args = plan.body.take().unwrap_or(Value::Null);
@@ -440,6 +445,124 @@ pub fn public_host(ip: IpAddr) -> bool {
         }
     }
 }
+fn own_network(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, ..] = v.octets();
+            v.is_loopback() || v.is_private() || (a == 100 && (64..=127).contains(&b))
+        }
+        IpAddr::V6(v) => v.is_loopback() || v.segments()[0] & 0xfe00 == 0xfc00,
+    }
+}
+fn protocols(action: &HttpAction) -> &'static str {
+    if action.own_server {
+        "=http,https"
+    } else {
+        "=https"
+    }
+}
+fn reachable(action: &HttpAction, host: &str, port: u16) -> Result<String, String> {
+    let resolved = (host, port)
+        .to_socket_addrs()
+        .map_err(|_| "Connector hostname lookup failed")?
+        .map(|addr| addr.ip())
+        .collect::<Vec<_>>();
+    let allowed = |ip: IpAddr| {
+        if action.url.scheme() == "http" {
+            action.own_server && own_network(ip)
+        } else {
+            action.own_server && own_network(ip) || public_host(ip)
+        }
+    };
+    if resolved.is_empty() || !resolved.iter().copied().all(allowed) {
+        return Err(if action.own_server {
+            "Use HTTPS for a server outside your own network".into()
+        } else {
+            "The connector must resolve to a public HTTPS endpoint".into()
+        });
+    }
+    Ok(match resolved[0] {
+        IpAddr::V4(v) => v.to_string(),
+        IpAddr::V6(v) => format!("[{v}]"),
+    })
+}
+#[cfg(test)]
+pub(super) fn can_reach(action: &HttpAction) -> bool {
+    let host = action.url.host_str().unwrap_or_default();
+    reachable(
+        action,
+        host,
+        action.url.port_or_known_default().unwrap_or(0),
+    )
+    .is_ok()
+}
+pub const RESULT_LIMIT: u64 = 256 * 1024 * 1024;
+pub fn download(
+    action: &HttpAction,
+    bearer: Option<&str>,
+    out: std::fs::File,
+) -> Result<(), String> {
+    let config = request_config(action, bearer)?;
+    let host = action
+        .url
+        .host_str()
+        .ok_or("Missing result host")?
+        .trim_matches(['[', ']']);
+    let port = action
+        .url
+        .port_or_known_default()
+        .ok_or("Missing result port")?;
+    let addr = reachable(action, host, port)?;
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "--disable",
+        "--globoff",
+        "--noproxy",
+        "*",
+        "--proto",
+        protocols(action),
+        "--connect-timeout",
+        "5",
+        "--max-time",
+        "120",
+        "--max-filesize",
+        &RESULT_LIMIT.to_string(),
+        "--silent",
+        "--fail",
+        "--url",
+        action.url.as_str(),
+        "--write-out",
+        "%{stderr}%{response_code}",
+        "--config",
+        "-",
+    ]);
+    if host.parse::<IpAddr>().is_err() {
+        cmd.args(["--resolve", &format!("{host}:{port}:{addr}")]);
+    }
+    let mut child = crate::process_guard::ChildGuard::new(
+        cmd.process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(out)
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?,
+    );
+    let supplied = child
+        .stdin
+        .take()
+        .ok_or("Missing download input")?
+        .write_all(config.as_bytes());
+    let mut code = String::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        let _ = stderr.by_ref().take(64).read_to_string(&mut code);
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = child.disarm();
+    if supplied.is_err() || !status.success() || !code.starts_with('2') {
+        return Err("The generation result download failed".into());
+    }
+    Ok(())
+}
 pub fn send_http(action: &HttpAction, bearer: Option<&str>) -> Result<Value, String> {
     send_authenticated(action, bearer, &[])
 }
@@ -504,25 +627,13 @@ pub fn send_authenticated(
         .url
         .port_or_known_default()
         .ok_or("Missing HTTPS port")?;
-    let mut resolved = (host, port)
-        .to_socket_addrs()
-        .map_err(|_| "Connector hostname lookup failed")?
-        .map(|addr| addr.ip())
-        .collect::<Vec<_>>();
-    if resolved.is_empty() || !resolved.iter().copied().all(public_host) {
-        return Err("The connector must resolve to a public HTTPS endpoint".into());
-    }
-    let ip = resolved.remove(0);
-    let addr = match ip {
-        IpAddr::V4(v) => v.to_string(),
-        IpAddr::V6(v) => format!("[{v}]"),
-    };
+    let addr = reachable(action, host, port)?;
     let mut cmd = Command::new("/usr/bin/curl");
     cmd.args([
         "--disable",
         "--globoff",
         "--proto",
-        "=https",
+        protocols(action),
         "--noproxy",
         "*",
         "--silent",

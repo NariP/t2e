@@ -2,7 +2,7 @@ mod download;
 mod engine;
 mod queue;
 use super::{media_host, outputs, Result};
-use crate::profile::ProfileRoot;
+use crate::{artifacts::ResultSource, profile::ProfileRoot};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -172,9 +172,13 @@ pub enum Action {
     Cancel { organization: String, id: String },
     Retry { organization: String, id: String },
     History { organization: String },
+    Engines { organization: String },
 }
 pub(crate) fn draft(root: &ProfileRoot, input: Value) -> Result<Value> {
     queue::review(root, input, chrono::Utc::now().timestamp())
+}
+pub(crate) fn engines(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
+    queue::engines(root, org)
 }
 pub(crate) fn enqueue(root: &ProfileRoot, org: &str, id: &str) -> Result<()> {
     queue::confirm(root, org, id, chrono::Utc::now().timestamp())
@@ -201,6 +205,7 @@ pub fn creative_action(root: State<ProfileRoot>, request: Action) -> Result<Valu
             queue::confirm(&root, &organization, &id, now)?;
             Ok(Value::Null)
         }
+        Action::Engines { organization } => Ok(json!(queue::engines(&root, &organization)?)),
         Action::History { organization } => Ok(json!(queue::list(&root, &organization)?)),
         Action::Cancel { organization, id } => {
             let db = media_host::db(&root.0)?;
@@ -218,11 +223,15 @@ pub fn creative_action(root: State<ProfileRoot>, request: Action) -> Result<Valu
         }
     }
 }
+pub struct Download {
+    pub url: String,
+    pub server: Option<ResultSource>,
+}
 pub fn tick_with(
     root: &ProfileRoot,
     now: i64,
     mut call: impl FnMut(Value) -> Result<Value>,
-    mut fetch: impl FnMut(&str) -> Result<std::fs::File>,
+    mut fetch: impl FnMut(&Download) -> Result<std::fs::File>,
 ) -> Result<usize> {
     engine::tick(root, now, &mut call, &mut fetch)
 }
@@ -243,7 +252,7 @@ pub fn start(app: &tauri::AppHandle, path: &std::path::Path) {
                 &root,
                 chrono::Utc::now().timestamp(),
                 |c| crate::artifacts::run_local_action(&root, c),
-                download::fetch,
+                |wanted| download::fetch(&root, wanted),
             ) {
                 Ok(0) => {}
                 Ok(_) => {
