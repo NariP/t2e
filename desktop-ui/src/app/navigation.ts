@@ -161,6 +161,12 @@ export function getTasks(): Task[] {
   }
 }
 
+export function getInitialPage(target: string): Page {
+  if (target === "today" || target === "browser") return "home";
+  if (target === "connections") return "connections";
+  return nav.find((item) => item.id === target)?.id ?? "home";
+}
+
 export function usePageLinks(
   page: Page,
   setPage: (page: Page) => void,
