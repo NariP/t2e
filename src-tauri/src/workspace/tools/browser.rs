@@ -185,6 +185,12 @@ pub(super) fn call_with(
             host.apply(Request::Reload { org, tab })?;
             Ok(json!({"ok": true, "tabId": tab.to_string(), "action": "reload"}))
         }
+        "sound" => {
+            let tab = parse_uuid(args, "tabId", "Provide tabId.")?;
+            let on = args["on"].as_bool().ok_or("Provide on: true or false.")?;
+            host.apply(Request::Sound { org, tab, on })?;
+            Ok(json!({"ok": true, "tabId": tab.to_string(), "sound": on}))
+        }
         "close" => {
             let tab = parse_uuid(args, "tabId", "Provide tabId.")?;
             host.apply(Request::Close { org, tab })?;

@@ -61,7 +61,8 @@ impl BrowserHost for FakeBrowser {
             }
             Request::Back { org, tab }
             | Request::Forward { org, tab }
-            | Request::Reload { org, tab } => {
+            | Request::Reload { org, tab }
+            | Request::Sound { org, tab, .. } => {
                 if !tabs.iter().any(|(o, id, _, _)| o == &org && *id == tab) {
                     return Err("This tab is closed".into());
                 }

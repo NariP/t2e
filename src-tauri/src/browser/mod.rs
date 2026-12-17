@@ -9,7 +9,11 @@ use crate::profile::ProfileRoot;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{path::Path, sync::OnceLock};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{LazyLock, Mutex, OnceLock},
+};
 use tauri::{
     webview::{NewWindowResponse, WebviewBuilder},
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl,
@@ -160,10 +164,48 @@ pub enum Request {
         org: String,
         tab: Uuid,
     },
+    Sound {
+        org: String,
+        tab: Uuid,
+        on: bool,
+    },
     Close {
         org: String,
         tab: Uuid,
     },
+}
+static SOUND: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+fn keeps_own_sound(org: &str) -> bool {
+    org.contains(':')
+}
+fn has_sound(org: &str, label: &str) -> bool {
+    keeps_own_sound(org) || SOUND.lock().is_ok_and(|on| on.contains(label))
+}
+fn remember_sound(label: &str, on: bool) {
+    if let Ok(mut tabs) = SOUND.lock() {
+        if on {
+            tabs.insert(label.to_owned());
+        } else {
+            tabs.remove(label);
+        }
+    }
+}
+#[cfg(target_os = "macos")]
+fn set_muted(view: &Webview, muted: bool) -> Result<(), String> {
+    view.with_webview(move |native| unsafe {
+        let wk: &objc2_web_kit::WKWebView = &*native.inner().cast();
+        let action = objc2::sel!(_setPageMuted:);
+        let supported: bool = objc2::msg_send![wk, respondsToSelector: action];
+        if supported {
+            let state = usize::from(muted);
+            let _: () = objc2::msg_send![wk, _setPageMuted: state];
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+#[cfg(not(target_os = "macos"))]
+fn set_muted(_: &Webview, _: bool) -> Result<(), String> {
+    Ok(())
 }
 fn hide(app: &AppHandle) -> Result<(), String> {
     for (name, view) in app.webviews() {
@@ -283,6 +325,7 @@ fn display(
             .add_child(builder, rect.position, rect.size)
             .map_err(|e| e.to_string())?
     };
+    set_muted(&view, !has_sound(org, &label))?;
     view.set_bounds(rect)
         .and_then(|_| if hidden { view.hide() } else { view.show() })
         .map_err(|e| e.to_string())
@@ -319,6 +362,7 @@ pub(crate) fn apply(app: &AppHandle, request: Request) -> Result<(), String> {
         | Request::Back { org, tab }
         | Request::Forward { org, tab }
         | Request::Reload { org, tab }
+        | Request::Sound { org, tab, .. }
         | Request::Close { org, tab } => (org, *tab),
     };
     let label = tab_label(scope(app, org)?, tab);
@@ -334,7 +378,19 @@ pub(crate) fn apply(app: &AppHandle, request: Request) -> Result<(), String> {
         Request::Back { .. } => return history(view, true),
         Request::Forward { .. } => return history(view, false),
         Request::Reload { .. } => view.reload(),
-        Request::Close { .. } => view.close(),
+        Request::Sound { org, tab, on } => {
+            set_muted(&view, !on)?;
+            remember_sound(&label, on);
+            view.emit_to(
+                "main",
+                "t2e:browser-sound",
+                json!({"org":org,"id":tab,"sound":on}),
+            )
+        }
+        Request::Close { .. } => {
+            remember_sound(&label, false);
+            view.close()
+        }
         _ => unreachable!(),
     }
     .map_err(|e| e.to_string())

@@ -12,22 +12,12 @@ import { onKeptDrop, useKept } from "@/lib/kept-state";
 import { tagLabel } from "@/lib/orgs";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { listen } from "@tauri-apps/api/event";
-import {
-  ArrowLeft,
-  ArrowRight,
-  ArrowUpRight,
-  Download,
-  Globe,
-  KeyRound,
-  Plus,
-  RotateCw,
-  UserRoundPen,
-  X,
-} from "lucide-react";
+import { ArrowUpRight, Download, Globe, KeyRound, Plus, UserRoundPen, X } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import connectors from "../../connectors/registry.json";
 import { BrowserAutofill } from "./browser-autofill";
 import { BrowserExtensionPanel } from "./browser-extension-panel";
+import { BrowserPageButtons } from "./browser-page-buttons";
 import { BrowserSavedLogin } from "./browser-saved-login";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -36,7 +26,7 @@ import { Pressable } from "./ui/rows";
 import { Select } from "./ui/select";
 import "@/browser.css";
 
-type BrowserTab = { id: string; url: string; title: string };
+type BrowserTab = { id: string; url: string; title: string; sound?: boolean };
 export type BrowserSeed = {
   autofill?: boolean;
   id?: string;
@@ -44,7 +34,7 @@ export type BrowserSeed = {
   url: string;
   nonce: number;
 };
-type Update = { org: string; id: string; url?: string; title?: string };
+type Update = { org: string; id: string; url?: string; title?: string; sound?: boolean };
 type Popup = { org: string; url: string };
 const blank = (): BrowserTab => ({ id: crypto.randomUUID(), url: "", title: "새 탭" });
 let visibleOwner: symbol | null = null;
@@ -216,6 +206,7 @@ export function BrowserWorkspace({
               ...tab,
               ...(payload.url ? { url: payload.url } : {}),
               ...(payload.title ? { title: payload.title } : {}),
+              ...(payload.sound !== undefined ? { sound: payload.sound } : {}),
             }
           : tab,
       ),
@@ -230,6 +221,7 @@ export function BrowserWorkspace({
       listen<{ org: string; tab: string; url: string }>("t2e:browser-address", ({ payload }) =>
         onUpdate({ org: payload.org, id: payload.tab, url: payload.url }),
       ),
+      listen<Update>("t2e:browser-sound", ({ payload }) => onUpdate(payload)),
       listen<Update>("t2e:browser-title", ({ payload }) => onUpdate(payload)),
       listen<Popup>("t2e:browser-popup", ({ payload }) => onPopup(payload)),
     ];
@@ -311,12 +303,12 @@ export function BrowserWorkspace({
     changingLogin,
   ]);
 
-  async function act(action: string, url?: string) {
+  async function act(action: string, url?: string, more: { on?: boolean } = {}) {
     setError("");
     return await attempt(
       async () => {
         if (!selected) return;
-        await command({ action, org, tab: selected.id, url });
+        await command({ action, org, tab: selected.id, url, ...more });
       },
       (e) => {
         setError(errorMessage(e, "브라우저 동작을 마치지 못했어요."));
@@ -405,33 +397,11 @@ export function BrowserWorkspace({
         </Button>
       </div>
       <div className="browser-toolbar" ref={toolbar}>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="뒤로"
+        <BrowserPageButtons
           disabled={!nativeWorkspace || !hasUrl}
-          onClick={() => void act("back")}
-        >
-          <ArrowLeft />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="앞으로"
-          disabled={!nativeWorkspace || !hasUrl}
-          onClick={() => void act("forward")}
-        >
-          <ArrowRight />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="새로고침"
-          disabled={!nativeWorkspace || !hasUrl}
-          onClick={() => void act("reload")}
-        >
-          <RotateCw />
-        </Button>
+          sound={!!selected?.sound}
+          act={(action, more) => void act(action, undefined, more)}
+        />
         <form
           onSubmit={(e) => {
             e.preventDefault();
