@@ -132,15 +132,11 @@
   border-color: var(--ring);
   box-shadow: none;
 }
-.work-compose.ui-input-group {
-  padding: 14px 16px;
-}
 @media (pointer: coarse) {
   :root .ui-menu-button[data-size]:not(.nav-item) {
     height: 44px;
   }
 }
-
 .message-feedback-note,
 .today-status,
 .deployment-project {

@@ -23,11 +23,6 @@
   min-height: 120px;
   flex: 1;
 }
-.page-projects .work-compose {
-  flex-shrink: 0;
-  padding-top: 20px;
-  background: linear-gradient(transparent, var(--background) 20%);
-}
 .page-projects .work-diff,
 .page-projects .work-memory {
   overflow: auto;
@@ -106,32 +101,6 @@
   margin-left: auto;
   margin-right: auto;
 }
-.page-projects .work-compose {
-  position: relative;
-  margin: 12px auto 0;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--card);
-  width: 100%;
-  max-width: 780px;
-  box-shadow: none;
-}
-.project-workspace .work-compose textarea {
-  min-height: 56px;
-  max-height: 140px;
-  border: 0;
-  border-radius: 0;
-  resize: vertical;
-  padding: 0;
-  font-size: 16px;
-  outline: none;
-}
-.project-workspace .work-compose .engine-tools {
-  display: inline-flex;
-  margin: 0;
-  align-items: center;
-}
 @container (max-width: 560px) {
   .project-workspace .workspace-toolbar {
     flex-wrap: wrap;
@@ -142,10 +111,6 @@
   .project-workspace .work-compose-toolbar {
     flex-wrap: wrap;
   }
-  .project-workspace .work-compose .model-settings {
-    flex: 1;
-    min-width: 0;
-  }
 }
 .project-workspace .workspace-toolbar {
   padding-top: 12px;
@@ -155,16 +120,6 @@
 }
 :root .project-workspace [hidden] {
   display: none;
-}
-.page-projects .work-compose::before {
-  content: "";
-  position: absolute;
-  left: -1px;
-  right: -1px;
-  height: 28px;
-  bottom: calc(100% + 1px);
-  background: linear-gradient(to bottom, transparent, var(--background));
-  pointer-events: none;
 }
 .terminal-desk .desk-pane.focused > .project-workspace {
   --pane-focus: var(--primary);

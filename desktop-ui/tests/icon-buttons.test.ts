@@ -46,7 +46,7 @@ test("history and date are separated by one group gap without resizing the compo
   assert.match(strip, /\.composer-strip\s*\{[^}]*gap: 4px/u);
   assert.match(
     strip,
-    /\.composer-strip > button\s*\{[^}]*height: 26px;\s*padding: 0 9px;\s*gap: 4px/u,
+    /\.composer-strip > \[data-slot="popover-trigger"\]\s*\{[^}]*height: 26px;\s*padding: 0 9px;\s*gap: 4px/u,
   );
 });
 
