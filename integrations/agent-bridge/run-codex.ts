@@ -65,7 +65,7 @@ export async function runCodex(host: RunHost) {
     if(!skill?.path)throw new Error("이 프로젝트에서 사용할 수 있는 스킬이 아닙니다. 목록을 새로고침해 주세요.");
     return [{type:"skill",name:skill.name,path:skill.path}];
   }
-  host.steer=async packet=>{
+  host.acceptInput=async packet=>{
     if(!threadId||!turnId){steerAck(packet.id,"defer");return}
     try{
       await request("turn/steer",{threadId,expectedTurnId:turnId,input:[

@@ -432,3 +432,43 @@ test("a run with an API provider uses the app tools with the same approval and n
   await bridge(t, readOnly, { readOnly: true });
   assert.equal(readOnly.requests[0].body.tools, undefined);
 });
+
+for (const [protocol, reply] of [
+  [
+    "openai-compatible",
+    (text, id) => openai({ content: text, ...(id ? { tool_calls: [call(id, "{}")] } : {}) }, {}),
+  ],
+  [
+    "anthropic-api",
+    (text, id) =>
+      claude(
+        [
+          { type: "text", text },
+          ...(id ? [{ type: "tool_use", id, name: "lookup", input: {} }] : []),
+        ],
+        {},
+        id ? "tool_use" : "end_turn",
+      ),
+  ],
+])
+  test(`${protocol}: messages sent during the run go with the next model call, even after a final reply`, async (t) => {
+    const { requests, url } = await serve(t, [
+      reply("Looking", "c1"),
+      reply("Done"),
+      reply("Changed"),
+    ]);
+    const waiting = [["Use blue"], ["And bigger"], []];
+    const { run } = loop(
+      { protocol, baseUrl: url, model: "local-model" },
+      { takeInput: () => waiting.shift().map((text) => [{ type: "text", text }]) },
+    );
+    const result = await run;
+    assert.equal(result.status, "completed");
+    assert.equal(result.text, "Changed");
+    assert.equal(requests.length, 3);
+    const sent = requests.map((request) => JSON.stringify(request.body.messages));
+    assert.ok(sent[1].indexOf("result 1") < sent[1].indexOf("Use blue"));
+    assert.ok(!sent[1].includes("And bigger") && sent[2].includes("And bigger"));
+    const roles = requests[2].body.messages.map((message) => message.role);
+    assert.equal(roles.at(-1), "user");
+  });

@@ -146,7 +146,7 @@ export async function runClaude(host: RunHost) {
       else await new Promise<void>(resolve=>{wake=resolve});
     }
   }
-  host.steer=async packet=>{
+  host.acceptInput=async packet=>{
     const uuid=(packet.id ?? '').replace(/^remote-/,"");
     const content=claudeContent(packet.prompt,packet.attachments);
     awaiting.add(uuid);submitted.add(uuid);latestInputId=uuid;

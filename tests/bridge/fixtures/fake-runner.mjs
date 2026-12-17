@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -156,12 +156,50 @@ function codex() {
 
 function gemini() {
   const usage = { input_tokens: 3, output_tokens: 2 };
+  const resumed = argv.includes("--conversation");
+  const step = (value) => write({ event: "step_update", step_update: value });
+  const tool = (state) =>
+    step({
+      step_type: "tool",
+      step_index: 1,
+      state,
+      tool_name: "run_command",
+      tool_info: { parameters: { CommandLine: "make film" } },
+    });
+  if (resumed && process.env.FAKE_RESUME === "fail") {
+    write({ event: "result", result: { status: "ERROR", error: "fake quota" } });
+    process.exitCode = 3;
+    return;
+  }
   write({ event: "init", conversation_id: "gemini-conversation", init: { model: "fake-model" } });
   write({
     event: "step_update",
-    step_update: { step_type: "agent_response", step_index: 0, text_delta: "fake reply", usage },
+    step_update: {
+      step_type: "agent_response",
+      step_index: 0,
+      text_delta: resumed ? "resumed reply" : "fake reply",
+      usage,
+    },
   });
+  if (resumed) {
+    write({ event: "result", result: { status: "SUCCESS", response: "resumed reply", usage } });
+    return;
+  }
+  if (process.env.FAKE_TOOL_FILE) {
+    tool("ACTIVE");
+    const timer = setInterval(() => {
+      if (!existsSync(process.env.FAKE_TOOL_FILE)) return;
+      clearInterval(timer);
+      record({ toolDone: true });
+      tool("DONE");
+    }, 20);
+  }
   if (hold) {
+    process.on("SIGINT", () => {
+      record({ interrupted: true });
+      write({ event: "result", result: { status: "INTERRUPTED" } });
+      process.exit(1);
+    });
     keepAlive();
     return;
   }

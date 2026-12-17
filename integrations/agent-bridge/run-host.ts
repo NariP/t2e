@@ -10,7 +10,7 @@ export interface RunHost {
   readonly finished: boolean;
   stopAgent: () => void;
   cleanup: () => void;
-  steer: ((message: Inbound) => Promise<void> | void) | undefined;
+  acceptInput: ((message: Inbound) => Promise<void> | void) | undefined;
   emit(event: BridgeEvent): void;
   finish: Finish;
   appTool(args: {action: string; input: string}): Promise<ToolResult>;
@@ -19,4 +19,14 @@ export interface RunHost {
   fullContext(): string;
   cleanEnv(): NodeJS.ProcessEnv;
   runAbort: AbortController;
+}
+
+export interface RunnerAdapter {
+  start(host: RunHost): Promise<void>;
+  steer(host: RunHost, message: Inbound): Promise<void> | void;
+}
+
+export function steerActiveRun(host: RunHost, message: Inbound): Promise<void> | void {
+  if (!host.acceptInput) return host.steerAck(message.id, 'defer');
+  return host.acceptInput(message);
 }

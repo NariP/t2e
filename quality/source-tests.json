@@ -3240,7 +3240,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
-    "name": "claude: a message sent during the run is acknowledged as received or deferred",
+    "name": "claude: a message sent during the run is taken into that run",
     "ids": [
       "F01-06"
     ]
@@ -3272,7 +3272,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
-    "name": "codex: a message sent during the run is acknowledged as received or deferred",
+    "name": "codex: a message sent during the run is taken into that run",
     "ids": [
       "F01-06"
     ]
@@ -3304,7 +3304,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
-    "name": "gemini: a message sent during the run is acknowledged as received or deferred",
+    "name": "gemini: a message sent during the run is taken into that run",
     "ids": [
       "F01-06"
     ]

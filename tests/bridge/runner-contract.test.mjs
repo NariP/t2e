@@ -14,10 +14,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { PROVIDERS } from "../../integrations/agent-bridge/runners.ts";
 
 const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
-const runners = ["claude", "codex", "gemini"];
+const runners = [...PROVIDERS];
 const secrets = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -73,7 +74,10 @@ async function until(check, what, ms = 15000) {
   }
 }
 
-function launch(kind, { readOnly = false, hold = false, actions = ["sessions"], tools = [] } = {}) {
+function launch(
+  kind,
+  { readOnly = false, hold = false, actions = ["sessions"], tools = [], env = {} } = {},
+) {
   const dirs = profile();
   const child = spawn(process.execPath, [bridge], {
     cwd: dirs.work,
@@ -85,6 +89,7 @@ function launch(kind, { readOnly = false, hold = false, actions = ["sessions"], 
       T2E_PROFILE_ROOT: join(dirs.root, "profile"),
       FAKE_DIR: dirs.log,
       FAKE_MODE: hold ? "hold" : "complete",
+      ...env,
       ...Object.fromEntries(secrets.map((key) => [key, "app-secret"])),
     },
   });
@@ -202,7 +207,7 @@ for (const kind of runners) {
     await until(() => !alive(-run.child.pid), `${kind} process group exit`);
   });
 
-  test(`${kind}: a message sent during the run is acknowledged as received or deferred`, async (t) => {
+  test(`${kind}: a message sent during the run is taken into that run`, async (t) => {
     const run = launch(kind, { hold: true });
     t.after(run.kill);
     await run.wait((event) => event.type === "message", "reply");
@@ -212,8 +217,7 @@ for (const kind of runners) {
       (event) => event.type === "steer_ack" && event.id === id,
       "steer_ack",
     );
-    assert.ok(["received", "defer"].includes(ack.status), ack.status);
-    assert.equal(ack.status, kind === "gemini" ? "defer" : "received");
+    assert.equal(ack.status, "received");
     run.send({ type: "stop" });
     await run.exited;
   });
@@ -269,4 +273,76 @@ test("codex: the run offers exactly the tools the app sends at start, and none w
   const offered = (run) => run.records().find((entry) => entry.threadActions)?.threadActions;
   assert.deepEqual(offered(normal), actions);
   assert.deepEqual(offered(readOnly), []);
+});
+
+const steer = (run, prompt) => {
+  const id = `remote-${crypto.randomUUID()}`;
+  run.send({ type: "steer", id, prompt });
+  return id;
+};
+const acks = (run) => run.events.filter((event) => event.type === "steer_ack");
+
+test("gemini: a message sent during the run continues the same conversation as one run", async (t) => {
+  const run = launch("gemini", { hold: true });
+  t.after(run.kill);
+  await run.wait((event) => event.type === "message", "reply");
+  const id = steer(run, "Make it blue");
+  const done = await run.wait((event) => event.type === "done", "done");
+  assert.equal(done.status, "completed");
+  assert.deepEqual(acks(run), [{ type: "steer_ack", id, status: "received" }]);
+  const replies = run.events.filter((event) => event.type === "message");
+  assert.deepEqual(
+    replies.map((event) => event.text),
+    ["fake reply", "resumed reply"],
+  );
+  assert.notEqual(replies[0].id, replies[1].id);
+  const order = run.events.map((event) => event.type);
+  assert.ok(order.indexOf("steer_ack") > run.events.indexOf(replies[0]));
+  assert.ok(order.indexOf("steer_ack") < run.events.indexOf(replies[1]));
+  const [first, second] = run.records().filter((entry) => entry.argv);
+  assert.equal(second.argv[second.argv.indexOf("--conversation") + 1], "gemini-conversation");
+  const prompt = second.argv[second.argv.indexOf("-p") + 1];
+  assert.ok(prompt.endsWith("Make it blue"));
+  for (const part of ["hello", "contract context"]) assert.ok(!prompt.includes(part));
+  assert.ok(first.env.includes("T2E_GEMINI_MCP_URL") && second.env.includes("T2E_GEMINI_MCP_URL"));
+});
+
+test("gemini: messages wait for the running tool, then go together in order", async (t) => {
+  const file = join(mkdtempSync(join(tmpdir(), "t2e-bridge-tool-")), "finish");
+  roots.push(join(file, ".."));
+  const run = launch("gemini", { hold: true, env: { FAKE_TOOL_FILE: file } });
+  t.after(run.kill);
+  await run.wait((event) => event.type === "activity", "tool");
+  steer(run, "First");
+  steer(run, "Second");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.ok(!run.records().some((entry) => entry.interrupted));
+  assert.deepEqual(acks(run), []);
+  writeFileSync(file, "");
+  const done = await run.wait((event) => event.type === "done", "done");
+  assert.equal(done.status, "completed");
+  const steps = run.records();
+  assert.ok(
+    steps.findIndex((entry) => entry.toolDone) < steps.findIndex((entry) => entry.interrupted),
+  );
+  assert.deepEqual(
+    acks(run).map((event) => event.status),
+    ["received", "received"],
+  );
+  const started = steps.filter((entry) => entry.argv);
+  assert.equal(started.length, 2);
+  const prompt = started[1].argv[started[1].argv.indexOf("-p") + 1];
+  assert.ok(prompt.indexOf("First") < prompt.indexOf("Second"));
+});
+
+test("gemini: a message goes back to waiting when the conversation cannot be continued", async (t) => {
+  const run = launch("gemini", { hold: true, env: { FAKE_RESUME: "fail" } });
+  t.after(run.kill);
+  await run.wait((event) => event.type === "message", "reply");
+  const id = steer(run, "Make it blue");
+  const done = await run.wait((event) => event.type === "done", "done");
+  assert.equal(done.status, "failed");
+  assert.match(done.error, /fake quota/);
+  assert.deepEqual(acks(run), [{ type: "steer_ack", id, status: "defer" }]);
+  assert.ok(run.events.indexOf(acks(run)[0]) < run.events.indexOf(done));
 });
