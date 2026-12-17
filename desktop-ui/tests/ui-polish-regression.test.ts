@@ -3,16 +3,20 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { buildUi as build, computedStyles } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
 
-test("model tier cells reset the dashboard borders and header background", async () => {
-  const css = await readFile(resolve(src, "utility-pages.css"), "utf8");
-  const cells = css.match(/\.model-tier-table\s+:is\(th,\s*td\)\s*\{([^}]*)\}/u)?.[1];
-  assert.ok(cells);
-  assert.match(cells, /\bborder:\s*0\s*;/u);
-  assert.match(cells, /\bbackground:\s*transparent\s*;/u);
+test("model tier cells reset the dashboard borders and header background", async (t) => {
+  const style = await computedStyles(
+    t,
+    '<table class="model-tier-table"><thead><tr><th>Title</th></tr></thead><tbody><tr><td>Item</td></tr></tbody></table>',
+    resolve(src, "utility-pages.css"),
+  );
+  for (const selector of ["th", "td"]) {
+    assert.equal(style(selector).borderTopWidth, "0px");
+    assert.equal(style(selector).backgroundColor, "rgba(0, 0, 0, 0)");
+  }
 });
 
 test("the profile name and organization edit action is labeled 편집", async () => {
@@ -102,20 +106,22 @@ test("sidebar overflow menu has no trailing separator at the bottom", async () =
   assert.doesNotMatch(menu, /<DropdownMenuSeparator\s*\/>\s*<\/DropdownMenuContent>/u);
 });
 
-test("chat-progress preserves inline-flex over output[data-inline]", async () => {
-  const css = await readFile(resolve(src, "components/chat-progress.css"), "utf8");
-  const rule = css.match(
-    /(?:output\.chat-progress\[data-inline\]|\.chat-progress\[data-inline\])[^\{]*\{([^}]*)\}/u,
-  )?.[1];
-  assert.ok(rule);
-  assert.match(rule, /\bdisplay:\s*inline-flex;/u);
-  assert.match(rule, /\bgap:\s*6px;/u);
+test("chat-progress preserves inline-flex over output[data-inline]", async (t) => {
+  const style = await computedStyles(
+    t,
+    '<output class="chat-progress" data-inline>Working</output>',
+    resolve(src, "components/chat-progress.css"),
+  );
+  assert.equal(style("output").display, "inline-flex");
+  assert.equal(style("output").gap, "6px");
 });
 
-test("today workspace aligns reply-thinking to the 780px transcript column", async () => {
-  const css = await readFile(resolve(src, "components/today-workspace.css"), "utf8");
-  const rule = css.match(/\.today-workspace\s+\.reply-thinking\s*\{([^}]*)\}/u)?.[1];
-  assert.ok(rule);
-  assert.match(rule, /\bmax-width:\s*780px;/u);
-  assert.match(rule, /\bmargin-inline:\s*auto;/u);
+test("today workspace aligns reply-thinking to the 780px transcript column", async (t) => {
+  const style = await computedStyles(
+    t,
+    '<div class="today-workspace"><output class="reply-thinking">Working</output></div>',
+    resolve(src, "components/today-workspace.css"),
+  );
+  assert.equal(style("output").maxWidth, "780px");
+  assert.equal(style("output").marginInline, "auto");
 });

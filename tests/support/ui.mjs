@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
 import { buildUi, mountDesktop } from "../desktop/dom-fixture.mjs";
 
 export {
@@ -42,10 +44,31 @@ export async function renderComponent(t, { component, invoke, setup = "" }) {
     write: false,
     jsx: "automatic",
     loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"development"', "import.meta.env.DEV": "false" },
+    define: {
+      "process.env.NODE_ENV": '"development"',
+      "import.meta.env.DEV": "false",
+      "import.meta.env.MODE": '"test"',
+    },
   });
   const view = mountDesktop(bundle.outputFiles[0].text, { invoke });
   t.after(() => view.close());
   await view.doc.defaultView.ready;
   return view;
+}
+
+export async function applyStyles(doc, ...files) {
+  const sheet = doc.createElement("style");
+  sheet.textContent = (await Promise.all(files.map((file) => readFile(file, "utf8")))).join("\n");
+  doc.head.append(sheet);
+}
+
+export async function computedStyles(t, markup, ...files) {
+  const { window } = new JSDOM(markup);
+  t.after(() => window.close());
+  await applyStyles(window.document, ...files);
+  return (selector) => {
+    const element = window.document.querySelector(selector);
+    if (!element) throw Error(`Missing styled element: ${selector}`);
+    return window.getComputedStyle(element);
+  };
 }

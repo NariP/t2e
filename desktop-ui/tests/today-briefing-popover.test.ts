@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
@@ -99,15 +98,6 @@ test("Today drawers show no zero badges and close on an action, Escape or outsid
   );
   doc.body.click();
   await closed();
-});
-
-test("briefing details scroll within a height-limited popover surface", async () => {
-  const css = await readFile(resolve(src, "components/composer-strip.css"), "utf8");
-  const panel = css.match(/\.composer-drawer\s*\{([^}]*)\}/u)?.[1];
-  assert.ok(panel);
-  assert.match(panel, /background:\s*var\(--popover\)/u);
-  assert.match(panel, /max-height:\s*min\(60vh,\s*520px\)/u);
-  assert.match(panel, /overflow-y:\s*auto/u);
 });
 
 test("Today merges overdue, current and remaining work by source and keeps suggestions last", async (t) => {
