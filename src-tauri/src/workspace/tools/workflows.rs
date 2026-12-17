@@ -84,7 +84,7 @@ pub(super) fn list(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         let recent = recent
             .map(|s| serde_json::from_str::<Run>(&s).map_err(error))
             .transpose()?;
-        list.push(json!({"id":id,"title":manifest["name"],"revision":item["revision"],"auto":item["auto"],"risks":risk_steps(item),"run":recent.as_ref().map(|r|view(ctx.root,scope,r))}));
+        list.push(json!({"id":id,"title":manifest["name"],"revision":item["revision"],"auto":item["auto"],"risks":risk_steps(item),"canToggle":item["owner"]==org && item["origin"].is_null(),"run":recent.as_ref().map(|r|view(ctx.root,scope,r))}));
     }
     Ok(json!({"workflows":list}))
 }
@@ -301,8 +301,21 @@ pub fn user_call(
     match args["action"].as_str() {
         Some("list") => list(&ctx, &scope, args),
         Some("run") => begin(&ctx, &scope, args),
+        Some("auto") if args.get("runId").is_none() => {
+            let org = organization(root, &scope, args)?;
+            let id = uuid(args, "id")?;
+            let enabled = args["enabled"]
+                .as_bool()
+                .ok_or("Choose whether to enable auto mode.")?;
+            artifacts::handle(
+                root,
+                json!({"op":"workflowAuto","id":id,"context":artifact_context(&org,&scope),"enabled":enabled}),
+            )?;
+            Ok(json!({"id":id,"auto":enabled}))
+        }
         _ => control(&ctx, &scope, args, true),
     }
 }
 
+pub(crate) use host::notify;
 pub use host::{__cmd__workflow_card, start, workflow_card};

@@ -118,7 +118,7 @@ struct Host<'a> {
     app: &'a AppHandle,
 }
 
-pub(super) fn notify(app: &AppHandle, root: &Path, effect: Effect) {
+pub(crate) fn notify(app: &AppHandle, root: &Path, effect: Effect) {
     match effect {
         Effect::Workflows => start(app, root),
         Effect::Drain(thread) => workspace::schedule_drain(app, thread.to_owned()),

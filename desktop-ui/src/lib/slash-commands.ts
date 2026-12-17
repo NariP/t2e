@@ -59,6 +59,12 @@ export const slashCommands = [
   { name: "usage", label: "사용량", description: "AI 사용량 확인", panel: "usage" },
   { name: "memory", label: "메모리", description: "프로젝트 메모리 보기", panel: "memory" },
   { name: "changes", label: "변경 파일", description: "프로젝트 변경 사항 보기", panel: "changes" },
+  {
+    name: "workflow",
+    label: "워크플로우",
+    description: "저장한 워크플로우와 실행 상태 보기",
+    panel: "workflow",
+  },
   { name: "artifacts", label: "결과물", description: "생성한 파일 모아 보기", panel: "artifacts" },
   {
     name: "board",

@@ -43,7 +43,10 @@ export function draftRows({ manifest, files }: Bundle): DraftRow[] {
     rows.push({ label: "동작", value: doc?.type === "steps" ? doc.steps.join(" → ") : entry });
   }
   (manifest.steps ?? []).forEach((step, index) => {
-    rows.push({ label: `${index + 1}단계`, value: step });
+    rows.push({
+      label: `${index + 1}단계`,
+      value: typeof step === "string" ? step : `${step.id} · ${step.do ?? "확인"}`,
+    });
   });
   if (manifest.calls?.length)
     rows.push({ label: "커넥터 동작", value: manifest.calls.map((c) => c.action).join(", ") });
