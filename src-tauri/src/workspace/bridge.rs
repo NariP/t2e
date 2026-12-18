@@ -173,6 +173,7 @@ fn label(section: &str) -> &'static str {
         "bot_rules" => "Bot delegation rules",
         "bot_soul" => "Role and work context",
         "bot_tasks" => "Bot tasks",
+        "bot_log" => "Work log",
         "workspace_memory" => "Saved memory",
         "pinned_notes" => "Pinned notes",
         "scripts" => "Scripts",

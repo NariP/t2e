@@ -430,3 +430,23 @@ pub(super) fn call(ctx: &Context, action: &str, args: &Value) -> Result<Value> {
     });
     outcome.map_err(|e| format!("{action}: {e}"))
 }
+
+pub(super) fn log(ctx: &Context, args: &Value) -> Result<Value> {
+    use crate::today::bots::log as work_log;
+    let outcome = (|| {
+        let (bot, org) = calls::remembering_bot(ctx.db, ctx.thread)?
+            .ok_or("only a bot conversation or a task it handed off can use this tool.")?;
+        let input: work_log::Call = parse(args)?;
+        if matches!(input, work_log::Call::Add { .. }) {
+            if ctx.read_only {
+                return Err(
+                    "this is a read-only conversation, so it cannot add to the work log.".into(),
+                );
+            }
+            writable(ctx.db, ctx.thread)?;
+        }
+        let now = chrono::Local::now();
+        work_log::call(ctx.db, &org, &bot, input, now.timestamp(), now.date_naive())
+    })();
+    outcome.map_err(|e: String| format!("bot_log: {e}"))
+}

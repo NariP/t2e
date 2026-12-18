@@ -428,3 +428,19 @@ test("every run is told to start independent subtasks together and a bot chat ho
   assert.doesNotMatch(project, /bot_run once per/);
   assert.match(toolHelp("waiting").instructions, /ONE wait_for with targets/);
 });
+
+test("a bot chat gets bot_log for its work history and bot_remember sends work history there", () => {
+  offer(["bots", "bot_remember", "bot_log", "sessions"], declared, true);
+  assert.equal(isAction("bot_log"), true);
+  assert.equal(botChatActions.has("bot_log"), true);
+  for (const action of ["add", "list", "read", "search"])
+    assert.equal(needsAppToolApproval("bot_log", { action }), false, action);
+  const log = toolHelp("bot_log").instructions;
+  for (const form of ['action:"add"', 'action:"list"', 'action:"read"', 'action:"search"'])
+    assert.ok(log.includes(form), form);
+  assert.match(log, /latest 10 entries of the last 30 days/);
+  const remember = toolHelp("bot_remember").instructions;
+  assert.match(remember, /work history[^.]*bot_log/);
+  offer(["bots", "bot_remember", "sessions"], declared, true);
+  assert.doesNotMatch(toolHelp("bot_remember").instructions, /bot_log/);
+});

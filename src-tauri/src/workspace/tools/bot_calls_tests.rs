@@ -894,3 +894,95 @@ fn a_bot_starts_independent_tasks_together_and_waits_for_all_of_them_once() {
     let waiting = database(f._profile.path()).unwrap();
     assert_eq!(count(&waiting, "SELECT count(*) FROM wait_group_items"), 3);
 }
+
+fn read_only_call(db: &Connection, thread: &str, action: &str, args: Value) -> Value {
+    let file = db.path().map(std::path::PathBuf::from).unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    tool(
+        &Context {
+            db,
+            root: file.parent().unwrap(),
+            thread,
+            options: &options,
+            notify: &|_| {},
+            read_only: true,
+        },
+        action,
+        &args,
+    )
+}
+
+#[test]
+fn a_bot_and_its_delegated_tasks_keep_a_work_log_scoped_to_that_bot() {
+    let f = fixture();
+    f.db.execute_batch(
+        "INSERT INTO tasks(request,parent,child,prompt) VALUES('r-log','chat','work','Ship it');",
+    )
+    .unwrap();
+    let added = call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","key":"v2-9","title":"v2.9 shipped","body":"Staging checked","source":"task:work"}),
+    );
+    assert_eq!(added["entry"]["key"], "v2-9", "{added}");
+    assert_eq!(added["updated"], false);
+    let from_task = call(
+        &f.db,
+        "work",
+        "bot_log",
+        json!({"action":"add","title":"Release notes drafted","body":"Draft in docs"}),
+    );
+    assert!(from_task["entry"]["key"].is_string(), "{from_task}");
+    let listed = call(&f.db, "chat", "bot_log", json!({"action":"list","limit":5}));
+    assert_eq!(listed["entries"].as_array().unwrap().len(), 2, "{listed}");
+    let read = call(
+        &f.db,
+        "work",
+        "bot_log",
+        json!({"action":"read","key":"v2-9"}),
+    );
+    assert_eq!(read["entry"]["body"], "Staging checked");
+    let found = call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"search","query":"notes"}),
+    );
+    assert_eq!(found["entries"][0]["title"], "Release notes drafted");
+    let other = call(&f.db, "elsewhere", "bot_log", json!({"action":"list"}));
+    assert_eq!(other["entries"], json!([]));
+    refused(&call(&f.db, "review", "bot_log", json!({"action":"list"})));
+    refused(&call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","title":"x"}),
+    ));
+    refused(&call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","title":"x","body":"","bot":"x"}),
+    ));
+    refused(&read_only_call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","title":"x","body":""}),
+    ));
+    let still = read_only_call(&f.db, "chat", "bot_log", json!({"action":"list"}));
+    assert_eq!(still["entries"].as_array().unwrap().len(), 2, "{still}");
+    let context = crate::today::bots::sections(&f.db, "chat").unwrap();
+    let index = &context
+        .iter()
+        .find(|(name, _)| *name == "bot_log")
+        .unwrap()
+        .1;
+    assert!(index.contains("v2-9 · v2.9 shipped · "), "{index}");
+    let task_context = crate::today::bots::sections(&f.db, "work").unwrap();
+    assert!(task_context
+        .iter()
+        .any(|(name, text)| *name == "bot_log" && text.contains("v2-9")));
+}
