@@ -13,6 +13,8 @@ pub(crate) mod creation;
 pub(crate) mod log;
 #[path = "bot_memory.rs"]
 pub(crate) mod memory;
+#[path = "bot_log_migration.rs"]
+pub(crate) mod migration;
 #[path = "bot_plans.rs"]
 pub(crate) mod plans;
 #[path = "bot_renderer.rs"]
@@ -106,6 +108,13 @@ pub enum Action {
         limit: Option<usize>,
         #[serde(default)]
         before: Option<String>,
+    },
+    MemoryMigrationPreview {
+        #[serde(default)]
+        bot: Option<String>,
+    },
+    MemoryMigrationApply {
+        bot: String,
     },
     SetAsk {
         bot: String,
@@ -373,6 +382,7 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
             Action::Details { .. }
                 | Action::MemoryView { .. }
                 | Action::LogList { .. }
+                | Action::MemoryMigrationPreview { .. }
                 | Action::Proposals { .. }
                 | Action::DismissedCreations
         )
@@ -426,6 +436,16 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
         } => {
             check(&bot)?;
             log::view(&tx, org, &bot, query.as_deref(), limit, before.as_deref())?
+        }
+        Action::MemoryMigrationPreview { bot } => {
+            if let Some(id) = &bot {
+                check(id)?;
+            }
+            migration::preview(&tx, org, bot.as_deref(), hidden, today())?
+        }
+        Action::MemoryMigrationApply { bot } => {
+            check(&bot)?;
+            migration::apply(&tx, org, &bot, today(), chrono::Utc::now().timestamp())?
         }
         Action::OpenChat { bot } => {
             check(&bot)?;

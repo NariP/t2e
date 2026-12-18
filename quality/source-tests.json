@@ -1769,6 +1769,39 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::the_classifier_marks_dated_status_versions_and_task_ids_as_work_log_and_keeps_rules_and_facts",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::a_preview_lists_moves_and_keeps_with_reasons_and_writes_nothing",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::apply_moves_lines_into_the_log_in_one_transaction_and_running_it_again_changes_nothing",
+    "ids": [
+      "F03-12",
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::a_failed_apply_leaves_memory_and_log_untouched",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
     "name": "workspace::tools::bot_calls::tests::a_bot_and_its_delegated_tasks_keep_a_work_log_scoped_to_that_bot",
     "ids": [
       "F03-22"
