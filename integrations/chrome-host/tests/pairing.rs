@@ -435,11 +435,64 @@ fn group_error(root: &TestProfile) -> String {
         Some((&"a".repeat(64), "Weekly report")),
         Duration::ZERO,
         |profile, url| {
-            assert_eq!((profile, url), ("Profile 12", ""));
+            assert_eq!(profile, "Profile 12");
+            assert!(wake_number(url).is_some(), "{url}");
             Ok(())
         },
     )
     .unwrap_err()
+}
+
+fn wake_number(url: &str) -> Option<String> {
+    let (page, number) = url.split_once("#t2e-wake-")?;
+    let valid = page.starts_with("data:text/html,")
+        && number.len() == 32
+        && number.bytes().all(|b| b.is_ascii_hexdigit());
+    valid.then(|| number.to_owned())
+}
+
+fn hello(root: &TestProfile, token: &str) -> (serde_json::Value, UnixStream) {
+    let (mut client, server) = UnixStream::pair().unwrap();
+    write_frame(
+        &mut client,
+        &json!({"protocol":1,"action":"listenOpen","token":token,"control":1}),
+    )
+    .unwrap();
+    serve_one(&root.0, server).unwrap();
+    (read_frame(&mut client).unwrap(), client)
+}
+
+#[test]
+fn f07_06_a_wake_marks_one_tab_and_only_that_profile_learns_its_number_once() {
+    let root = TestProfile(std::env::temp_dir().join(random_string(16).unwrap()));
+    let mint = root.pair("mint", "Profile 4");
+    let rose = root.pair("rose", "Profile 5");
+    let (marks, marked) = std::sync::mpsc::channel();
+    let path = root.0.clone();
+    let waking = std::thread::spawn(move || {
+        t2e_chrome_host::session_with(
+            &path,
+            "mint",
+            None,
+            ("talk", "Talk"),
+            Duration::from_secs(3),
+            |profile, url| {
+                marks.send((profile.to_owned(), url.to_owned())).unwrap();
+                Ok(())
+            },
+        )
+        .map(|_| ())
+    });
+    let (profile, url) = marked.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(profile, "Profile 4");
+    let number = wake_number(&url).expect("a wake carries one marker URL");
+    let (other, _rose) = hello(&root, &rose);
+    assert!(other.get("wake").is_none());
+    let (first, _mint) = hello(&root, &mint);
+    assert_eq!(first["wake"], json!([number]));
+    waking.join().unwrap().unwrap();
+    let (again, _again) = hello(&root, &mint);
+    assert!(again.get("wake").is_none());
 }
 
 #[test]
@@ -559,7 +612,7 @@ fn plain_link_bypasses_even_a_live_or_unresponsive_extension() {
 }
 
 #[test]
-fn group_wakes_profile_without_url_and_waits_for_the_matching_listener() {
+fn group_wakes_profile_with_only_a_wake_marker_and_waits_for_the_matching_listener() {
     let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
     let token = root.pair("mint", "Profile 12");
     let (mut unrelated, _) = root.subscribe(&root.pair("rose", "Default"));
@@ -574,7 +627,8 @@ fn group_wakes_profile_without_url_and_waits_for_the_matching_listener() {
                 Some((&"c".repeat(64), "Review")),
                 Duration::from_secs(2),
                 move |profile, url| {
-                    assert_eq!((profile, url), ("Profile 12", ""));
+                    assert_eq!(profile, "Profile 12");
+                    assert!(wake_number(url).is_some(), "{url}");
                     tx.send(()).unwrap();
                     Ok(())
                 },
@@ -713,7 +767,7 @@ fn listen(root: &TestProfile, token: &str, control: bool) -> UnixStream {
 }
 fn reach(root: &TestProfile, org: &str, sid: &str) -> Result<t2e_chrome_host::Session, String> {
     let wait = Duration::from_millis(300);
-    t2e_chrome_host::session_with(&root.0, org, None, (sid, "Talk"), wait, |_| Ok(()))
+    t2e_chrome_host::session_with(&root.0, org, None, (sid, "Talk"), wait, |_, _| Ok(()))
 }
 
 #[test]

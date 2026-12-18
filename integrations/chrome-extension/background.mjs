@@ -3,8 +3,10 @@ import { CONTROL, createControl } from "./control.mjs";
 import identity from "./identity.mjs";
 import { openRequestedTab } from "./open-tab.mjs";
 import { PROTOCOL } from "./protocol.mjs";
+import { createWakeTabs, wakeNumberOf } from "./wake-tabs.mjs";
 const alarm = "t2e-browser-reconnect";
 const control = createControl(chrome);
+const wakeTabs = createWakeTabs(chrome);
 let current = null;
 let generation = 0;
 async function attach() {
@@ -44,6 +46,7 @@ async function attach() {
       void chrome.alarms.clear(alarm);
       return;
     }
+    if (event.listening === true) void wakeTabs.expect(event.wake);
     if (event.type === "openUrl") void openRequestedTab(chrome, owner.token, event).catch(() => {});
     else void receive(event).catch(() => port.disconnect());
   });
@@ -66,6 +69,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes.token || !changes.paused.newValue) control.allow();
   void attach();
 });
+function noticeTab(tab) {
+  if (!current && wakeNumberOf(tab)) void attach();
+  void wakeTabs.changed();
+}
+chrome.tabs.onCreated.addListener((tab) => noticeTab(tab));
+chrome.tabs.onUpdated.addListener((_id, _change, tab) => noticeTab(tab));
+chrome.tabs.onAttached.addListener(() => void wakeTabs.changed());
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === alarm) void attach();
 });

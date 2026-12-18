@@ -6,7 +6,7 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 const PROFILE_UNAVAILABLE: &str = "Open or resume the paired Chrome profile, then try again";
 pub(super) type Channel = Arc<Mutex<UnixStream>>;
@@ -16,7 +16,10 @@ type Answer = (String, mpsc::SyncSender<(bool, Option<String>)>);
 struct Channels {
     profiles: HashMap<ChannelKey, Channel>,
     pending: HashMap<(PathBuf, String), Answer>,
+    wakes: HashMap<ChannelKey, Vec<(String, Instant)>>,
 }
+const WAKE_MARK: &str = "#t2e-wake-";
+const WAKE_KEEP: Duration = Duration::from_secs(60);
 fn channels() -> &'static Mutex<Channels> {
     static CHANNELS: OnceLock<Mutex<Channels>> = OnceLock::new();
     CHANNELS.get_or_init(Default::default)
@@ -41,6 +44,25 @@ fn active(root: &Path, secret: &str) -> Result<()> {
         return Err("Chrome profile is paused".into());
     }
     Ok(())
+}
+fn wake_marker(number: &str) -> String {
+    format!("data:text/html,%3Ctitle%3ET2E%20Browser%3C%2Ftitle%3E{WAKE_MARK}{number}")
+}
+fn is_wake_marker(url: &str) -> bool {
+    url.split_once(WAKE_MARK).is_some_and(|(page, number)| {
+        wake_marker("") == format!("{page}{WAKE_MARK}")
+            && number.len() == 32
+            && number.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+pub(super) fn wake_mark(key: &ChannelKey) -> Result<String> {
+    let number = random_string(16)?;
+    let mut registry = locked()?;
+    let marks = registry.wakes.entry(key.clone()).or_default();
+    marks.retain(|(_, at)| at.elapsed() < WAKE_KEEP);
+    marks.truncate(7);
+    marks.push((number.clone(), Instant::now()));
+    Ok(wake_marker(&number))
 }
 pub(super) fn listening(key: &ChannelKey) -> Result<bool> {
     Ok(locked()?.profiles.contains_key(key))
@@ -98,6 +120,17 @@ pub fn serve_one(root: &Path, mut stream: UnixStream) -> Result<()> {
             let channel = Arc::new(Mutex::new(stream.try_clone().map_err(|e| e.to_string())?));
             let controllable = input["control"].as_u64() == Some(super::control::VERSION);
             let mut reply = json!({"ok":true,"listening":true});
+            let woken: Vec<String> = registry
+                .wakes
+                .remove(&key)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, at)| at.elapsed() < WAKE_KEEP)
+                .map(|(number, _)| number)
+                .collect();
+            if !woken.is_empty() {
+                reply["wake"] = json!(woken);
+            }
             if controllable {
                 reply["control"] = json!(super::control::VERSION);
             }
@@ -163,11 +196,27 @@ pub(super) fn launch_profile(_: &str, _: &[String]) -> Result<()> {
     Err(PROFILE_UNAVAILABLE.into())
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(super) fn wake_profile(_: &str, _: &str) -> Result<()> {
+    Err(PROFILE_UNAVAILABLE.into())
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn launch_profile(profile: &str, urls: &[String]) -> Result<()> {
+    let isolated = std::env::var_os("T2E_PROFILE_ROOT").is_some();
+    run_open(profile, launch_args(profile, urls, isolated)?)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn wake_profile(profile: &str, marker: &str) -> Result<()> {
+    let isolated = std::env::var_os("T2E_PROFILE_ROOT").is_some();
+    run_open(profile, wake_args(profile, marker, isolated)?)
+}
+
+#[cfg(target_os = "macos")]
+fn run_open(profile: &str, args: Vec<String>) -> Result<()> {
     use std::{env, process::Command, thread};
 
-    let args = launch_args(profile, urls, env::var_os("T2E_PROFILE_ROOT").is_some())?;
     let home = env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -215,6 +264,16 @@ fn launch_args(profile: &str, urls: &[String], isolated: bool) -> Result<Vec<Str
     Ok(args)
 }
 
+#[cfg(any(test, target_os = "macos"))]
+fn wake_args(profile: &str, marker: &str, isolated: bool) -> Result<Vec<String>> {
+    if !is_wake_marker(marker) {
+        return Err(PROFILE_UNAVAILABLE.into());
+    }
+    let mut args = launch_args(profile, &[], isolated)?;
+    args.push(marker.to_owned());
+    Ok(args)
+}
+
 pub fn open_in_group(
     root: &Path,
     organization: &str,
@@ -231,8 +290,8 @@ pub fn open_in_group(
         group,
         timeout,
         |selected_profile, target_url| {
-            if target_url.is_empty() {
-                launch_profile(selected_profile, &[])
+            if group.is_some() {
+                wake_profile(selected_profile, target_url)
             } else {
                 launch_profile(selected_profile, &[target_url.to_owned()])
             }
@@ -304,7 +363,7 @@ where
         }
         drop(registry);
         if let Some(start) = wake.take() {
-            start(&selected_profile, "")?;
+            start(&selected_profile, &wake_mark(&key)?)?;
         } else {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
@@ -379,6 +438,27 @@ mod tests {
         assert!(launch_args("Default", &[], true).is_err());
         assert!(launch_args("Profile 2", &["https://example.invalid/".into()], true).is_err());
         assert!(launch_args("../Default", &[], false).is_err());
+    }
+
+    #[test]
+    fn a_wake_stays_in_the_background_and_carries_only_its_marker() {
+        let marker = wake_marker("ab".repeat(16).as_str());
+        assert!(marker.starts_with("data:text/html,"));
+        assert!(marker.ends_with(&format!("#t2e-wake-{}", "ab".repeat(16))));
+        assert_eq!(
+            wake_args("Profile 3", &marker, false).unwrap(),
+            [
+                "-n",
+                "-g",
+                "-a",
+                "/Applications/Google Chrome.app",
+                "--args",
+                "--profile-directory=Profile 3",
+                marker.as_str()
+            ]
+        );
+        assert!(wake_args("Profile 3", &marker, true).is_err());
+        assert!(wake_args("Profile 3", "https://example.invalid/", false).is_err());
     }
 
     #[test]

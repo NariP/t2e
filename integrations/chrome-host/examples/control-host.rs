@@ -18,7 +18,14 @@ fn answer(root: &Path, request: &Value) -> Result<Value, String> {
         return host::revoke(root, org, "Work").map(|_| Value::Null);
     }
     let group = (text("sid")?, text("title")?);
-    let session = host::session_with(root, org, None, group, Duration::from_secs(5), |_| Ok(()))?;
+    let session = host::session_with(
+        root,
+        org,
+        None,
+        group,
+        Duration::from_secs(5),
+        |_, _| Ok(()),
+    )?;
     match request["op"].as_str() {
         Some("endpoint") => session.endpoint().map(|url| json!(url)),
         Some(kind) => session.request(kind),

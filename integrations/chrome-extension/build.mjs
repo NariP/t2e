@@ -33,6 +33,7 @@ export async function buildExtension(output = join(root, ".out")) {
     for (const file of [
       "client.mjs",
       "open-tab.mjs",
+      "wake-tabs.mjs",
       "control.mjs",
       "control-tabs.mjs",
       "background.mjs",
