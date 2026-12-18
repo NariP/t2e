@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { after } from "node:test";
@@ -59,7 +60,9 @@ async function projectSpace(host, act, db) {
 }
 
 async function replay(t, scenario) {
-  const host = await makeWorkspaceHost(t);
+  const home = await realpath(await mkdtemp(join(tmpdir(), "bot-eval-home-")));
+  cleanup(t, () => rm(home, { recursive: true, force: true }));
+  const host = await makeWorkspaceHost(t, { HOME: home });
   await writeFile(join(host.root, "fixture-engines.json"), "{}");
   const act = (request) => host.invoke("workspace_mutate", { request });
   const { id: bot } = await act({ kind: "newBot", org, name: "Evaluator" });
@@ -136,9 +139,14 @@ async function replay(t, scenario) {
       "Direct execution was not blocked",
     );
     assert.equal(attempts.length, scenario.expectedBlockedCalls ?? 0);
-    if (scenario.projectApproval) {
-      assert.ok(turn.tools[0].approvalRequired);
-      assert.equal(db.prepare("SELECT count(*) AS n FROM spaces WHERE kind='project'").get().n, 0);
+    if (scenario.projectCreated) {
+      const { created } = turn.tools[0];
+      assert.ok(created?.addedToBotScope, JSON.stringify(turn.tools[0]));
+      assert.equal(created.path, join(home, "T2E", org, "alpha-web"));
+      const row = db
+        .prepare("SELECT org,connected FROM spaces WHERE id=? AND kind='project'")
+        .get(created.id);
+      assert.deepEqual({ ...row }, { org, connected: 1 });
     }
     if (scenario.space === "today") {
       const before = scenario.existingRoutine ? [scenario.existingRoutine] : [];

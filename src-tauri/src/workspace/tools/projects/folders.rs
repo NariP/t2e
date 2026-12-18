@@ -9,6 +9,7 @@ use std::{
 pub(crate) const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS project_parents(org TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS project_folder_cards(token TEXT PRIMARY KEY REFERENCES tool_approvals(token) ON DELETE CASCADE,decision TEXT NOT NULL UNIQUE,target TEXT NOT NULL,move_files INTEGER NOT NULL DEFAULT 0,stamp TEXT);
+CREATE TABLE IF NOT EXISTS project_creations(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,project TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,PRIMARY KEY(thread,request));
 CREATE TABLE IF NOT EXISTS project_transfers(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,entry TEXT NOT NULL,project TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,PRIMARY KEY(thread,entry));";
 
 fn home(root: &Path) -> Result<PathBuf> {

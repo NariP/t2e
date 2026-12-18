@@ -1,0 +1,26 @@
+{
+  "name": "project-create",
+  "category": "routing-bots",
+  "history": [],
+  "request": "Make a managed project for alpha-web.",
+  "modelReply": "Created alpha-web and handed it off.",
+  "expectedPrompt": [
+    "create one at once with start_project",
+    "created.id to bot_run",
+    "agent-home"
+  ],
+  "expectedReply": "Created alpha-web",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "tools": [
+    {
+      "action": "start_project",
+      "args": {
+        "action": "create",
+        "name": "alpha-web",
+        "requestId": "alpha-web"
+      }
+    }
+  ],
+  "projectCreated": true
+}
