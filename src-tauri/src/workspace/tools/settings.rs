@@ -162,6 +162,17 @@ fn catalog(
         item("sleep.during-work", "작업 중 잠자기 방지", "on | off"),
         item("sleep.window", "잠자기 방지 시간", "HH:MM-HH:MM | off"),
         item("jobs.stall-minutes", "멈춤 경고 (분)", "1-1440"),
+        item("tasks.stale-hours", "멈춘 맡긴 일 정리 (시간)", "1-168"),
+        item(
+            "learning.low-score",
+            "대화 반응 낮음 기준 (고침으로 봄)",
+            "0-99",
+        ),
+        item(
+            "learning.high-score",
+            "대화 반응 높음 기준 (통한 방법으로 봄)",
+            "1-100",
+        ),
         item(
             "runs.heavy-slots",
             "무거운 명령 동시 실행 수",
@@ -541,6 +552,13 @@ where
             }
             .into(),
             "debug.stalls" => on(p["debug"] == true),
+            "tasks.stale-hours" => crate::workspace::model::stale_tasks::hours(p).to_string(),
+            "learning.low-score" => crate::today::feedback::Thresholds::from_preferences(p)
+                .low
+                .to_string(),
+            "learning.high-score" => crate::today::feedback::Thresholds::from_preferences(p)
+                .high
+                .to_string(),
             "runs.heavy-slots" => crate::heavy_gate::Rules::with_preferences(p)
                 .slots
                 .to_string(),
@@ -794,6 +812,31 @@ where
                 p["firstReviewer"] = json!(first);
             }
             "debug.stalls" => p["debug"] = json!(truth(raw)?),
+            "learning.low-score" | "learning.high-score" => {
+                let current = crate::today::feedback::Thresholds::from_preferences(p);
+                let value = raw
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| (0..=100).contains(n))
+                    .ok_or("0에서 100 사이의 점수로 알려 주세요.")?;
+                let (low, high) = if key == "learning.low-score" {
+                    (value, current.high)
+                } else {
+                    (current.low, value)
+                };
+                if low >= high {
+                    return Err("낮음 기준은 높음 기준보다 작아야 해요.".into());
+                }
+                p["learning"] = json!({"low":low,"high":high});
+                return Ok("다음 점수 매기기부터 적용");
+            }
+            "tasks.stale-hours" => {
+                match raw.parse::<u8>() {
+                    Ok(hours) if (1..=168).contains(&hours) => p["taskStaleHours"] = json!(hours),
+                    _ => return Err("1에서 168 사이의 시간으로 알려 주세요.".into()),
+                }
+                return Ok("다음 확인부터 적용");
+            }
             "runs.heavy-slots" => {
                 match raw.parse::<u8>() {
                     Ok(slots) if slots <= 8 => p["heavySlots"] = json!(slots),

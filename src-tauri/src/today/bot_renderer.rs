@@ -73,11 +73,12 @@ pub(super) fn settings(
                     }
                     calls::allow(tx, org, bot, &kinds)?;
                 }
-                if let Some(text) = patch["memory"].as_str() {
-                    if text.chars().count() > 8000 {
-                        return Err("Bot memory is too long.".into());
-                    }
-                    memory = text.into();
+                if let Some(sections) = patch.get("memorySections") {
+                    let input = serde_json::from_value(sections.clone())
+                        .map_err(|e| format!("Bot memory sections are invalid: {e}"))?;
+                    memory = super::memory::save_sections(tx, org, bot, input)?;
+                } else if let Some(text) = patch["memory"].as_str() {
+                    memory = super::memory::save_text(tx, org, bot, text)?;
                 }
                 if let Some(report) = patch.get("dailyReport") {
                     crate::today::reports::set_report(

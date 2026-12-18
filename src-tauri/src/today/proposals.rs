@@ -9,7 +9,8 @@ mod tests;
 
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS proposal_activity(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_activity_at ON proposal_activity(at);CREATE TABLE IF NOT EXISTS proposal_tool(id INTEGER PRIMARY KEY,org TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,connector TEXT NOT NULL,action TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_tool_at ON proposal_tool(at);CREATE TABLE IF NOT EXISTS proposal_data(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,org TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,spaces TEXT NOT NULL,action_names TEXT NOT NULL,UNIQUE(org,kind,fingerprint));CREATE TABLE IF NOT EXISTS proposal_scan(org TEXT PRIMARY KEY,day TEXT NOT NULL);CREATE TABLE IF NOT EXISTS proposal_card(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,proposal INTEGER NOT NULL REFERENCES today_proposals(id) ON DELETE CASCADE,message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS proposal_details(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,day TEXT NOT NULL,details TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS proposal_day ON proposal_details(day);";
+CREATE INDEX IF NOT EXISTS proposal_day ON proposal_details(day);
+CREATE TABLE IF NOT EXISTS proposal_judgments(id INTEGER PRIMARY KEY,org TEXT NOT NULL,day TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,outcome TEXT NOT NULL,record TEXT NOT NULL,at INTEGER NOT NULL DEFAULT(unixepoch()));";
 
 const DIRECT_REQUEST: &str = "m.internal=0 AND m.role='user'
     AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=m.request)
@@ -36,11 +37,17 @@ pub(crate) fn last_words(db: &Connection, thread: &str) -> Result<Option<String>
 }
 
 pub fn note(db: &Connection, id: i64, at: i64) -> Result<()> {
-    db.execute(
-        &format!("INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
-        params![id, at],
-    )
-    .map_err(err)?;
+    let noted = db
+        .execute(
+            &format!("INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
+            params![id, at],
+        )
+        .map_err(err)?;
+    if noted == 1 {
+        if let Err(reason) = super::feedback::on_user_message(db, id, at) {
+            eprintln!("Correction check failed: {reason}");
+        }
+    }
     Ok(())
 }
 pub fn validate_context(
@@ -72,8 +79,39 @@ struct Work {
     space: String,
     at: i64,
     words: BTreeSet<String>,
+    intent: BTreeSet<String>,
     title: String,
     message: i64,
+}
+const LONG_PROMPT_WORDS: usize = 12;
+const INTENT_WORDS: usize = 12;
+const PARTICLES: [&str; 14] = [
+    "에서", "으로", "에게", "까지", "부터", "을", "를", "이", "가", "은", "는", "로", "에", "도",
+];
+fn intent(words: &[String]) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    for word in words {
+        let stem = PARTICLES
+            .iter()
+            .find_map(|p| {
+                word.strip_suffix(p)
+                    .filter(|rest| rest.chars().count() >= 2)
+            })
+            .unwrap_or(word);
+        seen.insert(stem.to_owned());
+        if seen.len() == INTENT_WORDS {
+            break;
+        }
+    }
+    seen
+}
+fn similar(a: &Work, b: &Work) -> bool {
+    if a.words.intersection(&b.words).count() * 2 >= a.words.union(&b.words).count() {
+        return true;
+    }
+    a.words.len() >= LONG_PROMPT_WORDS
+        && b.words.len() >= LONG_PROMPT_WORDS
+        && a.intent.intersection(&b.intent).count() * 2 >= a.intent.len().min(b.intent.len())
 }
 struct Candidate {
     kind: &'static str,
@@ -101,6 +139,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             Ok(Work {
                 space: r.get(0)?,
                 at: r.get(1)?,
+                intent: intent(&words),
                 words: words.into_iter().collect(),
                 title,
                 message: r.get(3)?,
@@ -118,12 +157,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             .iter()
             .enumerate()
             .skip(i)
-            .filter(|(j, v)| {
-                !used.contains(j)
-                    && v.words.len() >= 2
-                    && job.words.intersection(&v.words).count() * 2
-                        >= job.words.union(&v.words).count()
-            })
+            .filter(|(j, v)| !used.contains(j) && v.words.len() >= 2 && similar(job, v))
             .collect();
         if group.len() < 3 {
             continue;
@@ -158,9 +192,20 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             .map(|(_, w)| json!({"message":w.message,"text":w.title}))
             .collect::<Vec<_>>());
         let mut signature = job.words.clone();
-        for (j, v) in group {
-            used.insert(j);
+        let mut shared = BTreeMap::<&String, usize>::new();
+        for (j, v) in &group {
+            used.insert(*j);
             signature.retain(|w| v.words.contains(w));
+            for word in &v.intent {
+                *shared.entry(word).or_default() += 1;
+            }
+        }
+        if signature.is_empty() {
+            signature = shared
+                .into_iter()
+                .filter(|(_, n)| n * 2 > group.len())
+                .map(|(w, _)| w.clone())
+                .collect();
         }
         if signature.is_empty() {
             continue;
@@ -224,6 +269,58 @@ mod cards;
 #[cfg(test)]
 use cards::pending;
 pub use cards::{brief_items, card, choose, decide};
+
+#[cfg(test)]
+pub(crate) fn pending_for_tests(db: &Connection, org: &str) -> Vec<(String, String)> {
+    pending(db, org, &[])
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.kind, p.title))
+        .collect()
+}
+
+pub(crate) struct Improvement<'a> {
+    pub org: &'a str,
+    pub day: &'a str,
+    pub id: i64,
+    pub space: &'a str,
+    pub title: &'a str,
+    pub procedure: &'a str,
+    pub message: i64,
+}
+
+pub(crate) fn surface_improvement(db: &Connection, item: &Improvement) -> Result<bool> {
+    let key = format!("improvement:{}", item.id);
+    let known: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM proposal_data WHERE org=? AND fingerprint=?)",
+            params![item.org, key],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if known || !scan::remaining(db, item.day)? {
+        return Ok(false);
+    }
+    db.execute(
+        "INSERT INTO today_proposals(org,title,state) VALUES(?,?,'pending')",
+        params![item.org, item.title],
+    )
+    .map_err(err)?;
+    let id = db.last_insert_rowid();
+    db.execute(
+        "INSERT INTO proposal_data VALUES(?,?,'skill',?,?,'[]')",
+        params![id, item.org, key, json!([item.space]).to_string()],
+    )
+    .map_err(err)?;
+    let details = json!({"summary":"대화 반응에서 나온 고칠 점","procedure":item.procedure,
+        "evidence":[{"message":item.message,"text":item.title}]});
+    db.execute(
+        "INSERT INTO proposal_details VALUES(?,?,?)",
+        params![id, item.day, details.to_string()],
+    )
+    .map_err(err)?;
+    Ok(true)
+}
 
 pub(crate) fn json_body(text: &str) -> &str {
     let text = text.trim();

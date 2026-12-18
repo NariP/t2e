@@ -77,6 +77,74 @@ pub(crate) fn handle(
     Ok(result)
 }
 
+pub(crate) fn observe_correction(
+    db: &Connection,
+    org: &str,
+    space: &str,
+    thread: &str,
+    message: i64,
+) -> Result<Option<i64>> {
+    let scope = Scope { db, org, space };
+    let result = scope.observe(thread, &json!({"messageId":message,"correction":true}))?;
+    Ok(result["proposal"]["id"].as_i64())
+}
+
+pub(crate) fn refresh_verifications(db: &Connection, org: &str, space: &str) -> Result<usize> {
+    let mut q = db
+        .prepare(
+            "SELECT p.id,(SELECT max(o.message) FROM prompt_observations o WHERE o.org=p.org AND o.space=p.space AND o.pattern=p.pattern)
+             FROM improvement_proposals p WHERE p.org=? AND p.space=?",
+        )
+        .map_err(err)?;
+    let pivots = q
+        .query_map(params![org, space], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut written = 0;
+    for (id, pivot) in pivots {
+        let Some(pivot) = pivot else { continue };
+        let counts = |after: bool| -> Result<(i64, i64)> {
+            db.query_row(
+                "SELECT count(*),coalesce(sum(f.correction),0) FROM message_feedback f JOIN messages m ON m.id=f.message
+                 JOIN threads t ON t.id=m.thread WHERE t.space=?1 AND (CASE WHEN ?3 THEN f.message>?2 ELSE f.message<=?2 END)",
+                params![space, pivot, after],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(err)
+        };
+        let (before, before_corrections) = counts(false)?;
+        let (after, after_corrections) = counts(true)?;
+        if before == 0 || after < 5 {
+            continue;
+        }
+        let metrics = verification(
+            &json!({"beforeSamples":before,"beforeCorrections":before_corrections,
+            "afterSamples":after,"afterCorrections":after_corrections}),
+        )?;
+        let latest: Option<String> = db
+            .query_row(
+                "SELECT metrics FROM improvement_verifications WHERE proposal=? ORDER BY id DESC LIMIT 1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        if latest.as_deref() == Some(metrics.to_string().as_str()) {
+            continue;
+        }
+        db.execute(
+            "INSERT INTO improvement_verifications(proposal,metrics) VALUES(?,?)",
+            params![id, metrics.to_string()],
+        )
+        .map_err(err)?;
+        written += 1;
+    }
+    Ok(written)
+}
+
 struct Scope<'a> {
     db: &'a Connection,
     org: &'a str,

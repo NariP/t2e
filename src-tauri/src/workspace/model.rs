@@ -24,6 +24,8 @@ pub mod relay;
 pub mod reminders;
 #[path = "run_context.rs"]
 mod run_context;
+#[path = "stale_tasks.rs"]
+pub mod stale_tasks;
 #[path = "sync.rs"]
 pub(crate) mod sync;
 use rusqlite::{params, Connection, OptionalExtension, Params};
@@ -803,16 +805,15 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             json!({"id":id})
         }
         Mutation::BotMemory { id, text } => {
-            if text.chars().count() > 8000 {
-                return Err("Bot memory is limited to 8,000 characters.".into());
-            }
-            changed(
-                tx.execute(
-                    "UPDATE spaces SET memory=? WHERE id=? AND kind='bot'",
-                    params![text, id],
-                )
-                .map_err(error)?,
-            )?
+            let org: Option<String> = tx
+                .query_row("SELECT org FROM spaces WHERE id=? AND kind='bot'", [&id], |r| r.get(0))
+                .optional()
+                .map_err(error)?;
+            let Some(org) = org else {
+                return changed(0);
+            };
+            crate::today::bots::memory::save_text(&tx, &org, &id, &text)?;
+            changed(1)?
         }
         Mutation::SubmissionThread { space, request, title } => {
             required(&request,128)?;

@@ -3,7 +3,7 @@ use chrono::{Days, Local, TimeZone};
 fn scan_day(db: &mut Connection, now: i64) -> Result<Option<i64>> {
     scan::scan_with(db, now, |item| {
         Ok(
-            json!({"same":true,"title":item.kind,"summary":"Daily summary","procedure":"Collect reports and summarize."}),
+            json!({"same":true,"reason":"same work","title":item.kind,"summary":"Daily summary","procedure":"Collect reports and summarize."}),
         )
     })
 }
@@ -333,7 +333,7 @@ fn negative_judgments_do_not_create_and_hidden_requests_are_never_rejudged() {
     let mut calls = 0;
     scan::scan_with(&mut db, at(4, 6), |_| {
         calls += 1;
-        Ok(json!({"same":false}))
+        Ok(json!({"same":false,"reason":"different work"}))
     })
     .unwrap();
     assert_eq!(calls, 1);
@@ -374,7 +374,7 @@ fn light_tier_judges_today_evidence_and_names_the_proposal() {
         assert!(ctx.agent.is_none());
         assert!(!ctx.prompt.contains("contact@example.invalid"));
         assert_eq!(ctx.prompt.matches("compile report totals").count(),3);
-        Ok(json!({"same":true,"title":"월별 합계","summary":"자료를 모아 합산합니다.","procedure":"목록의 총액을 집계하세요."}).to_string())
+        Ok(json!({"same":true,"reason":"같은 집계","title":"월별 합계","summary":"자료를 모아 합산합니다.","procedure":"목록의 총액을 집계하세요."}).to_string())
     })).unwrap();
     let proposals = pending(&db, "personal", &[]).unwrap();
     assert_eq!(proposals[0].title, "월별 합계");
@@ -400,4 +400,124 @@ fn p78_a10_previous_automatic_entries_are_excluded_from_candidates() {
         .unwrap();
     }
     assert!(candidates(&db, "org", 0).unwrap().is_empty());
+}
+
+fn long_prompt(opening: &str, day: u32) -> String {
+    let tail: Vec<String> = (0..40)
+        .map(|n| format!("detail{}x{}", day * 97 + n, n * 13 + day))
+        .collect();
+    format!("{opening} {}", tail.join(" "))
+}
+
+#[test]
+fn long_prompts_that_open_with_the_same_intent_are_grouped_and_unrelated_ones_are_not() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T');").unwrap();
+    let openings = [
+        "주간 광고 성과 리포트를 정리해서 표로 만들어줘",
+        "주간 광고 성과 리포트 정리해서 표로 만들어줘 부탁해",
+        "이번에도 주간 광고 성과 리포트를 정리해서 표로 만들어줘",
+    ];
+    for (day, opening) in [1, 2, 3].into_iter().zip(openings) {
+        seed(&db, "t", day, 9, &long_prompt(opening, day));
+    }
+    for (day, opening) in [
+        (1, "새 로고 시안을 그려줘"),
+        (2, "서버 로그에서 오류 원인 찾아줘"),
+        (3, "다음 달 여행 일정 짜줘"),
+    ] {
+        seed(&db, "t", day, 15, &long_prompt(opening, day + 10));
+    }
+    let mut judged = vec![];
+    scan::scan_with(&mut db, at(4, 6), |item| {
+        judged.push(item.evidence.as_array().unwrap().len());
+        Ok(json!({"same":true,"reason":"같은 리포트","title":"주간 리포트","summary":"광고 성과를 표로 정리","procedure":"성과를 모아 표로 만든다"}))
+    })
+    .unwrap();
+    assert_eq!(judged, vec![3]);
+    assert_eq!(pending(&db, "org", &[]).unwrap().len(), 1);
+}
+
+fn judgments(db: &Connection) -> Vec<(String, Value)> {
+    let mut q = db
+        .prepare("SELECT outcome,record FROM proposal_judgments ORDER BY id")
+        .unwrap();
+    q.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            serde_json::from_str(&r.get::<_, String>(1)?).unwrap(),
+        ))
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+#[test]
+fn judge_errors_refusals_and_invalid_replies_are_logged_as_json_records() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T');").unwrap();
+    for day in 1..=3 {
+        seed(&db, "t", day, 8, "collect report totals");
+        seed(&db, "t", day, 12, "translate product manual pages");
+        seed(&db, "t", day, 17, "rename screenshot files neatly");
+    }
+    scan::scan_with(&mut db, at(4, 6), |item| {
+        let text = item.evidence[0]["text"].as_str().unwrap();
+        if text.contains("collect") {
+            Err("light model timed out".into())
+        } else if text.contains("translate") {
+            Ok(json!({"same":false,"reason":"서로 다른 문서"}))
+        } else {
+            Ok(json!({"same":"yes","title":7}))
+        }
+    })
+    .unwrap();
+    assert!(pending(&db, "org", &[]).unwrap().is_empty());
+    let logged = judgments(&db);
+    let outcomes: Vec<&str> = logged.iter().map(|(o, _)| o.as_str()).collect();
+    assert_eq!(outcomes, vec!["invalid", "different", "error"]);
+    assert_eq!(logged[2].1["error"], "light model timed out");
+    assert_eq!(logged[1].1["reason"], "서로 다른 문서");
+    assert!(logged[0].1["error"].as_str().unwrap().contains("boolean"));
+    assert!(logged[0].1["reply"].as_str().unwrap().contains("yes"));
+    assert!(logged
+        .iter()
+        .all(|(_, r)| r["kind"] == "routine" && r["day"] == "2026-12-04"));
+}
+
+#[test]
+fn the_judgment_log_keeps_only_the_latest_two_hundred_records() {
+    let home = tempfile::tempdir().unwrap();
+    let db = crate::workspace::model::database(home.path()).unwrap();
+    for n in 0..230 {
+        scan::log_judgment(
+            &db,
+            "org",
+            "2026-12-04",
+            "skill",
+            &format!("f{n}"),
+            "error",
+            json!({"error":n}),
+        )
+        .unwrap();
+    }
+    let (count, oldest): (i64, String) = db
+        .query_row(
+            "SELECT count(*),min(fingerprint) FROM proposal_judgments",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(count, 200);
+    assert!(!db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM proposal_judgments WHERE fingerprint='f0')",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
+    assert!(!oldest.is_empty());
 }

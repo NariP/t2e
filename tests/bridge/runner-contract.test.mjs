@@ -383,6 +383,44 @@ test("gemini: a message sent before the reply starts never cuts off the first re
   );
 });
 
+test("codex: app tools, other MCP tools, sub-agents and web searches are logged like Claude's", async (t) => {
+  const items = [
+    {
+      type: "mcpToolCall",
+      id: "m1",
+      server: "files",
+      tool: "search",
+      arguments: { q: "x" },
+      status: "completed",
+    },
+    {
+      type: "collabAgentToolCall",
+      id: "c1",
+      tool: "spawnAgent",
+      prompt: "check the logs",
+      receiverThreadIds: ["a1", "a2"],
+      status: "completed",
+    },
+    { type: "webSearch", id: "w1", query: "release notes" },
+    { type: "dynamicToolCall", id: "d1", tool: "t2e", arguments: {} },
+  ];
+  const call = { action: "help", input: JSON.stringify({ action: "web" }) };
+  const run = launch("codex", {
+    env: { FAKE_ITEMS: JSON.stringify(items), FAKE_TOOL_CALL: JSON.stringify(call) },
+  });
+  t.after(run.kill);
+  await run.wait((event) => event.type === "done", "done");
+  const logged = run.events
+    .filter((event) => event.type === "activity")
+    .map((event) => [event.text, JSON.parse(event.detail)]);
+  assert.deepEqual(logged, [
+    ["mcp__files__search", { q: "x" }],
+    ["Agent", { tool: "spawnAgent", prompt: "check the logs", agents: ["a1", "a2"] }],
+    ["WebSearch", { query: "release notes" }],
+    ["mcp__t2e__help", { action: "web" }],
+  ]);
+});
+
 test("codex: a generated image is shown in the reply by its file", async (t) => {
   const saved = "/tmp/fixture images/apple (1).png";
   const run = launch("codex", { env: { FAKE_IMAGE: saved } });

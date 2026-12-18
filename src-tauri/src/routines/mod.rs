@@ -219,6 +219,21 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     let autonomy = crate::today::bots::autonomy::advance(app, root, &mut db, first)?;
     let flows = crate::flows::resume_due(app, root, &db)?.then(|| now() + 5);
     let suggestions = crate::today::scan_proposals(&mut db, now())?;
+    let preferences = crate::profile::ProfileRoot(root.to_owned())
+        .read("preferences")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let reactions = crate::today::feedback::tick(
+        &mut db,
+        now(),
+        crate::today::feedback::Thresholds::from_preferences(&preferences),
+    )?;
+    let stale = workspace::model::stale_tasks::sweep(
+        &mut db,
+        now(),
+        workspace::model::stale_tasks::hours(&preferences),
+    )?;
     let before = db.total_changes();
     let reports = crate::today::report_tick(&mut db, now())?;
     if !crate::today::pending_reports(&db)?.is_empty() {
@@ -263,6 +278,8 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
         .chain(reminders)
         .chain(reports)
         .chain(suggestions)
+        .chain(stale)
+        .chain(reactions)
         .chain(autonomy)
         .chain(flows)
         .min())

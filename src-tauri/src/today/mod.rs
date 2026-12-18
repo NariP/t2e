@@ -1,4 +1,6 @@
 pub(crate) mod bots;
+pub(crate) mod feedback;
+pub(crate) mod memory_sections;
 pub mod open_threads;
 pub mod overview;
 pub use bots::autonomy::dispatch as dispatch_bot_task;
@@ -30,6 +32,8 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch(proposals::SCHEMA).map_err(err)?;
     db.execute_batch(bots::renderer::SCHEMA).map_err(err)?;
     db.execute_batch(bots::SCHEMA).map_err(err)?;
+    db.execute_batch(bots::memory::SCHEMA).map_err(err)?;
+    db.execute_batch(feedback::SCHEMA).map_err(err)?;
     db.execute_batch(bots::creation::SCHEMA).map_err(err)?;
     db.execute_batch(bots::calls::SCHEMA).map_err(err)?;
     db.execute_batch(bots::plans::SCHEMA).map_err(err)?;

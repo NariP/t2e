@@ -1,0 +1,68 @@
+use super::{delegation, error, Result};
+use rusqlite::{params, Connection, TransactionBehavior};
+
+pub const DEFAULT_HOURS: i64 = 6;
+
+pub fn hours(preferences: &serde_json::Value) -> i64 {
+    preferences["taskStaleHours"]
+        .as_i64()
+        .filter(|h| (1..=168).contains(h))
+        .unwrap_or(DEFAULT_HOURS)
+}
+
+pub fn reason(hours: i64) -> String {
+    format!("{hours}시간 넘게 진행이 없어 멈춘 작업으로 정리했어요. 필요하면 다시 맡겨 주세요.")
+}
+
+const LIVE: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=k.child AND d.state='submitted')
+    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=k.child AND json_extract(j.record,'$.state') IN ('queued','running','waiting'))
+    OR EXISTS(SELECT 1 FROM followups f WHERE f.thread=k.child AND f.state IN ('ready','running','sending','held','awaiting_start'))
+    OR EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread=k.child AND q.state='pending')";
+const MOVED: &str =
+    "max(coalesce((SELECT unixepoch(updated) FROM thread_activity WHERE thread=k.child),0),
+    coalesce((SELECT max(started) FROM run_jobs WHERE thread=k.child),0),
+    coalesce((SELECT max(at) FROM run_activities WHERE thread=k.child),0))";
+
+pub fn sweep(db: &mut Connection, now: i64, hours: i64) -> Result<Option<i64>> {
+    let window = hours.clamp(1, 168) * 3600;
+    let stale: Vec<(String, String)> = db
+        .prepare(&format!(
+            "SELECT k.child,k.request FROM tasks k WHERE k.state='ready' AND NOT({LIVE}) AND {MOVED}+?1<=?2"
+        ))
+        .map_err(error)?
+        .query_map(params![window, now], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(error)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(error)?;
+    let text = reason(hours);
+    for (child, request) in stale {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(error)?;
+        delegation::report(&tx, &child, &request, &text, "failed")?;
+        let forced = tx
+            .execute(
+                "UPDATE tasks SET state='failed',finished=?2 WHERE request=?1 AND state='ready'",
+                params![request, now],
+            )
+            .map_err(error)?;
+        if forced > 0 {
+            tx.execute(
+                "INSERT INTO messages(thread,role,body) SELECT parent,'error',?2 FROM tasks WHERE request=?1",
+                params![request, format!("failed\n{text}")],
+            )
+            .map_err(error)?;
+        }
+        tx.commit().map_err(error)?;
+    }
+    db.query_row(
+        &format!("SELECT min({MOVED}+?1) FROM tasks k WHERE k.state='ready' AND NOT({LIVE})"),
+        [window],
+        |r| r.get(0),
+    )
+    .map_err(error)
+}
+
+#[cfg(test)]
+#[path = "stale_tasks_tests.rs"]
+mod tests;

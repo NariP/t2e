@@ -70,13 +70,13 @@ For Gmail OAuth use open_panel:{panel:"gmail",org:"requested tag"}; for Calendar
 };
 const guideFor: Record<string,string>={desktop:'computer',browser:'web',chrome_profile:'web',browser_control:'web',wait:'waiting',wait_for:'waiting',open_panel:'accounts',connectors:'accounts',task_result:'outcome',ui_catalog:'visuals',journal_list:'visuals',routines:'visuals'};
 const toolSummary=`T2E app tools, scoped to this project's organization. Pass action (from the enum) and input (a JSON string).
-Before the first use of an action not under Quick calls, call help {"action":"name"} once for its arguments and rules. The same call returns the longer guides: visuals (cards, charts, task boards), web (browser work), computer (native Mac apps), accounts (sign-in, keys, organizations), waiting, outcome, recovery.
+Before the first use of an action not under Quick calls, call help {"action":"name"} once for its arguments and rules. The same call returns the longer guides: visuals, web, computer (native Mac apps), accounts, waiting, outcome, recovery.
 Quick calls:
 bots {}.
 sessions {"query":""}.
 conversation_history {"latest":true}.
 bot_remember {"id":"BOT","add":["line"]}.
-Cards: a fenced t2e-ui block, plus mermaid, t2e-chart, t2e-journal and t2e-routine blocks, renders in chat. Use one when the answer has structure (a comparison, several numbers, steps, a timeline, choices) and keep short answers as prose. Read the visuals guide before your first card. Cards save and run nothing; use real IDs and numbers only and keep raw IDs out of visible text.
+Cards: a fenced t2e-ui block, plus mermaid, t2e-chart, t2e-journal and t2e-routine blocks, renders in chat. Use one when the answer has structure (comparison, numbers, steps, timeline, choices) and keep short answers as prose. Read the visuals guide before your first card. Cards save and run nothing; use real IDs and numbers only and keep raw IDs out of visible text.
 Show a saved proposal only with the show block its tool returned; T2E does nothing with t2e-bot or t2e-flow JSON you write yourself.
 Repeated procedures use skills. Scheduled runs use routines. Persistent responsibilities use bots. Read bot_propose help before proposing a bot.
 To ask or notify another project conversation at the user's request use session_inquiry with the real user message ID. Do not ask the user to relay.
@@ -93,6 +93,8 @@ const workRules=`Working rules:
 - Before the final answer record task_result {status:completed|incomplete|needs_input,summary,evidence,remaining}. Use completed only when all requested work is done and observed; an exit, a draft or a click is not completion. Otherwise name the exact blocker.
 - Propose several approval steps at once with approval_plan.
 - Keep tool output small: read line ranges, filter long output, and narrow a cut result instead of repeating the call.`;
+const parallelRule=`- Start independent subtasks together (subagents or tasks), then wait once.`;
+const botParallelRule=`- In a bot chat call bot_run once per independent task, then one wait_for with targets of every sessionId (policy allSettled).`;
 const waitRule=`- For a pause of seconds use wait (at most ${MAX_WAITS_PER_RUN} calls and ${MAX_WAIT_SECONDS_PER_RUN} seconds per run), then check the real status.`;
 const waitForRule=`- For anything longer (another conversation, a background command, a generation, a deploy) register wait_for and end your turn; T2E wakes this conversation with the result. A promise to check later without wait_for schedules nothing.`;
 const linkRule=`- Use open_links for pages the user wants to see. Relay its notice. For Chrome link defaults or questions about profile selection, check settings {key:"chrome.links"} first. Change only a clear choice and report it. Ask with the connected profiles if ambiguous.`;
@@ -103,7 +105,7 @@ const webRule=`- Open web pages, localhost previews included, through T2E, never
 const taskSkillRule=`- This delegated task loads the project's own skills only. For a skill named in the bot's work context, or any other global skill, call T2E skills {"action":"read","scope":"global","folder":".claude/skills:NAME"}; use {"action":"list"} only when you do not know the name.`;
 export function fixedRules(config: Pick<RunConfig,'botTask'|'botChat'|'provider'>): string{
  const web=isAction('browser') || isAction('chrome_profile');
- return [workRules,waitRule,waitForRule,linkRule,...(isAction('skills')?[lookupRule]:[]),...(isAction('dev_servers')?[serverRule]:[]),...(isAction('github_connection')?[gitConnectionRule]:[]),...(web?[webRule]:[]),...(config.botTask&&!config.botChat&&config.provider==='claude'?[taskSkillRule]:[])].map(onlyOffered).filter(Boolean).join('\n');
+ return [workRules,parallelRule,...(config.botChat?[botParallelRule]:[]),waitRule,waitForRule,linkRule,...(isAction('skills')?[lookupRule]:[]),...(isAction('dev_servers')?[serverRule]:[]),...(isAction('github_connection')?[gitConnectionRule]:[]),...(web?[webRule]:[]),...(config.botTask&&!config.botChat&&config.provider==='claude'?[taskSkillRule]:[])].map(onlyOffered).filter(Boolean).join('\n');
 }
 export const description=(): string=>onlyOffered(toolSummary);
 export interface ToolHelp {actions?: readonly string[]; guides?: string[]; action?: string; instructions?: string; guide?: string}

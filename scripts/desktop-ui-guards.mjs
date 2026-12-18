@@ -591,7 +591,7 @@ export const LEGACY_TSX_LINE_BUDGET = {
   "App.tsx": 948,
   "components/bot-avatar.tsx": 418,
   "components/bot-roster.tsx": 401,
-  "components/bot-settings.tsx": 799,
+  "components/bot-settings.tsx": 595,
   "components/browser-workspace.tsx": 590,
   "components/capture-panel.tsx": 575,
   "components/chat-blocks/agent-ui.tsx": 418,

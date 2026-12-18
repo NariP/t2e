@@ -129,6 +129,8 @@ function codex() {
           notify("item/completed", {
             item: { type: "imageGeneration", id: "img", savedPath: process.env.FAKE_IMAGE },
           });
+        for (const item of JSON.parse(process.env.FAKE_ITEMS ?? "[]"))
+          notify("item/completed", { item });
         notify("thread/tokenUsage/updated", {
           tokenUsage: { total: { inputTokens: 3, outputTokens: 2 } },
         });

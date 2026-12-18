@@ -847,3 +847,50 @@ fn project_folder_blocks_outside_writes_before_start_or_resume_but_allows_refere
     assert!(refused(&run("outside", "save to /tmp/copy", Some(child))).contains("project"));
     assert_eq!(count(&f.db, "SELECT count(*) FROM followups"), 0);
 }
+
+#[test]
+fn a_bot_starts_independent_tasks_together_and_waits_for_all_of_them_once() {
+    let f = fixture();
+    core::direct(&f.db);
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &f.db,
+        root: f._profile.path(),
+        thread: "chat",
+        options: &options,
+        read_only: false,
+        notify: &|_| {},
+    };
+    let sessions: Vec<String> = ["check-logs", "check-metrics", "check-alerts"]
+        .iter()
+        .map(|id| {
+            let started = tool(
+                &ctx,
+                "bot_run",
+                &json!({"requestId":id,"projectId":f.project,"prompt":format!("Investigate {id}"),"tier":"review"}),
+            );
+            assert_eq!(started["started"], true, "{started}");
+            started["sessionId"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM tasks WHERE parent='chat' AND state='ready'"
+        ),
+        3
+    );
+    let targets: Vec<Value> = sessions
+        .iter()
+        .map(|id| json!({"kind":"session","target":id}))
+        .collect();
+    let parked = tool(
+        &ctx,
+        "wait_for",
+        &json!({"targets":targets,"policy":"allSettled","reason":"Compare the three findings"}),
+    );
+    assert_eq!(parked["waiting"], true, "{parked}");
+    let waiting = database(f._profile.path()).unwrap();
+    assert_eq!(count(&waiting, "SELECT count(*) FROM wait_group_items"), 3);
+}

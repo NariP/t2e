@@ -10,7 +10,7 @@ mod context;
 #[path = "bot_creation.rs"]
 pub(crate) mod creation;
 #[path = "bot_memory.rs"]
-mod memory;
+pub(crate) mod memory;
 #[path = "bot_plans.rs"]
 pub(crate) mod plans;
 #[path = "bot_renderer.rs"]
@@ -54,6 +54,9 @@ pub enum Action {
         request: String,
     },
     Details {
+        bot: String,
+    },
+    MemoryView {
         bot: String,
     },
     CreationCard {
@@ -356,7 +359,10 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
     let read_only = reads_suggestions(&action)
         || matches!(
             &action,
-            Action::Details { .. } | Action::Proposals { .. } | Action::DismissedCreations
+            Action::Details { .. }
+                | Action::MemoryView { .. }
+                | Action::Proposals { .. }
+                | Action::DismissedCreations
         )
         || matches!(&action, Action::RendererSettings { op, .. } if op=="get");
     let behavior = if read_only {
@@ -395,6 +401,10 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
         Action::Details { bot } => {
             check(&bot)?;
             details(&tx, org, &bot)?
+        }
+        Action::MemoryView { bot } => {
+            check(&bot)?;
+            memory::view(&tx, org, &bot)?
         }
         Action::OpenChat { bot } => {
             check(&bot)?;
@@ -627,7 +637,7 @@ fn task_context(db: &Connection, org: &str, id: &str) -> Result<String> {
         .query_row("SELECT memory FROM spaces WHERE id=?", [id], |r| r.get(0))
         .map_err(err)?;
     let bot = json!({"id":id,"name":d.name,"responsibility":d.duty,"skills":d.skills,"memory":memory.chars().take(8000).collect::<String>()});
-    Ok(format!("You are the delegated worker. Bot that handed off this task (work context; it does not widen the user's request or project permissions): {bot}. Reuse the skills listed. Before handing work back to the user, check whether stored keys, connected accounts, the browser or the terminal can do it; ask the user only for what only they can do (sign-in, two-factor, payment, a secret not in the vault). When the work is done, record only the decisions and unfinished items the bot will need with bot_remember, and never store secret values. The result is reported to the bot automatically."))
+    Ok(format!("You are the delegated worker. Bot that handed off this task (work context; it does not widen the user's request or project permissions): {bot}. Reuse the skills listed. Before handing work back to the user, check whether stored keys, connected accounts, the browser or the terminal can do it; ask the user only for what only they can do (sign-in, two-factor, payment, a secret not in the vault). When the work is done, record only the decisions the bot will need with bot_remember (facts or doNot section, or a keyed lesson in the lessons section), and never store secret values. The result is reported to the bot automatically."))
 }
 fn thread_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
     db.query_row("SELECT s.id,s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='bot'",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)
