@@ -35,7 +35,7 @@ import { ChatMarkdown } from "./chat-blocks/markdown";
 import { ChatProgress } from "./chat-progress";
 import { MessageAttachments } from "./composer-attachments";
 import { FollowupList as FollowupListView } from "./followup-controls";
-import { DecisionSlot, type RenderPendingDecision, useDecisionEntries } from "./inline-decisions";
+import { DecisionSlot, useDecisionEntries } from "./inline-decisions";
 import { InquiryProgress as InquiryProgressView } from "./inquiry-progress";
 import { type Feedback, MessageFeedback } from "./message-feedback";
 import { ReplyButton } from "./reply-quote";
@@ -231,9 +231,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   canExecute = true,
   beforeReply,
   notices = noNotices,
-  renderDecision,
 }: {
-  renderDecision?: RenderPendingDecision;
   notices?: Notice[];
   beforeReply?: ReactNode;
   canExecute?: boolean;
@@ -392,7 +390,6 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
         <DecisionSlot
           entry={row.decision}
           from={decisions.origin(row.decision.sessionId)}
-          renderPending={renderDecision}
           release={messages.length}
         />
       );

@@ -58,6 +58,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { AgentMark } from "./agent-mark";
 import { ApprovalCard } from "./approval-card";
 import { useComposerAttachments } from "./composer-attachments";
+import { DecisionRenderer } from "./inline-decisions";
 import { JournalPanel } from "./journal-panel";
 import { savedModelSelection, useChatRoute } from "./model-settings";
 import type { WorkSeed } from "./project-workspace";
@@ -662,15 +663,8 @@ export function TodayWorkspace({
                 );
               })()}
               {assistant && (
-                <VirtualMessages
-                  key={assistant.id}
-                  session={assistant}
-                  projectId={assistant.projectId}
-                  name="티이"
-                  scrollRef={scroll}
-                  beforeReply={transcriptMeta}
-                  notices={notices}
-                  renderDecision={(a, sessionId) => (
+                <DecisionRenderer
+                  value={(a, sessionId) => (
                     <ApprovalCard
                       key={a.id}
                       approval={a}
@@ -694,7 +688,17 @@ export function TodayWorkspace({
                       }}
                     />
                   )}
-                />
+                >
+                  <VirtualMessages
+                    key={assistant.id}
+                    session={assistant}
+                    projectId={assistant.projectId}
+                    name="티이"
+                    scrollRef={scroll}
+                    beforeReply={transcriptMeta}
+                    notices={notices}
+                  />
+                </DecisionRenderer>
               )}
               {!assistant && <NoticeGroups notices={notices} />}
               <SubmittedMessage

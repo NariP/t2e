@@ -64,7 +64,6 @@
     "vercel.com"
   ],
   "src-tauri/src/renderer/deployment/deployments.rs": [
-    "api.vercel.com",
     "cloud.oracle.com",
     "console.cloud.google.com",
     "vercel.com"

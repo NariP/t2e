@@ -14,7 +14,7 @@ const bundle = build({
     contents: `
       import {createRoot} from "react-dom/client";
       import {flushSync} from "react-dom";
-      import {DecisionSlot, useDecisionEntries} from "./components/inline-decisions";
+      import {DecisionRenderer, DecisionSlot, useDecisionEntries} from "./components/inline-decisions";
       import {ApprovalCard} from "./components/approval-card";
       import {botTaskSummary, useBotTaskRows} from "./components/bot-flows-live";
       import {botState, useBotViewOfChat} from "./lib/bots";
@@ -38,10 +38,11 @@ const bundle = build({
       }
       function Decisions({chat}) {
         const {entries, origin} = useDecisionEntries(chat);
-        return entries.map(entry => (
-          <DecisionSlot key={entry.key} entry={entry} from={origin(entry.sessionId)}
-            renderPending={a => <ApprovalCard approval={a} onAnswer={async () => {}} />} />
-        ));
+        return <DecisionRenderer value={a => <ApprovalCard approval={a} onAnswer={async () => {}} />}>
+          {entries.map(entry => (
+            <DecisionSlot key={entry.key} entry={entry} from={origin(entry.sessionId)} />
+          ))}
+        </DecisionRenderer>;
       }
       window.render = data => flushSync(() => {
         workspaceStore.setState({data});

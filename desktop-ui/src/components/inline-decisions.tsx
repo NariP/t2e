@@ -1,4 +1,4 @@
-import { taskSessions, useBotViewOfChat, useSyncedProjects } from "@/lib/bots";
+import { taskSessions, useWorkspaceSelect } from "@/lib/bots";
 import {
   type DecisionEntry,
   type PendingDecision,
@@ -10,28 +10,50 @@ import {
 } from "@/lib/decision-timeline";
 import type { Approval, DecisionRecord, Session } from "@/lib/workspace";
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, createContext, use, useLayoutEffect, useRef, useState } from "react";
 import { Pressable } from "./ui/rows";
 
 export type RenderPendingDecision = (approval: Approval, sessionId: string) => ReactNode;
+const RendererContext = createContext<RenderPendingDecision | undefined>(undefined);
+export const DecisionRenderer = RendererContext;
+
+type TaskApprovals = { pending: PendingDecision[]; labels: Record<string, string> };
+const noTaskApprovals: TaskApprovals = { pending: [], labels: {} };
+const sameTaskApprovals = (a: TaskApprovals, b: TaskApprovals) =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
+
+function useTaskApprovals(sessionId: string) {
+  return useWorkspaceSelect((data) => {
+    const chat = data.sessions.find((s) => s.id === sessionId);
+    const bot = chat?.kind === "bot-chat" ? data.bots?.find((b) => b.id === chat.botId) : undefined;
+    if (!bot) return noTaskApprovals;
+    const tasks = taskSessions(bot, data.sessions).filter(
+      (s) => !s.archived && s.id !== sessionId && (s.approvals?.length ?? 0) > 0,
+    );
+    if (!tasks.length) return noTaskApprovals;
+    const labels: Record<string, string> = {};
+    for (const task of tasks) {
+      const project = data.projects.find((p) => p.id === task.projectId)?.name || "프로젝트";
+      labels[task.id] = `${project} · ${task.title}`;
+    }
+    return {
+      pending: tasks.flatMap((s) =>
+        (s.approvals ?? []).map((approval) => ({ approval, sessionId: s.id })),
+      ),
+      labels,
+    };
+  }, sameTaskApprovals);
+}
 
 export function useDecisionEntries(session: Session) {
-  const view = useBotViewOfChat(session.id);
-  const projects = useSyncedProjects();
-  const tasks = view.bot
-    ? taskSessions(view.bot, view.sessions).filter((s) => !s.archived && s.id !== session.id)
-    : [];
+  const tasks = useTaskApprovals(session.id);
   const pending: PendingDecision[] = [
-    ...session.approvals.map((approval) => ({ approval, sessionId: session.id })),
-    ...tasks.flatMap((s) => s.approvals.map((approval) => ({ approval, sessionId: s.id }))),
+    ...(session.approvals ?? []).map((approval) => ({ approval, sessionId: session.id })),
+    ...tasks.pending,
   ];
-  const entries = decisionEntries(session.decisions, pending);
-  const origin = (sessionId: string) => {
-    if (sessionId === session.id) return undefined;
-    const task = view.sessions.find((s) => s.id === sessionId);
-    const project = projects.find((p) => p.id === task?.projectId)?.name || "프로젝트";
-    return task ? `${project} · ${task.title}` : project;
-  };
+  const entries = decisionEntries(session.decisions ?? [], pending);
+  const origin = (sessionId: string) =>
+    sessionId === session.id ? undefined : tasks.labels[sessionId] || "프로젝트";
   return { entries, origin };
 }
 
@@ -101,12 +123,10 @@ function useKeptHeight(isPending: boolean, release: unknown) {
 export function DecisionSlot({
   entry,
   from,
-  renderPending,
   release,
 }: {
   entry: DecisionEntry;
   from?: string;
-  renderPending?: RenderPendingDecision;
   release?: unknown;
 }) {
   const isPending = !!entry.approval;
@@ -118,20 +138,13 @@ export function DecisionSlot({
       data-decision={entry.id}
       style={minHeight ? { minHeight } : undefined}
     >
-      <DecisionBody entry={entry} from={from} renderPending={renderPending} />
+      <DecisionBody entry={entry} from={from} />
     </div>
   );
 }
 
-function DecisionBody({
-  entry,
-  from,
-  renderPending,
-}: {
-  entry: DecisionEntry;
-  from?: string;
-  renderPending?: RenderPendingDecision;
-}) {
+function DecisionBody({ entry, from }: { entry: DecisionEntry; from?: string }) {
+  const renderPending = use(RendererContext);
   if (entry.approval)
     return (
       <div className="grid min-w-0 gap-1.5 py-2">

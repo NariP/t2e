@@ -19,7 +19,10 @@ test("only window dragging and native speech controls run on the main thread", (
 });
 
 test("the entry point raises the descriptor budget and release builds optimize across crates", () => {
-  assert.match(read("main.rs"), /fn main\(\)\s*\{\s*raise_file_limit\(\)/);
+  assert.match(
+    read("main.rs"),
+    /fn main\(\)\s*\{\s*if let Some\(code\) = t2e::heavy_gate::headless\(\) \{\s*std::process::exit\(code\);\s*\}\s*raise_file_limit\(\)/,
+  );
   const release = read("../Cargo.toml").split("[profile.release]")[1]?.split("[")[0] ?? "";
   assert.match(release, /strip\s*=\s*true/);
   assert.match(release, /lto\s*=\s*"thin"/);
