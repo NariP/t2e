@@ -24,20 +24,46 @@ pub(super) const RULES: &str = r#"T2E delegation rules. The lead bot directs wor
 21. Learn only from measured signals of failure, reissue, repeated requests, user reactions or approval waits. Record one-line lessons and apply them. Never invent signals.
 22. For ordered or multi-project flows or intermediate user actions use flow_propose, reusing templateId when available. Return its show block unchanged for user approval. Recommend a choice for genuine preferences and indicate reversibility. Keep deployment permissions separate. Summarize flow completion and ask only about outstanding work. For another bot or conversation use session_inquiry find by targetHint then ask with targetId, latest messageId and instruction, at most twice per target."#;
 
-pub(super) fn overview(db: &Connection, id: &str, org: &str, projects: &[String]) -> Result<Value> {
+pub(super) fn overview(db: &Connection, org: &str, projects: &[String]) -> Result<Value> {
     let scope = json!(projects).to_string();
-    let mut query=db.prepare("WITH allowed AS (
-        SELECT id,name,org FROM spaces WHERE kind='project' AND connected=1 AND org=?1
-        AND (?2='[]' OR id IN (SELECT value FROM json_each(?2)))
-    ), recent AS (
-        SELECT c.id,c.title,k.state,a.id AS project,a.name
-        FROM tasks k JOIN threads p ON p.id=k.parent JOIN threads c ON c.id=k.child JOIN allowed a ON a.id=c.space
-        WHERE p.space=?3 ORDER BY coalesce((SELECT max(id) FROM messages WHERE thread=c.id),0) DESC,k.rowid DESC LIMIT 10
-    )
-    SELECT json_object('projects',(SELECT json_group_array(json_object('id',id,'name',name,'org',org)) FROM (SELECT * FROM allowed ORDER BY name,id LIMIT 60)),
-    'recentTasks',(SELECT json_group_array(json_object('sessionId',r.id,'projectId',r.project,'project',r.name,'title',r.title,'status',r.state)) FROM recent r))").map_err(err)?;
-    let raw: String = query
-        .query_row(params![org, scope, id], |r| r.get(0))
+    let raw: String = db
+        .query_row(
+            "SELECT json_object('projects',(SELECT json_group_array(json_object('id',id,'name',name,'org',org)) FROM (
+                SELECT id,name,org FROM spaces WHERE kind='project' AND connected=1 AND org=?1
+                AND (?2='[]' OR id IN (SELECT value FROM json_each(?2))) ORDER BY name,id LIMIT 60)))",
+            params![org, scope],
+            |r| r.get(0),
+        )
         .map_err(err)?;
     serde_json::from_str(&raw).map_err(err)
+}
+
+pub(super) fn tasks(db: &Connection, id: &str, org: &str, projects: &[String]) -> Result<String> {
+    let scope = json!(projects).to_string();
+    let mut query = db
+        .prepare(
+            "SELECT a.name,c.title,k.state,c.id FROM tasks k JOIN threads p ON p.id=k.parent JOIN threads c ON c.id=k.child
+            JOIN spaces a ON a.id=c.space AND a.kind='project' AND a.connected=1 AND a.org=?1
+            AND (?2='[]' OR a.id IN (SELECT value FROM json_each(?2)))
+            WHERE p.space=?3 ORDER BY k.state='ready' DESC,k.rowid DESC",
+        )
+        .map_err(err)?;
+    let rows = query
+        .query_map(params![org, scope, id], |r| {
+            Ok((
+                format!("{}: {}", r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+                format!(
+                    "{}, task:#{}",
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?
+                ),
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(crate::workspace::bridge::item_lines(
+        rows.into_iter(),
+        "read them with bots.",
+    ))
 }

@@ -195,6 +195,56 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
 }
 
 #[test]
+fn bot_tasks_leave_the_role_section_and_change_only_a_few_lines() {
+    let f = fixture();
+    let section = |name: &str| -> String {
+        crate::today::bots::sections(&f.db, "chat")
+            .unwrap()
+            .into_iter()
+            .find(|(section, _)| *section == name)
+            .map(|(_, text)| text)
+            .unwrap_or_default()
+    };
+    let mut ids = vec![];
+    for i in 0..12 {
+        let key = format!("item-{i}");
+        let id = delegation::create(&f.db, "chat", &f.project, &format!("task-{i:02}"), &key)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if i < 11 {
+            delegation::report(&f.db, &id, &key, "done", "done").unwrap();
+        }
+        ids.push((id, key));
+    }
+    let soul = section("bot_soul");
+    let tasks = section("bot_tasks");
+    assert!(!soul.contains("task-") && !soul.contains(&ids[11].0));
+    let lines: Vec<&str> = tasks.lines().collect();
+    assert_eq!(lines.len(), 11, "{tasks}");
+    assert!(
+        lines[0].starts_with("- ")
+            && lines[0].contains("task-11")
+            && lines[0].contains(&format!("(ready, task:#{})", ids[11].0))
+    );
+    assert!(lines[1].contains("task-10") && lines[1].contains("(done, task:#"));
+    assert!(lines[10].contains("2 more") && !tasks.contains("task-00"));
+    assert!(lines.iter().all(|line| line.chars().count() < 200));
+    f.db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','progress')",
+        [&ids[3].0],
+    )
+    .unwrap();
+    assert_eq!(section("bot_tasks"), tasks);
+    delegation::report(&f.db, &ids[11].0, &ids[11].1, "done", "done").unwrap();
+    assert_eq!(section("bot_soul"), soul);
+    let changed = section("bot_tasks");
+    assert_ne!(changed, tasks);
+    assert!(changed.contains(&format!("(done, task:#{})", ids[11].0)));
+}
+
+#[test]
 fn p66_responsibility_accepts_six_thousand_characters_and_rejects_one_more() {
     let mut f = fixture();
     let save = |n, rev| json!({"kind":"rendererSettings","bot":"b","op":"save","revision":rev,"patch":{"responsibility":"가".repeat(n)}});
@@ -318,11 +368,14 @@ fn p66_fixed_lead_and_worker_rules_are_cached_separately_from_changing_task_data
             sections
                 .iter()
                 .find(|(name, _)| *name == key)
-                .unwrap()
-                .1
-                .clone()
+                .map(|(_, text)| text.clone())
+                .unwrap_or_default()
         };
-        (section("bot_rules"), section("bot_soul"))
+        (
+            section("bot_rules"),
+            section("bot_soul"),
+            section("bot_tasks"),
+        )
     };
     let before = delivery(&mut f.db, "chat", "first");
     let child = delegation::create(&f.db, "chat", &f.project, "Draft", "draft").unwrap()["id"]
@@ -334,8 +387,9 @@ fn p66_fixed_lead_and_worker_rules_are_cached_separately_from_changing_task_data
     assert!(before.0.contains("shared core") && before.0.contains("once after the final merge"));
     assert_eq!(before.0, worker.0);
     assert_eq!(before.0, after.0);
-    assert!(!before.1.contains(&child) && after.1.contains(&child));
-    assert!(!after.1.contains("shared core"));
+    assert_eq!(before.1, after.1);
+    assert!(!before.2.contains(&child) && after.2.contains(&child));
+    assert!(!after.1.contains("shared core") && !after.2.contains("shared core"));
 }
 
 #[test]

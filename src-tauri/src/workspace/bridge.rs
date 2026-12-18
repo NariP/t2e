@@ -171,6 +171,7 @@ fn label(section: &str) -> &'static str {
     match section {
         "bot_rules" => "Bot delegation rules",
         "bot_soul" => "Role and work context",
+        "bot_tasks" => "Bot tasks",
         "workspace_memory" => "Saved memory",
         "pinned_notes" => "Pinned notes",
         "scripts" => "Scripts",
@@ -181,31 +182,40 @@ fn label(section: &str) -> &'static str {
 }
 
 const OPEN_ITEMS: usize = 10;
+pub(crate) fn item_lines(items: impl Iterator<Item = (String, String)>, hint: &str) -> String {
+    let mut items = items.peekable();
+    let mut lines: Vec<String> = items
+        .by_ref()
+        .take(OPEN_ITEMS)
+        .map(|(title, detail)| {
+            let title: String = title.chars().take(80).collect();
+            format!("- {title} ({detail})")
+        })
+        .collect();
+    let more = items.count();
+    if more > 0 {
+        lines.push(format!("- {more} more; {hint}"));
+    }
+    lines.join("\n")
+}
+
 fn open_items(
     items: &[crate::today::open_threads::OpenThreadItem],
     project: Option<&str>,
 ) -> String {
-    let mut visible = items.iter().filter(|i| {
+    let visible = items.iter().filter(|i| {
         project.is_none() || i.project_id.is_none() || i.project_id.as_deref() == project
     });
-    let mut lines: Vec<String> = visible
-        .by_ref()
-        .take(OPEN_ITEMS)
-        .map(|i| {
-            let title: String = i.title.chars().take(80).collect();
-            match &i.due_at {
-                Some(due) => format!("- {title} (due {due}, {})", i.source_ref),
-                None => format!("- {title} ({})", i.source_ref),
-            }
-        })
-        .collect();
-    let more = visible.count();
-    if more > 0 {
-        lines.push(format!(
-            "- {more} more; read them with journal_list or notices."
-        ));
-    }
-    lines.join("\n")
+    item_lines(
+        visible.map(|i| {
+            let detail = match &i.due_at {
+                Some(due) => format!("due {due}, {}", i.source_ref),
+                None => i.source_ref.clone(),
+            };
+            (i.title.clone(), detail)
+        }),
+        "read them with journal_list or notices.",
+    )
 }
 
 fn visible_open(
