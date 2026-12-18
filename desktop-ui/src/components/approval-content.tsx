@@ -66,7 +66,7 @@ function Preview({ data }: { data: Presentation }) {
       )}
       {data.description && (
         <p className="approval-description">
-          <span>에이전트 설명</span> {data.description}
+          <span>하는 일</span> {data.description}
         </p>
       )}
       <Blocks blocks={data.blocks.filter(visible)} />

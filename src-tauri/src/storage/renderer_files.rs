@@ -145,6 +145,12 @@ pub(crate) fn conversation_media(
     path: &str,
 ) -> Result<(Vec<u8>, &'static str)> {
     let mut requested = PathBuf::from(path);
+    if requested.is_absolute() {
+        let file = requested.canonicalize().map_err(|_| "파일이 지워졌어요.")?;
+        let folder = file.parent().ok_or("파일이 지워졌어요.")?.to_owned();
+        let name = PathBuf::from(file.file_name().ok_or("파일이 지워졌어요.")?);
+        return read_media(&folder, &name);
+    }
     let folders = match thread {
         Some(thread) => conversation_folders(root, space, thread, &mut requested)?,
         None => vec![project_folder(root, space)?],
@@ -176,6 +182,9 @@ pub(crate) fn conversation_media(
     if inside && !folder.join(relative).exists() {
         return Err("파일이 지워졌어요.".into());
     }
+    read_media(folder, relative)
+}
+fn read_media(folder: &Path, relative: &Path) -> Result<(Vec<u8>, &'static str)> {
     let item = outputs::describe(folder, relative)?;
     let mime = media::mime(&item.name).filter(|_| item.kind != "document");
     let Some(mime) = mime.filter(|_| item.bytes <= 64 * 1024 * 1024) else {
