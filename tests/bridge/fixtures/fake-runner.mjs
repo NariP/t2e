@@ -148,6 +148,11 @@ function codex() {
           });
           return;
         }
+        if (process.env.FAKE_SEQUENCE) {
+          sequence = JSON.parse(process.env.FAKE_SEQUENCE);
+          nextInSequence();
+          return;
+        }
         if (process.env.FAKE_TOOL_CALL) {
           write({
             id: "tool-call",
@@ -166,9 +171,29 @@ function codex() {
       return {};
     },
   };
+  let sequence = [];
+  let step = 0;
+  const nextInSequence = () => {
+    const request = sequence[step];
+    if (!request) {
+      notify("turn/completed", { turn: { id: turn, status: "completed" } });
+      return;
+    }
+    write({
+      id: `sequence-${step}`,
+      method: request.method,
+      params: { threadId: thread, turnId: turn, ...request.params },
+    });
+  };
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => {
     const message = JSON.parse(line);
+    if (message.id === `sequence-${step}`) {
+      record({ sequenceResult: step, result: message.result });
+      step += 1;
+      nextInSequence();
+      return;
+    }
     if (message.id === "tool-call") {
       record({ toolResult: message.result });
       notify("turn/completed", { turn: { id: turn, status: "completed" } });

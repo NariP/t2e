@@ -11,6 +11,7 @@ import {claudeContext} from './context-meter.ts';
 import {presentApproval} from './approval-presentation.ts';
 import {classifyClaudeTool} from './risk.ts';
 import {grant} from './risk.ts';
+import {approvalStep, runApprovals} from './run-grants.ts';
 import {contextPrompt} from "./context.ts";
 import {claudeLimits} from './limits.ts';
 import {claudeTools} from './app-tools.ts';
@@ -194,12 +195,9 @@ export async function runClaude(host: RunHost) {
         }
         if (options.signal.aborted)
           return { behavior: "deny", message: "작업이 중단되었습니다." };
-        const answer = await ask(
-          tool === "AskUserQuestion" ? "question" : "permission",
-          tool,
-          tool==="AskUserQuestion" ? undefined : presentApproval(tool,args,{reason:approvalReason,cwd:config.cwd}),
-          tool === "AskUserQuestion" ? args.questions as unknown[] : undefined,
-        );
+        const answer = tool === "AskUserQuestion"
+          ? await ask("question", tool, undefined, args.questions as unknown[])
+          : await runApprovals.approve(ask, tool, presentApproval(tool,args,{reason:approvalReason,cwd:config.cwd}), approvalStep(tool,args,{cwd:config.cwd,workDirs:config.workDirs}));
         if (answer.allow) grant(args.__t2eAsk as string | undefined);
         if (answer.allow)
           return {
@@ -296,6 +294,7 @@ export async function runClaude(host: RunHost) {
         .map((c: EngineMessage) => c.text)
         .join("\n");
       if (text) emit({ type: "message", id: message.message.id, text });
+      if (text && !message.parent_tool_use_id) runApprovals.noteProgress(text);
       for (const block of message.message.content)
         if (block.type === "tool_use")
           emit({

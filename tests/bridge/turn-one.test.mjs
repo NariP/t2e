@@ -80,7 +80,7 @@ async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {}
       cwd: dirs.work,
       prompt: "hello",
       context: "",
-      actions: [...names, "help", "wait", "task_result", "ui_catalog"],
+      actions: [...names, "help", "wait", "task_result", "ui_catalog", "approval_plan"],
       tools: declared,
       appTools: true,
       permissionMode: "bypass",

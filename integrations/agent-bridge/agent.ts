@@ -2,7 +2,9 @@ import {answerInquiry} from './session-inquiry.ts';
 import {uiCatalog} from './agent-ui.ts';
 import {recoveryAdvice} from './adaptive-work.ts';
 import type {ApprovalPresentation} from './approval-shape.ts';
-import {appPresentation} from './approval-presentation.ts';
+import {appApproval} from './approval-presentation.ts';
+import {approvalStep, runApprovals} from './run-grants.ts';
+import {proposePlan} from './approval-plan.ts';
 import {taskOutcome} from './task-outcome.ts';
 import {OutputGuard} from './output-guard.ts';
 import type {AskReply, BridgeEvent, Finish, RunConfig, TaskOutcome} from './types.ts';
@@ -51,6 +53,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
   try{outcome=taskOutcome(parsed);return {recorded:true,outcome}}catch(e){return {error:errorText(e)}}
  }
+ if(args.action==='approval_plan')return proposePlan(parsed,config,ask);
  if(args.action==="wait" || args.action==="help" && parsed.action==="wait" && parsed.seconds!==undefined)
   return waitForRecheck(parsed,runAbort.signal,emit,waitBudget);
  if(args.action==="help" && parsed.action==="dev_servers" && parsed.operation){parsed={...parsed,action:parsed.operation};delete parsed.operation;args={...args,action:"dev_servers"};}
@@ -59,7 +62,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(args.action==="help"&&parsed.action==="wait_for"&&parsed.kind){delete parsed.action;args={...args,action:"wait_for"};}
  if(args.action==="help")return {...helpOnce(parsed.action,parsed.again===true)};
  args={...args,action:sharedTodoAction(args.action,parsed)};
- const permission=async(reason?:string)=>ask('permission','T2E '+args.action,await appPresentation(args.action,parsed,appRequest,{reason,cwd:config.cwd}));
+ const permission=async(reason?:string)=>{const {presentation,tab}=await appApproval(args.action,parsed,appRequest,{reason,cwd:config.cwd});return runApprovals.approve(ask,'T2E '+args.action,presentation,approvalStep(args.action,parsed,{cwd:config.cwd,workDirs:config.workDirs,tab}));};
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
@@ -137,6 +140,7 @@ input.on("line", async (line) => {
       config = message as RunConfig;
       offer(config.actions, config.tools, Boolean(config.botChat));
       helpOnce=helpReader(config.givenHelp??{},(action,digest)=>emit({type:"help_given",action,digest}));
+      runApprovals.configure({emit, task: config.task});
       if(message.type==="light"){try{emit({type:"light",data:await answerLight(config as Parameters<typeof answerLight>[0],cleanEnv(),claudeQuery)})}catch(error){emit({type:"light",data:{error:errorText(error),code:(error as {code?: string}).code||null}})}finish("completed");return;}
       if(message.type==="session_inquiry"){emit({type:"session_inquiry",data:await answerInquiry(config,cleanEnv(),claudeQuery)});finish("completed");return;}
       if(message.type==="external_sessions"){emit({type:"external_sessions",data:await externalSessions(config)});finish("completed");return;}
@@ -156,7 +160,7 @@ input.on("line", async (line) => {
       if (resolve) {
         pending.delete(id);
         emit({ type: "resolved", id });
-        resolve({allow: !!message.allow, answers: message.answers});
+        resolve({allow: !!message.allow, answers: message.answers, ...(message.scope==="run"?{scope:"run" as const}:{})});
       }
     } else if (message.type === "stop") {
       stopped = true;

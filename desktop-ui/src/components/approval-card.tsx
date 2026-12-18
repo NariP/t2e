@@ -46,11 +46,12 @@ export function ApprovalCard({
   if (a.kind === "gitConnection")
     return <GitConnectionCard key={a.id} approval={a} onAnswer={onAnswer} />;
   if (a.kind === "loginCode") return <LoginCodeCard key={a.id} approval={a} onAnswer={onAnswer} />;
-  const respond = async (allow: boolean) => {
+  const runGrant = a.kind === "question" ? undefined : a.presentation?.runGrant;
+  const respond = async (allow: boolean, grant?: string) => {
     setPending(true);
     await attempt(
       async () => {
-        await onAnswer(allow, answers);
+        await onAnswer(allow, grant ? { grant } : answers);
       },
       undefined,
       () => {
@@ -108,7 +109,22 @@ export function ApprovalCard({
           <Check size={14} />
           {a.kind === "question" ? "답변 보내기" : "이번만 허용"}
         </Button>
+        {runGrant && (
+          <Button
+            variant="outline"
+            disabled={pending}
+            title={runGrant}
+            onClick={() => void respond(true, "approve_run")}
+          >
+            이 작업 동안 허용
+          </Button>
+        )}
       </div>
+      {runGrant && (
+        <small className="block text-muted-foreground text-xs">
+          이 작업 동안 허용하면 묻지 않음: {runGrant}
+        </small>
+      )}
     </div>
   );
 }

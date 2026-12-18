@@ -367,6 +367,7 @@ fn run_in(f: &Fixture, cwd: &Path, script: &str) -> Outcome {
         bot: false,
         allow: vec![],
         read_only: false,
+        task: String::new(),
     };
     let reply = bridge::run(
         cmd,

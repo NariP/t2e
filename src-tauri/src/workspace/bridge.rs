@@ -33,6 +33,7 @@ pub struct Agent {
     pub bot: bool,
     pub allow: Vec<String>,
     pub read_only: bool,
+    pub task: String,
 }
 
 pub struct Finished {
@@ -389,6 +390,7 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         "org":agent.org,
         "cwd":request.cwd,
         "prompt":agent.message,
+        "task":agent.task,
         "context":agent.preface,
         "actions":super::tools::offered(),
         "tools":super::tools::declared().unwrap_or_default(),
@@ -645,10 +647,15 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
             .map_or(&event["details"], |p| &p["reason"])
             .as_str()
             .unwrap_or("");
-        (
-            format!("{title}\n{details}"),
-            vec!["approve".into(), "deny".into()],
-        )
+        let groupable = presentation
+            .and_then(|p| p["runGrant"].as_str())
+            .is_some_and(|label| !label.trim().is_empty());
+        let choices = if groupable {
+            vec!["approve".into(), RUN_GRANT.into(), "deny".into()]
+        } else {
+            vec!["approve".into(), "deny".into()]
+        };
+        (format!("{title}\n{details}"), choices)
     };
     let prompt: String = prompt.trim().chars().take(2000).collect();
     let prompt = if prompt.is_empty() {
@@ -680,6 +687,8 @@ fn resolved(db: &Connection, id: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+const RUN_GRANT: &str = "approve_run";
 
 pub(crate) enum Answer {
     NotLive,
@@ -773,10 +782,11 @@ pub(crate) fn answer(
     } else {
         serde_json::Map::new()
     };
-    send(
-        &pipe,
-        &json!({"type":"answer","id":id,"allow":!declined,"answers":answers}),
-    )?;
+    let mut reply = json!({"type":"answer","id":id,"allow":!declined,"answers":answers});
+    if text == RUN_GRANT {
+        reply["scope"] = json!("run");
+    }
+    send(&pipe, &reply)?;
     let state = if declined { "denied" } else { "answered" };
     db.execute(
         "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending'",

@@ -1291,11 +1291,11 @@ pub fn turn_with_options(
     let agent = if summarize {
         None
     } else {
-        let (permission, org, kind): (String, String, String) = tx
+        let (permission, org, kind, task): (String, String, String, String) = tx
             .query_row(
-                "SELECT coalesce(p.mode,'risky'),s.org,s.kind FROM threads t JOIN spaces s ON s.id=t.space LEFT JOIN permissions p ON p.thread=t.id WHERE t.id=?",
+                "SELECT coalesce(p.mode,'risky'),s.org,s.kind,t.title FROM threads t JOIN spaces s ON s.id=t.space LEFT JOIN permissions p ON p.thread=t.id WHERE t.id=?",
                 [&request.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .map_err(error)?;
         let all = kind == "today" && org.is_empty();
@@ -1316,6 +1316,7 @@ pub fn turn_with_options(
             },
             org,
             bot: kind == "bot",
+            task,
             allow: crate::today::bots::allowed_actions(&tx, &request.id)?,
             read_only: {
                 tx.execute_batch(super::review::SCHEMA).map_err(error)?;
