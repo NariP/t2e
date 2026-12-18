@@ -18,7 +18,6 @@ pub struct Run {
     revision: u64,
     context: Context,
     entry: Option<String>,
-    route_guard: Option<crate::skill_delivery::Guard>,
     #[serde(default)]
     inputs: BTreeMap<String, Value>,
     #[serde(default)]
@@ -128,19 +127,6 @@ pub fn handle(
     req: Run,
     mut send: impl FnMut(Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    let permitted = || {
-        if let Some(g) = &req.route_guard {
-            crate::skill_delivery::guard(
-                root,
-                g,
-                req.id,
-                &req.context.organization,
-                req.context.project.as_deref(),
-            )?;
-        }
-        Ok::<(), String>(())
-    };
-    permitted()?;
     let defined = steps(&root.0, &req)?;
     let rows = plan(root, &req, &defined)?;
     let bytes = serde_json::to_vec(&json!([
@@ -148,7 +134,6 @@ pub fn handle(
         req.revision,
         req.context,
         req.entry,
-        req.route_guard,
         &rows
     ]))
     .map_err(|e| e.to_string())?;
@@ -180,9 +165,7 @@ pub fn handle(
         if !row["input"].is_null() {
             call["body"] = row["input"].clone();
         }
-        let res = permitted()
-            .and_then(|_| steps(&root.0, &req))
-            .and_then(|_| send(call));
+        let res = steps(&root.0, &req).and_then(|_| send(call));
         match res {
             Ok(result) => {
                 results.push(result);

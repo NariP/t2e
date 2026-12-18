@@ -179,7 +179,7 @@ fn readers_do_not_need_the_writer_even_before_first_observation() {
     model::query(&db, Query::RendererIndex).unwrap();
     model::feed::page(&db, &turn.id, None, None, None).unwrap();
     for action in ["proposals", "rank"] {
-        let data = crate::skill_delivery::improvement::handle(
+        let data = crate::skill_improvement::handle(
             &db,
             "org",
             "today",

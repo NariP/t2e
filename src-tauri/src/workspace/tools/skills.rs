@@ -57,7 +57,7 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         {
             return Err("Choose a visible organization and conversation.".into());
         }
-        return crate::skill_delivery::improvement::handle(
+        return crate::skill_improvement::handle(
             ctx.db,
             &scope.org,
             &scope.space,

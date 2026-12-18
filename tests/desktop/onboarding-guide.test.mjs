@@ -5,7 +5,7 @@ import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 
-const runnerCalls = /^(workspace_run|today_dialogue|skill_delivery|bot_flow|fixture_bot_turn)$/;
+const runnerCalls = /^(workspace_run|today_dialogue|bot_flow|fixture_bot_turn)$/;
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 const guideDialog = (view) =>

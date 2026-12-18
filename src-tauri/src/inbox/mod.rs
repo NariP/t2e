@@ -1,6 +1,5 @@
 pub(crate) mod alerts;
 mod analysis;
-pub mod automation;
 mod calendar;
 pub mod collector;
 pub mod model;
@@ -148,9 +147,9 @@ fn collect_source(
         );
         let response = send(call)?;
         let count = model::ingest_on(&mut db, org, id, &response, requested_day)?;
-        Ok::<_, String>((response, count))
+        Ok::<_, String>(count)
     })();
-    let (response, count) = match snapshot {
+    let count = match snapshot {
         Ok(result) => result,
         Err(err) => {
             if src.service == "calendar" {
@@ -159,7 +158,6 @@ fn collect_source(
             return Err(err);
         }
     };
-    automation::process(root, &mut db, org, id, &response, send)?;
     Ok(count)
 }
 pub fn reply_with(

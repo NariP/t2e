@@ -417,16 +417,6 @@ async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
             _ => assert!(std::str::from_utf8(&payload).unwrap().contains("installUi")),
         }
     }
-    let unknown = router
-        .clone()
-        .oneshot(post(
-            "/api/deployments/resolve",
-            json!({"id":"7f3c2f0e-6f0b-4a53-9d55-3b0a6f1f6a11","approve":true}),
-            &cookie,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(unknown.status(), StatusCode::FORBIDDEN);
     revoke(
         &mut db,
         devices(&model::database(root.path()).unwrap()).unwrap()[0]["id"]
@@ -444,12 +434,6 @@ async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
         .await
         .unwrap();
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
-    let ticket = json!({"id":"7f3c2f0e-6f0b-4a53-9d55-3b0a6f1f6a11","approve":true});
-    let forgotten = router
-        .oneshot(post("/api/deployments/resolve", ticket, &cookie))
-        .await
-        .unwrap();
-    assert_eq!(forgotten.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[test]
@@ -562,7 +546,7 @@ fn mobile_answers_need_writable_pairing_in_the_decisions_organization() {
 
 #[test]
 fn preview_links_serve_a_frozen_file_only_to_the_matching_org_until_expiry() {
-    use super::previews::{local_site, Bank, Payload};
+    use super::previews::{Bank, Payload};
     let dir = tempdir().unwrap();
     let file = dir.path().join("report.md");
     std::fs::write(&file, "first version").unwrap();
@@ -580,22 +564,6 @@ fn preview_links_serve_a_frozen_file_only_to_the_matching_org_until_expiry() {
     assert!(bank
         .publish("alpha", Payload::file(&file).unwrap(), 0, 400)
         .is_err());
-    for url in [
-        "http://127.0.0.1:5000/demo",
-        "http://localhost:3000/a",
-        "http://[::1]:5512",
-    ] {
-        assert!(local_site(url), "{url}");
-    }
-    for url in [
-        "https://other.test",
-        "http://localhost.attacker.test",
-        "file:///etc/hosts",
-        "http://user:pass@127.0.0.1:5000",
-        "http://127.0.0.1:1431/",
-    ] {
-        assert!(!local_site(url), "{url}");
-    }
     #[cfg(unix)]
     {
         let link = dir.path().join("link.txt");

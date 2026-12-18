@@ -1,4 +1,4 @@
-use crate::{organizations::process::Processes, profile::ProfileRoot};
+use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::{path::Path, sync::OnceLock};
@@ -38,7 +38,6 @@ pub(crate) struct Draft {
 
 pub(crate) struct Env<'a> {
     pub root: &'a Path,
-    pub processes: &'a Processes,
 }
 
 pub(crate) struct Kind {
@@ -254,7 +253,7 @@ fn origin(db: &Connection, row: &Row) -> Result<Origin> {
     .ok_or_else(|| format!("이 카드를 만든 대화가 보관되었거나 없어졌어요. {AGAIN}"))
 }
 
-pub fn commit(root: &Path, processes: &Processes, ticket: &str) -> Result<Value> {
+pub fn commit(root: &Path, ticket: &str) -> Result<Value> {
     let mut db = crate::workspace::model::database(root)?;
     setup(&db)?;
     let row = read(&db, ticket)?;
@@ -265,7 +264,7 @@ pub fn commit(root: &Path, processes: &Processes, ticket: &str) -> Result<Value>
     }
     let kind = kind(&row.kind)?;
     let payload: Value = serde_json::from_str(&row.payload).map_err(error)?;
-    let env = Env { root, processes };
+    let env = Env { root };
     let from = origin(&db, &row)?;
     (kind.check)(&env, &db, &from, &payload)?;
     let claimed = db
@@ -313,12 +312,8 @@ pub fn ticket_review(root: State<ProfileRoot>, ticket: String) -> Result<Value> 
 }
 
 #[tauri::command(async)]
-pub fn ticket_commit(
-    root: State<ProfileRoot>,
-    processes: State<Processes>,
-    ticket: String,
-) -> Result<Value> {
-    commit(&root.0, &processes, &ticket)
+pub fn ticket_commit(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
+    commit(&root.0, &ticket)
 }
 
 #[tauri::command(async)]

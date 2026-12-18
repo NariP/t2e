@@ -31,7 +31,6 @@ test("git and gh entry points share slots and GitHub queries use the bounded run
     "organizations/git_actions",
     "organizations/git_routing",
     "organizations/project_git",
-    "organizations/clone",
     "artifacts/git",
   ]) {
     assert.match(read(`${name}.rs`), /git_pool::acquire\(/, name);

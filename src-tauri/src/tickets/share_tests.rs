@@ -1,5 +1,4 @@
 use super::super::{commit, review};
-use crate::organizations::process::Processes;
 use crate::profile::ProfileRoot;
 use crate::test_support::{conversation, profile_database, project as create_project};
 use crate::workspace::tools::{self, Context};
@@ -101,7 +100,7 @@ fn sharing_waits_for_the_card_and_lets_the_target_project_edit_the_same_original
     assert!(card["rows"].to_string().contains("Company"));
     let listed = |thread: &str| call(&f, thread, "addon_draft", json!({}))["packages"].clone();
     assert_eq!(listed(&f.marketing_thread), json!([]));
-    let done = commit(f.profile.path(), &Processes::default(), &ticket).unwrap();
+    let done = commit(f.profile.path(), &ticket).unwrap();
     assert_eq!(done["state"], "done");
     assert_eq!(listed(&f.marketing_thread)[0]["artifactId"], id.as_str());
     assert_eq!(listed(&f.sales_thread), json!([]));
@@ -170,7 +169,7 @@ fn only_the_owning_organization_can_share_and_a_changed_original_needs_a_new_car
             "bundle":{"manifest":{"schemaVersion":1,"packageId":"weekly","name":"Weekly report","version":"1.1.0","kind":"workflow","steps":["Changed"]}}}),
     )
     .unwrap();
-    let stale = commit(f.profile.path(), &Processes::default(), &ticket).unwrap_err();
+    let stale = commit(f.profile.path(), &ticket).unwrap_err();
     assert!(stale.contains("다시 확인해 주세요"), "{stale}");
     assert_eq!(
         review(f.profile.path(), &ticket).unwrap()["state"],

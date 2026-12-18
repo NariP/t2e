@@ -59,19 +59,7 @@ impl Rpc<'_> {
                 match cmd {
                     "ticket_review" => tickets::review(root, ticket),
                     "ticket_cancel" => tickets::cancel(root, ticket),
-                    _ => {
-                        if let Some(app) = &self.host.app {
-                            return tickets::commit(
-                                root,
-                                &app.state::<crate::organizations::process::Processes>(),
-                                ticket,
-                            );
-                        }
-                        #[cfg(test)]
-                        return tickets::commit(root, &Default::default(), ticket);
-                        #[cfg(not(test))]
-                        Err("Desktop unavailable".into())
-                    }
+                    _ => tickets::commit(root, ticket),
                 }
             }
             "storage_review" | "storage_clean_reviewed" => {

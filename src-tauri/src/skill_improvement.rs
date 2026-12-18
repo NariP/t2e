@@ -1,4 +1,5 @@
-use super::{err, Result};
+use crate::err;
+type Result<T> = std::result::Result<T, String>;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 

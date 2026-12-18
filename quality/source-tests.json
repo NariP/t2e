@@ -407,14 +407,6 @@
   {
     "suite": "node",
     "file": "tests/kit/mobile-dashboard.test.mjs",
-    "name": "a deployment requires choosing the reviewed repository, run and commit on the authorized phone",
-    "ids": [
-      "F11-05"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/kit/mobile-dashboard.test.mjs",
     "name": "paired phone views display only scoped results and offer actions only for permitted devices",
     "ids": [
       "AC-24",
@@ -1049,15 +1041,6 @@
   },
   {
     "suite": "rust",
-    "file": "src-tauri/tests/organization_clone.rs",
-    "name": "credential_is_selected_for_the_exact_origin_before_clone_and_never_saved_to_the_repository",
-    "ids": [
-      "N-04",
-      "F08-17"
-    ]
-  },
-  {
-    "suite": "rust",
     "file": "src-tauri/src/lib.rs",
     "name": "organizations::git_routing::tests::a_project_run_commits_as_the_org_profile_and_leaves_the_repository_config_unchanged",
     "ids": [
@@ -1337,27 +1320,9 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/migration.test.mjs",
-    "name": "migration_preview and migration_apply preserve reviewed account scopes, conversations and the ID report",
+    "file": "tests/desktop/imported-data.test.mjs",
+    "name": "a key account kept from an earlier import is listed for its organization only as registered without a key, and entering the key again in the vault makes it usable",
     "ids": [
-      "N-15"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/migration-screens.test.mjs",
-    "name": "after migration_apply, reconnecting the folder restores conversations, bot, paused routine and finished todo",
-    "ids": [
-      "N-15",
-      "AC-25"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/migration-screens.test.mjs",
-    "name": "a key account copied from a backup is listed for its organization only as registered without a key, and entering the key again in the vault makes it usable",
-    "ids": [
-      "N-15",
       "AC-27"
     ]
   },
@@ -2846,11 +2811,10 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/migration-screens.test.mjs",
+    "file": "tests/desktop/imported-data.test.mjs",
     "name": "project_reconnect lists disconnected imported projects, requires approval card confirmation, keeps project disconnected on deny, and preserves ID and history on approve",
     "ids": [
-      "AC-25",
-      "N-15"
+      "AC-25"
     ]
   },
   {

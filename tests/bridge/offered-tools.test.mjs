@@ -290,7 +290,6 @@ test("remaining management and convenience tools declare proper help and approva
     "polish_text",
     "app_update",
     "desktop_pet",
-    "migration",
     "start_project",
     "external_sessions",
     "inbox_mark",
@@ -314,9 +313,6 @@ test("remaining management and convenience tools declare proper help and approva
   assert.equal(needsAppToolApproval("mutual_review", { action: "start" }), false);
   assert.equal(needsAppToolApproval("app_update", { action: "status" }), false);
   assert.equal(needsAppToolApproval("app_update", { action: "install" }), false);
-  assert.equal(needsAppToolApproval("migration", { action: "status" }), false);
-  assert.equal(needsAppToolApproval("migration", { action: "preview" }), true);
-  assert.equal(needsAppToolApproval("migration", { action: "apply" }), false);
   assert.equal(needsAppToolApproval("start_project", { action: "start" }), true);
   assert.equal(needsAppToolApproval("start_project", { action: "connect" }), false);
   assert.equal(needsAppToolApproval("external_sessions", { action: "search" }), false);

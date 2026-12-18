@@ -257,7 +257,6 @@ pub enum Command {
     Board,
     Notices,
     Decisions,
-    Deployments,
     Answer {
         thread: String,
         id: String,
@@ -345,9 +344,6 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         Command::ClientResult { id } => super::clients::result(&tx, &orgs, &device, id, time)?,
         Command::ClientRequest { thread, id, text } => {
             super::clients::incoming(&tx, &orgs, &device, &thread, id, &text, time)?
-        }
-        Command::Deployments => {
-            json!({"writable":writable,"items":super::deploy::tickets(&tx,token,time)?})
         }
         Command::Identity => {
             json!({"organization":orgs.first(),"organizations":orgs,"writable":writable})

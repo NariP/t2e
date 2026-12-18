@@ -230,7 +230,7 @@ fn commit(
             }
             for id in &ids {
                 model::recover_interrupted(db, id)?;
-                env.processes.mutate(
+                model::mutate(
                     db,
                     Mutation::ArchiveThread {
                         id: id.clone(),
@@ -241,7 +241,7 @@ fn commit(
         }
         Action::Restore => {
             for id in &ids {
-                env.processes.mutate(
+                model::mutate(
                     db,
                     Mutation::ArchiveThread {
                         id: id.clone(),

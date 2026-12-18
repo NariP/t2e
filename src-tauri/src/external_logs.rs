@@ -237,10 +237,6 @@ pub async fn external_choose(
 pub fn external_sources(root: State<'_, ProfileRoot>, project: String) -> Result<Vec<Value>> {
     list(&root.0, &project)
 }
-#[tauri::command(async)]
-pub fn external_stop(root: State<'_, ProfileRoot>, project: String, thread: String) -> Result<()> {
-    stop(&root.0, &project, &thread)
-}
 
 pub fn search(
     root: &Path,
