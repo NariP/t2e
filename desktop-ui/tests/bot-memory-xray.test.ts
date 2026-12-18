@@ -41,12 +41,12 @@ async function loadModules() {
         contents: `
           import React, { act } from "react";
           import { createRoot } from "react-dom/client";
+          export { SoulDiffCard, computeSoulDiffLines } from "./src/components/bot-settings.tsx";
           export {
-            SoulDiffCard,
-            computeSoulDiffLines,
-            parseBotMemory,
-            serializeBotMemory,
-          } from "./src/components/bot-settings.tsx";
+            draftFromView,
+            lineChars,
+            sectionsInput,
+          } from "./src/lib/bot-memory.ts";
           export {
             BotTaskBoard,
             resolveSubagentCount,
@@ -83,23 +83,48 @@ async function loadModules() {
   }
 }
 
-test("bot memory 4-slot parsing, serialization, and SOUL diff card work cleanly", async () => {
+test("bot memory sections come as JSON and save as JSON lines, and the SOUL diff card works", async () => {
   const { mod, dom, close } = await loadModules();
   try {
-    const legacy = mod.parseBotMemory("Always check PR status\nPrefer Korean summaries");
-    assert.equal(legacy.soul, "");
-    assert.equal(legacy.facts, "Always check PR status\nPrefer Korean summaries");
-    assert.equal(legacy.doNot, "");
-    assert.equal(legacy.openThreads, "");
-
-    const sections = {
-      soul: "Calm release manager",
-      facts: "Repo uses pnpm workspace",
-      doNot: "Never push directly to main",
-      openThreads: "Verify AC-33 after merge",
+    const view = {
+      sections: {
+        soul: ["Calm release manager"],
+        facts: ["Repo uses pnpm workspace"],
+        doNot: [],
+        other: ["Always check PR status"],
+        lessons: [
+          {
+            key: "cli",
+            text: "Use the logged-in CLI first",
+            source: "feedback",
+            updatedAt: 1797000000,
+          },
+          { key: "old", text: "Old lesson", source: "bot", updatedAt: 1796000000 },
+        ],
+      },
+      openThreads: [
+        { kind: "needsInput", id: "t1", title: "Draft copy", detail: "Which headline?" },
+      ],
+      limits: { lineChars: 8000, lessons: 30, lessonChars: 3000 },
     };
-    const serialized = mod.serializeBotMemory(sections);
-    assert.deepEqual(mod.parseBotMemory(serialized), sections);
+    const draft = mod.draftFromView(view);
+    assert.equal(draft.other, "Always check PR status");
+    assert.deepEqual(draft.lessonKeys, ["cli", "old"]);
+    assert.deepEqual(
+      mod.sectionsInput({ ...draft, doNot: " Never push to main \n\n", lessonKeys: ["cli"] }),
+      {
+        soul: ["Calm release manager"],
+        facts: ["Repo uses pnpm workspace"],
+        doNot: ["Never push to main"],
+        other: ["Always check PR status"],
+        lessonKeys: ["cli"],
+      },
+    );
+    assert.equal(
+      mod.lineChars(draft),
+      "Always check PR status\n\n## SOUL\nCalm release manager\n\n## Curated Facts\nRepo uses pnpm workspace"
+        .length,
+    );
 
     const diff = mod.computeSoulDiffLines("Calm release manager", "Calm & strict release manager");
     assert.ok(diff.some((d: { kind: string }) => d.kind === "remove"));

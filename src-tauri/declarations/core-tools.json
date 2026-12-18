@@ -137,7 +137,7 @@
   {
     "name": "bot_remember",
     "mutating": true,
-    "description": "bot_remember:{id:string,add?:string[],remove?:string[],replace?:{from:string,to:string}[]} (bot chat only) edits this bot's memory line by line: add appends lines, remove deletes the one line containing that text (at least 4 characters), replace swaps the one line containing from. Send only the lines that change, never the whole memory. Total max 8000 characters: when full, drop or merge stale lines in the same call. Keep decisions, lessons, unfinished work and source IDs; exclude credentials and raw history.",
+    "description": "bot_remember:{id:string,section?:\"soul\"|\"facts\"|\"doNot\"|\"lessons\"|\"other\",add?:string[],remove?:string[],replace?:{from:string,to:string}[],lessons?:{key:string,text:string}[]} (bot chat only) edits this bot's memory by section. add appends lines to section (facts = lasting facts, doNot = rules, soul = tone; without section they land in other). remove deletes the one line containing that text (at least 4 characters) and replace swaps the one line containing from, in any section, so move an old other line by removing it and adding it under the right section in one call. Lessons are records: send section \"lessons\" with lessons:[{key,text}]; the same key replaces the old lesson (prefer replacing over adding), and remove takes keys. Send only what changes, never the whole memory. Lines max 8000 characters; lessons have their own budget (30, 3000 characters) and the oldest drop first. Unfinished work is shown automatically from live tasks, so do not store it. Exclude credentials and raw history.",
     "botChat": true
   },
   {

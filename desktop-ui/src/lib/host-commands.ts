@@ -577,6 +577,11 @@ export async function hostCommand(command: string, args: Record<string, unknown>
               operation: { kind: "decideNext", bot, id: input.gateId, approve: input.approve },
             },
           });
+        if (operation === "memory")
+          return invoke("today_control", {
+            organization,
+            action: { kind: "bot", operation: { kind: "memoryView", bot } },
+          });
         if (["save", "pause", "activate", "get"].includes(operation))
           return invoke("today_control", {
             organization,

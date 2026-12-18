@@ -80,7 +80,7 @@ impl Rpc<'_> {
             }
             return Ok(Value::Array(rows));
         }
-        if op != "get" {
+        if !matches!(op, "get" | "memory") {
             self.write()?;
         }
         if op == "reorder" {
@@ -133,6 +133,7 @@ impl Rpc<'_> {
             }
             "decideNext" => self.bot_operation(&org,json!({"kind":"decideNext","bot":bot,"id":field(input,"gateId")?,"approve":input["approve"]})),
             "chat" => self.bot_operation(&org, json!({"kind":"openChat","bot":bot})),
+            "memory" => self.bot_operation(&org, json!({"kind":"memoryView","bot":bot})),
             "save" | "pause" | "activate" | "get" => {
                 let settings = json!({"kind":"rendererSettings","bot":bot,"op":op,"revision":input["revision"],"patch":input["patch"]});
                 self.bot_operation(&org, settings)

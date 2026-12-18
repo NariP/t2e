@@ -235,12 +235,8 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
             return Err("Bot memory changed. Read the current revision before editing.".into());
         }
         let updated = profile.edit(&edit.layer, &edit.value)?;
-        tx.execute(
-            "UPDATE spaces SET memory=? WHERE id=? AND org=?",
-            params![updated, bot, org],
-        )
-        .map_err(error)?;
-        json!({"memory":updated})
+        let stored = crate::today::bots::memory::save_text(&tx, &org, &bot, &updated)?;
+        json!({"memory":stored})
     } else {
         let mut patch = args.clone();
         patch
