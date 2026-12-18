@@ -1,5 +1,5 @@
 use super::{approval, error, folders, organization, transfer, Context, Result, Scope};
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use rustix::fs::{mkdirat, open, openat, Mode, OFlags};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -76,15 +76,15 @@ pub(super) fn create(
     let org = organization(ctx.root, scope, args)?;
     let root = ctx.root.canonicalize().map_err(error)?;
     let default_parent = folders::parent(&root, ctx.db, &org)?;
+    if let Some(bot) = bot {
+        return direct(ctx, args, &root, &org, name, &default_parent, bot);
+    }
     let project = available_slug(ctx.db, &default_parent, name)?;
     let target = default_parent.join(&project);
     let path = target.to_str().ok_or("Unsupported folder name.")?;
     let key =
-        json!({"action":"create","org":org,"name":name,"targetPath":path,"botId":bot}).to_string();
+        json!({"action":"create","org":org,"name":name,"targetPath":path,"botId":null}).to_string();
     let mut details = format!("조직: {}\n경로: {path}", org.replace(char::is_control, " "));
-    if bot.is_some() {
-        details.push_str("\n이 프로젝트를 이 봇의 허용 범위에 자동으로 추가합니다.");
-    }
     let title = format!(
         "작업용 프로젝트 만들기 · {}",
         name.replace(char::is_control, " ")
@@ -143,7 +143,105 @@ pub(super) fn create(
     if parent.join(&project) != target {
         return Err("만들 위치가 바뀌었어요. 다시 승인해 주세요.".into());
     }
-    let path = chosen.as_str();
+    build(
+        ctx,
+        &root,
+        &org,
+        name,
+        &default_parent,
+        target,
+        Build {
+            moving,
+            stamp: &stamp,
+            bot: None,
+            request: None,
+        },
+    )
+}
+
+struct Build<'a> {
+    moving: bool,
+    stamp: &'a str,
+    bot: Option<&'a str>,
+    request: Option<&'a str>,
+}
+
+fn direct(
+    ctx: &Context,
+    args: &Value,
+    root: &Path,
+    org: &str,
+    name: &str,
+    default_parent: &Path,
+    bot: &str,
+) -> Result<Value> {
+    let request = args["requestId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 200)
+        .ok_or("Pass a requestId so a retry does not create the project twice.")?;
+    if let Some(created) = earlier(ctx.db, ctx.thread, request, org)? {
+        return Ok(created);
+    }
+    let project = available_slug(ctx.db, default_parent, name)?;
+    let target = default_parent.join(&project);
+    build(
+        ctx,
+        root,
+        org,
+        name,
+        default_parent,
+        &target,
+        Build {
+            moving: false,
+            stamp: "",
+            bot: Some(bot),
+            request: Some(request),
+        },
+    )
+}
+
+fn earlier(db: &Connection, thread: &str, request: &str, org: &str) -> Result<Option<Value>> {
+    db.query_row(
+        "SELECT s.id,s.name,s.path FROM project_creations c JOIN spaces s ON s.id=c.project WHERE c.thread=? AND c.request=? AND s.org=? AND s.kind='project' AND s.connected=1",
+        params![thread, request, org],
+        |r| {
+            Ok(json!({
+                "created": {
+                    "id": r.get::<_, String>(0)?,
+                    "name": r.get::<_, String>(1)?,
+                    "org": org,
+                    "path": r.get::<_, String>(2)?,
+                    "addedToBotScope": true,
+                }
+            }))
+        },
+    )
+    .optional()
+    .map_err(error)
+}
+
+fn build(
+    ctx: &Context,
+    root: &Path,
+    org: &str,
+    name: &str,
+    default_parent: &Path,
+    target: &Path,
+    plan: Build,
+) -> Result<Value> {
+    let Build {
+        moving,
+        stamp,
+        bot,
+        request,
+    } = plan;
+    let parent = target.parent().ok_or("Invalid project folder")?;
+    let path = target.to_str().ok_or("Unsupported folder name.")?;
+    let project = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("Invalid project folder")?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut dir = open("/", flags, Mode::empty()).map_err(error)?;
     for part in parent.components().skip(1) {
@@ -154,7 +252,7 @@ pub(super) fn create(
         }
         dir = openat(&dir, part, flags, Mode::empty()).map_err(error)?;
     }
-    mkdirat(&dir, project.as_str(), Mode::RWXU).map_err(error)?;
+    mkdirat(&dir, project, Mode::RWXU).map_err(error)?;
     let canonical = target.canonicalize().map_err(error)?;
     if canonical != target {
         return Err("Managed project path changed. Ask for approval again.".into());
@@ -163,11 +261,11 @@ pub(super) fn create(
     let result = (|| {
         let files = if moving {
             Some(transfer::verified_copy(
-                &root,
+                root,
                 ctx.db,
                 ctx.thread,
                 target,
-                &stamp,
+                stamp,
                 &mut copies,
             )?)
         } else {
@@ -178,15 +276,15 @@ pub(super) fn create(
         if registered(&tx, path)? {
             return Err("This folder has already been connected. Ask for approval again.".into());
         }
-        folders::check(&root, &tx, &org, parent)?;
-        folders::check(&root, &tx, &org, &default_parent)?;
+        folders::check(root, &tx, org, parent)?;
+        folders::check(root, &tx, org, default_parent)?;
         tx.execute(
             "INSERT INTO project_parents(org,path) VALUES(?,?) ON CONFLICT(org) DO NOTHING",
             params![org, default_parent.to_str()],
         )
         .map_err(error)?;
         let connected =
-            crate::workspace::model::imported_folders::connect_folder(&tx, &org, &canonical, None)?;
+            crate::workspace::model::imported_folders::connect_folder(&tx, org, &canonical, None)?;
         let id = connected["id"]
             .as_str()
             .ok_or("Failed to connect project.")?;
@@ -200,10 +298,17 @@ pub(super) fn create(
             return Err("Managed project path changed.".into());
         }
         if let Some(bot) = bot {
-            crate::today::bots::include_project(&tx, bot, &org, id)?;
+            crate::today::bots::include_project(&tx, bot, org, id)?;
+        }
+        if let Some(request) = request {
+            tx.execute(
+                "INSERT INTO project_creations(thread,request,project) VALUES(?,?,?) ON CONFLICT(thread,request) DO UPDATE SET project=excluded.project",
+                params![ctx.thread, request, id],
+            )
+            .map_err(error)?;
         }
         if let Some(files) = files {
-            transfer::finish(tx, &root, ctx.thread, target, id, files)?;
+            transfer::finish(tx, root, ctx.thread, target, id, files)?;
         } else {
             tx.commit().map_err(error)?
         }

@@ -524,7 +524,85 @@ fn bot_chat_can_only_create_and_delegate_through_bot_run() {
 }
 
 #[test]
-fn approved_project_extends_only_restricted_bots_and_allows_immediate_bot_run() {
+fn bot_chat_creates_the_project_at_once_under_the_default_folder_without_a_card() {
+    let mut f = fixture();
+    let existing = f.proj_a_id.clone();
+    let (bot, thread) = bot_chat(&mut f, vec![existing]);
+    let parent = f.home.path().canonicalize().unwrap().join("T2E/work");
+    std::fs::create_dir_all(parent.join("notes")).unwrap();
+    std::fs::write(parent.join("notes/keep.txt"), b"keep").unwrap();
+    let args = json!({"action":"create","name":"Notes","requestId":"first"});
+    let created = manage(&f, &thread, args.clone()).unwrap();
+    assert!(created.get("approvalRequired").is_none(), "{created}");
+    let created = &created["created"];
+    let id = created["id"].as_str().unwrap();
+    let target = parent.join("notes-2");
+    assert_eq!(
+        created,
+        &json!({"id":id,"name":"Notes","org":"work","path":target,"addedToBotScope":true})
+    );
+    assert!(target.is_dir());
+    assert_eq!(
+        std::fs::read(parent.join("notes/keep.txt")).unwrap(),
+        b"keep"
+    );
+    let connected: bool =
+        f.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND kind='project' AND org='work' AND connected=1 AND path=?)",
+            params![id, target.to_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(connected);
+    assert!(crate::today::bots::covers(&f.db, &bot, "work", id).unwrap());
+    let cards: i64 =
+        f.db.query_row("SELECT count(*) FROM tool_approvals", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(cards, 0);
+    let again = manage(&f, &thread, args).unwrap();
+    assert_eq!(again["created"]["id"], id);
+    assert!(!parent.join("notes-3").exists());
+    let other = manage(
+        &f,
+        &thread,
+        json!({"action":"create","name":"Notes","requestId":"second"}),
+    )
+    .unwrap();
+    assert_eq!(other["created"]["path"], json!(parent.join("notes-3")));
+}
+
+#[test]
+fn bot_chat_create_refuses_paths_other_organizations_read_only_and_missing_requests() {
+    let mut f = fixture();
+    let (_, thread) = bot_chat(&mut f, vec![]);
+    let args = json!({"action":"create","name":"Draft","requestId":"draft"});
+    assert!(run(&f, &thread, true, args.clone(), &RefCell::default())
+        .unwrap_err()
+        .contains("read-only"));
+    for (key, value) in [
+        ("path", json!(f.dir.path())),
+        ("org", json!("personal")),
+        ("org", json!("secret")),
+        ("requestId", Value::Null),
+        ("requestId", json!("  ")),
+    ] {
+        let mut changed = args.clone();
+        changed[key] = value;
+        assert!(manage(&f, &thread, changed).is_err(), "{key}");
+    }
+    let projects: i64 =
+        f.db.query_row(
+            "SELECT count(*) FROM spaces WHERE kind='project' AND name='Draft'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(projects, 0);
+    assert!(!f.home.path().join("T2E").exists());
+}
+
+#[test]
+fn bot_project_extends_only_restricted_bots_and_allows_immediate_bot_run() {
     for restricted in [true, false] {
         let mut f = fixture();
         let mut projects = vec![];
@@ -535,13 +613,7 @@ fn approved_project_extends_only_restricted_bots_and_allows_immediate_bot_run() 
                 .unwrap();
         }
         let (bot, thread) = bot_chat(&mut f, projects.clone());
-        let mut args = json!({"action":"create","name":"Research"});
-        let card = manage(&f, &thread, args.clone()).unwrap();
-        assert!(card["approvalRequired"]["details"]
-            .as_str()
-            .unwrap()
-            .contains("허용 범위"));
-        args["confirmToken"] = card["approvalRequired"]["token"].clone();
+        let args = json!({"action":"create","name":"Research","requestId":"research"});
         let created = manage(&f, &thread, args).unwrap()["created"].take();
         let id = created["id"].as_str().unwrap();
         assert_eq!(created["addedToBotScope"], true);
@@ -593,13 +665,11 @@ fn approved_project_extends_only_restricted_bots_and_allows_immediate_bot_run() 
 }
 
 #[test]
-fn scope_write_failure_rolls_back_the_project_but_consumes_the_approval() {
+fn scope_write_failure_rolls_back_the_project_and_lets_the_same_request_retry() {
     let mut f = fixture();
     let existing = f.proj_a_id.clone();
     let (_, thread) = bot_chat(&mut f, vec![existing]);
-    let mut args = json!({"action":"create","name":"Research"});
-    let card = manage(&f, &thread, args.clone()).unwrap();
-    args["confirmToken"] = card["approvalRequired"]["token"].clone();
+    let args = json!({"action":"create","name":"Research","requestId":"retry"});
     f.db.execute_batch("CREATE TEMP TRIGGER fail_scope BEFORE UPDATE OF definition ON bot_config BEGIN SELECT RAISE(ABORT,'scope write failed'); END;").unwrap();
     assert!(manage(&f, &thread, args.clone())
         .unwrap_err()
@@ -614,7 +684,16 @@ fn scope_write_failure_rolls_back_the_project_but_consumes_the_approval() {
         .unwrap();
     assert_eq!(count, 0);
     f.db.execute_batch("DROP TRIGGER fail_scope").unwrap();
-    assert!(manage(&f, &thread, args).is_err());
+    let created = manage(&f, &thread, args).unwrap()["created"].take();
+    assert_eq!(
+        created["path"],
+        json!(f
+            .home
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("T2E/work/research"))
+    );
 }
 
 #[test]
@@ -660,12 +739,12 @@ fn project_folder_prefers_the_organizations_common_parent_and_respects_a_confirm
 
 #[test]
 fn project_folder_card_describes_files_and_does_not_move_by_default() {
-    let mut f = fixture();
-    let (_, thread) = bot_chat(&mut f, vec![]);
+    let f = fixture();
+    let thread = f.today_thread.clone();
     let source = f.dir.path().join("agent-home").join(&thread).join("clips");
     std::fs::create_dir_all(&source).unwrap();
     std::fs::write(source.join("a.png"), b"image").unwrap();
-    let mut args = json!({"action":"create","name":"Film"});
+    let mut args = json!({"action":"create","name":"Film","org":"work"});
     let card = manage(&f, &thread, args.clone()).unwrap();
     let details = card["approvalRequired"]["details"].as_str().unwrap();
     assert!(
@@ -685,7 +764,8 @@ fn project_folder_move_keeps_links_and_thumbnails_and_rolls_back_failures() {
     use std::fs;
     for fail in [true, false] {
         let mut f = fixture();
-        let (bot, thread) = bot_chat(&mut f, vec![]);
+        let bot = "today:work".to_owned();
+        let thread = conversation(&mut f.db, &bot, "Today");
         let old = f.dir.path().join("agent-home").join(&thread).join("clips");
         fs::create_dir_all(&old).unwrap();
         let link = old.join("frame.png");
@@ -697,7 +777,7 @@ fn project_folder_move_keeps_links_and_thumbnails_and_rolls_back_failures() {
         std::os::unix::fs::symlink("/usr/bin/env", old.join("tool")).unwrap();
         let escape = old.join("escape");
         std::os::unix::fs::symlink("../../other", &escape).unwrap();
-        let mut args = json!({"action":"create","name":"Film"});
+        let mut args = json!({"action":"create","name":"Film","org":"work"});
         let card = manage(&f, &thread, args.clone()).unwrap();
         let meta = &card["approvalRequired"];
         args["confirmToken"] = meta["token"].clone();
@@ -801,7 +881,7 @@ fn project_folder_move_keeps_links_and_thumbnails_and_rolls_back_failures() {
 }
 
 #[test]
-fn project_folder_two_consecutive_delegations_share_the_approved_working_directory() {
+fn project_folder_two_consecutive_delegations_share_the_created_working_directory() {
     let mut f = fixture();
     f.db.execute("UPDATE spaces SET connected=0 WHERE kind='project'", [])
         .unwrap();
@@ -812,7 +892,13 @@ fn project_folder_two_consecutive_delegations_share_the_approved_working_directo
     )
     .unwrap();
     f.db.execute("INSERT INTO messages(thread,role,body,request) VALUES(?,'user','Make two scenes','request')",[&thread]).unwrap();
-    let project = approved_create(&f, &thread, json!({"action":"create","name":"Scenes"}));
+    let project = manage(
+        &f,
+        &thread,
+        json!({"action":"create","name":"Scenes","requestId":"scenes"}),
+    )
+    .unwrap()["created"]
+        .take();
     let target = Path::new(project["path"].as_str().unwrap());
     let options = crate::workspace::Options::builtin(crate::onboarding::RunnerId::Codex);
     for key in ["first", "second"] {

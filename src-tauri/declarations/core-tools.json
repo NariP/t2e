@@ -579,7 +579,7 @@
     "botChat": true,
     "batch": {"safety": "approval_required"},
     "mutating": true,
-    "description": "start_project:{action?:start|create|folder|connect|disconnect,projectId?,provider?:claude|codex|gemini,prompt?,sessionId?,model?,effort?,path?,name?,org?,confirmToken?} starts work or manages folders with approval. Before multi-file work select a suitable project or propose create (name). Use folder (org, optional path) to read or change the default parent with approval. Bot chats allow only create and folder.",
+    "description": "start_project:{action?:start|create|folder|connect|disconnect,projectId?,provider?:claude|codex|gemini,prompt?,sessionId?,model?,effort?,path?,name?,org?,requestId?,confirmToken?} starts work or manages folders with approval. Before writing more than one or two files select a suitable project or create one (name). In bot chats create needs requestId, makes the folder under the organization default folder at once without approval and adds it to the bot scope; the same requestId returns the same project. Elsewhere create proposes an approval card. Use folder (org, optional path) to read or change the default parent with approval. Bot chats allow only create and folder.",
     "readOnlyActions": [
       "create",
       "folder",

@@ -7,11 +7,12 @@ import { botApp, helpers, screen, until } from "./bot-helpers.mjs";
 import { nextFolder } from "./conversation-helpers.mjs";
 import { cleanup } from "./fixture-host.mjs";
 
-test("the project approval card previews a collision and moves existing files only on confirmation", async (t) => {
+test("a bot creates its project at once beside an existing folder and leaves chat files in place", async (t) => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "project-home-")));
   cleanup(t, () => rm(home, { recursive: true, force: true }));
-  const folder = join(home, "chosen");
-  await mkdir(join(folder, "album"), { recursive: true });
+  const taken = join(home, "T2E", "personal", "album");
+  await mkdir(taken, { recursive: true });
+  await writeFile(join(taken, "keep.txt"), "keep");
   const app = await botApp(t, {
     env: { HOME: home },
   });
@@ -27,34 +28,27 @@ test("the project approval card previews a collision and moves existing files on
   await mkdir(old, { recursive: true });
   await writeFile(join(old, "frame.png"), "frame");
   await h.tools({
-    "여러 장 만들어 줘": [{ action: "start_project", args: { action: "create", name: "Album" } }],
+    "여러 장 만들어 줘": [
+      { action: "start_project", args: { action: "create", name: "Album", requestId: "album" } },
+    ],
   });
   await s.say(box, "여러 장 만들어 줘");
-  await s.shows("지금 파일도 옮기기");
-  const card = () => s.doc().querySelector(".approval-card");
-  assert.match(card().textContent, /scenes/);
-  assert.ok(card().textContent.includes(join(home, "T2E", "personal", "album")));
-  await nextFolder(app, folder);
-  await s.click("위치 변경", card);
-  const chosen = join(folder, "album-2");
-  await s.shows(chosen);
-  card().querySelector('[role="checkbox"]').click();
-  assert.deepEqual(await h.ask({ kind: "projects" }), []);
-  await s.click("이번만 허용", card);
+  const chosen = join(home, "T2E", "personal", "album-2");
   const project = await until(
     async () => (await h.ask({ kind: "projects" })).find((p) => p.path === chosen),
-    "project in the selected folder",
+    "project created next to the taken folder",
   );
   assert.equal(project.org, "personal");
-  assert.equal(await readFile(join(chosen, "scenes", "frame.png"), "utf8"), "frame");
-  assert.equal(await realpath(join(old, "frame.png")), join(chosen, "scenes", "frame.png"));
+  assert.ok(!s.doc().querySelector(".approval-card"));
+  assert.equal(await readFile(join(taken, "keep.txt"), "utf8"), "keep");
+  assert.equal(await readFile(join(old, "frame.png"), "utf8"), "frame");
   const settings = await app.backend.invoke("workspace_project_folder", {
     request: { org: "personal" },
   });
   assert.equal(settings.path, join(home, "T2E", "personal"));
 });
 
-test("choosing an organization default in settings changes the next creation card", async (t) => {
+test("choosing an organization default in settings changes where the bot creates the next project", async (t) => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "folder-home-")));
   cleanup(t, () => rm(home, { recursive: true, force: true }));
   const parent = join(home, "studio");
@@ -75,12 +69,16 @@ test("choosing an organization default in settings changes the next creation car
   await s.click("폴더 변경", () => row);
   await until(() => row.textContent.includes(parent), "saved parent");
   await h.tools({
-    "새 폴더 만들어 줘": [{ action: "start_project", args: { action: "create", name: "Pages" } }],
+    "새 폴더 만들어 줘": [
+      { action: "start_project", args: { action: "create", name: "Pages", requestId: "pages" } },
+    ],
   });
   const box = await s.openBot("Maker");
   await s.say(box, "새 폴더 만들어 줘");
-  await s.shows(join(parent, "pages"));
-  await s.click("거절", () => s.doc().querySelector(".approval-card"));
-  await until(() => !s.doc().querySelector(".approval-card"), "creation request dismissed");
-  assert.deepEqual(await h.ask({ kind: "projects" }), []);
+  const project = await until(
+    async () => (await h.ask({ kind: "projects" })).find((p) => p.path === join(parent, "pages")),
+    "project in the chosen default folder",
+  );
+  assert.equal(project.org, "personal");
+  assert.ok(!s.doc().querySelector(".approval-card"));
 });
