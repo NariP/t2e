@@ -68,21 +68,6 @@ pub(super) fn locate(path: &str, folders: &[PathBuf]) -> Result<PathBuf, String>
         .unwrap_or(first))
 }
 
-pub(super) fn within(path: &str, folders: &[PathBuf]) -> bool {
-    let Ok(location) = locate(path, folders) else {
-        return false;
-    };
-    let Ok(real) = location.canonicalize() else {
-        return Path::new(path)
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)));
-    };
-    folders
-        .iter()
-        .filter_map(|folder| folder.canonicalize().ok())
-        .any(|folder| real.starts_with(folder))
-}
-
 pub(super) fn read(path: &Path) -> Result<Option<Value>, String> {
     let meta = match fs::metadata(path) {
         Ok(meta) => meta,

@@ -339,3 +339,17 @@ test("the first in-app browser result gives bots the same web guidance as help",
   assert.doesNotMatch(text, /playwright_browser|agent_browser/u);
   assert.match(text, /chrome_profile/u);
 });
+
+test("a bot editing its own memory is never asked and leaves a visible activity line", async () => {
+  assert.equal(needsAppToolApproval("bot_remember", { id: "bot", add: ["note"] }), false);
+  const { memoryActivity } = await import("../../integrations/agent-bridge/app-tools.ts");
+  const line = memoryActivity({
+    id: "bot",
+    add: ["new note"],
+    replace: [{ from: "old", to: "newer" }],
+  });
+  assert.equal(line.text, "기억 고침");
+  assert.match(line.detail, /\+ new note/);
+  assert.match(line.detail, /old → newer/);
+  assert.ok(line.detail.length <= 600);
+});

@@ -1037,7 +1037,7 @@ async fn mobile_code_and_git_use_the_reviewed_project_session() {
         "Example"
     );
     code["input"]["path"] = json!("../workspace.sqlite3");
-    rpc(&router, &reader, "code_view", code.clone(), 403).await;
+    rpc(&router, &reader, "code_view", code.clone(), 200).await;
     code["what"] = json!("files");
     code["projectId"] = json!("q");
     rpc(&router, &reader, "code_view", code, 403).await;

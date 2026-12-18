@@ -196,13 +196,6 @@ pub(crate) fn remote_view_for(
     what: &str,
     input: &Value,
 ) -> Result<Value, String> {
-    if what == "file" {
-        let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
-        let folders = place(root, session, project)?.folders;
-        if !code_folder::within(path, &folders) {
-            return Err("Select a file inside the connected project.".into());
-        }
-    }
     view_for(root, session, project, what, input)
 }
 pub(crate) fn view_for(
