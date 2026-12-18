@@ -48,6 +48,101 @@ fn page(read: &Value) -> Value {
     })
 }
 
+const RUN_WAIT: u64 = 120;
+const RUN_WAIT_MAX: u64 = 600;
+const RUN_TAIL: usize = 8 * 1024;
+const STILL_RUNNING: &str = "The command is still running. Read from next for more output or run wait again; do not resend it.";
+
+pub(super) fn wait_seconds(args: &Value) -> u64 {
+    args["timeoutSeconds"]
+        .as_f64()
+        .map_or(RUN_WAIT, |s| (s.max(1.0) as u64).min(RUN_WAIT_MAX))
+}
+
+fn tail(bytes: &[u8]) -> String {
+    let mut cut = bytes.len().saturating_sub(RUN_TAIL);
+    while cut < bytes.len() && bytes[cut] & 0xC0 == 0x80 {
+        cut += 1;
+    }
+    String::from_utf8_lossy(&bytes[cut..]).into_owned()
+}
+
+fn finished(output: &[u8], marker: &[u8]) -> Option<(usize, Option<i32>)> {
+    let start = output.windows(marker.len()).position(|w| w == marker)?;
+    let rest = &output[start + marker.len()..];
+    let end = rest.iter().position(|&b| b == 0x1f)?;
+    let code = std::str::from_utf8(&rest[..end]).ok()?.trim().parse().ok();
+    Some((start, code))
+}
+
+fn run(
+    ctx: &Context,
+    project: &str,
+    terminals: &Terminals,
+    id: &str,
+    args: &Value,
+) -> Result<Value> {
+    let input = text(args, "text")?;
+    let command = input.trim_end();
+    if command.trim().is_empty() {
+        return Err("Add the command to run as text.".into());
+    }
+    let wait = std::time::Duration::from_secs(wait_seconds(args));
+    let mut next = terminals.read(id, u64::MAX)?["next"].as_u64().unwrap_or(0);
+    let token = uuid::Uuid::new_v4();
+    let queued = match build_lock::heavy(command) {
+        Some(heavy) => {
+            let root = crate::storage::project_host::project_folder(ctx.root, project)?;
+            let line = format!("{command}\n");
+            build_lock::write_marked(ctx.db, &root, ctx.thread, id, &line, &heavy, token)?
+        }
+        None => {
+            terminals.write(id, &build_lock::marked(command, token))?;
+            Value::Null
+        }
+    };
+    let marker = format!("\x1e{token} ").into_bytes();
+    let deadline = std::time::Instant::now() + wait;
+    let mut output = Vec::new();
+    loop {
+        let page = terminals.read(id, next)?;
+        if page["reset"] == true {
+            output.clear();
+        }
+        output.extend(
+            page["bytes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok())),
+        );
+        next = page["next"].as_u64().unwrap_or(next);
+        if let Some((end, code)) = finished(&output, &marker) {
+            return Ok(
+                json!({"done":true,"exitCode":code,"output":tail(&output[..end]),"next":next}),
+            );
+        }
+        if page["running"] != true {
+            return Ok(
+                json!({"done":false,"running":false,"output":tail(&output),"next":next,
+                "note":"The shell ended before the command finished."}),
+            );
+        }
+        if std::time::Instant::now() >= deadline {
+            let mut result = json!({"done":false,"running":true,"output":tail(&output),"next":next,"note":STILL_RUNNING});
+            if queued["queued"] == true {
+                result["queued"] = json!(true);
+                result["lock"] = queued["lock"].clone();
+            }
+            return Ok(result);
+        }
+        if output.len() > 4 * RUN_TAIL {
+            output.drain(..output.len() - 2 * RUN_TAIL);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 pub(super) fn call_with(
     ctx: &Context,
     scope: &Scope,
@@ -59,7 +154,7 @@ pub(super) fn call_with(
         return Err("Terminals belong to a project conversation.".into());
     }
     let action = super::word(args, "action");
-    if ctx.read_only && ["open", "write", "close"].contains(&action.as_str()) {
+    if ctx.read_only && ["open", "write", "run", "close"].contains(&action.as_str()) {
         return Err("This conversation is read-only; it can list and read terminals only.".into());
     }
     let project = scope.space.as_str();
@@ -85,7 +180,7 @@ pub(super) fn call_with(
             result["projectId"] = json!(project);
             Ok(result)
         }
-        "read" | "write" | "show" | "close" => {
+        "read" | "write" | "run" | "show" | "close" => {
             let id = text(args, "id")?;
             let ui = panels::terminal_ui(scope, terminals, &id)?;
             match action.as_str() {
@@ -101,6 +196,7 @@ pub(super) fn call_with(
                     terminals.write(&id, &input)?;
                     Ok(json!({"written": true}))
                 }
+                "run" => run(ctx, project, terminals, &id, args),
                 "close" => {
                     terminals.close(&id)?;
                     Ok(json!({"closed": true}))
@@ -108,7 +204,7 @@ pub(super) fn call_with(
                 _ => Ok(panels::opened(scope, args, "terminal", ui)),
             }
         }
-        _ => Err("Choose action list, lock, keys, open, read, write, show or close.".into()),
+        _ => Err("Choose action list, lock, keys, open, read, write, run, show or close.".into()),
     }
 }
 

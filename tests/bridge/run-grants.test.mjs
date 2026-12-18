@@ -304,3 +304,16 @@ test("a plan needs a summary and one to thirty short steps", () => {
       JSON.stringify(input).slice(0, 80),
     );
 });
+
+test("terminal run groups and matches a plan exactly like terminal write", () => {
+  const write = { action: "write", id: "t1", text: "pnpm test\n" };
+  const run = { action: "run", id: "t1", text: "pnpm test", timeoutSeconds: 300 };
+  assert.ok(key("terminal", run));
+  assert.equal(key("terminal", run), key("terminal", write));
+  const loop = "for f in a b; do  wc -l $f | tail -1; done";
+  assert.deepEqual(
+    approvalStep("terminal", { action: "run", id: "t1", text: loop }, { cwd }).plan,
+    ["cmd|for f in a b; do wc -l $f | tail -1; done"],
+  );
+  assert.equal(key("terminal", { action: "run", id: "t1", text: loop }), undefined);
+});

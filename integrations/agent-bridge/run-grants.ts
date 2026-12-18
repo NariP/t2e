@@ -195,6 +195,7 @@ function browserScope(tool: string, input: Fields, context: ScopeContext): Scope
 }
 
 const fileTools = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "fileChange"]);
+const terminalCommand = new Set(["write", "run"]);
 const commandTools = new Set(["Bash", "commandExecution"]);
 
 export function approvalScope(tool: string, raw: unknown, context: ScopeContext = {}): Scope | null {
@@ -204,7 +205,7 @@ export function approvalScope(tool: string, raw: unknown, context: ScopeContext 
   if (commandTools.has(tool)) return commandScope(input.command, text(input.cwd) || context.cwd);
   if (tool === "terminal") {
     const action = text(input.action);
-    if (action === "write") return commandScope(input.text ?? input.input ?? input.command, context.cwd);
+    if (terminalCommand.has(action)) return commandScope(input.text ?? input.input ?? input.command, context.cwd);
     return ["open", "close"].includes(action)
       ? { key: `terminal|${action}`, label: `터미널 ${action === "open" ? "열기" : "닫기"}` }
       : null;
@@ -242,7 +243,7 @@ export function planKeys(tool: string, raw: unknown, context: ScopeContext = {})
     const line = unwrap(input.command);
     return line ? [`cmd|${norm(line)}`] : null;
   }
-  if (tool === "terminal" && text(input.action) === "write") {
+  if (tool === "terminal" && terminalCommand.has(text(input.action))) {
     const line = unwrap(input.text ?? input.input ?? input.command);
     return line ? [`cmd|${norm(line)}`] : null;
   }
