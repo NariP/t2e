@@ -311,6 +311,47 @@ fn destination<'a>(rules: &'a [Route], fallback: &'a str, event: &normalize::Eve
     rules.first().map_or(fallback, |r| &r.default_source)
 }
 
+fn mentions_only(raw: &str, named: &str) -> bool {
+    if raw == named || !raw.contains("<@") {
+        return false;
+    }
+    let mut parts = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find("<@") {
+        let Some(end) = rest[start..].find('>') else {
+            return false;
+        };
+        parts.push(&rest[..start]);
+        rest = &rest[start + end + 1..];
+    }
+    parts.push(rest);
+    let Some(mut left) = named.strip_prefix(parts[0]) else {
+        return false;
+    };
+    for (i, next) in parts.iter().enumerate().skip(1) {
+        let Some(after) = left.strip_prefix('@') else {
+            return false;
+        };
+        let last = i == parts.len() - 1;
+        let found = if last {
+            after
+                .strip_suffix(next)
+                .filter(|name| !name.is_empty())
+                .map(|_| "")
+        } else {
+            after
+                .char_indices()
+                .skip(1)
+                .find(|(at, _)| after[*at..].starts_with(next))
+                .map(|(at, _)| &after[at + next.len()..])
+        };
+        match found {
+            Some(remaining) => left = remaining,
+            None => return false,
+        }
+    }
+    left.is_empty()
+}
 pub fn ingest_on(
     db: &mut Connection,
     org: &str,
@@ -350,16 +391,36 @@ pub fn ingest_on(
         Vec::new()
     };
     let mut n = 0;
-    for e in events {
+    for mut e in events {
         let target = destination(&rules, id, &e);
+        let mut same = false;
+        if src.service == "slack" {
+            let old: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT body,title FROM notices WHERE source=? AND external=?",
+                    params![target, e.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(error)?;
+            if let Some((body, title)) = old {
+                if mentions_only(&e.body, &body) {
+                    same = true;
+                    e.body = body;
+                    e.title = title;
+                } else if mentions_only(&body, &e.body) {
+                    same = true;
+                }
+            }
+        }
         let notice_id:i64 = tx.query_row(
             "INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important,at,url)
              VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,external) DO UPDATE SET
-             unread=CASE WHEN notices.body!=excluded.body OR notices.title!=excluded.title THEN 1 ELSE notices.unread END,
+             unread=CASE WHEN ?12=0 AND (notices.body!=excluded.body OR notices.title!=excluded.title) THEN 1 ELSE notices.unread END,
              sender=excluded.sender,title=excluded.title,body=excluded.body,place=excluded.place,
              reply_target=excluded.reply_target,attention=excluded.attention,important=excluded.important,
              at=coalesce(excluded.at,notices.at),url=coalesce(excluded.url,notices.url) RETURNING id",
-            params![target,e.id,e.sender,e.title,e.body,e.place,e.target,e.attention,e.important,e.at,e.url], |row|row.get(0),
+            params![target,e.id,e.sender,e.title,e.body,e.place,e.target,e.attention,e.important,e.at,e.url,same], |row|row.get(0),
         ).map_err(error)?;
         n += 1;
         if matches!(src.service.as_str(), "slack" | "gmail" | "notion" | "figma") {
