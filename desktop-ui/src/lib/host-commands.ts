@@ -510,6 +510,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             requestId?: string;
             sessionId?: string;
             prompt?: string;
+            query?: string;
           }
         | undefined;
       if (args.operation === "reorder" && input?.org && input.ids)
@@ -581,6 +582,14 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           return invoke("today_control", {
             organization,
             action: { kind: "bot", operation: { kind: "memoryView", bot } },
+          });
+        if (operation === "log")
+          return invoke("today_control", {
+            organization,
+            action: {
+              kind: "bot",
+              operation: { kind: "logList", bot, query: input.query, limit: 50 },
+            },
           });
         if (["save", "pause", "activate", "get"].includes(operation))
           return invoke("today_control", {

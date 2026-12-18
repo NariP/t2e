@@ -378,9 +378,7 @@ export function BotSettings({
             />
           </label>
           <BotMemoryFields
-            failure={memory.failure}
-            view={memory.view}
-            draft={memory.draft}
+            {...memory}
             tab={memoryTab}
             disabled={!canExecute}
             onTab={setMemoryTab}

@@ -1825,6 +1825,30 @@
   },
   {
     "suite": "node",
+    "file": "desktop-ui/tests/bot-work-log.test.ts",
+    "name": "the work log tab lists title, date and source newest first and reads only",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/bot-work-log.test.ts",
+    "name": "searching the work log asks again with the query and shows the matches",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/bot-work-log.test.ts",
+    "name": "an empty log says so instead of showing a list",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/bridge/offered-tools.test.mjs",
     "name": "a bot chat gets bot_log for its work history and bot_remember sends work history there",
     "ids": [

@@ -23,7 +23,7 @@ const view = {
 
 const fields = (t: Parameters<typeof renderComponent>[0], tab: string) =>
   renderComponent(t, {
-    component: `<BotMemoryFields view={view} draft={draftFromView(view)} tab=${JSON.stringify(tab)} disabled={false} onTab={() => {}} onDraft={(next) => { window.lastDraft = next; }} />`,
+    component: `<BotMemoryFields botId="b" view={view} draft={draftFromView(view)} tab=${JSON.stringify(tab)} disabled={false} onTab={() => {}} onDraft={(next) => { window.lastDraft = next; }} />`,
     setup: `
       import { BotMemoryFields } from "./components/bot-memory-editor";
       import { draftFromView } from "./lib/bot-memory";
@@ -31,7 +31,7 @@ const fields = (t: Parameters<typeof renderComponent>[0], tab: string) =>
     `,
   });
 
-test("bot settings show six memory slots with legacy text under 기타", async (t) => {
+test("bot settings show six memory slots and the work log tab with legacy text under 기타", async (t) => {
   const { doc } = await fields(t, "other");
   const tabs = [...doc.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
   assert.deepEqual(tabs, [
@@ -41,6 +41,7 @@ test("bot settings show six memory slots with legacy text under 기타", async (
     "Lessons",
     "Open Threads",
     "기타",
+    "작업 일지",
   ]);
   const field = doc.querySelector('textarea[aria-label="기타 기억"]') as HTMLTextAreaElement;
   assert.equal(field.value, "Always check PR status");

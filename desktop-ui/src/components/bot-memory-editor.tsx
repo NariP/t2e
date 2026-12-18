@@ -16,6 +16,7 @@ import { formatDate, formatNumber } from "@/lib/format";
 import { call } from "@/lib/workspace";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { BotWorkLog } from "./bot-work-log";
 import { Button } from "./ui/button";
 import { ErrorLine } from "./ui/error-line";
 import { Textarea } from "./ui/input";
@@ -46,7 +47,7 @@ export function useBotMemory(botId: string, revision: number) {
   }, [botId, revision]);
   const overLimit = !!draft && lineChars(draft) > (view?.limits.lineChars ?? 8000);
   const patch = draft ? { memorySections: sectionsInput(draft) } : {};
-  return { view, draft, setDraft, failure, overLimit, patch };
+  return { botId, view, draft, setDraft, failure, overLimit, patch };
 }
 
 function LessonList({
@@ -102,6 +103,7 @@ function OpenThreadList({ items }: { items: BotOpenThread[] }) {
 }
 
 type PanelProps = {
+  botId: string;
   tab: BotMemoryTab;
   label: string;
   view: BotMemoryView;
@@ -110,8 +112,9 @@ type PanelProps = {
   onDraft: (next: BotMemoryDraft) => void;
 };
 
-function MemoryPanel({ tab, label, view, draft, disabled, onDraft }: PanelProps) {
+function MemoryPanel({ botId, tab, label, view, draft, disabled, onDraft }: PanelProps) {
   if (tab === "openThreads") return <OpenThreadList items={view.openThreads} />;
+  if (tab === "workLog") return <BotWorkLog botId={botId} />;
   if (tab === "lessons") {
     const kept = view.sections.lessons.filter((lesson) => draft.lessonKeys.includes(lesson.key));
     return (
@@ -137,6 +140,7 @@ function MemoryPanel({ tab, label, view, draft, disabled, onDraft }: PanelProps)
 }
 
 type BodyProps = {
+  botId: string;
   failure?: unknown;
   view: BotMemoryView | null;
   draft: BotMemoryDraft | null;
@@ -146,7 +150,7 @@ type BodyProps = {
   onDraft: (next: BotMemoryDraft) => void;
 };
 
-function MemoryTabs({ failure, view, draft, tab, disabled, onTab, onDraft }: BodyProps) {
+function MemoryTabs({ botId, failure, view, draft, tab, disabled, onTab, onDraft }: BodyProps) {
   if (failure) return <ErrorLine error={failure} failed="기억을 불러오지 못했어요." />;
   if (!view || !draft)
     return <p className="text-sm text-muted-foreground">기억을 불러오는 중이에요.</p>;
@@ -163,6 +167,7 @@ function MemoryTabs({ failure, view, draft, tab, disabled, onTab, onDraft }: Bod
         <TabsContent key={section.key} value={section.key} className="bot-memory-panel">
           <small className="bot-memory-hint">{section.hint}</small>
           <MemoryPanel
+            botId={botId}
             tab={section.key}
             label={section.label}
             view={view}
