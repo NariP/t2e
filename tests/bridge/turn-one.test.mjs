@@ -26,6 +26,8 @@ import {
 } from "../../integrations/agent-bridge/app-tools.ts";
 import { contextPrompt } from "../../integrations/agent-bridge/context.ts";
 import { OutputGuard } from "../../integrations/agent-bridge/output-guard.ts";
+import { isolatedEnv } from "../support/isolated-env.mjs";
+import { killGroup } from "../support/processes.mjs";
 
 const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
@@ -48,19 +50,12 @@ async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {}
     cwd: dirs.work,
     detached: true,
     stdio: ["pipe", "pipe", "inherit"],
-    env: {
-      PATH: process.env.PATH,
-      HOME: dirs.home,
-      FAKE_DIR: dirs.log,
-      FAKE_MODE: "complete",
-      ...env,
-    },
+    env: isolatedEnv({
+      home: dirs.home,
+      extra: { FAKE_DIR: dirs.log, FAKE_MODE: "complete", ...env },
+    }),
   });
-  t.after(() => {
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {}
-  });
+  t.after(() => killGroup(child));
   const done = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(Error("the bridge did not finish")), 20000);
     createInterface({ input: child.stdout }).on("line", (line) => {

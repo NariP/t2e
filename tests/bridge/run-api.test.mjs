@@ -6,6 +6,8 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { apiEndpoint, runApiLoop } from "../../integrations/agent-bridge/run-api.ts";
+import { isolatedEnv } from "../support/isolated-env.mjs";
+import { killGroup } from "../support/processes.mjs";
 import { declared } from "./fixtures/scripted-run.mjs";
 
 async function serve(t, replies) {
@@ -372,9 +374,13 @@ async function bridge(t, server, config = {}) {
   const child = spawn(
     process.execPath,
     [fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url))],
-    { stdio: ["pipe", "pipe", "ignore"], env: { PATH: process.env.PATH, HOME: "/nonexistent" } },
+    {
+      stdio: ["pipe", "pipe", "ignore"],
+      detached: true,
+      env: isolatedEnv({ extra: { HOME: "/nonexistent" } }),
+    },
   );
-  t.after(() => child.kill("SIGKILL"));
+  t.after(() => killGroup(child));
   const events = [];
   const send = (value) => child.stdin.write(`${JSON.stringify(value)}\n`);
   send({

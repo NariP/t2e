@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { isolatedEnv } from "../support/isolated-env.mjs";
+import { spawnGroup } from "../support/processes.mjs";
 
 const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
@@ -36,19 +37,15 @@ async function run(t, sequence, answer, config = {}) {
   writeFileSync(codexPath, `#!/bin/sh\nexec "${process.execPath}" "${fake}" codex "$@"\n`, {
     mode: 0o755,
   });
-  const child = spawn(process.execPath, [bridge], {
+  const child = spawnGroup(t, process.execPath, [bridge], {
     cwd: root,
     stdio: ["pipe", "pipe", "inherit"],
     timeout: 20000,
-    env: {
-      HOME: root,
-      PATH: process.env.PATH,
-      T2E_PROFILE_ROOT: root,
-      FAKE_DIR: root,
-      FAKE_SEQUENCE: JSON.stringify(sequence),
-    },
+    env: isolatedEnv({
+      home: root,
+      extra: { T2E_PROFILE_ROOT: root, FAKE_DIR: root, FAKE_SEQUENCE: JSON.stringify(sequence) },
+    }),
   });
-  t.after(() => child.kill());
   const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
   send({
     type: "start",

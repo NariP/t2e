@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -18,6 +17,8 @@ import { fileURLToPath } from "node:url";
 import { codexStorage } from "../../integrations/agent-bridge/codex-storage.ts";
 import { externalSessions } from "../../integrations/agent-bridge/external-sessions.ts";
 import { ensureGeminiProxy } from "../../integrations/agent-bridge/gemini-tools.ts";
+import { isolatedEnv } from "../support/isolated-env.mjs";
+import { spawnGroup } from "../support/processes.mjs";
 
 const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
@@ -80,7 +81,7 @@ test("ensureGeminiProxy writes mcp_config.json inside isolated runnerProfileDir 
   }
 });
 
-test("agent-bridge injects isolated profile directories into Claude, Codex, and Gemini subprocesses", async () => {
+test("agent-bridge injects isolated profile directories into Claude, Codex, and Gemini subprocesses", async (t) => {
   for (const kind of ["claude", "codex", "gemini"]) {
     const root = makeTmp(`t2e-bridge-prof-${kind}-`);
     const home = join(root, "home");
@@ -113,16 +114,13 @@ exec "${process.execPath}" "${fake}" ${kind} "$@"
     );
     chmodSync(runnerBin, 0o755);
 
-    const child = spawn(process.execPath, [bridge], {
+    const child = spawnGroup(t, process.execPath, [bridge], {
       cwd: work,
-      stdio: ["pipe", "pipe", "pipe"],
-      env: {
-        PATH: process.env.PATH,
-        HOME: home,
-        T2E_PROFILE_ROOT: join(root, "profile"),
-        FAKE_DIR: log,
-        FAKE_MODE: "complete",
-      },
+      stdio: ["pipe", "pipe", "inherit"],
+      env: isolatedEnv({
+        home,
+        extra: { T2E_PROFILE_ROOT: join(root, "profile"), FAKE_DIR: log, FAKE_MODE: "complete" },
+      }),
     });
     const events = [];
     createInterface({ input: child.stdout }).on("line", (line) => events.push(JSON.parse(line)));

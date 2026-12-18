@@ -1,5 +1,8 @@
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { Server, Socket } from "node:net";
-import { after } from "node:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 function connectOptions(first, second) {
   if (typeof first === "object" && first !== null) return first;
@@ -7,13 +10,39 @@ function connectOptions(first, second) {
   return { port: Number(first), host: typeof second === "string" ? second : undefined };
 }
 
+const LOOPBACK = ["127.0.0.1", "::1", "localhost"];
 const trusted = new Set();
+let childEnv = {};
+let attempts = () => [];
 
 export function trustLocalPort(port) {
   trusted.add(Number(port));
 }
 
-if (process.env.NODE_TEST_CONTEXT) {
+export function childNetworkEnv() {
+  return { ...childEnv };
+}
+
+export function outsideAttempts() {
+  return attempts();
+}
+
+const isChild = process.env.T2E_NETWORK_GUARD === "child";
+
+if (isChild) {
+  const log = process.env.T2E_NETWORK_GUARD_LOG;
+  const connect = Socket.prototype.connect;
+  Socket.prototype.connect = function (...args) {
+    const list = Array.isArray(args[0]) ? args[0] : args;
+    const options = connectOptions(list[0], list[1]);
+    if (options.path || LOOPBACK.includes(options.host ?? "localhost"))
+      return connect.apply(this, args);
+    const name = `${options.host}:${options.port}`;
+    if (log) appendFileSync(log, `${process.pid} ${name}\n`);
+    throw Error(`Unmocked test transport: ${name}`);
+  };
+} else if (process.env.NODE_TEST_CONTEXT) {
+  const { after } = await import("node:test");
   const servers = new Set();
   const unexpected = new Set();
   const listen = Server.prototype.listen;
@@ -28,7 +57,7 @@ if (process.env.NODE_TEST_CONTEXT) {
     const [first, second] = list;
     const callback = list.findLast((arg) => typeof arg === "function");
     const options = connectOptions(first, second);
-    const loopback = ["127.0.0.1", "::1", "localhost"].includes(options.host);
+    const loopback = LOOPBACK.includes(options.host);
     if (!options.path && loopback && trusted.has(Number(options.port)))
       return connect.apply(this, args);
     for (const server of servers) {
@@ -52,7 +81,46 @@ if (process.env.NODE_TEST_CONTEXT) {
     unexpected.add(name);
     throw Error(`Unmocked test transport: ${name}`);
   };
+
+  const folder = mkdtempSync(join(tmpdir(), "t2e-network-guard-"));
+  const log = join(folder, "attempts.log");
+  appendFileSync(log, "");
+  const sinkSeen = [];
+  const sink = createServer((request, response) => {
+    sinkSeen.push(`proxy ${request.method} ${request.url}`);
+    response.writeHead(403).end();
+  });
+  sink.on("connect", (request, socket) => {
+    sinkSeen.push(`proxy CONNECT ${request.url}`);
+    socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+  });
+  await new Promise((ready, fail) => sink.once("error", fail).listen(0, "127.0.0.1", ready));
+  sink.unref();
+  const proxy = `http://127.0.0.1:${sink.address().port}`;
+  const local = "127.0.0.1,localhost,::1";
+  childEnv = {
+    HTTPS_PROXY: proxy,
+    HTTP_PROXY: proxy,
+    ALL_PROXY: proxy,
+    https_proxy: proxy,
+    http_proxy: proxy,
+    all_proxy: proxy,
+    NO_PROXY: local,
+    no_proxy: local,
+    NODE_OPTIONS: `--import=${import.meta.url}`,
+    T2E_NETWORK_GUARD: "child",
+    T2E_NETWORK_GUARD_LOG: log,
+  };
+  attempts = () => [
+    ...sinkSeen,
+    ...readFileSync(log, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => `child ${line}`),
+  ];
   after(() => {
-    if (unexpected.size) throw Error(`Unmocked test transport: ${[...unexpected].join(", ")}`);
+    const seen = [...unexpected, ...attempts()];
+    rmSync(folder, { recursive: true, force: true });
+    if (seen.length) throw Error(`Unmocked test transport: ${seen.join(", ")}`);
   });
 }

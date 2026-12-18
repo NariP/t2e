@@ -5,6 +5,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
+import { isolatedEnv } from "../support/isolated-env.mjs";
+import { stopChild } from "../support/processes.mjs";
+import { waitScale } from "./wait-scale.mjs";
 const cleanups = new WeakMap();
 export function cleanup(t, task) {
   let tasks = cleanups.get(t);
@@ -21,11 +24,13 @@ export function cleanup(t, task) {
 }
 export function host(binary, root, env = {}) {
   const proc = spawn(binary, [root], {
-    env: { ...process.env, ...env, T2E_PROFILE_ROOT: root },
+    env: isolatedEnv({ home: join(root, "test-home"), extra: { ...env, T2E_PROFILE_ROOT: root } }),
     stdio: ["pipe", "pipe", "inherit"],
+    detached: true,
   });
   const closed = new Promise((resolve) => proc.once("close", resolve));
   let closing = false;
+  let stopping;
   let failed;
   const waiters = [];
   const calls = [];
@@ -49,8 +54,9 @@ export function host(binary, root, env = {}) {
       if (!closing) {
         closing = true;
         proc.stdin.end();
+        stopping = stopChild(proc, closed, 15000 * waitScale);
       }
-      return closed;
+      return stopping;
     },
     invoke(command, args = {}) {
       if (failed) return Promise.reject(failed);
