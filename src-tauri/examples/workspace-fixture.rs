@@ -817,7 +817,7 @@ fn main() -> Result<(), String> {
                         })
                     },
                 ),
-                "fixture_proposal_scan" => t2e::today::scan_proposals_with(&mut db,args["at"].as_i64().ok_or("Synthetic date required")?,|item|{let sample=item["samples"][0]["text"].as_str().or(item["samples"][0].as_str()).ok_or("Synthetic sample required")?;Ok(json!({"same":true,"title":sample,"summary":"Repeated request","procedure":"Repeat the saved steps."}))}).map(|next|json!(next)),
+                "fixture_proposal_scan" => t2e::today::scan_proposals_with(&mut db,args["at"].as_i64().ok_or("Synthetic date required")?,|item|{let sample=item["samples"][0]["text"].as_str().or(item["samples"][0].as_str()).ok_or("Synthetic sample required")?;Ok(json!({"same":true,"reason":"Repeated","title":sample,"summary":"Repeated request","procedure":"Repeat the saved steps."}))}).map(|next|json!(next)),
                 "today_dialogue" => {
                     let data = serde_json::from_value(args["request"].clone())
                         .map_err(|e| e.to_string())?;

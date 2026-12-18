@@ -9,7 +9,8 @@ mod tests;
 
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS proposal_activity(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_activity_at ON proposal_activity(at);CREATE TABLE IF NOT EXISTS proposal_tool(id INTEGER PRIMARY KEY,org TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,connector TEXT NOT NULL,action TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_tool_at ON proposal_tool(at);CREATE TABLE IF NOT EXISTS proposal_data(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,org TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,spaces TEXT NOT NULL,action_names TEXT NOT NULL,UNIQUE(org,kind,fingerprint));CREATE TABLE IF NOT EXISTS proposal_scan(org TEXT PRIMARY KEY,day TEXT NOT NULL);CREATE TABLE IF NOT EXISTS proposal_card(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,proposal INTEGER NOT NULL REFERENCES today_proposals(id) ON DELETE CASCADE,message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS proposal_details(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,day TEXT NOT NULL,details TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS proposal_day ON proposal_details(day);";
+CREATE INDEX IF NOT EXISTS proposal_day ON proposal_details(day);
+CREATE TABLE IF NOT EXISTS proposal_judgments(id INTEGER PRIMARY KEY,org TEXT NOT NULL,day TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,outcome TEXT NOT NULL,record TEXT NOT NULL,at INTEGER NOT NULL DEFAULT(unixepoch()));";
 
 const DIRECT_REQUEST: &str = "m.internal=0 AND m.role='user'
     AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=m.request)
@@ -72,8 +73,39 @@ struct Work {
     space: String,
     at: i64,
     words: BTreeSet<String>,
+    intent: BTreeSet<String>,
     title: String,
     message: i64,
+}
+const LONG_PROMPT_WORDS: usize = 12;
+const INTENT_WORDS: usize = 12;
+const PARTICLES: [&str; 14] = [
+    "에서", "으로", "에게", "까지", "부터", "을", "를", "이", "가", "은", "는", "로", "에", "도",
+];
+fn intent(words: &[String]) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    for word in words {
+        let stem = PARTICLES
+            .iter()
+            .find_map(|p| {
+                word.strip_suffix(p)
+                    .filter(|rest| rest.chars().count() >= 2)
+            })
+            .unwrap_or(word);
+        seen.insert(stem.to_owned());
+        if seen.len() == INTENT_WORDS {
+            break;
+        }
+    }
+    seen
+}
+fn similar(a: &Work, b: &Work) -> bool {
+    if a.words.intersection(&b.words).count() * 2 >= a.words.union(&b.words).count() {
+        return true;
+    }
+    a.words.len() >= LONG_PROMPT_WORDS
+        && b.words.len() >= LONG_PROMPT_WORDS
+        && a.intent.intersection(&b.intent).count() * 2 >= a.intent.len().min(b.intent.len())
 }
 struct Candidate {
     kind: &'static str,
@@ -101,6 +133,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             Ok(Work {
                 space: r.get(0)?,
                 at: r.get(1)?,
+                intent: intent(&words),
                 words: words.into_iter().collect(),
                 title,
                 message: r.get(3)?,
@@ -118,12 +151,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             .iter()
             .enumerate()
             .skip(i)
-            .filter(|(j, v)| {
-                !used.contains(j)
-                    && v.words.len() >= 2
-                    && job.words.intersection(&v.words).count() * 2
-                        >= job.words.union(&v.words).count()
-            })
+            .filter(|(j, v)| !used.contains(j) && v.words.len() >= 2 && similar(job, v))
             .collect();
         if group.len() < 3 {
             continue;
@@ -158,9 +186,20 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             .map(|(_, w)| json!({"message":w.message,"text":w.title}))
             .collect::<Vec<_>>());
         let mut signature = job.words.clone();
-        for (j, v) in group {
-            used.insert(j);
+        let mut shared = BTreeMap::<&String, usize>::new();
+        for (j, v) in &group {
+            used.insert(*j);
             signature.retain(|w| v.words.contains(w));
+            for word in &v.intent {
+                *shared.entry(word).or_default() += 1;
+            }
+        }
+        if signature.is_empty() {
+            signature = shared
+                .into_iter()
+                .filter(|(_, n)| n * 2 > group.len())
+                .map(|(w, _)| w.clone())
+                .collect();
         }
         if signature.is_empty() {
             continue;
