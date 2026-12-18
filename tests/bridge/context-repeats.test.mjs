@@ -16,6 +16,8 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { helpReader, offer, toolHelp } from "../../integrations/agent-bridge/app-tools.ts";
+import { codexStorage } from "../../integrations/agent-bridge/codex-storage.ts";
+import { contextPrompt, toolNoticeNeeded } from "../../integrations/agent-bridge/context.ts";
 
 const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
@@ -148,4 +150,50 @@ test("the bridge reports given help and skips the web guide already in the sessi
   assert.match(JSON.stringify(shown.toolResult), /browserRules/);
   const skipped = await turn(t, space, { givenHelp: { web: digest(web) } }, browser, answer);
   assert.doesNotMatch(JSON.stringify(skipped.toolResult), /browserRules/);
+});
+
+test("a resumed Codex turn gets the tool notice only when its frozen tool list differs, once", async (t) => {
+  const space = workspace(t);
+  const notice = /현재 티투이 도구 안내/;
+  const start = await turn(t, space);
+  assert.ok(start.thread);
+  assert.doesNotMatch(start.text, notice);
+  const same = await turn(t, space, { resume: start.thread });
+  assert.match(same.text, /hello/);
+  assert.doesNotMatch(same.text, notice);
+  const storage = codexStorage({ codexStorageRoot: space.storage });
+  const record = storage.lookup(start.thread);
+  writeFileSync(
+    join(space.storage, "t2e-threads", `${start.thread}.json`),
+    JSON.stringify({ id: record.id, sourceId: null }),
+  );
+  const legacy = await turn(t, space, { resume: start.thread });
+  assert.match(legacy.text, notice);
+  const again = await turn(t, space, { resume: start.thread }, { FAKE_COMPACTION: "1" });
+  assert.doesNotMatch(again.text, notice);
+  const compacted = await turn(t, space, { resume: start.thread });
+  assert.match(compacted.text, notice);
+  const after = await turn(t, space, { resume: start.thread });
+  assert.doesNotMatch(after.text, notice);
+});
+
+test("the tool notice decision follows the stored digests and compaction", () => {
+  assert.equal(toolNoticeNeeded({ id: "a", sourceId: null, tools: "x" }, "x"), false);
+  assert.equal(toolNoticeNeeded({ id: "a", sourceId: null }, "x"), true);
+  assert.equal(
+    toolNoticeNeeded({ id: "a", sourceId: null, tools: "y", toolNotice: "x" }, "x"),
+    false,
+  );
+  assert.equal(
+    toolNoticeNeeded({ id: "a", sourceId: null, tools: "y", toolNotice: "z" }, "x"),
+    true,
+  );
+  assert.equal(toolNoticeNeeded(null, "x"), false);
+  const config = { appTools: true, provider: "codex", resume: "t", prompt: "go" };
+  assert.doesNotMatch(contextPrompt(config), /현재 티투이 도구 안내/);
+  assert.match(contextPrompt(config, { toolNotice: true }), /현재 티투이 도구 안내/);
+  assert.doesNotMatch(
+    contextPrompt({ ...config, provider: "claude" }, { toolNotice: true }),
+    /현재 티투이 도구 안내/,
+  );
 });

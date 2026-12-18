@@ -6,7 +6,8 @@ import {rateLimited, RATE_WAIT_MS} from './limit-detect.ts';
 import {runners} from './runners.ts';
 import {codexPermissions} from './codex-permissions.ts';
 import {codexStorage,openPrivateThread} from './codex-storage.ts';
-import {contextPrompt} from "./context.ts";
+import {contextPrompt,toolNoticeNeeded} from "./context.ts";
+import {createHash} from "node:crypto";
 import {dynamicTool} from './app-tools.ts';
 import {attachmentText, codexImages} from "./attachments.ts";
 import {spawn} from "node:child_process";
@@ -174,7 +175,7 @@ export async function runCodex(host: RunHost) {
         emit({ type: "message", id: i.id, text: i.text });
       else if (i?.type === "imageGeneration" && typeof i.savedPath === "string")
         emit({ type: "message", id: i.id, text: `![이미지](${imageLink(i.savedPath)})` });
-      else if (i?.type === "contextCompaction") {emit({type:"activity",text:"대화 최적화 완료",detail:"t2e:compaction:end"});emit({type:"compaction",data:{provider:"codex"}});emit({type:"activity",text:"대화 압축 완료",detail:"Codex contextCompaction"});}
+      else if (i?.type === "contextCompaction") {if(threadId)storage.update(threadId,{toolNotice:undefined});emit({type:"activity",text:"대화 최적화 완료",detail:"t2e:compaction:end"});emit({type:"compaction",data:{provider:"codex"}});emit({type:"activity",text:"대화 압축 완료",detail:"Codex contextCompaction"});}
       else if (i?.type === "commandExecution")
         emit({
           type: "activity",
@@ -292,9 +293,13 @@ export async function runCodex(host: RunHost) {
     approvalsReviewer: "user",
     sandbox: permissions.sandbox,
   };
+  const offered = config.appTools && !config.readOnly;
+  const toolDigest = offered ? createHash("sha256").update(JSON.stringify(dynamicTool())).digest("hex") : "";
+  const toolNotice = Boolean(config.resume && offered && toolNoticeNeeded(storage.lookup(config.resume), toolDigest));
   const result = await openPrivateThread({storage,request,resume:config.resume,
-    params:{...params,...(!config.resume && config.appTools && !config.readOnly ? {dynamicTools:[dynamicTool()]} : {})},
+    params:{...params,...(!config.resume && offered ? {dynamicTools:[dynamicTool()]} : {})},
   });
+  if (!config.resume && offered) storage.update(result.thread.id, {tools: toolDigest});
   emit({
     type: "configuration",
     model: result.model,
@@ -317,7 +322,7 @@ export async function runCodex(host: RunHost) {
       ...codexImages(config.attachments),
       {
         type: "text",
-        text: attachmentText(contextPrompt(config),config.attachments),
+        text: attachmentText(contextPrompt(config,{toolNotice}),config.attachments),
         text_elements: [],
       },
     ],
@@ -327,5 +332,6 @@ export async function runCodex(host: RunHost) {
     sandboxPolicy: permissions.sandboxPolicy,
   });
   turnId = turn.turn.id;
+  if (toolNotice) storage.update(threadId, {toolNotice: toolDigest});
   if((config.conversationHistory || config.contextUpdate) && !prompt.trim().startsWith('/')) emit({type:"context_received"});
 }

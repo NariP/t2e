@@ -111,8 +111,15 @@ function codex() {
       });
       return { thread: { id: thread }, model: "fake-model", reasoningEffort: "medium" };
     },
-    "turn/start": () => {
+    "thread/resume": (params) => {
+      record({ resumed: params.threadId });
+      return { thread: { id: params.threadId }, model: "fake-model", reasoningEffort: "medium" };
+    },
+    "turn/start": (params) => {
+      record({ turnText: (params.input ?? []).map((part) => part.text ?? "").join("\n") });
       setImmediate(() => {
+        if (process.env.FAKE_COMPACTION)
+          notify("item/completed", { item: { type: "contextCompaction", id: "compaction" } });
         notify("turn/started", { turn: { id: turn } });
         notify("item/agentMessage/delta", { itemId: "codex-message", delta: "fake reply" });
         notify("item/completed", {
