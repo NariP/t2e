@@ -8,6 +8,7 @@ import { useAction } from "@/lib/use-action";
 import { call } from "@/lib/workspace";
 import { Check, ListPlus } from "lucide-react";
 import { useState } from "react";
+import { Hint } from "./notice-actions";
 import { Button } from "./ui/button";
 import { DatePicker } from "./ui/date-picker";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
@@ -15,7 +16,7 @@ import { Input, Textarea } from "./ui/input";
 import "./notice-todo.css";
 
 type Todo = { id: string; title: string; date: string; content: string; done: boolean };
-export function NoticeTodo({ notice }: { notice: Notice }) {
+export function NoticeTodo({ notice, compact = false }: { notice: Notice; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const { busy, error, run: execute } = useAction("");
   const [saved, setSaved] = useState<Todo | null>(null);
@@ -54,17 +55,35 @@ export function NoticeTodo({ notice }: { notice: Notice }) {
       (e) => errorMessage(e, "할 일을 저장하지 못했어요."),
     );
   }
+  const label = saved ? "할 일 추가됨" : "할 일 추가";
+  const Icon = saved ? Check : ListPlus;
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={busy}
-        onClick={() => void begin()}
-      >
-        {saved ? <Check size={14} /> : <ListPlus size={14} />}할 일 {saved ? "추가됨" : "추가"}
-      </Button>
+      {compact ? (
+        <Hint label={label}>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-xs"
+            aria-label={label}
+            disabled={busy}
+            onClick={() => void begin()}
+          >
+            <Icon />
+          </Button>
+        </Hint>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => void begin()}
+        >
+          <Icon size={14} />
+          {label}
+        </Button>
+      )}
       <Dialog
         open={open}
         onOpenChange={(value) => {

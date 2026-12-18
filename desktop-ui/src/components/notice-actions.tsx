@@ -8,7 +8,7 @@ import {
   MailOpen,
   MoreHorizontal,
 } from "lucide-react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
@@ -19,7 +19,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 import "./notice-service.css";
 
-function Hint({ label, children }: { label: string; children: ReactElement }) {
+export function Hint({ label, children }: { label: string; children: ReactElement }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
@@ -34,6 +34,7 @@ export function NoticeActions({
   busy = false,
   readOnly = false,
   showOriginalLabel = false,
+  extra,
   onOpen,
   onMark,
 }: {
@@ -41,6 +42,7 @@ export function NoticeActions({
   busy?: boolean;
   readOnly?: boolean;
   showOriginalLabel?: boolean;
+  extra?: ReactNode;
   onOpen: (event: React.MouseEvent<HTMLAnchorElement>) => void;
   onMark: (change: { read?: boolean; archived?: boolean }) => void;
 }) {
@@ -66,6 +68,7 @@ export function NoticeActions({
         )}
         {!readOnly && (
           <>
+            {extra}
             <Hint label={readLabel}>
               <Button
                 variant="outline"

@@ -8,6 +8,7 @@ import { call } from "@/lib/workspace";
 import { Check, ExternalLink, MessageSquareReply, Send } from "lucide-react";
 import { useState } from "react";
 import { ChatLink } from "./chat-link";
+import { Hint } from "./notice-actions";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Textarea } from "./ui/input";
@@ -25,7 +26,7 @@ function replyActionLabel(busy: boolean, draft: Draft | null) {
   if (busy) return "처리 중";
   return draft ? "확인 후 전송" : "답장 검토";
 }
-export function NoticeReply({ notice }: { notice: Notice }) {
+export function NoticeReply({ notice, compact = false }: { notice: Notice; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const { busy, error, run: execute, setError } = useAction("");
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -81,10 +82,25 @@ export function NoticeReply({ notice }: { notice: Notice }) {
   }
   return (
     <>
-      <Button type="button" variant="outline" size="sm" onClick={begin} disabled={busy}>
-        <MessageSquareReply size={14} />
-        답장하기
-      </Button>
+      {compact ? (
+        <Hint label="답장하기">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-xs"
+            aria-label="답장하기"
+            onClick={begin}
+            disabled={busy}
+          >
+            <MessageSquareReply />
+          </Button>
+        </Hint>
+      ) : (
+        <Button type="button" variant="outline" size="sm" onClick={begin} disabled={busy}>
+          <MessageSquareReply size={14} />
+          답장하기
+        </Button>
+      )}
       <Dialog
         open={open}
         onOpenChange={(value) => {
