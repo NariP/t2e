@@ -473,7 +473,7 @@
     "botChat": true,
     "mutating": true,
     "readOnlyActions": ["status"],
-    "description": "github_connection:{action:status|connect|bind|unbind|disconnect,org?}. For GitHub connection requests or missing account on commit/push open the Mac card with connect. Use bind/unbind for repository overrides. Changes require the user's choice. On pending stop and wait for connected/account before continuing. Never ask for or pass credentials, or switch CLI users."
+    "description": "github_connection:{action:status|connect|bind|unbind|disconnect,org?}. For GitHub connection requests or missing account on commit/push call connect: it opens the Mac card only when the organization is not connected yet, otherwise it returns the account and a push failure must be reported as the real error. Use bind/unbind for repository overrides. Changes require the user's choice. On pending stop and wait for connected/account before continuing. Never ask for or pass credentials, or switch CLI users."
   },
   {
     "name": "ask_secret",

@@ -74,3 +74,34 @@ fn github_connection_opens_directly_in_today_bot_and_project_chats() {
         );
     }
 }
+
+#[test]
+fn an_ai_connect_request_for_a_connected_organization_returns_the_account_without_a_card() {
+    let tmp = setup();
+    let root = tmp.path();
+    let db = database(root).unwrap();
+    crate::profile::ProfileRoot(root.to_owned()).write("organizations",&json!({"organizations":[{"id":"mint"}],"accounts":[],"git":{"profiles":[{"id":"a","org":"mint","cliLogin":"chosen"}],"bindings":[{"org":"mint","repository":null,"profile":"a"}]}})).unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &db,
+        root,
+        thread: "one",
+        options: &opts,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let tool = |args| call(&ctx, "github_connection", &args);
+    let again = tool(json!({"action":"connect"}));
+    assert_eq!(again["connected"], true, "{again}");
+    assert_eq!(again["account"], "chosen");
+    assert!(again["note"].as_str().unwrap().contains("push"), "{again}");
+    assert_eq!(
+        decisions::pending(&db, None, Some("one")).unwrap(),
+        json!([])
+    );
+    assert_eq!(tool(json!({"action":"disconnect"}))["pending"], true);
+    assert_eq!(
+        decisions::pending(&db, None, Some("one")).unwrap()[0]["kind"],
+        "gitConnection"
+    );
+}
