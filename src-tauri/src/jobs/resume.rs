@@ -213,8 +213,76 @@ pub(crate) fn conversation_result(db: &Connection, thread: &str) -> Result<Optio
         )
         .optional()
         .unwrap_or_default();
-    let body = digest(&body, report.as_deref(), 3500);
+    let body = wire_packet(thread, status, report.as_deref()).unwrap_or_else(|| {
+        let compact_limit = if has_structured_summary(report.as_deref()) {
+            900
+        } else {
+            3500
+        };
+        digest(&body, report.as_deref(), compact_limit)
+    });
     Ok(Some(format!("Conversation {status}: {body}")))
+}
+
+pub(crate) fn wire_packet(thread: &str, status: &str, report: Option<&str>) -> Option<String> {
+    let parsed: serde_json::Value = serde_json::from_str(report?).ok()?;
+    let summary = parsed["summary"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut packet = serde_json::Map::new();
+    packet.insert("t2ePacket".into(), json!("task_outcome/v1"));
+    packet.insert(
+        "status".into(),
+        json!(parsed["status"].as_str().unwrap_or(status)),
+    );
+    packet.insert("summary".into(), json!(clip(summary, 320)));
+    if let Some(answer) = parsed["answer"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        packet.insert("answer".into(), json!(clip(answer, 320)));
+    }
+    if let Some(kind) = parsed["evidenceKind"].as_str().filter(|s| !s.is_empty()) {
+        packet.insert("evidenceKind".into(), json!(kind));
+    }
+    if let Some(basis) = parsed["basis"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        packet.insert("basis".into(), json!(clip(basis, 240)));
+    }
+    for (key, max_items) in [
+        ("evidence", 8usize),
+        ("caveats", 6usize),
+        ("remaining", 8usize),
+    ] {
+        let items: Vec<serde_json::Value> = parsed[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.as_str().map(str::trim).filter(|s| !s.is_empty()))
+            .take(max_items)
+            .map(|item| json!(clip(item, 160)))
+            .collect();
+        if !items.is_empty() {
+            packet.insert(key.into(), serde_json::Value::Array(items));
+        }
+    }
+    if parsed["counts"].is_object() {
+        packet.insert("counts".into(), parsed["counts"].clone());
+    }
+    packet.insert("ref".into(), json!(format!("thread:{thread}")));
+    serde_json::to_string(&serde_json::Value::Object(packet)).ok()
+}
+
+fn has_structured_summary(report: Option<&str>) -> bool {
+    report
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|value| value["summary"].as_str().map(|s| !s.trim().is_empty()))
+        .unwrap_or(false)
 }
 
 pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
@@ -222,9 +290,16 @@ pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
         .and_then(|text| serde_json::from_str(text).ok())
         .unwrap_or_default();
     let mut head = String::new();
-    if let Some(summary) = report["summary"].as_str() {
+    if let Some(summary) = report["summary"].as_str().filter(|s| !s.trim().is_empty()) {
         head = format!("Summary: {}\n", clip(summary, limit / 3));
-        for (name, key) in [("Remaining", "remaining"), ("Evidence", "evidence")] {
+        if let Some(answer) = report["answer"].as_str().filter(|s| !s.trim().is_empty()) {
+            head.push_str(&format!("Answer: {}\n", clip(answer, limit / 3)));
+        }
+        for (name, key) in [
+            ("Remaining", "remaining"),
+            ("Evidence", "evidence"),
+            ("Caveats", "caveats"),
+        ] {
             let items: Vec<&str> = report[key]
                 .as_array()
                 .into_iter()
@@ -232,8 +307,20 @@ pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
                 .filter_map(|item| item.as_str())
                 .collect();
             if !items.is_empty() {
-                head.push_str(&format!("{name}: {}\n", clip(&items.join("; "), limit / 5)));
+                head.push_str(&format!("{name}: {}\n", clip(&items.join("; "), limit / 4)));
             }
+        }
+        if limit <= 1200 {
+            let room = limit.saturating_sub(head.chars().count());
+            if room >= 48 {
+                let tail = clip(body, room.min(260));
+                if !tail.trim().is_empty() {
+                    head.push_str(&format!(
+                        "Transcript note (read conversation_history if needed):\n{tail}"
+                    ));
+                }
+            }
+            return head.trim_end().to_owned();
         }
         head.push_str("Full answer:\n");
     }
@@ -558,6 +645,28 @@ mod digest_tests {
         assert_eq!(
             digest("short", Some(r#"{"status":"unverified"}"#), 3500),
             "short"
+        );
+    }
+
+    #[test]
+    fn compact_structured_digest_keeps_summary_answer_caveats_and_skips_long_dump() {
+        let body = format!("Opening chatter.{}Final line.", "x".repeat(4000));
+        let report = r#"{"summary":"Adopted session","answer":"6b7762d0 active","evidence":["DB query"],"caveats":["Meta rate limited"],"remaining":[]}"#;
+        let text = digest(&body, Some(report), 900);
+        assert!(text.chars().count() <= 900);
+        assert!(text.contains("Summary: Adopted session"));
+        assert!(text.contains("Answer: 6b7762d0 active"));
+        assert!(text.contains("Caveats: Meta rate limited"));
+        assert!(!text.contains("Full answer:"));
+        assert!(text.contains("conversation_history"));
+        let wire = super::wire_packet("t-1", "completed", Some(report)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&wire).unwrap();
+        assert_eq!(parsed["t2ePacket"], "task_outcome/v1");
+        assert_eq!(parsed["ref"], "thread:t-1");
+        assert_eq!(parsed["answer"], "6b7762d0 active");
+        assert_eq!(parsed["caveats"], serde_json::json!(["Meta rate limited"]));
+        assert!(
+            super::wire_packet("t-1", "completed", Some(r#"{"status":"unverified"}"#)).is_none()
         );
     }
 }

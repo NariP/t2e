@@ -366,10 +366,13 @@ fn begin_at(root: &Path, db: &mut Connection, first: bool, now: i64) -> Result<O
         };
         if job.kind == "work" && tier == "build" {
             if let Some(info) = project_git::isolate_for_task(root, db, &job.turn.id)? {
+                let merge_allowed = allowed_actions(db, &job.turn.id)
+                    .map(|actions| actions.iter().any(|kind| kind == "merge"))
+                    .unwrap_or(false);
                 job.turn.text = format!(
                     "{}\n\n{}",
                     job.turn.text,
-                    project_git::worktree_instruction(&info)
+                    project_git::worktree_instruction_with_merge(&info, merge_allowed)
                 );
             }
         }

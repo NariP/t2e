@@ -22,12 +22,75 @@ struct Brief {
     done_when: Vec<String>,
     #[serde(default)]
     report: Vec<String>,
+    grants: Option<Vec<String>>,
+    #[serde(default)]
+    refs: Vec<String>,
 }
 
 #[derive(Debug)]
 pub(super) struct Task {
     pub title: Option<String>,
     pub text: String,
+    pub grants: Option<Vec<String>>,
+    pub refs: Vec<String>,
+}
+
+fn clean_grants(raw: &[String]) -> Result<Vec<String>> {
+    if raw.len() > 8 {
+        return Err("grants supports up to 8 entries.".into());
+    }
+    let mut out = Vec::new();
+    for entry in raw {
+        let item = entry.trim();
+        if item.is_empty() {
+            continue;
+        }
+        if !matches!(item, "merge" | "ff_merge") {
+            return Err(format!(
+                "Unsupported brief.grants item: {item}. Use merge or ff_merge."
+            ));
+        }
+        if !out.iter().any(|existing| existing == item) {
+            out.push(item.to_owned());
+        }
+    }
+    Ok(out)
+}
+
+fn clean_refs(raw: &[String]) -> Result<Vec<String>> {
+    if raw.len() > 20 {
+        return Err("refs supports up to 20 entries.".into());
+    }
+    let mut out = Vec::new();
+    for entry in raw {
+        let item = entry.split_whitespace().collect::<Vec<_>>().join(" ");
+        if item.is_empty() {
+            continue;
+        }
+        if item.chars().count() > 120 {
+            return Err("Each refs item must be at most 120 characters.".into());
+        }
+        if !out.iter().any(|existing| existing == &item) {
+            out.push(item);
+        }
+    }
+    Ok(out)
+}
+
+fn string_list(value: &Value) -> Result<Vec<String>> {
+    if value.is_null() {
+        return Ok(vec![]);
+    }
+    let arr = value
+        .as_array()
+        .ok_or_else(|| "Expected an array of strings.".to_owned())?;
+    arr.iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "Expected string items.".to_owned())
+        })
+        .collect()
 }
 
 fn one_line(text: &str, limit: usize, name: &str) -> Result<String> {
@@ -57,16 +120,32 @@ pub(super) fn read(args: &Value) -> Result<Task> {
     if args["brief"].is_null() {
         let text = args["prompt"].as_str().unwrap_or("").to_owned();
         if text.chars().count() > PLAIN {
-            return Err(format!("Nothing was started. prompt is only for up to {PLAIN} characters. Send the same work as brief:{{title,question,goal,steps,background?,files?,avoid?,doneWhen?,report?}} with the same requestId."));
+            return Err(format!("Nothing was started. prompt is only for up to {PLAIN} characters. Send the same work as brief:{{title,question,goal,steps,background?,files?,avoid?,doneWhen?,report?,grants?,refs?}} with the same requestId."));
         }
-        return Ok(Task { title: None, text });
+        let grants = if args["grants"].is_null() {
+            None
+        } else {
+            Some(clean_grants(&string_list(&args["grants"])?)?)
+        };
+        let refs = clean_refs(&string_list(&args["refs"])?)?;
+        return Ok(Task {
+            title: None,
+            text,
+            grants,
+            refs,
+        });
     }
     let brief: Brief = serde_json::from_value(args["brief"].clone()).map_err(|e| {
-        format!("Nothing was started. brief is {{title,question,goal,steps}} plus optional lists background, files, avoid, doneWhen and report: {e}")
+        format!("Nothing was started. brief is {{title,question,goal,steps}} plus optional lists background, files, avoid, doneWhen, report, grants and refs: {e}")
     })?;
     if brief.steps.iter().all(|step| step.trim().is_empty()) {
         return Err("brief.steps needs at least one action.".into());
     }
+    let grants = match brief.grants.as_ref() {
+        Some(list) => Some(clean_grants(list)?),
+        None => None,
+    };
+    let refs = clean_refs(&brief.refs)?;
     let question = one_line(&brief.question, 300, "question").map_err(|e| {
         format!("Nothing was started. {e} Put the user's question or request there, verbatim or shortened.")
     })?;
@@ -112,6 +191,8 @@ pub(super) fn read(args: &Value) -> Result<Task> {
     Ok(Task {
         title: Some(one_line(&brief.title, 60, "title")?),
         text,
+        grants,
+        refs,
     })
 }
 
@@ -149,5 +230,14 @@ mod tests {
         ] {
             assert!(read(&json!({"brief":brief})).is_err());
         }
+        assert!(read(&json!({"prompt":"Fix","grants":["publish"]})).is_err());
+        let with_env = read(&json!({"brief":{
+            "title":"배포","question":"됐어?","goal":"확인한다",
+            "steps":["조회"],"grants":["ff_merge"],"refs":["commit:abc123"]
+        }}))
+        .unwrap();
+        assert_eq!(with_env.grants, Some(vec!["ff_merge".to_owned()]));
+        assert_eq!(with_env.refs, vec!["commit:abc123".to_owned()]);
+        assert!(!with_env.text.contains("[t2e-envelope]"));
     }
 }

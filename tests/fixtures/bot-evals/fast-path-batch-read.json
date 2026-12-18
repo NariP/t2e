@@ -1,0 +1,31 @@
+{
+  "name": "fast-path-batch-read",
+  "category": "routing-bots",
+  "history": [],
+  "request": "Check registered bots and saved notes together.",
+  "modelReply": "Checked bots and saved notes in one read-only batch.",
+  "expectedPrompt": ["codemode_batch"],
+  "expectedReply": "one read-only batch",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "tools": [
+    {
+      "action": "codemode_batch",
+      "args": {
+        "steps": [
+          {
+            "id": "bots",
+            "tool": "bots",
+            "args": {}
+          },
+          {
+            "id": "notes",
+            "tool": "memory_list",
+            "args": {}
+          }
+        ]
+      }
+    }
+  ],
+  "expectedToolErrors": 0
+}

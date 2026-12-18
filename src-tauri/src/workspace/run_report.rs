@@ -1,13 +1,83 @@
 use super::{params, Connection, Request, Value};
 
-fn text(value: &Value) -> bool {
+fn short_text(value: &Value, max: usize) -> bool {
     value
         .as_str()
-        .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 1000)
+        .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= max)
+}
+fn text(value: &Value) -> bool {
+    short_text(value, 1000)
+}
+fn valid_caveats(value: &Value) -> bool {
+    if value.is_null() {
+        return true;
+    }
+    value
+        .as_array()
+        .is_some_and(|items| items.len() <= 10 && items.iter().all(|v| short_text(v, 300)))
+}
+fn valid_counts(value: &Value) -> bool {
+    if value.is_null() {
+        return true;
+    }
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if obj.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "found" | "included" | "excluded" | "excludedReason"
+        )
+    }) {
+        return false;
+    }
+    let (Some(found), Some(included), Some(excluded)) = (
+        obj.get("found").and_then(Value::as_u64),
+        obj.get("included").and_then(Value::as_u64),
+        obj.get("excluded").and_then(Value::as_u64),
+    ) else {
+        return false;
+    };
+    if Some(found) != included.checked_add(excluded) {
+        return false;
+    }
+    let reason = obj.get("excludedReason").unwrap_or(&Value::Null);
+    if excluded > 0 {
+        short_text(reason, 300)
+    } else {
+        reason.is_null() || short_text(reason, 300)
+    }
+}
+fn valid_lesson(value: &Value) -> bool {
+    if value.is_null() {
+        return true;
+    }
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if obj
+        .keys()
+        .any(|k| !matches!(k.as_str(), "key" | "method" | "outcome" | "summary"))
+    {
+        return false;
+    }
+    let valid_outcome = obj
+        .get("outcome")
+        .is_none_or(|v| matches!(v.as_str(), Some("completed" | "failed" | "fallback")));
+    short_text(obj.get("key").unwrap_or(&Value::Null), 80)
+        && short_text(obj.get("method").unwrap_or(&Value::Null), 80)
+        && short_text(obj.get("summary").unwrap_or(&Value::Null), 180)
+        && valid_outcome
 }
 pub(in crate::workspace) fn valid(outcome: &Value) -> bool {
     let summarized = text(&outcome["summary"]) || outcome["status"] == "partial";
     if outcome["source"] != "agent_report" || !summarized {
+        return false;
+    }
+    if !valid_caveats(&outcome["caveats"])
+        || !valid_counts(&outcome["counts"])
+        || !valid_lesson(&outcome["lesson"])
+    {
         return false;
     }
     let (Some(evidence), Some(remaining)) = (
@@ -35,7 +105,28 @@ pub(in crate::workspace) fn valid(outcome: &Value) -> bool {
 }
 pub fn save(db: &Connection, request: &Request, outcome: &Value) -> Result<(), String> {
     let report = if valid(outcome) {
-        serde_json::json!({"source":"agent_report","status":outcome["status"],"summary":outcome["summary"],"answer":outcome["answer"],"remaining":outcome["remaining"],"evidence":outcome["evidence"],"evidenceKind":outcome["evidenceKind"],"basis":outcome["basis"]})
+        let mut obj = serde_json::json!({
+            "source":"agent_report",
+            "status":outcome["status"],
+            "summary":outcome["summary"],
+            "answer":outcome["answer"],
+            "remaining":outcome["remaining"],
+            "evidence":outcome["evidence"],
+            "evidenceKind":outcome["evidenceKind"],
+            "basis":outcome["basis"]
+        });
+        if let Some(map) = obj.as_object_mut() {
+            if outcome["caveats"].is_array() {
+                map.insert("caveats".into(), outcome["caveats"].clone());
+            }
+            if outcome["counts"].is_object() {
+                map.insert("counts".into(), outcome["counts"].clone());
+            }
+            if outcome["lesson"].is_object() {
+                map.insert("lesson".into(), outcome["lesson"].clone());
+            }
+        }
+        obj
     } else {
         serde_json::json!({"status":"unverified"})
     };
@@ -52,7 +143,21 @@ pub(in crate::workspace) fn evidence_line(outcome: &Value) -> Option<String> {
         "inferred" => "추정",
         _ => return None,
     };
-    Some(format!("근거: {label} · {}", outcome["basis"].as_str()?))
+    let base = format!("근거: {label} · {}", outcome["basis"].as_str()?);
+    let caveats = outcome["caveats"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if caveats.is_empty() {
+        Some(base)
+    } else {
+        Some(format!("{base} · 확인 한계: {}", caveats.join("; ")))
+    }
 }
 pub fn diagnostic(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
@@ -148,4 +253,119 @@ pub fn masked(raw: &str) -> String {
         result.push('\n');
     }
     result.trim().chars().take(2000).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::bridge::{Agent, RunnerId};
+    use crate::workspace::model::database;
+    use crate::workspace::Options;
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    #[test]
+    fn outcome_validates_caveats_and_counts_and_keeps_exact_evidence_line_when_empty() {
+        let base = json!({
+            "source": "agent_report",
+            "status": "completed",
+            "summary": "Checked active items",
+            "evidence": ["listed 9 active items"],
+            "remaining": [],
+            "evidenceKind": "inferred",
+            "basis": "first commit author"
+        });
+        assert!(valid(&base));
+        assert_eq!(
+            evidence_line(&base).as_deref(),
+            Some("근거: 추정 · first commit author")
+        );
+
+        let with_counts = json!({
+            "source": "agent_report",
+            "status": "completed",
+            "summary": "Checked active items",
+            "evidence": ["listed 9 of 12"],
+            "remaining": [],
+            "evidenceKind": "direct",
+            "basis": "query result",
+            "counts": {"found": 12, "included": 9, "excluded": 3, "excludedReason": "archived"},
+            "caveats": ["브라우저 실화면 미검증"]
+        });
+        assert!(valid(&with_counts));
+        assert_eq!(
+            evidence_line(&with_counts).as_deref(),
+            Some("근거: 직접 확인 · query result · 확인 한계: 브라우저 실화면 미검증")
+        );
+
+        let mismatch_counts = json!({
+            "source": "agent_report",
+            "status": "completed",
+            "summary": "Mismatch",
+            "evidence": ["checked"],
+            "remaining": [],
+            "evidenceKind": "direct",
+            "basis": "query",
+            "counts": {"found": 10, "included": 9, "excluded": 3, "excludedReason": "archived"}
+        });
+        assert!(!valid(&mismatch_counts));
+
+        let missing_reason = json!({
+            "source": "agent_report",
+            "status": "completed",
+            "summary": "Missing reason",
+            "evidence": ["checked"],
+            "remaining": [],
+            "evidenceKind": "direct",
+            "basis": "query",
+            "counts": {"found": 10, "included": 7, "excluded": 3}
+        });
+        assert!(!valid(&missing_reason));
+
+        let dir = tempdir().unwrap();
+        let db = database(dir.path()).unwrap();
+        db.execute_batch(
+            "INSERT INTO spaces(id,kind,name,org) VALUES('p1','project','Proj','org1');
+             INSERT INTO threads(id,space,title) VALUES('t1','p1','Task 1');",
+        )
+        .unwrap();
+        let agent = Agent {
+            message: String::new(),
+            preface: String::new(),
+            memory: vec![],
+            history: String::new(),
+            permission: String::new(),
+            org: "org1".into(),
+            bot: false,
+            allow: vec![],
+            read_only: false,
+            task: String::new(),
+        };
+        let options: Options =
+            serde_json::from_value(json!({"runner":"claude","model":""})).unwrap();
+        let req = Request {
+            root: dir.path(),
+            thread: "t1",
+            request: "r1",
+            runner: RunnerId::Claude,
+            model: "",
+            effort: None,
+            cwd: dir.path(),
+            agent: &agent,
+            attachments: vec![],
+            options: &options,
+            notify: &|_| {},
+        };
+        save(&db, &req, &with_counts).unwrap();
+        let body: String = db
+            .query_row(
+                "SELECT body FROM run_outcomes WHERE thread='t1' AND request='r1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let saved: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(saved["counts"]["excluded"], 3);
+        assert_eq!(saved["caveats"][0], "브라우저 실화면 미검증");
+    }
 }

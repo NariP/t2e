@@ -73,8 +73,38 @@ pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
     }
     let prompt = match action {
         Action::Forward => {
-            let (title,body):(String,String)=db.query_row("SELECT t.title,m.body FROM messages m JOIN threads t ON t.id=m.thread WHERE m.thread=? AND m.role='assistant' ORDER BY m.id DESC LIMIT 1",[&source],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?.ok_or("The source conversation has no reply to forward.")?;
-            format!("Reference material from another conversation (JSON): {}\nUser instruction: {instruction}",json!({"title":title,"text":body.chars().take(20000).collect::<String>()}))
+            let (msg_id, title, body): (i64, String, String) = db
+                .query_row(
+                    "SELECT m.id,t.title,m.body FROM messages m JOIN threads t ON t.id=m.thread WHERE m.thread=? AND m.role='assistant' ORDER BY m.id DESC LIMIT 1",
+                    [&source],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(error)?
+                .ok_or("The source conversation has no reply to forward.")?;
+            let outcome: Option<Value> = db
+                .query_row(
+                    "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+                    [&source],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(error)?
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .filter(|v| v["summary"].as_str().is_some_and(|s| !s.trim().is_empty()));
+            let excerpt: String = body.chars().take(1600).collect();
+            let mut packet = serde_json::Map::new();
+            packet.insert("t2ePacket".into(), json!("relay_forward/v1"));
+            packet.insert("title".into(), json!(title));
+            packet.insert("ref".into(), json!(format!("thread:{source}#msg:{msg_id}")));
+            if let Some(outcome) = outcome {
+                packet.insert("outcome".into(), outcome);
+            }
+            packet.insert("text".into(), json!(excerpt));
+            format!(
+                "Reference material from another conversation (JSON): {}\nUser instruction: {instruction}",
+                Value::Object(packet)
+            )
         }
         Action::Ask => instruction.to_owned(),
         Action::Notify => instruction.to_owned(),

@@ -6,6 +6,7 @@ import {appApproval} from './approval-presentation.ts';
 import {approvalStep, runApprovals} from './run-grants.ts';
 import {proposePlan} from './approval-plan.ts';
 import {taskOutcome} from './task-outcome.ts';
+import {createOutcomeVerifier} from './outcome-verifier.ts';
 import {OutputGuard} from './output-guard.ts';
 import type {AskReply, BridgeEvent, Finish, RunConfig, TaskOutcome} from './types.ts';
 const claudeQuery = query as unknown as Parameters<typeof answerInquiry>[2];
@@ -34,7 +35,8 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 let helpOnce=helpReader();
-const emit = (event: BridgeEvent) => { if(event.type==="compaction")helpOnce.reset(); process.stdout.write(JSON.stringify(event) + "\n"); };
+const verifier = createOutcomeVerifier();
+const emit = (event: BridgeEvent) => { if(event.type==="compaction")helpOnce.reset(); verifier.observeEvent(event); process.stdout.write(JSON.stringify(event) + "\n"); };
 const pending = new Map<string, (reply: AskReply) => void>();
 const appRequests = new Map<string, {resolve: (result: ToolResult) => void; timer: NodeJS.Timeout}>();
 const runAbort = new AbortController();
@@ -52,9 +54,9 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(!config.appTools || !isAction(args.action)) return {error:'T2E 도구를 사용할 수 없습니다.'};
  let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input은 JSON 문자열이어야 합니다.'}};
  if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
-  try{outcome=taskOutcome(parsed);if(outcome.status==='partial'){const fresh=relayedAnswer!==outcome.answer;relayedAnswer=outcome.answer;if(fresh)emit({type:'task_answer',outcome});return {recorded:true,relayed:true,outcome}}return {recorded:true,outcome}}catch(e){return {error:errorText(e),code:'invalid_task_result'}}
+  try{const candidate=taskOutcome(parsed);const checked=verifier.verify(candidate);if(!checked.ok)return {error:checked.error,code:checked.code};outcome=checked.outcome;if(outcome.status==='partial'){const fresh=relayedAnswer!==outcome.answer;relayedAnswer=outcome.answer;if(fresh)emit({type:'task_answer',outcome});return {recorded:true,relayed:true,outcome}}return {recorded:true,outcome}}catch(e){return {error:errorText(e),code:'invalid_task_result'}}
  }
- if(args.action==='approval_plan')return proposePlan(parsed,config,ask);
+ if(args.action==='approval_plan')return proposePlan(parsed,config,ask,{evidenceObserved:verifier.hasObservedEvidence()});
  if(args.action==="wait" || args.action==="help" && parsed.action==="wait" && parsed.seconds!==undefined)
   return waitForRecheck(parsed,runAbort.signal,emit,waitBudget);
  if(args.action==="help" && parsed.action==="dev_servers" && parsed.operation){parsed={...parsed,action:parsed.operation};delete parsed.operation;args={...args,action:"dev_servers"};}
@@ -147,6 +149,7 @@ input.on("line", async (line) => {
     const message: Inbound = JSON.parse(line);
     if (!config && ["start", "catalog", "capabilities", "limits", "external_sessions", "session_inquiry", "light"].includes(message.type)) {
       config = message as RunConfig;
+      verifier.configure(config);
       offer(config.actions, config.tools, Boolean(config.botChat));
       helpOnce=helpReader(config.givenHelp??{},(action,digest)=>emit({type:"help_given",action,digest}));
       runApprovals.configure({emit, task: config.task, planFirst: !config.readOnly&&!config.botChat&&config.permissionMode!=='bypass'});
@@ -159,10 +162,12 @@ input.on("line", async (line) => {
       await (message.type === "start" ? adapter() : adapters[config.provider as Provider]).start(host);
     } else if (message.type === "steer") {
       if(!config||finished||stopped)steerAck(message.id,"defer");
-      else try{outcome=null;await adapter().steer(host,message)}catch{steerAck(message.id,"uncertain")}
+      else try{outcome=null;verifier.resetForSteer(typeof message.prompt==='string'?message.prompt:undefined);await adapter().steer(host,message)}catch{steerAck(message.id,"uncertain")}
     } else if (message.type === "tool_result") {
       const id=message.id ?? '';
-      const r=appRequests.get(id);if(r){clearTimeout(r.timer);appRequests.delete(id);r.resolve(message.error?{error:message.error}:message.result);}
+      const resolved = message.error?{error:message.error}:message.result;
+      verifier.observeToolResult(resolved);
+      const r=appRequests.get(id);if(r){clearTimeout(r.timer);appRequests.delete(id);r.resolve(resolved);}
     } else if (message.type === "answer") {
       const id = message.id ?? '';
       const resolve = pending.get(id);

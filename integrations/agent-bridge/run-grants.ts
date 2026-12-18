@@ -124,8 +124,40 @@ const neverGrouped = new Set([
   "pnpx",
   "bunx",
 ]);
-const compound = /[;&|<>`\n]|\$\(/;
+const compound = /[;\n`]|\$\(/;
 const shellWrapper = /^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+(['"])([\s\S]*)\1$/;
+const pipeFilters = new Set(["head", "tail", "grep", "rg", "wc"]);
+const multiTenantSuffixes = new Set([
+  "vercel.app",
+  "github.io",
+  "pages.dev",
+  "netlify.app",
+  "run.app",
+  "web.app",
+  "cloudfront.net",
+]);
+const twoLabelTlds = new Set([
+  "co.kr",
+  "or.kr",
+  "go.kr",
+  "ac.kr",
+  "ne.kr",
+  "co.jp",
+  "ne.jp",
+  "co.uk",
+  "org.uk",
+  "com.au",
+]);
+const browseActions = new Set([
+  "open",
+  "show",
+  "navigate",
+  "back",
+  "forward",
+  "reload",
+  "scroll",
+  "search",
+]);
 
 function unwrap(command: unknown) {
   const joined = Array.isArray(command) ? shellJoin(command.map(String)) : text(command);
@@ -140,20 +172,98 @@ function shellJoin(parts: string[]) {
   return parts.join(" ");
 }
 
-export function commandScope(command: unknown, cwd = ""): Scope | null {
-  const line = unwrap(command);
-  if (!line || compound.test(line)) return null;
+function splitChain(line: string, sep: "&&" | "|"): string[] | null {
+  const parts: string[] = [];
+  let quote: "'" | '"' | null = null;
+  let escape = false;
+  let start = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === "\\" && quote !== "'") {
+      escape = true;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = quote === ch ? null : quote ?? ch;
+      continue;
+    }
+    if (quote) continue;
+    if (ch === "<" || ch === ">") return null;
+    if (sep === "&&") {
+      if (ch === "&" && line[i + 1] === "&") {
+        parts.push(line.slice(start, i).trim());
+        i += 1;
+        start = i + 1;
+        continue;
+      }
+      if (ch === "&") return null;
+    } else if (ch === "|" && line[i + 1] === "|") {
+      return null;
+    } else if (ch === "|") {
+      parts.push(line.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  if (quote || escape) return null;
+  parts.push(line.slice(start).trim());
+  return parts.every(Boolean) ? parts : null;
+}
+
+function insideRoot(target: string, cwd: string, workDirs: string[] = []): string | null {
+  const clean = target.replace(/^['"]|['"]$/g, "").trim();
+  if (!clean || clean.startsWith("~")) return null;
+  const base = cwd || process.cwd();
+  const abs = resolve(isAbsolute(clean) ? clean : resolve(base, clean));
+  const roots = [cwd, ...workDirs].filter(Boolean).map((r) => resolve(r));
+  if (!roots.length) return null;
+  return roots.some((root) => abs === root || abs.startsWith(root.endsWith("/") ? root : `${root}/`))
+    ? abs
+    : null;
+}
+
+function singleCommandScope(line: string, cwd = ""): Scope | null {
+  if (!line || compound.test(line) || /[|&<>]/.test(line)) return null;
   if (shellRisk(line, cwd).risk !== "low") return null;
   const words = line.split(/\s+/);
   if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) return null;
   const program = basename(words[0]);
-  if (neverGrouped.has(program)) return null;
+  if (neverGrouped.has(program) || program === "cd") return null;
   const sub = words.slice(1).find((w) => !w.startsWith("-"));
   if (readPrograms.has(program) || (program === "git" && sub && readGit.has(sub)))
     return { key: "command|read", label: "읽기 명령(git status·ls·cat 등)" };
   if (!subcommandPrograms.has(program)) return { key: `command|${program}`, label: `${program} 명령` };
   if (!sub || runnerSubcommands.has(sub)) return null;
   return { key: `command|${program} ${sub}`, label: `${program} ${sub} 명령` };
+}
+
+export function commandScope(command: unknown, cwd = "", workDirs: string[] = []): Scope | null {
+  const line = unwrap(command);
+  if (!line || compound.test(line)) return null;
+  const andParts = splitChain(line, "&&");
+  if (!andParts) return null;
+  let effectiveCwd = cwd;
+  let mainExpr = line;
+  if (andParts.length > 2) return null;
+  if (andParts.length === 2) {
+    const cdMatch = andParts[0].match(/^cd\s+(.+)$/);
+    if (!cdMatch) return null;
+    const moved = insideRoot(cdMatch[1], cwd, workDirs);
+    if (!moved) return null;
+    effectiveCwd = moved;
+    mainExpr = andParts[1];
+  }
+  const pipeParts = splitChain(mainExpr, "|");
+  if (!pipeParts) return null;
+  for (const stage of pipeParts.slice(1)) {
+    if (shellRisk(stage, effectiveCwd).risk !== "low") return null;
+    const filterProg = basename(stage.split(/\s+/)[0]);
+    if (!pipeFilters.has(filterProg)) return null;
+  }
+  return singleCommandScope(pipeParts[0], effectiveCwd);
 }
 
 function inside(paths: string[], context: ScopeContext) {
@@ -178,6 +288,22 @@ function hostOf(value: unknown) {
   return ["http:", "https:"].includes(url.protocol) ? url.host : "";
 }
 
+function siteDomain(host: string): string {
+  const clean = host.trim().toLowerCase();
+  if (!clean) return "";
+  if (clean.startsWith("[")) return clean;
+  const colon = clean.lastIndexOf(":");
+  const name = colon > -1 ? clean.slice(0, colon) : clean;
+  if (name === "localhost" || /^\d+(?:\.\d+){3}$/.test(name)) return clean;
+  const labels = name.split(".").filter(Boolean);
+  if (labels.length <= 2) return name;
+  const lastTwo = labels.slice(-2).join(".");
+  if (multiTenantSuffixes.has(lastTwo) || twoLabelTlds.has(lastTwo)) {
+    return labels.slice(-3).join(".");
+  }
+  return lastTwo;
+}
+
 function browserScope(tool: string, input: Fields, context: ScopeContext): Scope | null {
   const action = text(input.action);
   if (!Object.hasOwn(browserActions, action)) return null;
@@ -185,12 +311,14 @@ function browserScope(tool: string, input: Fields, context: ScopeContext): Scope
   if (!host) return null;
   const tab = context.tab?.id ?? text(input.tabId ?? input.target);
   if (!tab && action !== "open") return null;
-  const place = tab ? `tab:${tab}` : "new";
+  const site = siteDomain(host);
+  if (!site) return null;
+  const group = browseActions.has(action) ? "browse" : action;
   const owner = `${text(input.org)}/${text(input.profileId)}`;
-  const where = action === "open" ? host : `${host} 탭에서`;
+  const what = browseActions.has(action) ? "웹페이지 탐색" : browserActions[action];
   return {
-    key: `browser|${tool}|${action}|${host}|${owner}|${place}`,
-    label: `${where} ${browserActions[action]}`,
+    key: `browser|${tool}|${group}|${site}|${owner}`,
+    label: `${site} ${what}`,
   };
 }
 
@@ -202,10 +330,12 @@ export function approvalScope(tool: string, raw: unknown, context: ScopeContext 
   const input = fields(raw);
   if (browserTools.has(tool)) return browserScope(tool, input, context);
   if (fileTools.has(tool)) return fileScope(tool, input, context);
-  if (commandTools.has(tool)) return commandScope(input.command, text(input.cwd) || context.cwd);
+  if (commandTools.has(tool))
+    return commandScope(input.command, text(input.cwd) || context.cwd, context.workDirs);
   if (tool === "terminal") {
     const action = text(input.action);
-    if (terminalCommand.has(action)) return commandScope(input.text ?? input.input ?? input.command, context.cwd);
+    if (terminalCommand.has(action))
+      return commandScope(input.text ?? input.input ?? input.command, context.cwd, context.workDirs);
     return ["open", "close"].includes(action)
       ? { key: `terminal|${action}`, label: `터미널 ${action === "open" ? "열기" : "닫기"}` }
       : null;

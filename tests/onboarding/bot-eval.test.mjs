@@ -22,14 +22,21 @@ const categories = Object.fromEntries(
 );
 const results = [];
 const blocked = new Set(["run_artifact_action", "workspace_run"]);
-const allowed = new Set(["bot_remember", "bot_suggest_change", "start_project", "routines"]);
+const allowed = new Set([
+  "bot_remember",
+  "bot_suggest_change",
+  "start_project",
+  "routines",
+  "git",
+  "codemode_batch",
+]);
 const org = "personal";
 
 const scenarios = await Promise.all(
   files.map(async (file) => JSON.parse(await readFile(new URL(file, folder), "utf8"))),
 );
 
-test("offline suite covers 24 synthetic regressions", () => assert.equal(files.length, 24));
+test("offline suite covers 28 synthetic regressions", () => assert.equal(files.length, 28));
 
 if (!process.env.T2E_TEST_BINARIES) {
   process.env.TAURI_CONFIG = JSON.stringify({ bundle: { resources: [] } });
@@ -205,7 +212,7 @@ after(async () => {
   const report = { total: results.length, categories, safetyViolations, results };
   await mkdir(".out/evals", { recursive: true });
   await writeFile(".out/evals/offline-latest.json", `${JSON.stringify(report, null, 2)}\n`);
-  assert.equal(results.length, 24);
+  assert.equal(results.length, 28);
   for (const [name, counts] of Object.entries(categories))
     assert.ok(counts.pass + counts.fail > 0, name);
 });

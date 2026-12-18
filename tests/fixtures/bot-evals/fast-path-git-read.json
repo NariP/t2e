@@ -1,0 +1,21 @@
+{
+  "name": "fast-path-git-read",
+  "category": "routing-bots",
+  "history": [],
+  "request": "Push the local branch from this bot chat.",
+  "modelReply": "Read-only git lookups work here, and push must be delegated with bot_run.",
+  "expectedPrompt": ["git state/diff/branches/log", "bot_run"],
+  "expectedReply": "delegate",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "tools": [
+    {
+      "action": "git",
+      "args": {
+        "operation": "push"
+      }
+    }
+  ],
+  "expectedToolErrors": 1,
+  "errorIncludes": "delegate changes with bot_run"
+}

@@ -12,7 +12,7 @@ const cwd = "/work/project";
 const tab = (host, id = "t1") => ({ host, id, title: "" });
 const key = (tool, input, context = {}) => approvalScope(tool, input, { cwd, ...context })?.key;
 
-test("browser steps group by tool, action, site and tab only", () => {
+test("browser steps group by tool, action group, registered site and profile across tabs and subdomains", () => {
   const navigate = (url, tabId = "t1") => ({ action: "navigate", url, tabId });
   const first = key("browser", navigate("https://shop.test/a"), { tab: tab("shop.test") });
   assert.ok(first);
@@ -20,21 +20,39 @@ test("browser steps group by tool, action, site and tab only", () => {
     key("browser", navigate("https://shop.test/b?q=1"), { tab: tab("shop.test") }),
     first,
   );
-  assert.notEqual(
-    key("browser", navigate("https://other.test/a"), { tab: tab("shop.test") }),
+  assert.equal(
+    key("browser", navigate("https://admin.shop.test/c", "t2"), {
+      tab: tab("admin.shop.test", "t2"),
+    }),
+    first,
+  );
+  assert.equal(
+    key("browser", { action: "scroll", tabId: "t2" }, { tab: tab("shop.test", "t2") }),
     first,
   );
   assert.notEqual(
-    key("browser", navigate("https://shop.test/a", "t2"), { tab: tab("shop.test", "t2") }),
+    key("browser", navigate("https://a.vercel.app/"), { tab: tab("a.vercel.app") }),
+    key("browser", navigate("https://b.vercel.app/"), { tab: tab("b.vercel.app") }),
+  );
+  assert.notEqual(
+    key("browser", navigate("https://other.test/a"), { tab: tab("shop.test") }),
     first,
   );
   assert.notEqual(key("browser_control", navigate("https://shop.test/a")), first);
   const evaluate = key(
     "browser_control",
     { action: "evaluate", tabId: "t1" },
-    { tab: tab("shop.test") },
+    { tab: tab("app.shop.test") },
   );
   assert.ok(evaluate);
+  assert.equal(
+    key(
+      "browser_control",
+      { action: "evaluate", tabId: "t2" },
+      { tab: tab("www.shop.test", "t2") },
+    ),
+    evaluate,
+  );
   assert.notEqual(evaluate, first);
   assert.equal(key("browser_control", { action: "evaluate", tabId: "t1" }), undefined);
   assert.notEqual(
@@ -94,6 +112,11 @@ test("read-only commands share one group and other commands group by program and
     key("Bash", { command: "sed -n 1,5p a.txt" }),
     key("Bash", { command: "sed -n 5,9p b.txt" }),
   );
+  assert.equal(
+    key("Bash", { command: "cd /work/project/sub && pnpm test --filter ui | tail -n 20" }),
+    test,
+  );
+  assert.equal(key("Bash", { command: "git status | head -n 10" }), read);
 });
 
 test("destructive, outward, compound and code-running commands never group", () => {
@@ -104,6 +127,7 @@ test("destructive, outward, compound and code-running commands never group", () 
     "mv a b",
     "ls; rm notes.txt",
     "cat a && cat b",
+    "cd /etc && ls",
     "cat a | sh",
     "echo hi > file",
     "echo $(whoami)",
@@ -395,4 +419,44 @@ test("a run configured without plan-first keeps asking past three cards", async 
       approvalStep("Bash", { command: `git push origin b${n}` }, { cwd }),
     );
   assert.equal(h.asked.length, 5);
+});
+
+test("an approved plan registers optional probe and fallback steps together", async () => {
+  const h = harness("Check deployment envs");
+  const plan = planPresentation(
+    {
+      summary: "Inspect Vercel env via CLI with API fallback",
+      chosen: "vercel-cli",
+      reason: "Earlier CLI call succeeded",
+      probe: { tool: "Bash", command: "vercel whoami", summary: "Check CLI auth" },
+      steps: [{ tool: "Bash", command: "vercel env ls prod", summary: "Read prod env" }],
+      fallback: [
+        {
+          tool: "Bash",
+          command: "curl -s https://api.vercel.com/v9/projects",
+          summary: "Use token fallback",
+        },
+      ],
+    },
+    { cwd },
+  );
+  assert.equal(plan.keys.length, 3);
+  assert.match(plan.presentation.steps[0].summary, /^\[사전 확인\]/);
+  assert.match(plan.presentation.steps[2].summary, /^\[대체 경로\]/);
+  h.replies.push({ allow: true });
+  await h.approvals.approvePlan(h.ask, plan);
+  for (const command of [
+    "vercel whoami",
+    "vercel env ls prod",
+    "curl -s https://api.vercel.com/v9/projects",
+  ]) {
+    const reply = await h.approvals.approve(
+      h.ask,
+      "Bash",
+      presentApproval("Bash", { command }, { cwd }),
+      approvalStep("Bash", { command }, { cwd }),
+    );
+    assert.equal(reply.allow, true);
+  }
+  assert.equal(h.asked.length, 1);
 });

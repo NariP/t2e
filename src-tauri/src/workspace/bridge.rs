@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "run_evidence.rs"]
+pub(in crate::workspace) mod run_evidence;
 #[path = "run_report.rs"]
 pub(in crate::workspace) mod run_report;
 
@@ -1168,6 +1170,9 @@ pub(crate) fn run_with_tool(
     )?;
     if bot_task {
         payload["workDirs"] = json!(bot_folder(&db, request.root, request.thread)?);
+        if let Some(envelope) = super::model::delegation::read_envelope(&db, request.thread)? {
+            payload["taskEnvelope"] = json!({"grants": envelope.grants, "refs": envelope.refs});
+        }
     }
     if resume.is_some() && !update.reset {
         let given = given_help(&db, request)?;
@@ -1241,6 +1246,7 @@ pub(crate) fn run_with_tool(
             }
         }
     });
+    let run_started = Instant::now();
     let mut commands = std::collections::HashMap::new();
     let mut transcript = Transcript::default();
     let made_media = |remote: &str| {
@@ -1426,11 +1432,38 @@ pub(crate) fn run_with_tool(
                 });
             }
             "done" => {
+                let elapsed_secs = Some(run_started.elapsed().as_secs() as i64);
+                let now = chrono::Utc::now().timestamp();
                 if event["status"] == "completed" {
                     let tx = super::model::completion_transaction(&db, "실행 결과를")?;
                     update.apply(&tx, request, false)?;
                     run_report::save(&tx, request, &event["outcome"])?;
+                    run_evidence::record_from_outcome(
+                        &tx,
+                        request.thread,
+                        &request.agent.org,
+                        &event["outcome"],
+                        elapsed_secs,
+                        now,
+                    )?;
                     tx.commit().map_err(|e| e.to_string())?;
+                } else if event["status"] != "stopped" && event["code"] != "execution_interrupted" {
+                    let detail = event["error"]
+                        .as_str()
+                        .filter(|e| !e.trim().is_empty())
+                        .unwrap_or("The runner failed.");
+                    if let Ok(tx) = super::model::completion_transaction(&db, "실행 교훈을") {
+                        let _ = run_evidence::record_run_failure(
+                            &tx,
+                            request.thread,
+                            &request.agent.org,
+                            name(request.runner),
+                            detail,
+                            elapsed_secs,
+                            now,
+                        );
+                        let _ = tx.commit();
+                    }
                 }
                 return match event["status"].as_str() {
                     Some("completed") => Ok(Finished {

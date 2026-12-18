@@ -84,8 +84,18 @@ export type Session = {
     outcome?: {
       status: string;
       summary?: string;
+      answer?: string;
       evidence?: string[];
       remaining?: string[];
+      evidenceKind?: string;
+      basis?: string;
+      caveats?: string[];
+      counts?: {
+        found: number;
+        included: number;
+        excluded: number;
+        excludedReason?: string;
+      };
       source?: string;
     };
     messageCount?: number;

@@ -135,3 +135,73 @@ fn a_read_only_conversation_cannot_change_the_repository() {
     let unknown = run(&f, json!({"operation":"force"}), false);
     assert!(unknown["error"].is_string());
 }
+
+#[test]
+fn bot_chat_can_read_scoped_git_branches_and_log_but_cannot_mutate() {
+    let mut f = fixture();
+    git(f.repo.path(), &["checkout", "-q", "-b", "blog-preview"]);
+    std::fs::write(f.repo.path().join("notes.txt"), "blog\n").unwrap();
+    git(f.repo.path(), &["add", "notes.txt"]);
+    git(f.repo.path(), &["commit", "-q", "-m", "Add blog preview"]);
+    let project_id: String =
+        f.db.query_row("SELECT space FROM threads WHERE id=?", [&f.thread], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let other_repo = tempfile::tempdir().unwrap();
+    git(other_repo.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(other_repo.path().join("a.txt"), "a\n").unwrap();
+    git(other_repo.path(), &["add", "a.txt"]);
+    git(other_repo.path(), &["commit", "-q", "-m", "Other"]);
+    let outside_id = create_project(&mut f.db, other_repo.path(), "personal");
+    let def =
+        json!({"name":"DevBot","duty":"Read","skills":[],"projects":[project_id],"runner":null});
+    f.db.execute_batch(&format!(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot1','bot','DevBot','personal');
+         INSERT INTO bot_config(bot,definition,revision) VALUES('bot1','{def}',1);
+         INSERT INTO threads(id,space,title) VALUES('bot-chat','bot1','Bot Chat');"
+    ))
+    .unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let bot_call = |args: Value| {
+        super::super::call(
+            &Context {
+                db: &f.db,
+                root: f.profile.path(),
+                thread: "bot-chat",
+                options: &options,
+                notify: &|_| {},
+                read_only: false,
+            },
+            "git",
+            &args,
+        )
+    };
+    let branches = bot_call(json!({"operation":"branches","projectId":project_id,"query":"blog"}));
+    assert_eq!(
+        branches["branches"][0]["name"], "blog-preview",
+        "{branches}"
+    );
+    assert_eq!(branches["branches"][0]["author"], "Fixture");
+    let commits = bot_call(
+        json!({"operation":"log","projectId":project_id,"target":"blog-preview","limit":1}),
+    );
+    assert_eq!(
+        commits["commits"][0]["subject"], "Add blog preview",
+        "{commits}"
+    );
+    let out_scope = bot_call(json!({"operation":"branches","projectId":outside_id}));
+    assert!(
+        out_scope["error"].as_str().unwrap().contains("scope"),
+        "{out_scope}"
+    );
+    let flag_inject =
+        bot_call(json!({"operation":"log","projectId":project_id,"target":"--exec=evil"}));
+    assert!(flag_inject["error"].is_string(), "{flag_inject}");
+    let mutate = bot_call(json!({"operation":"push"}));
+    assert!(
+        mutate["error"].as_str().unwrap().contains("bot_run"),
+        "{mutate}"
+    );
+}

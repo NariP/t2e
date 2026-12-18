@@ -40,7 +40,7 @@ export async function until(check, what, ms = 10000) {
   }
 }
 
-export function launch(t, { steps = [], config = {}, env = {}, reply } = {}) {
+export function launch(t, { steps = [], config = {}, env = {}, reply, onAppTool } = {}) {
   const root = mkdtempSync(join(tmpdir(), "t2e-scripted-"));
   const dirs = Object.fromEntries(["home", "work", "log"].map((name) => [name, join(root, name)]));
   for (const dir of Object.values(dirs)) mkdirSync(dir);
@@ -67,7 +67,11 @@ export function launch(t, { steps = [], config = {}, env = {}, reply } = {}) {
     events.push(event);
     if (event.type === "approval") send({ type: "answer", id: event.id, allow: reply === "allow" });
     if (event.type === "app_tool")
-      send({ type: "tool_result", id: event.id, result: { ok: true } });
+      send({
+        type: "tool_result",
+        id: event.id,
+        result: onAppTool ? onAppTool(event) : { ok: true },
+      });
   });
   send({
     type: "start",

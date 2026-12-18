@@ -36,6 +36,7 @@ export interface RunConfig {
   readOnly?: boolean;
   botChat?: boolean;
   botTask?: boolean;
+  taskEnvelope?: { grants?: string[]; refs?: string[] };
   enableCodeMode?: boolean;
   strictMcp?: boolean;
   allowedSkills?: string[];
@@ -81,6 +82,20 @@ export interface SubagentEvent extends BridgeEvent {
 export type Emit = (event: BridgeEvent) => void;
 export type Finish = (status: 'completed' | 'failed' | 'stopped', error?: string, reason?: 'execution_interrupted') => void;
 
+export interface OutcomeCounts {
+  found: number;
+  included: number;
+  excluded: number;
+  excludedReason?: string;
+}
+
+export interface OutcomeLesson {
+  key: string;
+  method: string;
+  outcome?: 'completed' | 'failed' | 'fallback';
+  summary: string;
+}
+
 export interface TaskOutcome {
   status: 'completed' | 'partial' | 'incomplete' | 'needs_input';
   summary: string;
@@ -89,6 +104,9 @@ export interface TaskOutcome {
   remaining: string[];
   evidenceKind?: 'direct' | 'inferred';
   basis?: string;
+  caveats?: string[];
+  counts?: OutcomeCounts;
+  lesson?: OutcomeLesson;
   source?: 'agent_report';
 }
 export interface Attachment {

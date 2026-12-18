@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS tasks(request TEXT PRIMARY KEY,parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,child TEXT UNIQUE NOT NULL REFERENCES threads(id) ON DELETE CASCADE,prompt TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'ready',finished INTEGER);
 CREATE TABLE IF NOT EXISTS task_continuations(request TEXT PRIMARY KEY,child TEXT NOT NULL REFERENCES tasks(child) ON DELETE CASCADE,prompt TEXT NOT NULL,delivery TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS task_envelopes(child TEXT PRIMARY KEY REFERENCES tasks(child) ON DELETE CASCADE,grants TEXT NOT NULL DEFAULT '[]',refs TEXT NOT NULL DEFAULT '[]',updated INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE INDEX IF NOT EXISTS task_continuations_child ON task_continuations(child);
 CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent);CREATE INDEX IF NOT EXISTS tasks_finished ON tasks(state,finished);";
 pub fn create(
@@ -178,7 +179,14 @@ pub(crate) fn resume(
             params![child,text],|r|r.get(0)).map_err(error)?
     };
     db.execute("INSERT INTO task_continuations(request,child,prompt,delivery) SELECT ?,thread,?,request FROM followups WHERE id=?",params![key,text,queue]).map_err(error)?;
-    Ok(json!({"sessionId":child,"started":true,"queue":queue}))
+    let pending_ahead: i64 = db
+        .query_row(
+            "SELECT count(*) FROM followups WHERE thread=?1 AND id<?2 AND state IN ('ready','sending','running','awaiting_start')",
+            params![child, queue],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    Ok(json!({"sessionId":child,"started":true,"followupId":queue,"pendingAhead":pending_ahead}))
 }
 pub fn relations(db: &Connection, id: &str) -> Result<Value> {
     rows(db,"SELECT json_object('request',a.request,'parent',a.parent,'child',a.child,'parentSpace',p.space,'childSpace',c.space,'parentTitle',p.title,'childTitle',c.title,'state',a.state) FROM tasks a JOIN threads p ON p.id=a.parent JOIN threads c ON c.id=a.child WHERE a.parent=?1 OR a.child=?1 ORDER BY a.rowid",[id])
@@ -425,4 +433,49 @@ pub fn next_archive_at(db: &Connection) -> Result<Option<i64>> {
         |r| r.get(0),
     )
     .map_err(error)
+}
+
+pub(crate) fn save_envelope(
+    db: &Connection,
+    child: &str,
+    grants: &[String],
+    refs: &[String],
+) -> Result<()> {
+    let grants_json = serde_json::to_string(grants).map_err(error)?;
+    let refs_json = serde_json::to_string(refs).map_err(error)?;
+    db.execute(
+        "INSERT INTO task_envelopes(child,grants,refs,updated) VALUES(?1,?2,?3,unixepoch())
+         ON CONFLICT(child) DO UPDATE SET grants=excluded.grants,refs=excluded.refs,updated=excluded.updated",
+        params![child, grants_json, refs_json],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+
+pub(crate) struct TaskEnvelope {
+    pub grants: Vec<String>,
+    pub refs: Vec<String>,
+}
+
+pub(crate) fn read_envelope(
+    db: &Connection,
+    child: &str,
+) -> std::result::Result<Option<TaskEnvelope>, String> {
+    let row: Option<(String, String)> = db
+        .query_row(
+            "SELECT grants,refs FROM task_envelopes WHERE child=?",
+            [child],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((grants_raw, refs_raw)) = row else {
+        return Ok(None);
+    };
+    let grants: Vec<String> = serde_json::from_str(&grants_raw).unwrap_or_default();
+    let refs: Vec<String> = serde_json::from_str(&refs_raw).unwrap_or_default();
+    if grants.is_empty() && refs.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(TaskEnvelope { grants, refs }))
 }
