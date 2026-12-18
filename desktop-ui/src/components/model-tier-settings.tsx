@@ -10,10 +10,7 @@ import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { notify } from "./ui/toast";
 
-const runnerOptions = [
-  { value: "", label: "봇 기본" },
-  ...PROVIDERS.map((value) => ({ value, label: providerName(value, true) })),
-];
+const runnerOptions = PROVIDERS.map((value) => ({ value, label: providerName(value, true) }));
 const CLAUDE_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 const CODEX_EFFORTS = ["low", "medium", "high", "xhigh"];
 const effortOptions = (list: string[]) => list.map((v) => ({ value: v, label: v || "기본" }));
@@ -27,7 +24,7 @@ function families(models: ModelChoice[] | null) {
 }
 
 const defaultTiers = Object.fromEntries(
-  TIERS.map(({ key }) => [key, { preferred: "", ...tierDefaults[key] }]),
+  TIERS.map(({ key }) => [key, { preferred: PROVIDERS[0], ...tierDefaults[key] }]),
 ) as TierTable;
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const canonical = (value: unknown) =>
@@ -156,7 +153,7 @@ export function ModelTierSettings() {
                     <Select
                       compact
                       label={`${t.label} 우선 AI`}
-                      value={row.preferred ?? ""}
+                      value={row.preferred || PROVIDERS[0]}
                       disabled={saving}
                       onValueChange={(v) => changeRunner(t.key, v)}
                       options={runnerOptions}
