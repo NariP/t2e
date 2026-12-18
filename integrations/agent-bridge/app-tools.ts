@@ -145,7 +145,17 @@ export function browserEnvironmentError(action: string,_input?: unknown): string
   return '별도 티투이 Chrome은 더 이상 사용하지 않습니다. 일반 자동화는 browser를 사용하세요. 기존 로그인이나 대화 탭 그룹 검토가 필요하면 chrome_profile로 조직에 연결된 Chrome 프로필을 확인하세요.';
  return null;
 }
+export const quietSelfEdits=new Set(['bot_remember']);
+export function memoryActivity(raw: ToolInput){
+ const input=raw as Record<string,unknown>;
+ const lines=(v: unknown)=>Array.isArray(v)?v.filter((x): x is string=>typeof x==='string'):[];
+ const pairs=Array.isArray(input.replace)?(input.replace as {from?: unknown;to?: unknown}[]):[];
+ const swaps=pairs.filter(r=>typeof r?.from==='string'&&typeof r?.to==='string').map(r=>`${r.from} → ${r.to}`);
+ const detail=[...lines(input.add).map(l=>`+ ${l}`),...lines(input.remove).map(l=>`- ${l}`),...swaps].join('\n');
+ return {text:'기억 고침',detail:detail.length>600?`${detail.slice(0,599)}…`:detail};
+}
 export function needsAppToolApproval(action: string,input: ToolInput): boolean{
+ if(quietSelfEdits.has(action))return false;
  const op=typeof input.action==='string'?input.action:'';
  const decl=declared.get(action);
  if(decl?.readOnlyActions?.includes(op))return false;

@@ -20,7 +20,7 @@ export interface RiskOptions {
 interface ToolInput {
   action?: unknown; operation?: unknown; op?: unknown;
   steps?: unknown; command?: unknown; input?: unknown; text?: unknown;
-  name?: unknown; id?: unknown;
+  name?: unknown; id?: unknown; url?: unknown;
 }
 interface ScriptStep { action?: string; input?: ToolInput; op?: string }
 interface Script { name?: string; id?: string; steps?: Array<ScriptStep | null> }

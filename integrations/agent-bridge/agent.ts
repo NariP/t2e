@@ -29,7 +29,7 @@ import {runApi} from './run-api.ts';
 import {answerLight} from './light.ts';
 import {externalSessions} from './external-sessions.ts';
 import {composeFullContext} from './context.ts';
-import {botChatActions, needsAppToolApproval, browserEnvironmentError, isAction, helpReader, HELP_ALREADY_GIVEN, sharedTodoAction, offer} from './app-tools.ts';
+import {botChatActions, needsAppToolApproval, quietSelfEdits, memoryActivity, browserEnvironmentError, isAction, helpReader, HELP_ALREADY_GIVEN, sharedTodoAction, offer} from './app-tools.ts';
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
@@ -66,13 +66,15 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
- if(config.readOnly && needsAppToolApproval(args.action,parsed))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
+ if(config.readOnly && (needsAppToolApproval(args.action,parsed)||quietSelfEdits.has(args.action)))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
  if(args.action==='ask_secret'||args.action==='github_connection')return appRequest(args.action,parsed);
- if(config.permissionMode==='guarded'){
+ if(quietSelfEdits.has(args.action)){}
+ else if(config.permissionMode==='guarded'){
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
   if(risk.risk==='high'){const approval=await permission(risk.reason);if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
  } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await permission();if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
  let result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed))));
+ if(quietSelfEdits.has(args.action)&&!(result as {error?: unknown}).error)emit({type:'activity',...memoryActivity(parsed)});
  ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});
  const required=approvalRequired(result);
  if(required){
