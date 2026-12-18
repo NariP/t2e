@@ -171,6 +171,7 @@ fn label(section: &str) -> &'static str {
     match section {
         "bot_rules" => "Bot delegation rules",
         "bot_soul" => "Role and work context",
+        "bot_tasks" => "Bot tasks",
         "workspace_memory" => "Saved memory",
         "pinned_notes" => "Pinned notes",
         "scripts" => "Scripts",
@@ -181,39 +182,50 @@ fn label(section: &str) -> &'static str {
 }
 
 const OPEN_ITEMS: usize = 10;
-fn open_items(
-    items: &[crate::today::open_threads::OpenThreadItem],
-    project: Option<&str>,
-) -> String {
-    let mut visible = items.iter().filter(|i| {
-        project.is_none() || i.project_id.is_none() || i.project_id.as_deref() == project
-    });
-    let mut lines: Vec<String> = visible
+pub(crate) fn item_lines(items: impl Iterator<Item = (String, String)>, hint: &str) -> String {
+    let mut items = items.peekable();
+    let mut lines: Vec<String> = items
         .by_ref()
         .take(OPEN_ITEMS)
-        .map(|i| {
-            let title: String = i.title.chars().take(80).collect();
-            match &i.due_at {
-                Some(due) => format!("- {title} (due {due}, {})", i.source_ref),
-                None => format!("- {title} ({})", i.source_ref),
-            }
+        .map(|(title, detail)| {
+            let title: String = title.chars().take(80).collect();
+            format!("- {title} ({detail})")
         })
         .collect();
-    let more = visible.count();
+    let more = items.count();
     if more > 0 {
-        lines.push(format!(
-            "- {more} more; read them with journal_list or notices."
-        ));
+        lines.push(format!("- {more} more; {hint}"));
     }
     lines.join("\n")
 }
 
-fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
-    let name = "open_threads";
+fn open_items(
+    items: &[crate::today::open_threads::OpenThreadItem],
+    project: Option<&str>,
+) -> String {
+    let visible = items.iter().filter(|i| {
+        project.is_none() || i.project_id.is_none() || i.project_id.as_deref() == project
+    });
+    item_lines(
+        visible.map(|i| {
+            let detail = match &i.due_at {
+                Some(due) => format!("due {due}, {}", i.source_ref),
+                None => i.source_ref.clone(),
+            };
+            (i.title.clone(), detail)
+        }),
+        "read them with journal_list or notices.",
+    )
+}
+
+fn visible_open(
+    db: &Connection,
+    request: &Request,
+) -> Result<Vec<crate::today::open_threads::OpenThreadItem>, String> {
     let org = &request.agent.org;
     let hidden = hidden_organizations(request.root);
     if hidden.contains(org) || crate::today::bots::task_bot(db, request.thread)?.is_some() {
-        return Ok((name, String::new()));
+        return Ok(vec![]);
     }
     let project: Option<String> = db
         .query_row(
@@ -224,8 +236,20 @@ fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
         .optional()
         .map_err(|e| e.to_string())?;
     let items = crate::today::open_threads::list(db, org, &hidden)?;
-    Ok((name, open_items(&items, project.as_deref())))
+    Ok(items
+        .into_iter()
+        .filter(|i| project.is_none() || i.project_id.is_none() || i.project_id == project)
+        .collect())
 }
+
+fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
+    Ok((
+        "open_threads",
+        open_items(&visible_open(db, request)?, None),
+    ))
+}
+
+const REFETCHABLE: [(&str, &str); 1] = [("scripts", "script_list")];
 
 #[derive(Default)]
 struct ContextUpdate {
@@ -257,6 +281,11 @@ impl ContextUpdate {
                 [request.thread],
             )
             .map_err(|e| e.to_string())?;
+            tx.execute(
+                "DELETE FROM thread_compacted WHERE thread=?",
+                [request.thread],
+            )
+            .map_err(|e| e.to_string())?;
         }
         if let Some(through) = self.notice.take() {
             super::model::relay::received(tx, request.thread, through)?;
@@ -279,6 +308,7 @@ fn prepare_update(
     db: &Connection,
     request: &Request,
     resuming: bool,
+    compacted: bool,
 ) -> Result<ContextUpdate, String> {
     let runner = name(request.runner);
     let open = open_threads(db, request)?;
@@ -291,7 +321,7 @@ fn prepare_update(
     } else {
         let mut stmt = db
             .prepare(
-                "SELECT section,digest FROM thread_context_sections WHERE thread=? AND runner=?",
+                "SELECT section,digest FROM thread_context_sections WHERE thread=? AND runner=? AND section NOT LIKE 'help:%'",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -311,6 +341,14 @@ fn prepare_update(
             continue;
         }
         update.digests.push((*section, digest));
+        let refetch = REFETCHABLE.iter().find(|(name, _)| name == section);
+        if let (true, None, Some((_, tool))) = (compacted && !text.is_empty(), before, refetch) {
+            parts.push(format!(
+                "## {}\nUnchanged since before compaction; read it with {tool} when needed.",
+                label(section)
+            ));
+            continue;
+        }
         let body = if text.is_empty() { "(now empty)" } else { text };
         parts.push(format!("## {}\n{body}", label(section)));
     }
@@ -326,6 +364,21 @@ fn prepare_update(
     }
     update.text = (!parts.is_empty()).then(|| parts.join("\n\n"));
     Ok(update)
+}
+fn given_help(
+    db: &Connection,
+    request: &Request,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let mut stmt = db
+        .prepare("SELECT substr(section,6),digest FROM thread_context_sections WHERE thread=? AND runner=? AND section LIKE 'help:%' ORDER BY section")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![request.thread, name(request.runner)], |r| {
+            Ok((r.get::<_, String>(0)?, Value::String(r.get(1)?)))
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<_>>()
+        .map_err(|e| e.to_string())
 }
 fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task: bool) -> Value {
     let agent = request.agent;
@@ -1066,13 +1119,30 @@ pub(crate) fn run_with_tool(
         (profile_id, resume)
     };
     let accepts_context = !request.agent.message.trim_start().starts_with('/');
-    let mut handoff = if accepts_context {
+    let compacted = accepts_context
+        && resume.is_some()
+        && super::model::history::compacted(&db, request.thread)?;
+    let mut handoff = if compacted {
+        let open = visible_open(&db, request)?;
+        let shown = &open[..open.len().min(OPEN_ITEMS)];
+        Some(super::model::history::checkpoint(
+            &db,
+            request.thread,
+            request.request,
+            shown,
+        )?)
+    } else if accepts_context {
         super::model::history::handoff(&db, request.thread, request.request, resume.is_some())?
     } else {
         None
     };
     let mut update = if accepts_context {
-        prepare_update(&db, request, resume.is_some() && handoff.is_none())?
+        prepare_update(
+            &db,
+            request,
+            resume.is_some() && (compacted || handoff.is_none()),
+            compacted,
+        )?
     } else {
         ContextUpdate::default()
     };
@@ -1087,6 +1157,12 @@ pub(crate) fn run_with_tool(
     )?;
     if bot_task {
         payload["workDirs"] = json!(bot_folder(&db, request.root, request.thread)?);
+    }
+    if resume.is_some() && !update.reset {
+        let given = given_help(&db, request)?;
+        if !given.is_empty() {
+            payload["givenHelp"] = Value::Object(given);
+        }
     }
     if let Some(packet) = &handoff {
         payload["conversationHistory"] = json!(packet);
@@ -1245,11 +1321,19 @@ pub(crate) fn run_with_tool(
             "context_received" if accepts_context => {
                 update.received(&db, request, handoff.take().is_some())?;
             }
+            "help_given" => {
+                if let (Some(action), Some(digest)) =
+                    (event["action"].as_str(), event["digest"].as_str())
+                {
+                    db.execute("INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
+                    params![request.thread,name(request.runner),format!("help:{action}"),digest]).map_err(|e|e.to_string())?;
+                }
+            }
             "compaction" => {
                 handoff = None;
                 update.digests.clear();
                 update.reset = false;
-                super::model::history::mark(&db, request.thread)?;
+                super::model::history::mark_compacted(&db, request.thread)?;
                 usage = Meter::default();
                 db.execute(
                     "DELETE FROM thread_context_sections WHERE thread=?",

@@ -10,7 +10,7 @@ fn context_update(
     request: &Request,
     resuming: bool,
 ) -> Result<Option<String>, String> {
-    let mut update = prepare_update(db, request, resuming)?;
+    let mut update = prepare_update(db, request, resuming, false)?;
     update.received(db, request, false)?;
     Ok(update.text)
 }
@@ -224,6 +224,28 @@ fn a_resumed_turn_gets_only_the_changed_sections_and_is_told_when_one_empties() 
     assert!(switched.contains("Plan releases") && !switched.contains("now empty"));
     let again = update(&current, RunnerId::Claude, false).unwrap();
     assert!(again.contains("Plan releases"));
+}
+
+#[test]
+fn after_a_native_compaction_the_scripts_list_is_left_to_its_tool() {
+    let fixture = fixture();
+    let db = database(fixture.profile.path()).unwrap();
+    let mut current = agent("allow");
+    current.memory[2].1 = "- build".into();
+    let mut update = prepare_update(&db, &request(&fixture, &current, RunnerId::Claude), true, true).unwrap();
+    update
+        .received(&db, &request(&fixture, &current, RunnerId::Claude), false)
+        .unwrap();
+    let text = update.text.unwrap();
+    assert!(text.contains("Plan releases") && text.contains("## Pinned notes"));
+    assert!(!text.contains("- build") && text.contains("script_list"));
+    let again = context_update(&db, &request(&fixture, &current, RunnerId::Claude), true).unwrap();
+    assert_eq!(again, None);
+    current.memory[2].1 = "- build\n- lint".into();
+    let changed = context_update(&db, &request(&fixture, &current, RunnerId::Claude), true)
+        .unwrap()
+        .unwrap();
+    assert!(changed.contains("- lint"));
 }
 
 #[test]

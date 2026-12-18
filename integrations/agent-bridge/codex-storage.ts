@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 import type {RunConfig} from './types.ts';
 
-interface ThreadRecord { id: string; sourceId: string | null }
+interface ThreadRecord { id: string; sourceId: string | null; tools?: string; toolNotice?: string }
 export type CodexStorage = ReturnType<typeof codexStorage>;
 
 export function codexStorage(config: RunConfig={},env: NodeJS.ProcessEnv=process.env){
@@ -24,11 +24,12 @@ export function codexStorage(config: RunConfig={},env: NodeJS.ProcessEnv=process
  const records=join(home,'t2e-threads');mkdirSync(records,{recursive:true,mode:0o700});
  function file(id: string){if(!uuid.test(id))throw new Error('Codex 대화 ID가 올바르지 않아요.');return join(records,id+'.json');}
  function lookup(id: string): ThreadRecord | null{const path=file(id);return existsSync(path)?JSON.parse(readFileSync(path,'utf8')):null;}
- function remember(id: string,sourceId: string | null=null){
-  const value: ThreadRecord={id,sourceId};
-  for(const key of new Set([id,sourceId].filter((k): k is string=>!!k))){const path=file(key),tmp=path+'.'+randomUUID()+'.tmp';writeFileSync(tmp,JSON.stringify(value),{mode:0o600});renameSync(tmp,path);}
+ function write(value: ThreadRecord){
+  for(const key of new Set([value.id,value.sourceId].filter((k): k is string=>!!k))){const path=file(key),tmp=path+'.'+randomUUID()+'.tmp';writeFileSync(tmp,JSON.stringify(value),{mode:0o600});renameSync(tmp,path);}
  }
- return {home,source:defaultSource,env:{...env,CODEX_HOME:home},lookup,remember};
+ function remember(id: string,sourceId: string | null=null){write({id,sourceId});}
+ function update(key: string,patch: Partial<Pick<ThreadRecord,'tools'|'toolNotice'>>){const record=lookup(key);if(record)write({...record,...patch});}
+ return {home,source:defaultSource,env:{...env,CODEX_HOME:home},lookup,remember,update};
 }
 
 export async function openPrivateThread({storage,request,resume,params}: {storage: CodexStorage; request: (method: string, params: Record<string, unknown>) => Promise<{thread: {id: string}; model?: string; reasoningEffort?: string}>; resume?: string | null; params: Record<string, unknown>}){

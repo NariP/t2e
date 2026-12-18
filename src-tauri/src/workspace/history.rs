@@ -1,7 +1,11 @@
 use super::{error, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_checkpoints(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,through INTEGER NOT NULL,summary TEXT NOT NULL);";
+#[path = "checkpoint.rs"]
+mod checkpoint;
+pub use checkpoint::checkpoint;
+
+pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_checkpoints(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,through INTEGER NOT NULL,summary TEXT NOT NULL);CREATE TABLE IF NOT EXISTS thread_compacted(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE);";
 
 pub struct Context {
     pub text: String,
@@ -66,6 +70,24 @@ pub fn mark(db: &Connection, thread: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn mark_compacted(db: &Connection, thread: &str) -> Result<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO thread_compacted(thread) VALUES(?)",
+        [thread],
+    )
+    .map_err(error)?;
+    mark(db, thread)
+}
+
+pub fn compacted(db: &Connection, thread: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM thread_compacted WHERE thread=?1) AND EXISTS(SELECT 1 FROM thread_handoff WHERE thread=?1)",
+        [thread],
+        |r| r.get(0),
+    )
+    .map_err(error)
+}
+
 fn excerpt(text: &str, budget: usize) -> String {
     let size = text.chars().count();
     if size <= budget {
@@ -79,6 +101,47 @@ fn excerpt(text: &str, budget: usize) -> String {
     out.push_str(" […] ");
     out.extend(text.chars().skip(size - half));
     out
+}
+
+fn anchors(
+    db: &Connection,
+    thread: &str,
+    oldest: i64,
+    budget: usize,
+    item: usize,
+    skip: Option<i64>,
+) -> Result<Vec<(i64, String)>> {
+    let mut anchors: Vec<(i64, String)> = Vec::new();
+    let mut left = budget;
+    for order in ["ASC", "DESC"] {
+        let limit = if order == "ASC" { 8 } else { 40 };
+        let sql=format!("SELECT id,body FROM messages m WHERE thread=?1 AND id<?2 AND internal=0 AND role='user' AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY id {order} LIMIT {limit}");
+        let mut stmt = db.prepare(&sql).map_err(error)?;
+        let mut rows = stmt.query(params![thread, oldest]).map_err(error)?;
+        while let Some(row) = rows.next().map_err(error)? {
+            let id: i64 = row.get(0).map_err(error)?;
+            if anchors.iter().any(|(saved, _)| *saved == id) {
+                break;
+            }
+            if skip == Some(id) {
+                continue;
+            }
+            let text: String = row.get(1).map_err(error)?;
+            let saved = excerpt(&text, left.min(item));
+            left = left.saturating_sub(saved.chars().count());
+            anchors.push((id, saved));
+            if left < 100 || (order == "ASC" && left <= budget / 2) {
+                break;
+            }
+        }
+    }
+    anchors.sort_by_key(|item| item.0);
+    Ok(anchors)
+}
+
+fn current_turn(db: &Connection, thread: &str, request: &str) -> Result<i64> {
+    let client = super::followups::client_request(db, thread, request)?;
+    db.query_row("SELECT coalesce(max(id),9223372036854775807) FROM messages WHERE thread=? AND request=? AND role='user'",params![thread,client],|r|r.get(0)).map_err(error)
 }
 
 pub fn handoff(
@@ -98,8 +161,7 @@ pub fn handoff(
     if resuming && !pending {
         return Ok(None);
     }
-    let client = super::followups::client_request(db, thread, request)?;
-    let before:i64=db.query_row("SELECT coalesce(max(id),9223372036854775807) FROM messages WHERE thread=? AND request=? AND role='user'",params![thread,client],|r|r.get(0)).map_err(error)?;
+    let before = current_turn(db, thread, request)?;
     let mut stmt=db.prepare("SELECT m.id,m.role,m.body,(SELECT json_group_array(json_object('id',a.digest,'name',a.name)) FROM message_attachments a WHERE a.message=m.id)
         FROM messages m WHERE thread=?1 AND m.id<?2 AND internal=0 AND role IN ('user','assistant')
         AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY m.id DESC LIMIT 20").map_err(error)?;
@@ -125,28 +187,7 @@ pub fn handoff(
         return Ok(None);
     }
     recent.reverse();
-    let mut anchors = Vec::new();
-    let mut left = 24000usize;
-    for order in ["ASC", "DESC"] {
-        let limit = if order == "ASC" { 8 } else { 40 };
-        let sql=format!("SELECT id,body FROM messages m WHERE thread=?1 AND id<?2 AND internal=0 AND role='user' AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY id {order} LIMIT {limit}");
-        let mut stmt = db.prepare(&sql).map_err(error)?;
-        let mut rows = stmt.query(params![thread, oldest]).map_err(error)?;
-        while let Some(row) = rows.next().map_err(error)? {
-            let id: i64 = row.get(0).map_err(error)?;
-            if anchors.iter().any(|(saved, _)| *saved == id) {
-                break;
-            }
-            let text: String = row.get(1).map_err(error)?;
-            let saved = excerpt(&text, left.min(3000));
-            left = left.saturating_sub(saved.chars().count());
-            anchors.push((id, saved));
-            if left < 100 || (order == "ASC" && left <= 12000) {
-                break;
-            }
-        }
-    }
-    anchors.sort_by_key(|item| item.0);
+    let anchors = anchors(db, thread, oldest, 24000, 3000, None)?;
     let summary: Option<String> = db
         .query_row(
             "SELECT summary FROM thread_checkpoints WHERE thread=?",
