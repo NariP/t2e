@@ -16,6 +16,28 @@ import { createInterface } from "node:readline";
 import type {EngineMessage, RunHost} from './run-host.ts';
 const imageLink = (path: string) => pathToFileURL(path).href.replaceAll("(", "%28").replaceAll(")", "%29");
 
+const detail = (value: unknown) => JSON.stringify(value ?? {}).slice(0, 10000);
+function parsed(input: unknown): unknown {
+  if (typeof input !== "string") return input;
+  try { return JSON.parse(input); } catch { return input; }
+}
+export function toolActivity(call: {action?: unknown; input?: unknown} = {}) {
+  return {type: "activity", text: `mcp__t2e__${String(call.action ?? "")}`, detail: detail(parsed(call.input))};
+}
+export function itemActivity(item: EngineMessage | undefined) {
+  switch (item?.type) {
+    case "mcpToolCall":
+      return {type: "activity", text: `mcp__${item.server}__${item.tool}`, detail: detail(item.arguments)};
+    case "collabAgentToolCall":
+    case "collabToolCall":
+      return {type: "activity", text: "Agent", detail: detail({tool: item.tool, prompt: item.prompt ?? "", agents: item.receiverThreadIds ?? []})};
+    case "webSearch":
+      return {type: "activity", text: "WebSearch", detail: detail({query: item.query ?? ""})};
+    default:
+      return undefined;
+  }
+}
+
 export async function runCodex(host: RunHost) {
   const {emit,appTool,steerAck,finish,ask,fullContext,cleanEnv}=host;
   const config=host.config;
@@ -123,6 +145,7 @@ export async function runCodex(host: RunHost) {
             result: { decision },
           });
         } else if (m.method === "item/tool/call" && p.tool === "t2e") {
+          emit(toolActivity(p.arguments));
           const value=await appTool(p.arguments);send({id:m.id,result:{success:!value.error,contentItems:toolContent(value,'codex')}});
         } else if (m.method === "item/tool/requestUserInput") {
           const answer = await ask(
@@ -173,6 +196,7 @@ export async function runCodex(host: RunHost) {
     }
     if (m.method === "item/completed") {
       const i = p.item;
+      const logged = itemActivity(i);
       if (i?.type === "agentMessage")
         emit({ type: "message", id: i.id, text: i.text });
       else if (i?.type === "imageGeneration" && typeof i.savedPath === "string")
@@ -185,6 +209,8 @@ export async function runCodex(host: RunHost) {
           text: i.command,
           detail: (i.aggregatedOutput || "").slice(-16000),
         });
+      else if (logged)
+        emit(logged);
       else if (i?.type === "fileChange")
         emit({
           type: "activity",
