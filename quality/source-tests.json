@@ -25,6 +25,38 @@
   },
   {
     "suite": "node",
+    "file": "tests/factory/test-batches.test.mjs",
+    "name": "shard parsing, UI filtering and LPT sharding form an exact partition",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verification.test.mjs",
+    "name": "mergeRuns combines shard suites from the same source snapshot and rejects mismatched snapshots",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verification-cache.test.mjs",
+    "name": "Merkle target digests keep unrelated tests invariant and invalidate direct, transitive, folder-scan, declaration and global changes",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verification-cache.test.mjs",
+    "name": "verification cache never inherits skips, failures, empty suites or missing mapped expectations",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
     "file": "tests/factory/staged-check.test.mjs",
     "name": "the commit check formats the index and preserves partially staged files",
     "ids": [

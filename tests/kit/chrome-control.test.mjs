@@ -38,6 +38,9 @@ function client(program, args, env) {
 }
 
 function hostBinary() {
+  const prepared =
+    process.env.T2E_TEST_BINARIES && JSON.parse(process.env.T2E_TEST_BINARIES)["control-host"];
+  if (prepared) return prepared;
   const env = {
     ...process.env,
     PATH: [process.env.PATH, join(homedir(), ".cargo/bin")].join(delimiter),

@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { loadavg } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { sourceStamp } from "./source-snapshot.mjs";
 const base = ".out/verification";
 const cwd = process.cwd();
@@ -190,10 +191,15 @@ export function evaluate(ids, plan, rows) {
     return { id, status: aggregateStatus(tests), tests };
   });
 }
-export async function openRun({ fresh = false } = {}) {
-  const id = process.env.T2E_VERIFICATION_RUN ?? randomUUID();
+export async function openRun({
+  fresh = false,
+  cwd: runCwd = process.cwd(),
+  id: requestedId,
+} = {}) {
+  const id = requestedId ?? process.env.T2E_VERIFICATION_RUN ?? randomUUID();
   if (!/^[a-zA-Z0-9_-]{1,90}$/u.test(id)) throw Error("Invalid verification run ID");
-  const dir = join(base, id);
+  const verificationBase = join(runCwd, base);
+  const dir = join(verificationBase, id);
   await mkdir(dir, { recursive: true });
   if (!fresh) {
     try {
@@ -205,9 +211,9 @@ export async function openRun({ fresh = false } = {}) {
       if (error.code !== "ENOENT") throw error;
     }
   }
-  const stamp = await sourceStamp();
-  const scope = await readJson("quality/release-scope.json");
-  const plan = await readJson("quality/source-tests.json");
+  const stamp = await sourceStamp(runCwd);
+  const scope = await readJson(join(runCwd, "quality/release-scope.json"));
+  const plan = await readJson(join(runCwd, "quality/source-tests.json"));
   try {
     await writeFile(
       join(dir, "run.json"),
@@ -232,7 +238,7 @@ export async function openRun({ fresh = false } = {}) {
   } catch (error) {
     if (fresh || error.code !== "EEXIST") throw error;
   }
-  await atomic(join(base, "current.json"), { id });
+  await atomic(join(verificationBase, "current.json"), { id });
   return { id, dir };
 }
 export async function saveSuite(run, id, exit, rows, problem = null) {
@@ -278,28 +284,171 @@ export async function summarize(run) {
   await atomic(join(run.dir, "summary.json"), summary);
   return summary;
 }
-if (import.meta.main) {
-  const mode = process.argv[2];
-  if (mode === "verify") {
-    const run = await openRun({ fresh: true });
-    const env = { ...process.env, T2E_VERIFICATION_RUN: run.id };
-    let status = 0;
-    const phases = [];
-    const checks = [];
-    const preflight = [
+
+async function resolveShardDir(inputDir, runCwd) {
+  const candidate = resolve(runCwd, inputDir);
+  try {
+    await readJson(join(candidate, "run.json"));
+    return candidate;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const current = await readJson(join(candidate, "current.json"));
+  if (!/^[a-zA-Z0-9_-]{1,90}$/u.test(current?.id))
+    throw Error(`Invalid shard run ID in ${candidate}`);
+  return join(candidate, current.id);
+}
+
+export async function mergeRuns(dirs, { cwd: runCwd = process.cwd(), id } = {}) {
+  if (!dirs.length) throw Error("Pass at least one verification run directory.");
+  const run = await openRun({ fresh: true, cwd: runCwd, id });
+  const expectedStamp = await sourceStamp(runCwd);
+  const phases = [];
+  let hasFailedSuite = false;
+  for (const rawDir of dirs) {
+    const shardDir = await resolveShardDir(rawDir, runCwd);
+    const shardMeta = await readJson(join(shardDir, "run.json"));
+    if (
+      shardMeta.kind !== "source-tests" ||
+      shardMeta.sourceSha256 !== expectedStamp.sourceSha256
+    ) {
+      throw Error(
+        `Snapshot mismatch in shard ${shardDir}: expected ${expectedStamp.sourceSha256}, got ${shardMeta.sourceSha256}`,
+      );
+    }
+    try {
+      const shardPhases = await readJson(join(shardDir, "phases.json"));
+      if (Array.isArray(shardPhases?.phases)) phases.push(...shardPhases.phases);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    for (const file of (await readdir(shardDir)).sort()) {
+      if (!/^(?:node(?:-[\w-]+)?|(?:check|rust)-[\w-]+)\.json$/u.test(file)) continue;
+      const report = await readJson(join(shardDir, file));
+      if (report.kind !== "source-test-results") continue;
+      if (report.exit || report.problem) hasFailedSuite = true;
+      await atomic(join(run.dir, file), { ...report, runId: run.id });
+    }
+  }
+  await atomic(join(run.dir, "phases.json"), { kind: "verification-phases", phases });
+  const summary = await summarize(run);
+  const end = await sourceStamp(runCwd);
+  const changedWhileRunning = expectedStamp.sourceSha256 !== end.sourceSha256;
+  await atomic(join(run.dir, "completed.json"), {
+    finishedAt: new Date().toISOString(),
+    sourceSha256: end.sourceSha256,
+    changedWhileRunning,
+  });
+  const invalid = summary.records.filter((r) => r.status !== "passed" && r.status !== "unmapped");
+  return {
+    runId: run.id,
+    dir: run.dir,
+    summary,
+    invalid,
+    changedWhileRunning,
+    failed: hasFailedSuite || invalid.length > 0 || changedWhileRunning,
+  };
+}
+
+function parseVerifyArgs(argv) {
+  let phase = null;
+  let shard = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") continue;
+    if (arg === "--phase") phase = argv[++i];
+    else if (arg.startsWith("--phase=")) phase = arg.slice("--phase=".length);
+    else if (arg === "--shard") shard = argv[++i];
+    else if (arg.startsWith("--shard=")) shard = arg.slice("--shard=".length);
+    else throw Error(`Unknown verification argument: ${arg}`);
+  }
+  if (phase !== null && !["source", "rust", "node"].includes(phase)) {
+    throw Error(`Unknown verification phase: ${phase}`);
+  }
+  return { phase, shard };
+}
+
+function phaseCommands(phase, shard) {
+  if (phase === "source") {
+    return {
+      preflightCount: 2,
+      checkSuiteId: "check-node-source",
+      commands: [
+        ["pnpm", ["lint"]],
+        ["pnpm", ["typecheck"]],
+        ["pnpm", ["compiler:report"]],
+        [process.execPath, ["scripts/test.mjs", "--only-ui", "--suite-id", "node-ui"]],
+      ],
+    };
+  }
+  if (phase === "rust") {
+    return {
+      preflightCount: 1,
+      checkSuiteId: "check-node-build",
+      commands: [
+        [process.execPath, ["scripts/toolchain.mjs", "format"]],
+        ["pnpm", ["build"]],
+        [process.execPath, ["scripts/toolchain.mjs", "verify"]],
+      ],
+    };
+  }
+  if (phase === "node") {
+    const suiteId = shard ? `node-shard-${shard.replace("/", "-of-")}` : "node-independent";
+    const shardArgs = shard ? ["--shard", shard] : [];
+    return {
+      preflightCount: 0,
+      checkSuiteId: "check-node",
+      commands: [
+        [process.execPath, ["scripts/attribution.mjs", "--offline"]],
+        [process.execPath, ["scripts/build-agent-desktop.mjs"]],
+        [process.execPath, ["integrations/simulator/build.mjs"]],
+        [process.execPath, ["integrations/agent-bridge/build.mjs"]],
+        [process.execPath, ["integrations/browser-engine/build.mjs"]],
+        [process.execPath, ["integrations/chrome-extension/build.mjs"]],
+        [process.execPath, ["integrations/telegram/build.mjs"]],
+        [
+          process.execPath,
+          ["scripts/test.mjs", "--exclude-ui", ...shardArgs, "--suite-id", suiteId],
+        ],
+      ],
+    };
+  }
+  return {
+    preflightCount: 3,
+    checkSuiteId: "check-node",
+    commands: [
       [process.execPath, ["scripts/toolchain.mjs", "format"]],
       ["pnpm", ["lint"]],
       ["pnpm", ["typecheck"]],
-    ];
-    for (const [index, [cmd, args]] of [
-      ...preflight,
       ["pnpm", ["build"]],
       ["pnpm", ["compiler:report"]],
       ["pnpm", ["test"]],
       [process.execPath, ["scripts/toolchain.mjs", "verify"]],
-    ].entries()) {
+    ],
+  };
+}
+
+if (import.meta.main) {
+  const mode = process.argv[2];
+  if (mode === "verify") {
+    const { phase, shard } = parseVerifyArgs(process.argv.slice(3));
+    const run = await openRun({ fresh: true });
+    const baseLoad =
+      process.env.GITHUB_ACTIONS === "true"
+        ? "0"
+        : (process.env.T2E_TEST_BASE_LOAD ?? String(loadavg()[0]));
+    const env = { ...process.env, T2E_VERIFICATION_RUN: run.id, T2E_TEST_BASE_LOAD: baseLoad };
+    let status = 0;
+    const phases = [];
+    const checks = [];
+    const plan = phaseCommands(phase, shard);
+    for (const [index, [cmd, args]] of plan.commands.entries()) {
       const startedAt = Date.now();
-      const p = spawnSync(cmd, args, { stdio: "inherit", env });
+      const stepEnv =
+        phase === null && cmd === "pnpm" && args[0] === "build"
+          ? { ...env, T2E_SKIP_BUILD_TYPECHECK: "1" }
+          : env;
+      const p = spawnSync(cmd, args, { stdio: "inherit", env: stepEnv });
       const exit = p.status ?? 1;
       const durationMs = Date.now() - startedAt;
       const argv = [cmd === process.execPath ? "node" : cmd, ...args];
@@ -311,12 +460,12 @@ if (import.meta.main) {
       });
       if (cmd === "pnpm" && ["build", "lint", "typecheck", "compiler:report"].includes(args[0])) {
         checks.push(checkObservation("package.json", argv, exit, durationMs));
-        await saveSuite(run, "check-node", checks.find((row) => row.exit)?.exit ?? 0, checks);
+        await saveSuite(run, plan.checkSuiteId, checks.find((row) => row.exit)?.exit ?? 0, checks);
       }
       await atomic(join(run.dir, "phases.json"), { kind: "verification-phases", phases });
       if (p.error) console.error(p.error.message);
       status ||= exit;
-      if (exit && index < preflight.length) break;
+      if (exit && index < plan.preflightCount) break;
     }
     const summary = await summarize(run);
     const end = await sourceStamp();
@@ -327,24 +476,29 @@ if (import.meta.main) {
       sourceSha256: end.sourceSha256,
       changedWhileRunning,
     });
-    try {
-      const changed = await readJson(join(base, "changed", `${end.sourceSha256}.json`));
-      const fullNode = await readJson(join(run.dir, "node.json"));
-      const skipped = [
-        ...new Set(
-          fullNode.rows
-            .filter((row) => row.status === "failed" && !changed.selected.includes(row.file))
-            .map((row) => row.file),
-        ),
-      ];
-      for (const file of skipped)
-        console.error(
-          `verify:changed missed ${file}. Check dependencies from: ${changed.changes.join(", ")}`,
-        );
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
+    if (phase === null) {
+      try {
+        const changed = await readJson(join(base, "changed", `${end.sourceSha256}.json`));
+        const fullNode = await readJson(join(run.dir, "node.json"));
+        const skipped = [
+          ...new Set(
+            fullNode.rows
+              .filter((row) => row.status === "failed" && !changed.selected.includes(row.file))
+              .map((row) => row.file),
+          ),
+        ];
+        for (const file of skipped)
+          console.error(
+            `verify:changed missed ${file}. Check dependencies from: ${changed.changes.join(", ")}`,
+          );
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
     }
-    const invalid = summary.records.filter((r) => r.status !== "passed" && r.status !== "unmapped");
+    const invalid =
+      phase === null
+        ? summary.records.filter((r) => r.status !== "passed" && r.status !== "unmapped")
+        : [];
     if (invalid.length) console.error(invalid.map((r) => `${r.id} ${r.status}`).join("\n"));
     console.log(`Source verification: ${join(run.dir, "summary.json")}`);
     if (changedWhileRunning)
@@ -352,6 +506,14 @@ if (import.meta.main) {
         "The source changed during this run. Repeat verification on a stable snapshot.",
       );
     process.exitCode = status || Number(invalid.length > 0 || changedWhileRunning);
+  } else if (mode === "merge") {
+    const dirs = process.argv.slice(3);
+    const result = await mergeRuns(dirs);
+    if (result.invalid.length) {
+      console.error(result.invalid.map((r) => `${r.id} ${r.status}`).join("\n"));
+    }
+    console.log(`Merged verification: ${join(result.dir, "summary.json")}`);
+    process.exitCode = Number(result.failed);
   } else if (mode === "summary") {
     const id = process.env.T2E_VERIFICATION_RUN ?? (await readJson(join(base, "current.json"))).id;
     if (!/^[a-zA-Z0-9_-]{1,90}$/.test(id)) throw Error("Invalid verification run ID");
@@ -359,5 +521,5 @@ if (import.meta.main) {
     const counts = {};
     for (const { status } of summary.records) counts[status] = (counts[status] ?? 0) + 1;
     console.log(JSON.stringify(counts));
-  } else throw Error("Use verify or summary");
+  } else throw Error("Use verify, merge or summary");
 }

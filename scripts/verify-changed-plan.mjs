@@ -22,7 +22,7 @@ const globalInputs = [
   /^tests\/(?:fixtures|support)\//u,
   /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|Cargo\.lock|schema\.sql)$/u,
   /(?:^|\/)(?:vite\.config|tsconfig|biome|build|tauri\.conf)\.[^/]+$/u,
-  /^scripts\/(?:verification|verify-changed[^/]*|test(?:-[^/]*)?|toolchain|source-snapshot|react-compiler|node-reporter)\.mjs$/u,
+  /^scripts\/(?:verification(?:-[^/]*)?|verify-changed[^/]*|test(?:-[^/]*)?|toolchain|source-snapshot|react-compiler|node-reporter)\.mjs$/u,
   /^tests\/desktop\/(?:app|fixture-host|dom-fixture|wait-scale)\.mjs$/u,
 ];
 const declarationPath = /^src-tauri\/declarations\/[^/]+\.json$/u;
@@ -148,19 +148,31 @@ function crateScope(changes, global) {
   );
 }
 
-export function changedTestPlan(sources, files, changes) {
+export function isGlobalInput(file) {
+  return globalInputs.some((pattern) => pattern.test(file));
+}
+
+export function buildDependencyGraph(sources) {
+  const forward = new Map();
   const reversed = new Map();
   const names = pathIndex(sources);
   const folders = folderIndex(sources);
   for (const [file, source] of sources) {
     if (!source) continue;
-    for (const dep of links(file, source, sources, names, folders)) {
+    const deps = links(file, source, sources, names, folders);
+    forward.set(file, deps);
+    for (const dep of deps) {
       const parents = reversed.get(dep) ?? new Set();
       parents.add(file);
       reversed.set(dep, parents);
     }
   }
-  const globalFile = changes.find((file) => globalInputs.some((pattern) => pattern.test(file)));
+  return { forward, reversed };
+}
+
+export function changedTestPlan(sources, files, changes) {
+  const { reversed } = buildDependencyGraph(sources);
+  const globalFile = changes.find((file) => isGlobalInput(file));
   const crates = crateScope(changes, globalFile);
   const related = new Map();
   let unresolved;

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { testPacing } from "../../scripts/test-load.mjs";
-import { evaluate, nodeObservation, rustObservations } from "../../scripts/verification.mjs";
+import {
+  evaluate,
+  mergeRuns,
+  nodeObservation,
+  rustObservations,
+} from "../../scripts/verification.mjs";
 import { git, isolatedGitEnv } from "../support/git.mjs";
 
 test("source verification distinguishes failed, skipped and missing mapped tests, including similarly named tests in another file", () => {
@@ -293,4 +298,133 @@ test("load the run's own build steps cause does not slow its tests, while outsid
   const settled = testPacing({ load: 12, cores: 10, before: [25] });
   assert.deepEqual([settled.concurrency, settled.waitScale], [2, 2]);
   assert.equal(testPacing({ ...afterBuild, env: { T2E_TEST_BASE_LOAD: "junk" } }).concurrency, 1);
+});
+
+test("mergeRuns combines shard suites from the same source snapshot and rejects mismatched snapshots", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdir, mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { sourceStamp } = await import("../../scripts/source-snapshot.mjs");
+  const root = await mkdtemp(join(tmpdir(), "verification-merge-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  git(root, "init", "--quiet");
+  await mkdir(join(root, "quality"), { recursive: true });
+  await mkdir(join(root, "scripts"), { recursive: true });
+  await writeFile(join(root, ".gitignore"), ".out/\n");
+  await writeFile(
+    join(root, "quality/release-scope.json"),
+    JSON.stringify({ features: ["F01-01"], acceptance: ["AC-01"], quality: ["static-checks"] }),
+  );
+  await writeFile(
+    join(root, "quality/source-tests.json"),
+    JSON.stringify([
+      { ids: ["static-checks"], suite: "check", file: "package.json", name: "pnpm lint" },
+      { ids: ["F01-01"], suite: "node", file: "tests/a.test.mjs", name: "a" },
+      { ids: ["AC-01"], suite: "rust", file: "src-tauri/src/lib.rs", name: "b" },
+    ]),
+  );
+  const stamp = await (async () => {
+    const prev = process.cwd();
+    process.chdir(root);
+    try {
+      return await sourceStamp();
+    } finally {
+      process.chdir(prev);
+    }
+  })();
+  const mkShard = async (name, sourceSha256, suites) => {
+    const dir = join(root, ".out", "shards", name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "run.json"),
+      JSON.stringify({ id: name, kind: "source-tests", version: 1, ...stamp, sourceSha256 }),
+    );
+    await writeFile(
+      join(dir, "phases.json"),
+      JSON.stringify({
+        kind: "verification-phases",
+        phases: [{ command: name, exit: 0, durationMs: 5, problem: null }],
+      }),
+    );
+    for (const [suiteFile, body] of suites) {
+      await writeFile(
+        join(dir, suiteFile),
+        JSON.stringify({ kind: "source-test-results", runId: name, ...body }),
+      );
+    }
+    return dir;
+  };
+  const s1 = await mkShard("source", stamp.sourceSha256, [
+    [
+      "check-node.json",
+      {
+        id: "check-node",
+        exit: 0,
+        problem: null,
+        rows: [{ suite: "check", file: "package.json", name: "pnpm lint", status: "passed" }],
+      },
+    ],
+    [
+      "node-ui.json",
+      {
+        id: "node-ui",
+        exit: 0,
+        problem: null,
+        rows: [{ suite: "node", file: "tests/a.test.mjs", name: "a", status: "passed" }],
+      },
+    ],
+  ]);
+  const s2 = await mkShard("rust", stamp.sourceSha256, [
+    [
+      "rust-src-tauri.json",
+      {
+        id: "rust-src-tauri",
+        exit: 0,
+        problem: null,
+        rows: [{ suite: "rust", file: "src-tauri/src/lib.rs", name: "b", status: "passed" }],
+      },
+    ],
+  ]);
+  const merged = await mergeRuns([s1, s2], { cwd: root, id: "merged-run" });
+  assert.equal(merged.failed, false);
+  assert.ok(merged.summary.records.every((r) => r.status === "passed"));
+  const bad = await mkShard("stale", "0".repeat(64), []);
+  await assert.rejects(() => mergeRuns([s1, bad], { cwd: root, id: "bad-run" }), /snapshot/i);
+
+  const regDir = join(root, ".out", "verification", "merged-run");
+  const failedDir = await mkdtemp(join(tmpdir(), "verification-reg-"));
+  t.after(() => rm(failedDir, { recursive: true, force: true }));
+  const shardFail = await mkShard("shard-fail", stamp.sourceSha256, [
+    [
+      "node-shard-1-of-2.json",
+      {
+        id: "node-shard-1-of-2",
+        exit: 1,
+        problem: null,
+        rows: [
+          {
+            suite: "node",
+            file: "tests/a.test.mjs",
+            name: "a",
+            status: "failed",
+            replay: "node --test tests/a.test.mjs",
+          },
+        ],
+      },
+    ],
+  ]);
+  const failedMerge = await mergeRuns([s2, shardFail], { cwd: root, id: "failed-run" });
+  assert.equal(failedMerge.failed, true);
+  execFileSync(
+    process.execPath,
+    [new URL("../../scripts/regressions.mjs", import.meta.url).pathname, "failed-run"],
+    { cwd: root, env: { ...process.env } },
+  );
+  const reg = JSON.parse(
+    await readFile(join(root, ".out/verification/failed-run/regressions.json"), "utf8"),
+  );
+  assert.equal(reg.failures.length, 1);
+  assert.equal(reg.failures[0].file, "tests/a.test.mjs");
+  void regDir;
 });

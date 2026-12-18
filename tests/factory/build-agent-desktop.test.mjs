@@ -7,18 +7,20 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { agentDesktopPlan } from "../../scripts/build-agent-desktop.mjs";
 
-test("the macOS check fetches agent-desktop after the Rust workspaces and before offline verification", async () => {
+test("every macOS verification job fetches agent-desktop after the Rust workspaces and before offline verification", async () => {
   const workflow = await readFile(".github/workflows/check.yml", "utf8");
-  const check = workflow.split("\n  check:\n")[1].split(/\n {2}[\w-]+:\n/)[0];
-  const fetch = check.indexOf("      - run: node scripts/build-agent-desktop.mjs --fetch-only\n");
-  assert.ok(fetch >= 0, "missing agent-desktop prefetch step");
-  const workspaces = check.matchAll(/^ {6}- run: cargo fetch --manifest-path .+ --locked$/gm);
-  const positions = Array.from(workspaces, (match) => match.index);
-  assert.equal(positions.length, 4);
-  assert.ok(positions.every((position) => position < fetch));
-  const playwright = check.indexOf("pnpm exec playwright-core install chromium");
-  const verify = check.search(/- run: pnpm verify\s+env:\s+CARGO_NET_OFFLINE: "true"/);
-  assert.ok(fetch < playwright && playwright < verify);
+  for (const jobName of ["check", "node"]) {
+    const job = workflow.split(`\n  ${jobName}:\n`)[1].split(/\n {2}[\w-]+:\n/)[0];
+    const fetch = job.indexOf("node scripts/build-agent-desktop.mjs --fetch-only");
+    assert.ok(fetch >= 0, `missing agent-desktop prefetch step in ${jobName}`);
+    const workspaces = job.matchAll(/cargo fetch --manifest-path .+ --locked/g);
+    const positions = Array.from(workspaces, (match) => match.index);
+    assert.equal(positions.length, 4, `expected 4 cargo fetches in ${jobName}`);
+    assert.ok(positions.every((position) => position < fetch));
+    const playwright = job.indexOf("pnpm exec playwright-core install chromium");
+    const offline = job.indexOf('CARGO_NET_OFFLINE: "true"');
+    assert.ok(fetch < playwright && playwright < offline, `step order mismatch in ${jobName}`);
+  }
 });
 
 const source = join("src-tauri", "target", "agent-desktop", "source");

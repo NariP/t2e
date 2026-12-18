@@ -96,6 +96,13 @@ test("release branches build and verify, and tags only publish the prebuilt file
   assert.match(check, /branches: \[main, develop, 'release\/\*\*'\]/);
   assert.doesNotMatch(check, /^ {4}tags:/m);
   assert.match(check, /startsWith\(github\.ref, 'refs\/heads\/release\/'\)/);
+  assert.match(check, /src-tauri -> \.\.\/\.out\/cargo-target/);
+  assert.match(
+    check,
+    /T2E_VERIFY_CACHE: \$\{\{ startsWith\(github\.ref, 'refs\/heads\/release\/'\) && '0' \|\| '1' \}\}/,
+  );
+  assert.match(check, /verification\.mjs merge/);
+  assert.match(check, /regressions\.mjs/);
   const [, publish] = release.split("\n  publish:\n");
   const build = release.split("\n  build:\n")[1].split("\n  publish:\n")[0];
   assert.match(build, /github\.ref_type == 'branch'/);
