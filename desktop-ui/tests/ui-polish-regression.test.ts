@@ -116,12 +116,12 @@ test("chat-progress preserves inline-flex over output[data-inline]", async (t) =
   assert.equal(style("output").gap, "6px");
 });
 
-test("today workspace aligns reply-thinking to the 780px transcript column", async (t) => {
+test("today content holds the chat column and reply-thinking fills it", async (t) => {
   const style = await computedStyles(
     t,
-    '<div class="today-workspace"><output class="reply-thinking">Working</output></div>',
+    '<div class="today-workspace"><div class="today-content"><output class="reply-thinking">Working</output></div></div>',
     resolve(src, "components/today-workspace.css"),
   );
-  assert.equal(style("output").maxWidth, "780px");
-  assert.equal(style("output").marginInline, "auto");
+  assert.equal(style(".today-content").maxWidth, "calc(var(--chat-width) + 80px)");
+  assert.equal(style("output").maxWidth, "none");
 });

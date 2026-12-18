@@ -16,7 +16,7 @@
   min-height: 0;
 }
 .today-content {
-  max-width: 900px;
+  max-width: calc(var(--chat-width) + 80px);
   margin: 0 auto;
   padding: 26px 40px 240px;
 }
@@ -258,10 +258,4 @@
 .today-workspace.is-conversation .today-conversation {
   display: block;
   margin: 0;
-}
-.today-workspace .reply-thinking {
-  width: 100%;
-  max-width: 780px;
-  margin-inline: auto;
-  box-sizing: border-box;
 }

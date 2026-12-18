@@ -14,7 +14,6 @@
 
 .notice-chat-card {
   width: 100%;
-  max-width: 780px;
   margin: 12px auto 20px;
   padding: 16px 18px;
   border: 1px solid var(--border);
@@ -106,7 +105,6 @@
 
 .notice-platform-group {
   width: 100%;
-  max-width: 780px;
   min-width: 0;
   margin: 12px auto 20px;
   border: 1px solid var(--border);

@@ -486,7 +486,7 @@
   display: grid;
   gap: 16px;
   margin: 8px auto 20px;
-  max-width: 780px;
+  max-width: var(--chat-width);
   min-width: 0;
   width: 100%;
 }

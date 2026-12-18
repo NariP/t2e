@@ -215,7 +215,7 @@
   text-overflow: ellipsis;
 }
 .project-workspace .work-transcript {
-  padding: 24px 0;
+  padding: 24px max(0px, calc((100% - var(--chat-width)) / 2));
   min-height: 0;
   scroll-padding-bottom: 24px;
 }
@@ -230,14 +230,6 @@
   border-radius: 16px;
   background: var(--brand-subtle);
   margin-bottom: 18px;
-}
-.project-workspace .work-message,
-.project-workspace .work-activities,
-.project-workspace .work-context,
-.project-workspace .work-state {
-  max-width: 780px;
-  margin-left: auto;
-  margin-right: auto;
 }
 @container (max-width: 560px) {
   .project-workspace .workspace-toolbar {
@@ -267,7 +259,10 @@
 }
 .terminal-desk .desk-pane .work-transcript {
   margin-inline: calc(-1 * var(--pane-gutter));
-  padding-inline: var(--pane-gutter);
+  padding-inline: max(
+    var(--pane-gutter),
+    calc((100% + 2 * var(--pane-gutter) - var(--chat-width)) / 2)
+  );
 }
 @media (max-width: 800px) {
   .terminal-desk .project-panes > .desk-pane {

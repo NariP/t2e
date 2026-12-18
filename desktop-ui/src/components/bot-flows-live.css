@@ -7,7 +7,7 @@
 }
 .project-workspace .bot-tasklist {
   width: 100%;
-  max-width: 780px;
+  max-width: var(--chat-width);
   margin-inline: auto;
 }
 .bot-tasklist-head {

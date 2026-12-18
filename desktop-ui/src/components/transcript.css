@@ -1,6 +1,4 @@
 .virtual-message .work-message {
-  max-width: 780px;
-  margin: 0 auto;
   padding: 12px 0 28px;
 }
 :is(.virtual-message .work-message.user, .work-message.user[data-submitted-message]) {
@@ -9,7 +7,7 @@
   align-items: flex-end;
   width: fit-content;
   max-width: min(85%, 680px);
-  margin: 8px max(0px, calc((100% - 780px) / 2)) 20px auto;
+  margin: 8px 0 20px auto;
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -43,10 +41,6 @@
   z-index: 2;
   margin: 0;
 }
-.work-transcript > :is(.approval-card, .tool-card, .login-code-card, .workspace-error, .error-line),
-.work-transcript .bot-task-approvals {
-  box-sizing: border-box;
-  max-width: 780px;
-  margin-inline: auto;
+.work-transcript > * {
   overflow-wrap: anywhere;
 }
