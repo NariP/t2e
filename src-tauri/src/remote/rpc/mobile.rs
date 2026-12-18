@@ -37,7 +37,7 @@ impl Rpc<'_> {
         if cmd == "project_diff" {
             return renderer_git::diff_for(&self.root, field(args, "projectId")?);
         }
-        renderer_git::view_for(
+        renderer_git::remote_view_for(
             &self.root,
             session,
             project,

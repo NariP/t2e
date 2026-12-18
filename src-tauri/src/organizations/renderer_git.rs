@@ -1,4 +1,7 @@
-use super::project_git::{command, line, read_scoped, run_directory};
+use super::{
+    code_folder,
+    project_git::{command, line, run_directory},
+};
 use crate::{
     profile::ProfileRoot, storage::project_host::project_folder, workspace::model::database,
 };
@@ -13,22 +16,50 @@ use std::{
 use tauri::State;
 use url::Url;
 
-fn cwd(
+struct Place {
+    dir: PathBuf,
+    folders: Vec<PathBuf>,
+}
+fn place(
     root: &ProfileRoot,
     session: Option<&str>,
     project: Option<&str>,
-) -> Result<PathBuf, String> {
-    if let Some(id) = session {
-        let db = database(&root.0)?;
-        let (pid,path):(String,String)=db.query_row("SELECT s.id,s.path FROM spaces s JOIN threads t ON s.id=t.space WHERE t.id=? AND s.kind='project' AND s.connected=1",[id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"연결된 프로젝트 대화를 선택해 주세요.")?;
-        if project.is_some_and(|p| p != pid) {
-            return Err("대화의 프로젝트가 변경됐어요.".into());
-        }
-        return run_directory(&db, id, Some(path))?
-            .map(Into::into)
-            .ok_or_else(|| "프로젝트 폴더가 없어요.".into());
+) -> Result<Place, String> {
+    let Some(id) = session else {
+        let dir = project_folder(&root.0, project.ok_or("프로젝트를 선택해 주세요.")?)?;
+        return Ok(Place {
+            folders: vec![dir.clone()],
+            dir,
+        });
+    };
+    let db = database(&root.0)?;
+    let (pid, kind, path): (String, String, Option<String>) = db
+        .query_row(
+            "SELECT s.id,s.kind,s.path FROM spaces s JOIN threads t ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|_| "대화를 찾을 수 없어요.")?;
+    if project.is_some_and(|p| p != pid) {
+        return Err("대화의 프로젝트가 변경됐어요.".into());
     }
-    project_folder(&root.0, project.ok_or("프로젝트를 선택해 주세요.")?)
+    let dir: PathBuf = if kind == "project" {
+        run_directory(&db, id, path)?
+            .map(Into::into)
+            .ok_or("프로젝트 폴더가 없어요.")?
+    } else {
+        root.0.join("agent-home").join(id)
+    };
+    let mut folders = vec![dir.clone()];
+    for folder in crate::storage::renderer_files::thread_folders(&root.0, id)? {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    Ok(Place { dir, folders })
+}
+fn is_git(dir: &Path) -> bool {
+    dir.is_dir() && line(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok()
 }
 fn names(raw: &[u8]) -> Result<Vec<&str>, String> {
     raw.split(|b| *b == 0)
@@ -121,13 +152,58 @@ pub fn code_view(
     what: String,
     input: Option<Value>,
 ) -> Result<Value, String> {
+    let input = input.unwrap_or(Value::Null);
+    if what == "reveal" {
+        return reveal(&root, session_id.as_deref(), project_id.as_deref(), &input);
+    }
     view_for(
         &root,
         session_id.as_deref(),
         project_id.as_deref(),
         &what,
-        &input.unwrap_or(Value::Null),
+        &input,
     )
+}
+fn reveal(
+    root: &ProfileRoot,
+    session: Option<&str>,
+    project: Option<&str>,
+    input: &Value,
+) -> Result<Value, String> {
+    if crate::dev::isolated() {
+        return Err("격리된 프로필에서는 Finder를 열지 않아요.".into());
+    }
+    let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
+    let location = code_folder::locate(path, &place(root, session, project)?.folders)?;
+    if !location.is_file() {
+        return Err("파일이 지워졌어요.".into());
+    }
+    let shown = Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(&location)
+        .status()
+        .map_err(|e| e.to_string())?
+        .success();
+    if !shown {
+        return Err("Finder에서 열지 못했어요.".into());
+    }
+    Ok(Value::Null)
+}
+pub(crate) fn remote_view_for(
+    root: &ProfileRoot,
+    session: Option<&str>,
+    project: Option<&str>,
+    what: &str,
+    input: &Value,
+) -> Result<Value, String> {
+    if what == "file" {
+        let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
+        let folders = place(root, session, project)?.folders;
+        if !code_folder::within(path, &folders) {
+            return Err("Select a file inside the connected project.".into());
+        }
+    }
+    view_for(root, session, project, what, input)
 }
 pub(crate) fn view_for(
     root: &ProfileRoot,
@@ -136,26 +212,36 @@ pub(crate) fn view_for(
     what: &str,
     input: &Value,
 ) -> Result<Value, String> {
-    let dir = cwd(root, session, project)?;
+    let Place { dir, folders } = place(root, session, project)?;
+    let git = is_git(&dir);
     if what == "files" {
+        if !git {
+            let (files, truncated) = code_folder::listing(&dir, code_folder::MAX_FILES);
+            return Ok(json!({"files":files,"git":false,"truncated":truncated}));
+        }
         return Ok(
-            json!({"files":names(&command(&dir,&["ls-files","-z","--cached","--others","--exclude-standard","--","."],LIMIT)?)?}),
+            json!({"files":names(&command(&dir,&["ls-files","-z","--cached","--others","--exclude-standard","--","."],LIMIT)?)?,"git":true,"truncated":false}),
         );
     }
-    let (base, from) = comparison(&dir, input["base"].as_str())?;
     if what == "file" {
         let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
-        let after = match read_scoped(&dir, path) {
-            Ok(txt) => json!({"text":txt.unwrap_or_default()}),
-            Err(s) if s.contains("binary") || s.contains("not UTF-8") => {
-                json!({"skipped":"binary"})
-            }
-            Err(s) if s.contains("exceeds") => json!({"skipped":"too-large"}),
-            Err(s) => return Err(s),
+        let location = code_folder::locate(path, &folders)?;
+        let inside = !Path::new(path).is_absolute() && location == dir.join(path);
+        let after = match code_folder::read(&location)? {
+            Some(after) => after,
+            None if git && inside => json!({"text":""}),
+            None => return Err("파일이 지워졌어요.".into()),
         };
+        let location = location.canonicalize().unwrap_or(location);
         if input["diff"].as_bool() == Some(false) {
-            return Ok(json!({"path":path,"after":after}));
+            return Ok(json!({"path":path,"location":location,"after":after}));
         }
+        if !(git && inside) {
+            return Ok(
+                json!({"path":path,"location":location,"from":null,"before":{"text":""},"after":after}),
+            );
+        }
+        let (_, from) = comparison(&dir, input["base"].as_str())?;
         let mut before = json!({"text":""});
         if let Some(sha) = from.as_ref() {
             let prefix = line(&dir, &["rev-parse", "--show-prefix"])?;
@@ -172,11 +258,17 @@ pub(crate) fn view_for(
                 };
             }
         }
-        return Ok(json!({"path":path,"from":from,"before":before,"after":after}));
+        return Ok(
+            json!({"path":path,"location":location,"from":from,"before":before,"after":after}),
+        );
     }
     if what != "changes" {
         return Err("지원하지 않는 코드 조회입니다.".into());
     }
+    if !git {
+        return Ok(json!({"base":null,"from":null,"files":[],"git":false}));
+    }
+    let (base, from) = comparison(&dir, input["base"].as_str())?;
     let mut files = BTreeMap::new();
     let mut diff = vec![
         "diff",
@@ -217,7 +309,7 @@ pub(crate) fn view_for(
             json!({"path":path,"added":null,"deleted":0,"status":"untracked"}),
         );
     }
-    Ok(json!({"base":base,"from":from,"files":files.into_values().collect::<Vec<_>>()}))
+    Ok(json!({"base":base,"from":from,"files":files.into_values().collect::<Vec<_>>(),"git":true}))
 }
 
 fn parse_pr(raw: &[u8]) -> Option<Value> {

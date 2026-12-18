@@ -3,6 +3,7 @@ import { attemptSync } from "@/lib/attempt";
 import { blockLanguage } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
 import { mediaReference, writtenMedia } from "@/lib/creative-media";
+import { linkedFile } from "@/lib/file-reference";
 import { isLiveId } from "@/lib/live-reply";
 import { Children, Component, type ReactNode, isValidElement, useCallback, useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
@@ -55,9 +56,22 @@ function Block({ draw, source, ...context }: BlockContext & { draw: DrawCard; so
     () => <Unreadable source={source} />,
   );
 }
+type FileTarget = { path: string; line?: number };
+function FileLink({
+  file,
+  open,
+  children,
+}: { file: FileTarget; open: (file: FileTarget) => void; children?: ReactNode }) {
+  return (
+    <Pressable type="button" className="file-ref" title="코드에서 보기" onClick={() => open(file)}>
+      {children}
+    </Pressable>
+  );
+}
 function linkUrl(url: string) {
   const localRoot = url.startsWith("/") && !url.startsWith("//");
-  const localMedia = /^file:/i.test(url) && mediaReference(url, "", "") !== null;
+  const localMedia =
+    /^file:/i.test(url) && (mediaReference(url, "", "") !== null || linkedFile(url) !== null);
   return localRoot || localMedia ? url : defaultUrlTransform(url);
 }
 export function ChatMarkdown({
@@ -103,6 +117,13 @@ export function ChatMarkdown({
               sessionId,
             )
           : null;
+        const file = !item && href ? linkedFile(href) : null;
+        if (file)
+          return (
+            <FileLink file={file} open={openFile}>
+              {children}
+            </FileLink>
+          );
         return item ? (
           <MediaPreviewButton item={item}>{children}</MediaPreviewButton>
         ) : (
@@ -115,6 +136,13 @@ export function ChatMarkdown({
         const item = src
           ? mediaReference(src, projectId, alt || "이미지", "image", sessionId)
           : null;
+        const file = !item && src ? linkedFile(src) : null;
+        if (file)
+          return (
+            <FileLink file={file} open={openFile}>
+              {alt || file.path}
+            </FileLink>
+          );
         if (!item) return <span>{alt || "이미지 주소를 확인해 주세요."}</span>;
         if (item.path) return <MediaThumb item={item} />;
         return (
