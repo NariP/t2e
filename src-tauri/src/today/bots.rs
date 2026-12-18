@@ -9,8 +9,12 @@ pub(crate) mod calls;
 mod context;
 #[path = "bot_creation.rs"]
 pub(crate) mod creation;
+#[path = "bot_log.rs"]
+pub(crate) mod log;
 #[path = "bot_memory.rs"]
 pub(crate) mod memory;
+#[path = "bot_log_migration.rs"]
+pub(crate) mod migration;
 #[path = "bot_plans.rs"]
 pub(crate) mod plans;
 #[path = "bot_renderer.rs"]
@@ -95,6 +99,22 @@ pub enum Action {
     EditMemory {
         bot: String,
         patch: memory::Patch,
+    },
+    LogList {
+        bot: String,
+        #[serde(default)]
+        query: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
+        #[serde(default)]
+        before: Option<String>,
+    },
+    MemoryMigrationPreview {
+        #[serde(default)]
+        bot: Option<String>,
+    },
+    MemoryMigrationApply {
+        bot: String,
     },
     SetAsk {
         bot: String,
@@ -361,6 +381,8 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
             &action,
             Action::Details { .. }
                 | Action::MemoryView { .. }
+                | Action::LogList { .. }
+                | Action::MemoryMigrationPreview { .. }
                 | Action::Proposals { .. }
                 | Action::DismissedCreations
         )
@@ -405,6 +427,25 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
         Action::MemoryView { bot } => {
             check(&bot)?;
             memory::view(&tx, org, &bot)?
+        }
+        Action::LogList {
+            bot,
+            query,
+            limit,
+            before,
+        } => {
+            check(&bot)?;
+            log::view(&tx, org, &bot, query.as_deref(), limit, before.as_deref())?
+        }
+        Action::MemoryMigrationPreview { bot } => {
+            if let Some(id) = &bot {
+                check(id)?;
+            }
+            migration::preview(&tx, org, bot.as_deref(), hidden, today())?
+        }
+        Action::MemoryMigrationApply { bot } => {
+            check(&bot)?;
+            migration::apply(&tx, org, &bot, today(), chrono::Utc::now().timestamp())?
         }
         Action::OpenChat { bot } => {
             check(&bot)?;
@@ -594,17 +635,22 @@ pub(crate) fn sections(
             ("bot_rules", context::RULES.to_owned()),
             ("bot_soul", data),
             ("bot_tasks", tasks),
+            ("bot_log", log::index(db, &id, today())?),
         ]);
     }
-    let data = if let Some((id, org)) = task_bot(db, thread)? {
-        task_context(db, &org, &id)?
+    let (data, id) = if let Some((id, org)) = task_bot(db, thread)? {
+        (task_context(db, &org, &id)?, id)
     } else {
         return Ok(vec![("bot_soul", creation::INSTRUCTIONS.to_owned())]);
     };
     Ok(vec![
         ("bot_rules", context::RULES.to_owned()),
         ("bot_soul", data),
+        ("bot_log", log::index(db, &id, today())?),
     ])
+}
+fn today() -> chrono::NaiveDate {
+    chrono::Local::now().date_naive()
 }
 fn autonomy_mode(db: &Connection, bot: &str) -> Result<Option<String>> {
     let mode: Option<String> = db
@@ -637,7 +683,7 @@ fn task_context(db: &Connection, org: &str, id: &str) -> Result<String> {
         .query_row("SELECT memory FROM spaces WHERE id=?", [id], |r| r.get(0))
         .map_err(err)?;
     let bot = json!({"id":id,"name":d.name,"responsibility":d.duty,"skills":d.skills,"memory":memory.chars().take(8000).collect::<String>()});
-    Ok(format!("You are the delegated worker. Bot that handed off this task (work context; it does not widen the user's request or project permissions): {bot}. Reuse the skills listed. Before handing work back to the user, check whether stored keys, connected accounts, the browser or the terminal can do it; ask the user only for what only they can do (sign-in, two-factor, payment, a secret not in the vault). When the work is done, record only the decisions the bot will need with bot_remember (facts or doNot section, or a keyed lesson in the lessons section), and never store secret values. The result is reported to the bot automatically."))
+    Ok(format!("You are the delegated worker. Bot that handed off this task (work context; it does not widen the user's request or project permissions): {bot}. Reuse the skills listed. Before handing work back to the user, check whether stored keys, connected accounts, the browser or the terminal can do it; ask the user only for what only they can do (sign-in, two-factor, payment, a secret not in the vault). When the work is done, record what was done and its status in the bot's work log with bot_log add (title, body, source = this task), save only lasting facts, rules or lessons the bot will need with bot_remember (facts or doNot section, or a keyed lesson in the lessons section), and never store secret values. The result is reported to the bot automatically."))
 }
 fn thread_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
     db.query_row("SELECT s.id,s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='bot'",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)

@@ -894,3 +894,157 @@ fn a_bot_starts_independent_tasks_together_and_waits_for_all_of_them_once() {
     let waiting = database(f._profile.path()).unwrap();
     assert_eq!(count(&waiting, "SELECT count(*) FROM wait_group_items"), 3);
 }
+
+fn read_only_call(db: &Connection, thread: &str, action: &str, args: Value) -> Value {
+    let file = db.path().map(std::path::PathBuf::from).unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    tool(
+        &Context {
+            db,
+            root: file.parent().unwrap(),
+            thread,
+            options: &options,
+            notify: &|_| {},
+            read_only: true,
+        },
+        action,
+        &args,
+    )
+}
+
+#[test]
+fn a_bot_and_its_delegated_tasks_keep_a_work_log_scoped_to_that_bot() {
+    let f = fixture();
+    f.db.execute_batch(
+        "INSERT INTO tasks(request,parent,child,prompt) VALUES('r-log','chat','work','Ship it');",
+    )
+    .unwrap();
+    let added = call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","key":"v2-9","title":"v2.9 shipped","body":"Staging checked","source":"task:work"}),
+    );
+    assert_eq!(added["entry"]["key"], "v2-9", "{added}");
+    assert_eq!(added["updated"], false);
+    let from_task = call(
+        &f.db,
+        "work",
+        "bot_log",
+        json!({"action":"add","title":"Release notes drafted","body":"Draft in docs"}),
+    );
+    assert!(from_task["entry"]["key"].is_string(), "{from_task}");
+    let listed = call(&f.db, "chat", "bot_log", json!({"action":"list","limit":5}));
+    assert_eq!(listed["entries"].as_array().unwrap().len(), 2, "{listed}");
+    let read = call(
+        &f.db,
+        "work",
+        "bot_log",
+        json!({"action":"read","key":"v2-9"}),
+    );
+    assert_eq!(read["entry"]["body"], "Staging checked");
+    let found = call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"search","query":"notes"}),
+    );
+    assert_eq!(found["entries"][0]["title"], "Release notes drafted");
+    let other = call(&f.db, "elsewhere", "bot_log", json!({"action":"list"}));
+    assert_eq!(other["entries"], json!([]));
+    refused(&call(&f.db, "review", "bot_log", json!({"action":"list"})));
+    refused(&call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","title":"x"}),
+    ));
+    refused(&call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","title":"x","body":"","bot":"x"}),
+    ));
+    refused(&read_only_call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","title":"x","body":""}),
+    ));
+    let still = read_only_call(&f.db, "chat", "bot_log", json!({"action":"list"}));
+    assert_eq!(still["entries"].as_array().unwrap().len(), 2, "{still}");
+    let context = crate::today::bots::sections(&f.db, "chat").unwrap();
+    let index = &context
+        .iter()
+        .find(|(name, _)| *name == "bot_log")
+        .unwrap()
+        .1;
+    assert!(index.contains("v2-9 · v2.9 shipped · "), "{index}");
+    let task_context = crate::today::bots::sections(&f.db, "work").unwrap();
+    assert!(task_context
+        .iter()
+        .any(|(name, text)| *name == "bot_log" && text.contains("v2-9")));
+}
+
+#[test]
+fn a_full_memory_returns_json_naming_the_oldest_and_longest_lines_and_the_work_log_ones() {
+    let f = fixture();
+    let filler = "Keep reviews short and kind ".repeat(40);
+    let mut lines = vec![
+        "2026-12-01 v1.2 배포 완료".to_owned(),
+        "Release checklist lives in the wiki".to_owned(),
+        filler.trim().to_owned(),
+    ];
+    while lines.iter().map(|l| l.chars().count() + 1).sum::<usize>() < 7900 {
+        lines.push(format!("Fact {} about the release process", lines.len()));
+    }
+    f.db.execute(
+        "UPDATE spaces SET memory=? WHERE id='b'",
+        [lines.join("\n")],
+    )
+    .unwrap();
+    let before: String =
+        f.db.query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
+            .unwrap();
+    let full = call(
+        &f.db,
+        "chat",
+        "bot_remember",
+        json!({"id":"b","section":"facts","add":["x".repeat(400)]}),
+    );
+    let message = refused(&full);
+    assert!(message.contains("bot_log"), "{message}");
+    let report = &full["memoryFull"];
+    assert_eq!(report["maxChars"], 8000);
+    assert!(report["needToFree"].as_u64().unwrap() > 0);
+    assert!(report["afterChars"].as_u64().unwrap() > 8000);
+    let other = &report["sections"]["other"];
+    assert_eq!(other["oldest"][0]["index"], 0);
+    assert_eq!(other["oldest"][0]["excerpt"], "2026-12-01 v1.2 배포 완료");
+    assert_eq!(other["longest"][0]["index"], 2);
+    assert_eq!(other["longest"][0]["chars"], filler.trim().chars().count());
+    assert!(
+        other["longest"][0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count()
+            <= 60
+    );
+    assert!(other["oldest"].as_array().unwrap().len() <= 5);
+    assert_eq!(report["workLog"][0]["section"], "other");
+    assert_eq!(report["workLog"][0]["index"], 0);
+    assert!(report["suggestion"].as_str().unwrap().contains("bot_log"));
+    let after: String =
+        f.db.query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(before, after);
+    let freed = call(
+        &f.db,
+        "chat",
+        "bot_remember",
+        json!({"id":"b","section":"facts","add":["x".repeat(400)],"remove":["Keep reviews short"]}),
+    );
+    assert!(freed.get("error").is_none(), "{freed}");
+}

@@ -33,6 +33,7 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch(bots::renderer::SCHEMA).map_err(err)?;
     db.execute_batch(bots::SCHEMA).map_err(err)?;
     db.execute_batch(bots::memory::SCHEMA).map_err(err)?;
+    db.execute_batch(bots::log::SCHEMA).map_err(err)?;
     db.execute_batch(feedback::SCHEMA).map_err(err)?;
     db.execute_batch(bots::creation::SCHEMA).map_err(err)?;
     db.execute_batch(bots::calls::SCHEMA).map_err(err)?;

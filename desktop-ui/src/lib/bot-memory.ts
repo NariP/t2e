@@ -25,7 +25,17 @@ export type BotMemoryDraft = {
   lessonKeys: string[];
 };
 export type BotMemoryTextSlot = "soul" | "facts" | "doNot" | "other";
-export type BotMemoryTab = BotMemoryTextSlot | "lessons" | "openThreads";
+export type BotMemoryTab = BotMemoryTextSlot | "lessons" | "openThreads" | "workLog";
+export type BotLogEntry = {
+  key: string;
+  title: string;
+  date: string;
+  source: string;
+  tags: string[];
+  created: number;
+  updated: number;
+};
+export type BotLogPage = { entries: BotLogEntry[]; nextBefore: string | null };
 
 export const MEMORY_TABS: { key: BotMemoryTab; label: string; hint: string }[] = [
   { key: "soul", label: "SOUL", hint: "봇의 말투, 판단 기준, 일하는 성격을 적어요." },
@@ -42,7 +52,18 @@ export const MEMORY_TABS: { key: BotMemoryTab; label: string; hint: string }[] =
     hint: "지금 남아 있는 일이에요. 끝나면 저절로 사라져요.",
   },
   { key: "other", label: "기타", hint: "칸을 정하지 않은 예전 기억이에요. 봇이 고칠 때 옮겨요." },
+  {
+    key: "workLog",
+    label: "작업 일지",
+    hint: "기억과 따로 두는 작업 기록이에요. 봇이 남기고 여기서는 읽기만 해요.",
+  },
 ];
+
+const LOG_SOURCE_LABEL: Record<string, string> = {
+  migration: "예전 기억에서 옮김",
+  "": "출처 없음",
+};
+export const logSourceLabel = (source: string) => LOG_SOURCE_LABEL[source] ?? source;
 
 const OPEN_KIND_LABEL: Record<string, string> = {
   task: "진행 중",

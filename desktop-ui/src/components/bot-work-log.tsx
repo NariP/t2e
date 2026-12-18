@@ -1,0 +1,86 @@
+import { type BotLogEntry, type BotLogPage, logSourceLabel } from "@/lib/bot-memory";
+import { call } from "@/lib/workspace";
+import { useEffect, useState } from "react";
+import { ErrorLine } from "./ui/error-line";
+import { Input } from "./ui/input";
+
+export type BotLogLoader = (botId: string, query: string) => Promise<BotLogPage>;
+
+export const loadBotLog: BotLogLoader = (botId, query) =>
+  call<BotLogPage>("bot_control", {
+    projectId: "",
+    operation: "log",
+    input: { id: botId, query: query.trim() || undefined },
+  });
+
+type LogState =
+  | { kind: "loading" }
+  | { kind: "failed"; error: unknown }
+  | { kind: "ready"; entries: BotLogEntry[] };
+
+function useBotLog(botId: string, query: string, load: BotLogLoader): LogState {
+  const [state, setState] = useState<LogState>({ kind: "loading" });
+  useEffect(() => {
+    let live = true;
+    load(botId, query)
+      .then((page) => {
+        if (live) setState({ kind: "ready", entries: page.entries });
+      })
+      .catch((error: unknown) => {
+        if (live) setState({ kind: "failed", error });
+      });
+    return () => {
+      live = false;
+    };
+  }, [botId, query, load]);
+  return state;
+}
+
+function LogList({ entries }: { entries: BotLogEntry[] }) {
+  return (
+    <ul className="flex flex-col gap-1.5 text-sm" aria-label="작업 일지">
+      {entries.map((entry) => (
+        <li key={entry.key} className="flex flex-col">
+          <span>{entry.title}</span>
+          <small className="text-muted-foreground">
+            {entry.date} · {logSourceLabel(entry.source)}
+          </small>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function LogBody({ state, searching }: { state: LogState; searching: boolean }) {
+  switch (state.kind) {
+    case "loading":
+      return <p className="text-sm text-muted-foreground">작업 일지를 불러오는 중이에요.</p>;
+    case "failed":
+      return <ErrorLine error={state.error} failed="작업 일지를 불러오지 못했어요." />;
+    case "ready":
+      if (state.entries.length) return <LogList entries={state.entries} />;
+      return (
+        <p className="text-sm text-muted-foreground">
+          {searching ? "찾는 기록이 없어요." : "아직 작업 일지가 없어요."}
+        </p>
+      );
+  }
+}
+
+export function BotWorkLog({ botId, load = loadBotLog }: { botId: string; load?: BotLogLoader }) {
+  const [query, setQuery] = useState("");
+  const state = useBotLog(botId, query, load);
+  return (
+    <div className="flex flex-col gap-2">
+      <Input
+        type="search"
+        size="sm"
+        aria-label="작업 일지 검색"
+        placeholder="제목·내용으로 찾기"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      <LogBody state={state} searching={query.trim() !== ""} />
+    </div>
+  );
+}

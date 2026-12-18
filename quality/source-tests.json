@@ -1726,6 +1726,137 @@
     ]
   },
   {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::entries_are_added_updated_by_key_read_and_kept_per_bot_and_org",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::arguments_are_checked_against_the_schema",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::list_pages_newest_first_and_search_finds_old_entries",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::the_index_holds_ten_recent_entries_in_a_fixed_order_and_old_ones_drop_out",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::rules_and_tool_help_send_work_history_to_the_log_and_keep_memory_for_lasting_facts",
+    "ids": [
+      "F03-12",
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::the_classifier_marks_dated_status_versions_and_task_ids_as_work_log_and_keeps_rules_and_facts",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::a_preview_lists_moves_and_keeps_with_reasons_and_writes_nothing",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::apply_moves_lines_into_the_log_in_one_transaction_and_running_it_again_changes_nothing",
+    "ids": [
+      "F03-12",
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::a_failed_apply_leaves_memory_and_log_untouched",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::a_bot_and_its_delegated_tasks_keep_a_work_log_scoped_to_that_bot",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::a_full_memory_returns_json_naming_the_oldest_and_longest_lines_and_the_work_log_ones",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::bridge::tests::the_work_log_index_is_its_own_section_sent_again_only_when_it_changes",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/bot-work-log.test.ts",
+    "name": "the work log tab lists title, date and source newest first and reads only",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/bot-work-log.test.ts",
+    "name": "searching the work log asks again with the query and shows the matches",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/bot-work-log.test.ts",
+    "name": "an empty log says so instead of showing a list",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/offered-tools.test.mjs",
+    "name": "a bot chat gets bot_log for its work history and bot_remember sends work history there",
+    "ids": [
+      "F03-12",
+      "F03-22"
+    ]
+  },
+  {
     "suite": "node",
     "file": "tests/desktop/bot-memory.test.mjs",
     "name": "a definition change proposed through bot_suggest_change shows a card in the bot chat and changes the bot only when approved",

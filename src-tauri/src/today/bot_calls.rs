@@ -95,7 +95,9 @@ pub(crate) fn propose_bot(
 
 pub(crate) fn remember(db: &Connection, org: &str, bot: &str, patch: Value) -> Result<Value> {
     let patch: memory::Patch = serde_json::from_value(patch).map_err(err)?;
-    memory::apply(db, org, bot, patch)?;
+    if let Some(full) = memory::apply_reporting(db, org, bot, patch)? {
+        return Ok(full);
+    }
     Ok(json!({"memory":basic(db, org, bot)?.1}))
 }
 

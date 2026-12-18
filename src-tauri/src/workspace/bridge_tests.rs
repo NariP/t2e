@@ -229,6 +229,26 @@ fn a_resumed_turn_gets_only_the_changed_sections_and_is_told_when_one_empties() 
 }
 
 #[test]
+fn the_work_log_index_is_its_own_section_sent_again_only_when_it_changes() {
+    let fixture = fixture();
+    let db = database(fixture.profile.path()).unwrap();
+    let mut current = agent("allow");
+    current
+        .memory
+        .push(("bot_log", "- v2-9 · v2.9 shipped · 2026-12-18".into()));
+    let update = |agent: &Agent, resuming| {
+        context_update(&db, &request(&fixture, agent, RunnerId::Claude), resuming).unwrap()
+    };
+    let first = update(&current, false).unwrap();
+    assert!(first.contains("## Work log\n- v2-9 · v2.9 shipped · 2026-12-18"), "{first}");
+    assert_eq!(update(&current, true), None);
+    current.memory[3].1 = "- v3-0 · v3.0 shipped · 2026-12-19\n- v2-9 · v2.9 shipped · 2026-12-18".into();
+    let changed = update(&current, true).unwrap();
+    assert!(changed.contains("## Work log\n- v3-0"), "{changed}");
+    assert!(!changed.contains("Plan releases"));
+}
+
+#[test]
 fn after_a_native_compaction_the_scripts_list_is_left_to_its_tool() {
     let fixture = fixture();
     let db = database(fixture.profile.path()).unwrap();

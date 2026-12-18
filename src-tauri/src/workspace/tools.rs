@@ -245,6 +245,7 @@ dispatch! { ctx, scope, action, args;
     "bots" => bots::list(ctx, scope),
     "bot_handoff" => bot_handoff::handoff(ctx, scope, args),
     "bot_run" => bot_calls::run_step(ctx, args),
+    "bot_log" => bot_calls::log(ctx, args),
     "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan" | "bot_next" => bot_calls::call(ctx, action, args),
     "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),
     "bot_stop" => bots::stop(ctx, args),
