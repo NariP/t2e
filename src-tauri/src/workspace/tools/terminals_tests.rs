@@ -251,7 +251,8 @@ fn run_waits_for_the_command_and_returns_its_exit_code_and_output_tail() {
     assert!(started.elapsed() >= std::time::Duration::from_millis(900));
     assert_eq!(done["done"], true);
     assert_eq!(done["exitCode"], 1);
-    let output = done["output"].as_str().unwrap();
+    assert_eq!(done["timedOut"], false);
+    let output = done["tail"].as_str().unwrap();
     assert!(output.contains("out-7"), "{output}");
     assert!(
         !output.contains('\u{1e}') && !output.contains('\u{1f}'),
@@ -267,7 +268,7 @@ fn run_waits_for_the_command_and_returns_its_exit_code_and_output_tail() {
     )
     .unwrap();
     assert_eq!(ok["exitCode"], 0);
-    assert!(ok["output"].as_str().unwrap().contains("loop-2"));
+    assert!(ok["tail"].as_str().unwrap().contains("loop-2"));
     f.terminals.shutdown();
 }
 
@@ -289,6 +290,7 @@ fn run_returns_still_running_when_the_wait_ends_first_and_the_command_keeps_goin
     assert!(started.elapsed() < std::time::Duration::from_millis(2500));
     assert_eq!(waiting["done"], false);
     assert_eq!(waiting["running"], true);
+    assert_eq!(waiting["timedOut"], true);
     assert!(waiting["exitCode"].is_null());
     assert!(waiting["note"].as_str().unwrap().contains("still running"));
     let next = waiting["next"].as_u64().unwrap();

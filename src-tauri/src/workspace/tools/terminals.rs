@@ -51,7 +51,8 @@ fn page(read: &Value) -> Value {
 const RUN_WAIT: u64 = 120;
 const RUN_WAIT_MAX: u64 = 600;
 const RUN_TAIL: usize = 8 * 1024;
-const STILL_RUNNING: &str = "The command is still running. Read from next for more output or run wait again; do not resend it.";
+const STILL_RUNNING: &str =
+    "The command is still running. Read from next for more output; do not resend it.";
 
 pub(super) fn wait_seconds(args: &Value) -> u64 {
     args["timeoutSeconds"]
@@ -119,17 +120,17 @@ fn run(
         next = page["next"].as_u64().unwrap_or(next);
         if let Some((end, code)) = finished(&output, &marker) {
             return Ok(
-                json!({"done":true,"exitCode":code,"output":tail(&output[..end]),"next":next}),
+                json!({"done":true,"timedOut":false,"exitCode":code,"tail":tail(&output[..end]),"next":next}),
             );
         }
         if page["running"] != true {
             return Ok(
-                json!({"done":false,"running":false,"output":tail(&output),"next":next,
+                json!({"done":false,"running":false,"timedOut":false,"exitCode":null,"tail":tail(&output),"next":next,
                 "note":"The shell ended before the command finished."}),
             );
         }
         if std::time::Instant::now() >= deadline {
-            let mut result = json!({"done":false,"running":true,"output":tail(&output),"next":next,"note":STILL_RUNNING});
+            let mut result = json!({"done":false,"running":true,"timedOut":true,"exitCode":null,"tail":tail(&output),"next":next,"note":STILL_RUNNING});
             if queued["queued"] == true {
                 result["queued"] = json!(true);
                 result["lock"] = queued["lock"].clone();
