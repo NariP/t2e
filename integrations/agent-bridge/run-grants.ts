@@ -286,8 +286,12 @@ function detailOf(presentation: ApprovalPresentation) {
 }
 
 export const PLAN_FIRST_AFTER = 3;
-export const PLAN_FIRST =
-  "승인 카드를 이미 3번 띄웠어요. 남은 단계를 approval_plan {summary,steps}으로 한 장에 올려 승인받은 뒤 계속하세요. 계획에 적은 명령과 글자 그대로(공백만 정리) 같은 명령만 묻지 않아요.";
+export const PLAN_FIRST = {
+  error:
+    "승인 카드를 이미 3번 띄웠어요. 남은 단계를 approval_plan으로 한 장에 올려 승인받은 뒤 계속하세요. 계획의 명령과 글자 그대로(공백만 정리) 같은 명령만 묻지 않아요.",
+  code: "plan_required",
+  useInstead: "approval_plan",
+} as const;
 
 export class RunApprovals {
   private granted = new Set<string>();

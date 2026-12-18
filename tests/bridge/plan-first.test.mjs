@@ -39,7 +39,10 @@ test("a run that keeps asking is told to submit one plan, and the approved plan 
     ["allow", "allow", "allow"],
   );
   assert.equal(answers[3].behavior, "deny");
-  assert.match(answers[3].message, /approval_plan/);
+  assert.deepEqual(
+    { ...JSON.parse(answers[3].message), error: undefined },
+    { error: undefined, code: "plan_required", useInstead: "approval_plan" },
+  );
   assert.deepEqual(
     answers.slice(4).map((a) => a.behavior),
     ["allow", "allow"],

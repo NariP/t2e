@@ -345,7 +345,9 @@ test("after three cards without an approved plan, the next uncovered step is ref
   assert.equal((await h.run("pnpm test --filter ui")).allow, true);
   const refused = await h.run("python3 job.py > out.txt");
   assert.equal(refused.allow, false);
-  assert.match(refused.refusal, /approval_plan/);
+  assert.equal(refused.refusal.code, "plan_required");
+  assert.equal(refused.refusal.useInstead, "approval_plan");
+  assert.match(refused.refusal.error, /approval_plan/);
   assert.equal(h.asked.length, 3);
   assert.match(h.activity.at(-1).text, /계획 먼저/);
 });

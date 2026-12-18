@@ -108,7 +108,7 @@ export interface AskReply {
   allow: boolean;
   answers?: Record<string, string>;
   scope?: 'run';
-  refusal?: string;
+  refusal?: {error: string; code: 'plan_required'; useInstead: 'approval_plan'};
 }
 export type Ask = (kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id?: string, signal?: AbortSignal) => Promise<AskReply>;
 

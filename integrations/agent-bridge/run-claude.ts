@@ -209,7 +209,7 @@ export async function runClaude(host: RunHost) {
           };
         return {
           behavior: "deny",
-          message: answer.refusal ?? "사용자가 이 작업을 거절했습니다.",
+          message: answer.refusal ? JSON.stringify(answer.refusal) : "사용자가 이 작업을 거절했습니다.",
         };
       },
       stderr: (text) => emit({ type: "diagnostic", text: text.slice(-2000) }),
