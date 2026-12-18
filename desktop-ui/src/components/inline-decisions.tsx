@@ -110,13 +110,13 @@ export function DecisionSlot({
   release?: unknown;
 }) {
   const isPending = !!entry.approval;
-  const kept = useKeptHeight(isPending, release);
+  const { ref, minHeight } = useKeptHeight(isPending, release);
   return (
     <div
-      ref={kept.ref}
+      ref={ref}
       className="decision-slot min-w-0"
       data-decision={entry.id}
-      style={kept.minHeight ? { minHeight: kept.minHeight } : undefined}
+      style={minHeight ? { minHeight } : undefined}
     >
       <DecisionBody entry={entry} from={from} renderPending={renderPending} />
     </div>
