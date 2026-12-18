@@ -71,12 +71,12 @@ function LessonList({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size="icon-xs"
             aria-label={`배운 점 지우기: ${lesson.text}`}
             disabled={disabled}
             onClick={() => onRemove(lesson.key)}
           >
-            <X size={12} />
+            <X />
           </Button>
         </li>
       ))}

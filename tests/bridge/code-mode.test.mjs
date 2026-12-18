@@ -35,7 +35,8 @@ test("calls made from code still ask before writing, reaching out or changing ap
   const asked = denied.events.filter((event) => event.type === "approval");
   assert.deepEqual(
     asked.map((event) => event.title),
-    ["REPL", "Write", "WebFetch", "T2E memory_save"],
+    ["REPL", "Write", "WebFetch"],
+    "after three cards without a plan the next risky call is refused and asks for a plan",
   );
   const reached = (run) =>
     run.events.filter((event) => event.type === "app_tool").map((event) => event.action);
@@ -46,7 +47,7 @@ test("calls made from code still ask before writing, reaching out or changing ap
   await allowed.done();
   for (const entry of allowed.records().filter((item) => item.tool))
     assert.equal(entry.answer.behavior, "allow", entry.tool);
-  assert.deepEqual(reached(allowed), ["memory_save", "wait_for"]);
+  assert.deepEqual(reached(allowed), ["wait_for"]);
   const plain = launch(t, { steps });
   await plain.done();
   const titles = (run) =>

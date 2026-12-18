@@ -138,8 +138,11 @@ test("chat reports every user setting, changes each one, and the settings screen
     "profile.codex",
     "profile.gemini",
     "remote.enabled",
+    "learning.high-score",
+    "learning.low-score",
     "runs.heavy-commands",
     "runs.heavy-slots",
+    "tasks.stale-hours",
   ];
   await send(view, ASK);
   const before = await reported(view, "현재 설정", listed.length);
