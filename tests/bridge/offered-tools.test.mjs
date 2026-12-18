@@ -413,3 +413,18 @@ test("help is given once per run and the quick forms follow the offered actions"
   assert.match(description(), /sessions \{"query"/);
   assert.doesNotMatch(description(), /bot_remember|memory_list \{/);
 });
+
+test("every run is told to start independent subtasks together and a bot chat how to wait once", () => {
+  offer(["bots", "bot_run", "wait_for"], declared, true);
+  const bot = fixedRules({ botChat: true });
+  assert.match(bot, /Start independent subtasks together \(subagents or tasks\), then wait once/);
+  assert.match(
+    bot,
+    /bot_run once per independent task, then one wait_for with targets of every sessionId \(policy allSettled\)/,
+  );
+  offerAsApp(["sessions", "wait_for", "bot_run"]);
+  const project = fixedRules({ botChat: false });
+  assert.match(project, /Start independent subtasks together/);
+  assert.doesNotMatch(project, /bot_run once per/);
+  assert.match(toolHelp("waiting").instructions, /ONE wait_for with targets/);
+});
