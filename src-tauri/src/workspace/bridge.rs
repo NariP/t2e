@@ -208,12 +208,14 @@ fn open_items(
     lines.join("\n")
 }
 
-fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
-    let name = "open_threads";
+fn visible_open(
+    db: &Connection,
+    request: &Request,
+) -> Result<Vec<crate::today::open_threads::OpenThreadItem>, String> {
     let org = &request.agent.org;
     let hidden = hidden_organizations(request.root);
     if hidden.contains(org) || crate::today::bots::task_bot(db, request.thread)?.is_some() {
-        return Ok((name, String::new()));
+        return Ok(vec![]);
     }
     let project: Option<String> = db
         .query_row(
@@ -224,8 +226,20 @@ fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
         .optional()
         .map_err(|e| e.to_string())?;
     let items = crate::today::open_threads::list(db, org, &hidden)?;
-    Ok((name, open_items(&items, project.as_deref())))
+    Ok(items
+        .into_iter()
+        .filter(|i| project.is_none() || i.project_id.is_none() || i.project_id == project)
+        .collect())
 }
+
+fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
+    Ok((
+        "open_threads",
+        open_items(&visible_open(db, request)?, None),
+    ))
+}
+
+const REFETCHABLE: [(&str, &str); 1] = [("scripts", "script_list")];
 
 #[derive(Default)]
 struct ContextUpdate {
@@ -257,6 +271,11 @@ impl ContextUpdate {
                 [request.thread],
             )
             .map_err(|e| e.to_string())?;
+            tx.execute(
+                "DELETE FROM thread_compacted WHERE thread=?",
+                [request.thread],
+            )
+            .map_err(|e| e.to_string())?;
         }
         if let Some(through) = self.notice.take() {
             super::model::relay::received(tx, request.thread, through)?;
@@ -279,6 +298,7 @@ fn prepare_update(
     db: &Connection,
     request: &Request,
     resuming: bool,
+    compacted: bool,
 ) -> Result<ContextUpdate, String> {
     let runner = name(request.runner);
     let open = open_threads(db, request)?;
@@ -311,6 +331,14 @@ fn prepare_update(
             continue;
         }
         update.digests.push((*section, digest));
+        let refetch = REFETCHABLE.iter().find(|(name, _)| name == section);
+        if let (true, None, Some((_, tool))) = (compacted && !text.is_empty(), before, refetch) {
+            parts.push(format!(
+                "## {}\nUnchanged since before compaction; read it with {tool} when needed.",
+                label(section)
+            ));
+            continue;
+        }
         let body = if text.is_empty() { "(now empty)" } else { text };
         parts.push(format!("## {}\n{body}", label(section)));
     }
@@ -1066,13 +1094,30 @@ pub(crate) fn run_with_tool(
         (profile_id, resume)
     };
     let accepts_context = !request.agent.message.trim_start().starts_with('/');
-    let mut handoff = if accepts_context {
+    let compacted = accepts_context
+        && resume.is_some()
+        && super::model::history::compacted(&db, request.thread)?;
+    let mut handoff = if compacted {
+        let open = visible_open(&db, request)?;
+        let shown = &open[..open.len().min(OPEN_ITEMS)];
+        Some(super::model::history::checkpoint(
+            &db,
+            request.thread,
+            request.request,
+            shown,
+        )?)
+    } else if accepts_context {
         super::model::history::handoff(&db, request.thread, request.request, resume.is_some())?
     } else {
         None
     };
     let mut update = if accepts_context {
-        prepare_update(&db, request, resume.is_some() && handoff.is_none())?
+        prepare_update(
+            &db,
+            request,
+            resume.is_some() && (compacted || handoff.is_none()),
+            compacted,
+        )?
     } else {
         ContextUpdate::default()
     };
@@ -1249,7 +1294,7 @@ pub(crate) fn run_with_tool(
                 handoff = None;
                 update.digests.clear();
                 update.reset = false;
-                super::model::history::mark(&db, request.thread)?;
+                super::model::history::mark_compacted(&db, request.thread)?;
                 usage = Meter::default();
                 db.execute(
                     "DELETE FROM thread_context_sections WHERE thread=?",
