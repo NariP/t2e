@@ -5,28 +5,57 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-const KEEP_MARKERS: [&str; 18] = [
-    "교훈",
-    "원칙",
-    "규칙",
+const ARROWS: [&str; 2] = ["→", "=>"];
+const RULE_MARKERS: [&str; 16] = [
     "금지",
-    "하지 말",
+    "지 말",
     "말 것",
-    "말기",
     "않는다",
-    "안 한다",
     "항상",
     "반드시",
     "절대",
-    "선호",
+    "제한",
+    "규칙",
+    "원칙",
+    "교훈",
     "주의",
-    "피드백",
-    "싫어",
-    "원한다",
-    "기본값",
+    "안 한다",
+    "않기",
+    "무조건",
+    "다음부터",
 ];
-const KEEP_WORDS: [&str; 6] = ["never", "always", "must", "lesson", "lessons", "rule"];
-const KEEP_PHRASES: [&str; 2] = ["do not", "don't"];
+const TEMPLATE_MARKERS: [&str; 5] = ["형식", "템플릿", "예시", "양식", "서식"];
+const SOFT_MARKERS: [&str; 6] = ["말기", "선호", "피드백", "싫어", "원한다", "기본값"];
+const RULE_WORDS: [&str; 10] = [
+    "never", "always", "must", "lesson", "lessons", "rule", "rules", "template", "example",
+    "format",
+];
+const RULE_PHRASES: [&str; 2] = ["do not", "don't"];
+const COMPLETION_MARKERS: [&str; 12] = [
+    "완료",
+    "머지됨",
+    "배포됨",
+    "반영됨",
+    "끝남",
+    "진행 중",
+    "진행중",
+    "대기 중",
+    "대기중",
+    "보류",
+    "in progress",
+    "blocked",
+];
+const COMPLETION_WORDS: [&str; 5] = ["done", "merged", "shipped", "deployed", "blocked"];
+const BRANCH_PREFIXES: [&str; 8] = [
+    "feat/",
+    "feature/",
+    "fix/",
+    "bugfix/",
+    "hotfix/",
+    "refactor/",
+    "chore/",
+    "release/",
+];
 const LEADING: usize = 20;
 const STRONG_MARKERS: [&str; 10] = [
     "완료",
@@ -194,19 +223,24 @@ fn has_any(text: &str, markers: &[&str]) -> Option<String> {
         .map(|m| (*m).to_owned())
 }
 
-fn keep_marker(text: &str) -> Option<(String, bool)> {
+fn rule_marker(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
-    let lead: String = lower.chars().take(LEADING).collect();
-    let found = has_any(text, &KEEP_MARKERS)
-        .or_else(|| has_any(&lower, &KEEP_PHRASES))
+    has_any(text, &RULE_MARKERS)
+        .or_else(|| has_any(text, &TEMPLATE_MARKERS))
+        .or_else(|| has_any(&lower, &RULE_PHRASES))
         .or_else(|| {
             let words = ascii_words(text);
-            KEEP_WORDS
+            RULE_WORDS
                 .iter()
                 .find(|w| words.iter().any(|x| x == *w))
                 .map(|w| (*w).to_owned())
-        })?;
-    let leading = lead.contains(&found.to_lowercase());
+        })
+}
+
+fn soft_marker(text: &str) -> Option<(String, bool)> {
+    let found = has_any(text, &SOFT_MARKERS)?;
+    let lead: String = text.chars().take(LEADING).collect();
+    let leading = lead.contains(&found);
     Some((found, leading))
 }
 
@@ -216,19 +250,170 @@ fn strong_status(text: &str) -> bool {
         || STATUS_WORDS.iter().any(|w| words.iter().any(|x| x == w))
 }
 
+fn completion(text: &str) -> bool {
+    let words = ascii_words(text);
+    has_any(&text.to_lowercase(), &COMPLETION_MARKERS).is_some()
+        || COMPLETION_WORDS
+            .iter()
+            .any(|w| words.iter().any(|x| x == w))
+}
+
+fn any_status(text: &str) -> bool {
+    strong_status(text) || completion(text) || has_any(text, &WEAK_MARKERS).is_some()
+}
+
+fn dated(text: &str) -> bool {
+    iso_date(text).is_some() || month_day(text).is_some()
+}
+
+fn label_instruction(text: &str) -> bool {
+    let Some((label, rest)) = text.split_once(": ") else {
+        return false;
+    };
+    let label = label.trim();
+    let size = label.chars().count();
+    let lower = label.to_lowercase();
+    let is_named = (1..=20).contains(&size) && label.chars().any(char::is_alphabetic);
+    let is_plain_label = !dated(label) && !version(label) && !task_id(label) && !ticket(label);
+    let is_status_label = STATUS_STARTS.iter().any(|p| lower.starts_with(p));
+    is_named && is_plain_label && !is_status_label && !rest.trim().is_empty() && !any_status(text)
+}
+
+fn numbered_step(text: &str) -> bool {
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    let after: String = text.chars().skip(digits).take(2).collect();
+    let numbered = (1..=2).contains(&digits) && (after == ". " || after == ") ");
+    let circled = text
+        .chars()
+        .next()
+        .is_some_and(|c| ('①'..='⑳').contains(&c));
+    let step = text
+        .to_lowercase()
+        .strip_prefix("step ")
+        .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+    numbered || circled || step
+}
+
+fn tokens(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace().map(|t| {
+        t.trim_matches(|c: char| {
+            matches!(
+                c,
+                ',' | '.' | ';' | ':' | '(' | ')' | '[' | ']' | '"' | '\'' | '`' | '“' | '”'
+            )
+        })
+    })
+}
+
+fn ticket(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .any(|w| {
+            let Some((head, number)) = w.split_once('-') else {
+                return false;
+            };
+            (2..=10).contains(&head.len())
+                && head.starts_with(|c: char| c.is_ascii_uppercase())
+                && head
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                && !number.is_empty()
+                && number.chars().all(|c| c.is_ascii_digit())
+        })
+}
+
+fn branch(text: &str) -> bool {
+    tokens(text).any(|t| {
+        BRANCH_PREFIXES
+            .iter()
+            .any(|p| t.starts_with(p) && t.len() > p.len())
+    })
+}
+
+fn path(text: &str) -> bool {
+    tokens(text).any(|t| {
+        let Some((_, last)) = t.rsplit_once('/') else {
+            return false;
+        };
+        let Some((stem, ext)) = last.rsplit_once('.') else {
+            return false;
+        };
+        !t.contains("://")
+            && !stem.is_empty()
+            && (1..=5).contains(&ext.len())
+            && ext.chars().all(|c| c.is_ascii_alphanumeric())
+            && ext.chars().any(|c| c.is_ascii_alphabetic())
+    })
+}
+
+fn quoted(text: &str) -> bool {
+    [
+        ('"', '"'),
+        ('“', '”'),
+        ('「', '」'),
+        ('『', '』'),
+        ('`', '`'),
+    ]
+    .iter()
+    .any(|(open, close)| {
+        text.split_once(*open)
+            .and_then(|(_, rest)| rest.split_once(*close))
+            .is_some_and(|(inside, _)| inside.trim().chars().count() >= 2)
+    })
+}
+
+fn concrete(text: &str) -> Option<&'static str> {
+    let found = [
+        (version(text), "version"),
+        (task_id(text), "task, commit or PR id"),
+        (ticket(text), "ticket id"),
+        (branch(text), "branch"),
+        (path(text), "file path"),
+        (quoted(text), "quoted title"),
+    ];
+    found.iter().find(|(on, _)| *on).map(|(_, n)| *n)
+}
+
+fn logged_change(text: &str, dated_heading: bool) -> bool {
+    let has_date = dated(text) || dated_heading;
+    has_date && (version(text) || task_id(text) || strong_status(text))
+}
+
+pub(crate) fn rule_reason(text: &str, dated_heading: bool) -> Option<String> {
+    if let Some(word) = rule_marker(text) {
+        return Some(format!("rule or lesson marker \"{word}\""));
+    }
+    if let Some(arrow) = has_any(text, &ARROWS) {
+        if !logged_change(text, dated_heading) {
+            return Some(format!("rule marker \"{arrow}\""));
+        }
+    }
+    if label_instruction(text) {
+        return Some("rule: label and instruction without a status word".into());
+    }
+    if dated_heading && numbered_step(text) {
+        return Some("rule: numbered step under a dated heading".into());
+    }
+    match soft_marker(text) {
+        Some((word, true)) => Some(format!("rule or lesson marker \"{word}\"")),
+        _ => None,
+    }
+}
+
 pub(crate) fn classify(line: &str, dated_heading: bool) -> (bool, String) {
     let text = bare(line);
-    let marker = keep_marker(text);
-    if let Some((word, true)) = &marker {
-        return (false, format!("rule or lesson marker \"{word}\""));
+    if let Some(reason) = rule_reason(text, dated_heading) {
+        return (false, reason);
     }
+    let marker = soft_marker(text);
     let lower = text.to_lowercase();
     if STATUS_STARTS.iter().any(|p| lower.starts_with(p)) {
         return (true, "status line".into());
     }
-    let date = iso_date(text).is_some() || month_day(text).is_some();
+    let date = dated(text);
     let strong = strong_status(text);
     let weak = has_any(text, &WEAK_MARKERS).is_some();
+    let object = concrete(text);
+    let finished = completion(text) && object.is_some();
     let signals = [
         (date, "date"),
         (!date && dated_heading && strong, "date in heading"),
@@ -237,10 +422,10 @@ pub(crate) fn classify(line: &str, dated_heading: bool) -> (bool, String) {
         (strong, "status word"),
         (weak && !strong, "check or decision word"),
     ];
-    let found: Vec<&str> = signals
+    let mut found: Vec<String> = signals
         .iter()
         .filter(|(on, _)| *on)
-        .map(|(_, n)| *n)
+        .map(|(_, n)| (*n).to_owned())
         .collect();
     let [_, heading_date, ver, id, _, _] = signals.map(|(on, _)| on);
     let log = match &marker {
@@ -250,8 +435,13 @@ pub(crate) fn classify(line: &str, dated_heading: bool) -> (bool, String) {
                 || (weak && (date || id))
                 || (id && (date || ver))
                 || (date && ver)
+                || finished
         }
     };
+    if let (true, Some(what)) = (finished, object) {
+        found.push(format!("status word with {what}"));
+        found.dedup();
+    }
     let reason = match (log, &marker, found.is_empty()) {
         (true, Some((word, _)), _) => {
             format!("{} outweigh the later \"{word}\"", found.join(" + "))
@@ -354,10 +544,10 @@ pub(crate) fn plan(bot: &str, memory: &Memory, today: NaiveDate) -> Plan {
     }
     let mut rows: Vec<Row> = vec![];
     let mut titles: Vec<Option<String>> = vec![None];
-    let mut dated = false;
+    let mut dated_block = false;
     for line in &memory.other {
         if let Some(title) = heading(line) {
-            dated = iso_date(&title).is_some() || month_day(&title).is_some();
+            dated_block = dated(&title) && rule_marker(&title).is_none();
             titles.push(Some(title));
             rows.push(Row {
                 line: line.clone(),
@@ -368,7 +558,7 @@ pub(crate) fn plan(bot: &str, memory: &Memory, today: NaiveDate) -> Plan {
             });
             continue;
         }
-        let (log, reason) = classify(line, dated);
+        let (log, reason) = classify(line, dated_block);
         rows.push(Row {
             line: line.clone(),
             block: titles.len() - 1,
@@ -551,6 +741,7 @@ fn move_lines(db: &Connection, org: &str, bot: &str, today: NaiveDate, now: i64)
     Ok(json!({
         "bot": bot,
         "moved": plan.moved.len(),
+        "kept": plan.keep.len(),
         "entries": plan.entries.len(),
         "beforeChars": before.line_chars(),
         "afterChars": plan.after.line_chars(),
@@ -577,6 +768,46 @@ pub(crate) fn apply(
             Err(e)
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn apply_profile(path: &std::path::Path, today: NaiveDate, now: i64) -> Result<Value> {
+    let db = Connection::open(path).map_err(err)?;
+    db.busy_timeout(std::time::Duration::from_secs(30))
+        .map_err(err)?;
+    crate::workspace::model::configure_connection(&db)?;
+    db.execute_batch(memory::SCHEMA).map_err(err)?;
+    db.execute_batch(log::SCHEMA).map_err(err)?;
+    let mut stmt = db
+        .prepare("SELECT id,org FROM spaces WHERE kind='bot' AND connected=1 ORDER BY org,id")
+        .map_err(err)?;
+    let chosen = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut done = vec![];
+    for (bot, org) in chosen {
+        db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+        match apply(&db, &org, &bot, today, now) {
+            Ok(result) => {
+                db.execute_batch("COMMIT").map_err(err)?;
+                done.push(json!({
+                    "bot": bot,
+                    "moved": result["moved"],
+                    "kept": result["kept"],
+                    "beforeChars": result["beforeChars"],
+                    "afterChars": result["afterChars"],
+                    "entries": result["entries"],
+                }));
+            }
+            Err(e) => {
+                db.execute_batch("ROLLBACK").map_err(err)?;
+                return Err(format!("{bot}: {e}"));
+            }
+        }
+    }
+    Ok(Value::Array(done))
 }
 
 #[cfg(test)]
