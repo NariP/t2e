@@ -252,9 +252,14 @@ pub fn session(
     group: (&str, &str),
     timeout: Duration,
 ) -> Result<Session> {
-    session_with(root, organization, profile, group, timeout, |selected| {
-        open::launch_profile(selected, &[])
-    })
+    session_with(
+        root,
+        organization,
+        profile,
+        group,
+        timeout,
+        open::wake_profile,
+    )
 }
 
 pub fn session_with(
@@ -263,7 +268,7 @@ pub fn session_with(
     profile: Option<&str>,
     (sid, title): (&str, &str),
     timeout: Duration,
-    wake: impl FnOnce(&str) -> Result<()>,
+    wake: impl FnOnce(&str, &str) -> Result<()>,
 ) -> Result<Session> {
     let (digest, selected) = links::destination(root, organization, profile)?;
     let key = (root.to_owned(), digest);
@@ -283,7 +288,7 @@ pub fn session_with(
             return Err(OUTDATED.into());
         }
         if let Some(start) = wake.take() {
-            start(&selected)?;
+            start(&selected, &open::wake_mark(&key)?)?;
         }
         if Instant::now() >= deadline {
             return Err(

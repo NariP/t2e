@@ -288,6 +288,136 @@ test("an active paired extension opens only the requested ordinary tab and ackno
   );
 });
 
+const wakeNumber = "a1".repeat(16);
+const wakeUrl = (number) =>
+  `data:text/html,%3Ctitle%3ET2E%20Browser%3C%2Ftitle%3E#t2e-wake-${number}`;
+function wakeBrowser(rows) {
+  const removed = [];
+  const api = {
+    tabs: {
+      query: async () => rows.map((row) => ({ ...row })),
+      get: async (id) => {
+        const row = rows.find((tab) => tab.id === id);
+        if (!row) throw Error("No tab");
+        return { ...row };
+      },
+      remove: async (id) => {
+        removed.push(id);
+        rows.splice(
+          rows.findIndex((tab) => tab.id === id),
+          1,
+        );
+      },
+    },
+  };
+  return { api, removed };
+}
+
+test("F07-06 only the reported wake tab is closed and never as the last tab of its window", async () => {
+  const { createWakeTabs } = await import("../../integrations/chrome-extension/wake-tabs.mjs");
+  const other = "b2".repeat(16);
+  const rows = [
+    { id: 1, windowId: 1, url: "https://example.invalid/mine" },
+    { id: 2, windowId: 1, url: wakeUrl(wakeNumber) },
+    { id: 3, windowId: 1, url: wakeUrl("c3".repeat(16)) },
+    { id: 4, windowId: 2, url: "", pendingUrl: wakeUrl(other) },
+    { id: 5, windowId: 1, url: wakeUrl("d4".repeat(16)), pendingUrl: "https://example.invalid/" },
+    { id: 6, windowId: 3, url: "chrome://newtab/" },
+  ];
+  const { api, removed } = wakeBrowser(rows);
+  let clock = 1000;
+  const wake = createWakeTabs(api, () => clock);
+  await wake.expect([wakeNumber, other, "d4".repeat(16), "not-a-number"]);
+  assert.deepEqual(removed, [2]);
+  rows.push({ id: 7, windowId: 2, url: "https://example.invalid/task" });
+  await wake.changed();
+  assert.deepEqual(removed, [2, 4]);
+  assert.deepEqual(
+    rows.map((tab) => tab.id),
+    [1, 3, 5, 6, 7],
+  );
+  await wake.expect(["e5".repeat(16)]);
+  rows.push({ id: 8, windowId: 3, url: wakeUrl("e5".repeat(16)) });
+  clock += 61_000;
+  await wake.changed();
+  assert.deepEqual(removed, [2, 4]);
+});
+
+test("F07-06 a wake tab reconnects a dropped extension at once and the host's number closes it", async (t) => {
+  const listeners = {};
+  const event = (name) => ({
+    addListener(f) {
+      listeners[name] = f;
+    },
+  });
+  const ports = [];
+  const rows = [
+    { id: 1, windowId: 1, url: "https://example.invalid/mine" },
+    { id: 2, windowId: 1, url: wakeUrl(wakeNumber) },
+  ];
+  const { api, removed } = wakeBrowser(rows);
+  const quiet = { addListener() {} };
+  globalThis.chrome = {
+    contextMenus: { onClicked: quiet, create() {} },
+    runtime: {
+      connectNative() {
+        const port = {
+          sent: [],
+          onMessage: {
+            addListener(f) {
+              port.receive = f;
+            },
+          },
+          onDisconnect: {
+            addListener(f) {
+              port.drop = f;
+            },
+          },
+          postMessage: (message) => port.sent.push(message),
+          disconnect() {},
+        };
+        ports.push(port);
+        return port;
+      },
+      onStartup: quiet,
+      onInstalled: quiet,
+    },
+    alarms: { clear: async () => {}, onAlarm: quiet, create: async () => {} },
+    storage: {
+      local: { get: async () => ({ token: "sample", paused: false }), set: async () => {} },
+      session: { get: async () => ({}), set: async () => {} },
+      onChanged: quiet,
+    },
+    tabs: {
+      ...api.tabs,
+      onRemoved: quiet,
+      onCreated: event("created"),
+      onUpdated: event("updated"),
+      onAttached: event("attached"),
+    },
+    tabGroups: {},
+    debugger: { onEvent: quiet, onDetach: quiet },
+  };
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "chrome");
+  });
+  await import("../../integrations/chrome-extension/background.mjs?wake");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(ports.length, 1);
+  ports[0].drop();
+  listeners.created({ id: 9, windowId: 1, url: "https://example.invalid/other" });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(ports.length, 1);
+  listeners.created({ id: 2, windowId: 1, url: "", pendingUrl: wakeUrl(wakeNumber) });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(ports.length, 2);
+  assert.equal(ports[1].sent[0].action, "listenOpen");
+  assert.deepEqual(removed, []);
+  ports[1].receive({ ok: true, listening: true, control: 1, wake: [wakeNumber] });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(removed, [2]);
+});
+
 test("desktop revocation lets go of every tab, closes the extension channel and suppresses reconnect alarms", async (t) => {
   const target = { token: "old", paused: false };
   let onMessage;
@@ -326,7 +456,14 @@ test("desktop revocation lets go of every tab, closes the extension channel and 
       session: { get: async () => ({}), set: async () => {} },
       onChanged: event,
     },
-    tabs: { onRemoved: event, get: async () => tab, query: async () => [tab] },
+    tabs: {
+      onRemoved: event,
+      onCreated: event,
+      onUpdated: event,
+      onAttached: event,
+      get: async () => tab,
+      query: async () => [tab],
+    },
     tabGroups: {},
     debugger: {
       onEvent: event,
