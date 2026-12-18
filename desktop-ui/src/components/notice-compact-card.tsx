@@ -24,10 +24,10 @@ export function NoticeCompactCard({
   const location = noticeLocation(n, context?.location, context?.kind);
   return (
     <article
-      className={`notice-chat-card is-compact${n.read ? " is-read" : ""}`}
+      className={`notice-chat-card is-compact m-0! rounded-none! border-0! bg-transparent! px-2.5! pt-[7px]! pb-2! shadow-none!${n.read ? " is-read" : ""}`}
       aria-label={`${noticeServiceLabel(n.service)} 알림`}
     >
-      <header className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+      <header className="mb-px! flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
         <div className="notice-compact-meta flex min-w-0 flex-[1_1_14rem] items-center gap-1.5">
           <NoticeService service={n.service} label={noticeServiceLabel(n.service)} />
           {!calendar && (
@@ -35,7 +35,9 @@ export function NoticeCompactCard({
               {context?.sender || "보낸 사람 확인 안 됨"}
             </strong>
           )}
-          {location && <span className="notice-location min-w-0 truncate">{location}</span>}
+          {location && (
+            <span className="notice-location m-0! min-w-0 truncate text-xs!">{location}</span>
+          )}
           <span aria-hidden="true">·</span>
           <time className="notice-chat-time shrink-0" dateTime={time.dateTime} title={time.title}>
             {time.label}
@@ -57,7 +59,7 @@ export function NoticeCompactCard({
           }
         />
       </header>
-      <p className="notice-compact-text m-0 line-clamp-2 text-[13px] leading-[19px] text-muted-foreground">
+      <p className="notice-compact-text m-0 line-clamp-2 text-[13px] leading-[19px] text-muted-foreground [&>*]:mr-1.5! [&>*]:inline! [&>*]:whitespace-normal!">
         {!calendar && <span className="notice-relation">{relation}</span>}
         {badge && (
           <StatusBadge tone={badge.tone}>
@@ -67,11 +69,18 @@ export function NoticeCompactCard({
         {n.classification?.learned && (
           <span className="notice-learned">{n.classification.learned}</span>
         )}
-        {title && <strong>{title}</strong>}
-        {body && <span className="notice-chat-body">{body}</span>}
+        {title && <strong className="font-semibold! text-foreground!">{title}</strong>}
+        {body && (
+          <span className="notice-chat-body [font-size:inherit]! [line-height:inherit]!">
+            {body}
+          </span>
+        )}
       </p>
       {summaryState === "ready" && (
-        <p className="notice-summary-action" title="AI 요약 · 원문 확인 가능">
+        <p
+          className="notice-summary-action mx-0! mt-px! mb-0! flex! flex-row! items-baseline! gap-1.5! text-xs! leading-[18px]!"
+          title="AI 요약 · 원문 확인 가능"
+        >
           <strong>내가 할 일</strong>
           <span className="min-w-0 truncate">{action || "명시된 요청 없음"}</span>
           <small className="notice-summary-label">AI 요약</small>

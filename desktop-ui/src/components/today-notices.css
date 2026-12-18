@@ -192,19 +192,8 @@
     font-size: 9px;
   }
 }
-.notice-chat-card.is-compact {
-  margin: 0;
-  padding: 7px 10px 8px;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-}
 .notice-chat-card.is-compact + .is-compact {
   border-top: 1px solid var(--border);
-}
-.notice-chat-card.is-compact header {
-  margin-bottom: 1px;
 }
 .is-compact :is(.notice-brand, .notice-brand img) {
   width: 16px;
@@ -218,30 +207,4 @@
 .is-compact .notice-service {
   font-weight: 500;
   color: var(--muted-foreground);
-}
-.is-compact .notice-location {
-  margin: 0;
-  font-size: 12px;
-}
-.notice-compact-text > * {
-  display: inline;
-  margin-right: 6px;
-  white-space: normal;
-}
-.notice-compact-text > .notice-chat-body {
-  font-size: inherit;
-  line-height: inherit;
-}
-.notice-compact-text > strong {
-  font-weight: 600;
-  color: var(--foreground);
-}
-.is-compact .notice-summary-action {
-  display: flex;
-  flex-direction: row;
-  align-items: baseline;
-  gap: 6px;
-  margin: 1px 0 0;
-  font-size: 12px;
-  line-height: 18px;
 }
