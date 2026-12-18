@@ -120,3 +120,25 @@ test("what a command sends stays visible while only secret query values are mask
   assert.match(shown, /-d @report\.txt/);
   assert.doesNotMatch(shown, /private123/);
 });
+
+test("without its own description an approval shows the agent's latest progress as what it is doing", () => {
+  const latest = `${"앞선 이야기. ".repeat(60)}브랜치 상태를 확인해서 어느 작업이 남았는지 보겠습니다. token=abc123`;
+  const shown = presentApproval(
+    "commandExecution",
+    { command: "git status --short" },
+    { cwd: "/work", summary: latest },
+  );
+  assert.ok(shown.description.endsWith("token=[가림]"), shown.description);
+  assert.ok(shown.description.includes("브랜치 상태를 확인해서"));
+  assert.ok(shown.description.length <= 300);
+  const own = presentApproval(
+    "Bash",
+    { command: "ls", description: "목록 보기" },
+    { cwd: "/work", summary: latest },
+  );
+  assert.equal(own.description, "목록 보기");
+  assert.equal(
+    presentApproval("commandExecution", { command: "ls" }, { cwd: "/work" }).description,
+    undefined,
+  );
+});

@@ -206,7 +206,7 @@ test("a stored approval shows the real target and reason before revealing unesca
   assert.equal(card.querySelector("strong").textContent, presentation.title);
   assert.ok(card.textContent.includes("actual.test"));
   assert.ok(card.textContent.includes(presentation.reason));
-  assert.ok(card.textContent.includes("에이전트 설명"));
+  assert.ok(card.textContent.includes("하는 일"));
   const detail = card.querySelector("details");
   assert.equal(detail.open, false);
   assert.match(detail.querySelector("summary").textContent, /실행할 코드 2줄/);

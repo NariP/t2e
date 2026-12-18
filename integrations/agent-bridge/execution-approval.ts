@@ -8,6 +8,7 @@ export async function executionApproval(
   method?: string,
   params?: unknown,
   title = "",
+  summary = "",
 ): Promise<"accept" | "decline"> {
   if (config.readOnly || config.botChat) return "decline";
   if (config.permissionMode === "bypass") return "accept";
@@ -28,7 +29,7 @@ export async function executionApproval(
     }
     if (tool === "fileChange" && !input.paths && source.changes)
       input.paths = Object.keys(source.changes);
-    return presentApproval(tool, input, { reason, cwd: config.cwd });
+    return presentApproval(tool, input, { reason, cwd: config.cwd, summary });
   };
   if (config.permissionMode === "guarded") {
     const risk = classifyCodexRequest(method || "", params || {}, config.cwd, {

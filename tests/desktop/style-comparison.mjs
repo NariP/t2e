@@ -42,7 +42,32 @@ const sessions = ["first", "second", "chat", "today"].map((id, i) => ({
   provider: PROVIDERS[0],
   status: "idle",
   updatedAt: stamp,
-  approvals: [],
+  approvals:
+    id === "first"
+      ? [
+          {
+            id: "git",
+            kind: "gitConnection",
+            title: "GitHub 연결",
+            org,
+            repository:
+              "/fixture/demo/a-very-long-repository-folder-name-that-keeps-going-without-any-space-to-break-the-line/nested",
+          },
+          {
+            id: "command",
+            kind: "approval",
+            title: "터미널 명령 실행",
+            presentation: {
+              title: "터미널 명령 실행",
+              reason: "실행 전에 승인을 받도록 설정돼 있어요.",
+              targets: [{ label: "작업 폴더", value: "/fixture/demo" }],
+              blocks: [{ kind: "command", label: "실행할 명령", body: "git status --short" }],
+              expanded: false,
+              unverified: false,
+            },
+          },
+        ]
+      : [],
   activities: [],
   settingsHistory: [],
   archived: false,

@@ -43,10 +43,10 @@
   z-index: 2;
   margin: 0;
 }
-.work-transcript > .approval-card,
-.work-transcript > .workspace-error,
-.work-transcript > .error-line,
+.work-transcript > :is(.approval-card, .tool-card, .login-code-card, .workspace-error, .error-line),
 .work-transcript .bot-task-approvals {
+  box-sizing: border-box;
   max-width: 780px;
   margin-inline: auto;
+  overflow-wrap: anywhere;
 }

@@ -3,7 +3,12 @@ import type { AppRequest } from "./types.ts";
 import type { ApprovalBlock, ApprovalPresentation } from "./approval-shape.ts";
 
 type Fields = Record<string, unknown>;
-type Context = { reason?: string; cwd?: string; tab?: { host: string; title: string } };
+type Context = {
+  reason?: string;
+  cwd?: string;
+  summary?: string;
+  tab?: { host: string; title: string };
+};
 const fields = (v: unknown): Fields =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Fields) : {};
 const text = (v: unknown) => (typeof v === "string" ? v : "");
@@ -23,6 +28,11 @@ function safeText(value: string) {
       "$1[가림]",
     )
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, hidden);
+}
+
+function latest(value: string) {
+  const clean = value.replace(/\s+/g, " ").trim();
+  return clean.length > 300 ? clean.slice(clean.length - 299).trimStart() : clean;
 }
 
 async function currentTab(
@@ -87,7 +97,10 @@ export function presentApproval(
   const targets: ApprovalPresentation["targets"] = [];
   const blocks: ApprovalBlock[] = [];
   const description = safeText(
-    text(values.reason) || text(values.description) || text(values.justification),
+    text(values.reason) ||
+      text(values.description) ||
+      text(values.justification) ||
+      latest(context.summary ?? ""),
   );
   if (context.tab) {
     targets.push({ label: "사이트", value: context.tab.host });
