@@ -27,7 +27,13 @@ test("bot chat keeps task approvals in the dock and mounts the task button just 
 });
 
 test("the floating task board uses the popover surface and bounded scrolling", async (t) => {
-  const browser = await chromium.launch({ args: ["--disable-background-networking"] });
+  const browser = await chromium.launch({
+    args: [
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    ],
+  });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1000, height: 1000 } });
   await page.setContent(`<div class="bot-tasks-bar"></div><form class="work-compose"></form>

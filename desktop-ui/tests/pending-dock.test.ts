@@ -140,7 +140,13 @@ function bundle() {
 }
 
 async function open(t: TestContext) {
-  const browser = await chromium.launch({ args: ["--disable-background-networking"] });
+  const browser = await chromium.launch({
+    args: [
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    ],
+  });
   t.after(() => browser.close());
   const page = await browser.newPage({
     viewport: { width: 1000, height: 800 },

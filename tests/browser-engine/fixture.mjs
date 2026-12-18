@@ -40,13 +40,25 @@ export async function debugEndpoint(dir) {
   throw new Error("Chrome for Testing did not write a debugging endpoint within five seconds");
 }
 
+export const OFFLINE_BROWSER_ARGS = [
+  "--disable-background-networking",
+  "--disable-component-update",
+  "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+];
+
+const loopback = (url) => ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+
 export async function openFixture() {
   const dir = mkdtempSync(join(tmpdir(), "browser-engine-test-"));
   const context = await playwright.chromium.launchPersistentContext(dir, {
     executablePath: CHROME,
     headless: true,
-    args: ["--remote-debugging-port=0"],
+    args: ["--remote-debugging-port=0", ...OFFLINE_BROWSER_ARGS],
   });
+  await context.route(
+    (url) => /^(?:https?|wss?):$/u.test(url.protocol) && !loopback(url),
+    (route) => route.abort("internetdisconnected"),
+  );
   const [port, path] = await debugEndpoint(dir).catch(async (error) => {
     try {
       await context.close();
