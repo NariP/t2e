@@ -36,6 +36,7 @@ import { type SyncResponse, createWorkspaceSync } from "@/lib/workspace-sync";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { BotNextApproval } from "./bot-next-approval";
+import { BotTaskApprovals } from "./bot-task-approvals";
 import { BotsPanel } from "./bots-panel";
 import { LoginCodeCard, LoginCodeStatus } from "./chat-blocks/login-code";
 import { WorkflowList } from "./chat-blocks/workflow-list";
@@ -905,6 +906,50 @@ export default function RemoteApp() {
               )}
             </div>
           }
+          dock={
+            <>
+              <LoginCodeStatus status={session?.loginCodeStatus} />
+              {botChat && session && (
+                <BotTaskApprovals sessionId={session.id} canExecute={identity.execute} />
+              )}
+              {session?.approvals.map((a) => {
+                const disabled = busy || !identity.execute;
+                const answer = (allow: boolean, answers: Record<string, string>) =>
+                  act(() =>
+                    call("answer_work", {
+                      sessionId: session.id,
+                      approvalId: a.id,
+                      allow,
+                      answers,
+                    }),
+                  );
+                if (a.kind === "gitConnection")
+                  return (
+                    <article className="tool-card" key={a.id}>
+                      <h3>{a.title}</h3>
+                      <p>{a.details}</p>
+                      <p>GitHub 연결은 Mac에서 진행해 주세요.</p>
+                    </article>
+                  );
+                if (a.kind === "loginCode")
+                  return (
+                    <LoginCodeCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />
+                  );
+                return (
+                  <PhoneApprovalCard
+                    key={a.id}
+                    approval={a}
+                    disabled={disabled}
+                    answers={approvalAnswers[a.id] || {}}
+                    answer={answer}
+                    onChange={(key, value) =>
+                      setApprovalAnswers((v) => ({ ...v, [a.id]: { ...v[a.id], [key]: value } }))
+                    }
+                  />
+                );
+              })}
+            </>
+          }
           canExecute={identity.execute}
           key={`${projectId}:${sessionId}`}
           outgoingId={outgoing?.clientMessageId}
@@ -949,38 +994,6 @@ export default function RemoteApp() {
           {session?.error && (
             <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
           )}
-          <LoginCodeStatus status={session?.loginCodeStatus} />
-          {session?.approvals.map((a) => {
-            const disabled = busy || !identity.execute;
-            const answer = (allow: boolean, answers: Record<string, string>) =>
-              act(() =>
-                call("answer_work", { sessionId: session.id, approvalId: a.id, allow, answers }),
-              );
-            if (a.kind === "gitConnection")
-              return (
-                <article className="tool-card" key={a.id}>
-                  <h3>{a.title}</h3>
-                  <p>{a.details}</p>
-                  <p>GitHub 연결은 Mac에서 진행해 주세요.</p>
-                </article>
-              );
-            if (a.kind === "loginCode")
-              return (
-                <LoginCodeCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />
-              );
-            return (
-              <PhoneApprovalCard
-                key={a.id}
-                approval={a}
-                disabled={disabled}
-                answers={approvalAnswers[a.id] || {}}
-                answer={answer}
-                onChange={(key, value) =>
-                  setApprovalAnswers((v) => ({ ...v, [a.id]: { ...v[a.id], [key]: value } }))
-                }
-              />
-            );
-          })}
         </RemoteTranscript>
         <Dialog open={workflowOpen} onOpenChange={setWorkflowOpen}>
           <DialogContent className="max-h-[90dvh] overflow-y-auto">

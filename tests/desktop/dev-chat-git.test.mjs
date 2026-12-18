@@ -74,6 +74,8 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
 
   await ui.send("마지막 커밋 메시지 고쳐줘");
   const firstCard = await approval(view, "Git · amend");
+  assert.ok(firstCard.closest(".pending-dock"), "pending card waits above the composer");
+  assert.ok(!firstCard.closest(".work-transcript"), "pending card stays out of the transcript");
   assert.equal(firstCard.querySelector("strong").textContent, "Git · amend");
   assert.equal(firstCard.querySelector(".status-badge").textContent, "수정");
   assert.match(firstCard.querySelector("pre").textContent, /"operation": "amend"/);
