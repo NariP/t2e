@@ -18,7 +18,7 @@
     "lint": "biome check . && pnpm lint:architecture",
     "eval:live": "node scripts/eval-live.mjs",
     "eval:bots": "node --import ./tests/fixtures/network-guard.mjs --test tests/onboarding/bot-eval.test.mjs",
-    "typecheck": "tsc --noEmit && tsc -p desktop-ui/tsconfig.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p desktop-ui/tsconfig.json --noEmit && pnpm --filter @t2e/agent-bridge typecheck",
     "test": "node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/browser-engine/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/test.mjs",
     "build": "node scripts/build.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm compiler:report && pnpm test",

@@ -25,7 +25,6 @@ jobs:
         run: node --test tests/factory/architecture.test.mjs tests/factory/spec-gate.test.mjs tests/factory/split-spec.test.mjs tests/factory/verification.test.mjs
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm --filter @t2e/agent-bridge typecheck
       - run: pnpm exec playwright-core install --only-shell chromium
       - run: pnpm test:renderer
   check:

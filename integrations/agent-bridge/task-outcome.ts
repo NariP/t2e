@@ -21,7 +21,7 @@ export function taskOutcome(input: Partial<Record<keyof TaskOutcome | 'action', 
   if (input.basis !== undefined && !text(input.basis, 500)) throw Error('basis names the source in 1 to 500 characters');
   if (input.answer !== undefined && !text(input.answer, 1000)) throw Error('answer needs 1 to 1000 characters');
   if (input.summary !== undefined && !text(input.summary, 1000)) throw Error('Provide a brief outcome summary');
-  const labelled = {...(kind ? {evidenceKind: kind} : {}), ...(input.basis ? {basis: input.basis as string} : {})};
+  const labelled: Pick<TaskOutcome, 'evidenceKind' | 'basis'> = {...(kind ? {evidenceKind: kind as 'direct' | 'inferred'} : {}), ...(input.basis ? {basis: input.basis as string} : {})};
   if (status === 'partial') {
     if (!input.answer) throw Error('partial needs answer: the answer to the brief question');
     if (!evidence.length) throw Error('partial needs evidence');
