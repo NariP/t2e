@@ -55,7 +55,8 @@ export function mediaReference(
   if (value === null) return null;
   if (!value || [...value].some((c) => c.charCodeAt(0) < 0x20)) return null;
   const local = value.startsWith("/") && !value.startsWith("//");
-  const type = mediaKind(local ? value.replace(/[?#]/g, "_") : value) || kind;
+  const named = mediaKind(local ? value.replace(/[?#]/g, "_") : value);
+  const type = local ? named : named || kind;
   if (!type) return null;
   if (local)
     return {

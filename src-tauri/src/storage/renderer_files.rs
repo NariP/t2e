@@ -39,24 +39,27 @@ pub(crate) fn artifacts(root: &Path, project_id: &str, date: &str) -> Result<Vec
     }
     Ok(rows)
 }
-fn conversation_folders(
-    root: &Path,
+pub(crate) fn thread_folders(root: &Path, thread: &str) -> Result<Vec<PathBuf>> {
+    let db = database(root)?;
+    let space: String = db
+        .query_row("SELECT space FROM threads WHERE id=?", [thread], |r| {
+            r.get(0)
+        })
+        .map_err(|_| "대화를 찾을 수 없어요.")?;
+    let mut nothing = PathBuf::new();
+    let mut folders = conversation_folders(root, &space, thread, &mut nothing)?;
+    let home = root.join("agent-home").join(thread);
+    for (_, target) in transfers(&db, &home, &space, thread)? {
+        folders.extend(target.parent().map(Path::to_path_buf));
+    }
+    Ok(folders)
+}
+fn transfers(
+    db: &rusqlite::Connection,
+    home: &Path,
     space: &str,
     thread: &str,
-    requested: &mut PathBuf,
-) -> Result<Vec<PathBuf>> {
-    let db = database(root)?;
-    let source: Option<String> = db
-        .query_row(
-            "SELECT s.path FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.space=? AND s.connected=1",
-            params![thread, space],
-            |r| r.get(0),
-        )
-        .map_err(|_| "대화를 찾을 수 없어요.")?;
-    let running = crate::organizations::project_git::run_directory(&db, thread, source.clone())
-        .ok()
-        .flatten();
-    let home = root.join("agent-home").join(thread);
+) -> Result<Vec<(PathBuf, PathBuf)>> {
     let mut redirected = vec![];
     let mut stmt=db.prepare("SELECT m.entry,p.path FROM project_transfers m JOIN spaces p ON p.id=m.project JOIN spaces s ON s.id=? AND s.org=p.org WHERE m.thread=? AND p.connected=1").map_err(err)?;
     for row in stmt
@@ -79,6 +82,27 @@ fn conversation_folders(
             redirected.push((link, base.join(name)));
         }
     }
+    Ok(redirected)
+}
+fn conversation_folders(
+    root: &Path,
+    space: &str,
+    thread: &str,
+    requested: &mut PathBuf,
+) -> Result<Vec<PathBuf>> {
+    let db = database(root)?;
+    let source: Option<String> = db
+        .query_row(
+            "SELECT s.path FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.space=? AND s.connected=1",
+            params![thread, space],
+            |r| r.get(0),
+        )
+        .map_err(|_| "대화를 찾을 수 없어요.")?;
+    let running = crate::organizations::project_git::run_directory(&db, thread, source.clone())
+        .ok()
+        .flatten();
+    let home = root.join("agent-home").join(thread);
+    let redirected = transfers(&db, &home, space, thread)?;
     for (link, target) in redirected {
         let canonical_parent = link
             .parent()

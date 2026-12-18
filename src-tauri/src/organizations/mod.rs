@@ -1,5 +1,6 @@
 pub mod background;
 pub mod clone;
+mod code_folder;
 pub mod connector;
 pub mod env_import;
 pub mod gh_accounts;

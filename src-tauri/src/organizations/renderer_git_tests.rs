@@ -134,3 +134,219 @@ fn session_status_with_populates_pr_only_when_requested_and_off_base_branch() {
         )
     );
 }
+
+fn plain_profile() -> (tempfile::TempDir, ProfileRoot, PathBuf, String, String) {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let db = database(&root).unwrap();
+    let project = root.join("project");
+    std::fs::create_dir_all(project.join("moved")).unwrap();
+    std::fs::write(project.join("moved/a.txt"), "moved").unwrap();
+    std::fs::write(project.join("page.html"), "<p>project</p>").unwrap();
+    for (id, kind, path) in [
+        ("p", "project", Some(project.to_str().unwrap())),
+        ("b", "bot", None),
+        ("t", "today", None),
+    ] {
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org,path) VALUES(?,?,?,'shared',?)",
+            rusqlite::params![id, kind, id, path],
+        )
+        .unwrap();
+    }
+    let bot = crate::workspace::model::new_thread(&db, "b", "bot").unwrap();
+    let today = crate::workspace::model::new_thread(&db, "t", "today").unwrap();
+    db.execute(
+        "INSERT INTO project_transfers(thread,entry,project) VALUES(?,'moved','p')",
+        [&bot],
+    )
+    .unwrap();
+    let home = root.join("agent-home").join(&bot);
+    std::fs::create_dir_all(home.join("reference")).unwrap();
+    std::fs::write(home.join("reference/index_v2_6.html"), "<h1>v2</h1>").unwrap();
+    for hidden in [".cache/x.txt", "node_modules/m/index.js", "target/out.txt"] {
+        let file = home.join(hidden);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "skip").unwrap();
+    }
+    std::fs::create_dir_all(root.join("private")).unwrap();
+    std::fs::write(root.join("private/secret.txt"), "secret").unwrap();
+    std::os::unix::fs::symlink(root.join("private"), home.join("outside")).unwrap();
+    std::os::unix::fs::symlink(project.join("moved"), home.join("moved")).unwrap();
+    std::os::unix::fs::symlink(&home, home.join("loop")).unwrap();
+    let home = root.join("agent-home").join(&today);
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("note.md"), "today").unwrap();
+    (dir, ProfileRoot(root.clone()), project, bot, today)
+}
+
+#[test]
+fn bot_and_today_conversations_open_their_own_plain_folders_without_git() {
+    let (_dir, root, _project, bot, today) = plain_profile();
+    let home = root.0.join("agent-home").join(&bot);
+    let files = view_for(&root, Some(&bot), Some("b"), "files", &Value::Null).unwrap();
+    assert_eq!(
+        files,
+        json!({"files":["moved/a.txt","outside/secret.txt","reference/index_v2_6.html"],"git":false,"truncated":false})
+    );
+    let page = json!({"path":"reference/index_v2_6.html"});
+    assert_eq!(
+        view_for(&root, Some(&bot), Some("b"), "file", &page).unwrap(),
+        json!({"path":"reference/index_v2_6.html","location":home.join("reference/index_v2_6.html"),"from":null,"before":{"text":""},"after":{"text":"<h1>v2</h1>"}})
+    );
+    for (path, text) in [
+        ("moved/a.txt", "moved"),
+        ("outside/secret.txt", "secret"),
+        ("../../private/secret.txt", "secret"),
+    ] {
+        let read = view_for(&root, Some(&bot), None, "file", &json!({ "path": path })).unwrap();
+        assert_eq!(read["after"], json!({ "text": text }), "{path}");
+    }
+    assert!(view_for(
+        &root,
+        Some(&bot),
+        None,
+        "file",
+        &json!({"path":"loop/missing.txt"})
+    )
+    .is_err());
+    assert_eq!(
+        view_for(&root, Some(&bot), None, "changes", &Value::Null).unwrap(),
+        json!({"base":null,"from":null,"files":[],"git":false})
+    );
+    assert!(view_for(&root, Some(&bot), Some("t"), "files", &Value::Null).is_err());
+    let today_files = view_for(&root, Some(&today), Some("t"), "files", &Value::Null).unwrap();
+    assert_eq!(today_files["files"], json!(["note.md"]));
+}
+
+#[test]
+fn plain_projects_list_files_with_a_cap_and_absolute_paths_open_anywhere() {
+    let (_dir, root, project, bot, today) = plain_profile();
+    let listed = view_for(&root, None, Some("p"), "files", &Value::Null).unwrap();
+    assert_eq!(listed["files"], json!(["moved/a.txt", "page.html"]));
+    assert_eq!(
+        view_for(&root, None, Some("p"), "changes", &Value::Null).unwrap()["git"],
+        json!(false)
+    );
+    let (names, truncated) = super::super::code_folder::listing(&project, 1);
+    assert_eq!((names.len(), truncated), (1, true));
+
+    let elsewhere = tempdir().unwrap();
+    let elsewhere = elsewhere.path().canonicalize().unwrap();
+    let preview = elsewhere.join("preview.html");
+    std::fs::write(&preview, "<b>preview</b>").unwrap();
+    let binary = elsewhere.join("blob.bin");
+    std::fs::write(&binary, [0u8, 1, 2]).unwrap();
+    let large = elsewhere.join("large.txt");
+    std::fs::write(&large, "a".repeat(256 * 1024 + 10)).unwrap();
+    let open = |session: Option<&str>, project: Option<&str>, path: &Path| {
+        view_for(
+            &root,
+            session,
+            project,
+            "file",
+            &json!({"path": path.to_str().unwrap()}),
+        )
+        .unwrap()
+    };
+    for (session, space) in [
+        (Some(bot.as_str()), None),
+        (Some(today.as_str()), None),
+        (None, Some("p")),
+    ] {
+        let opened = open(session, space, &preview);
+        assert_eq!(opened["after"], json!({"text":"<b>preview</b>"}));
+        assert_eq!(opened["location"], json!(preview));
+        assert_eq!(
+            (opened["from"].clone(), opened["before"].clone()),
+            (Value::Null, json!({"text":""}))
+        );
+    }
+    assert_eq!(
+        open(None, Some("p"), &binary)["after"],
+        json!({"skipped":"binary"})
+    );
+    assert_eq!(
+        open(None, Some("p"), &large)["after"],
+        json!({"text":"a".repeat(256 * 1024),"truncated":true})
+    );
+}
+
+#[test]
+fn git_projects_keep_their_git_file_list_and_changes() {
+    let profile = tempdir().unwrap();
+    let repo = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let repo_path = repo.path().canonicalize().unwrap();
+    git(&repo_path, &["init", "-b", "main"]);
+    std::fs::write(repo_path.join("a.txt"), "one\n").unwrap();
+    std::fs::write(repo_path.join(".env.example"), "x\n").unwrap();
+    git(&repo_path, &["add", "."]);
+    git(&repo_path, &["commit", "-m", "initial"]);
+    std::fs::write(repo_path.join("a.txt"), "two\n").unwrap();
+    std::fs::write(outside.path().join("shared.txt"), "shared\n").unwrap();
+    std::os::unix::fs::symlink(outside.path(), repo_path.join("linked")).unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let connected = mutate(
+        &mut db,
+        Mutation::ConnectProject {
+            path: repo_path.to_str().unwrap().to_owned(),
+            org: "org-test".to_owned(),
+        },
+    )
+    .unwrap();
+    let space = connected["id"].as_str().unwrap().to_owned();
+    drop(db);
+    let root = ProfileRoot(profile.path().to_path_buf());
+    let files = view_for(&root, None, Some(&space), "files", &Value::Null).unwrap();
+    assert_eq!(files["files"], json!(["linked", ".env.example", "a.txt"]));
+    assert_eq!(files["git"], json!(true));
+    let changes = view_for(&root, None, Some(&space), "changes", &Value::Null).unwrap();
+    assert_eq!(changes["git"], json!(true));
+    assert_eq!(changes["files"][0]["path"], json!("a.txt"));
+    let file = view_for(&root, None, Some(&space), "file", &json!({"path":"a.txt"})).unwrap();
+    assert_eq!(
+        (file["before"].clone(), file["after"].clone()),
+        (json!({"text":"one\n"}), json!({"text":"two\n"}))
+    );
+    let linked = view_for(
+        &root,
+        None,
+        Some(&space),
+        "file",
+        &json!({"path":"linked/shared.txt","diff":false}),
+    )
+    .unwrap();
+    assert_eq!(linked["after"], json!({"text":"shared\n"}));
+}
+
+#[test]
+fn phones_still_read_only_inside_the_conversation_folders() {
+    let (_dir, root, _project, bot, _today) = plain_profile();
+    let home = root.0.join("agent-home").join(&bot);
+    let read =
+        |path: &str| remote_view_for(&root, Some(&bot), None, "file", &json!({ "path": path }));
+    assert_eq!(
+        read("reference/index_v2_6.html").unwrap()["after"],
+        json!({"text":"<h1>v2</h1>"})
+    );
+    assert_eq!(
+        read("moved/a.txt").unwrap()["after"],
+        json!({"text":"moved"})
+    );
+    let inside = home.join("reference/index_v2_6.html");
+    assert!(read(inside.to_str().unwrap()).is_ok());
+    for path in [
+        "outside/secret.txt",
+        "../../private/secret.txt",
+        "../../workspace.sqlite3",
+    ] {
+        assert_eq!(
+            read(path).unwrap_err(),
+            "Select a file inside the connected project.",
+            "{path}"
+        );
+    }
+    let secret = root.0.join("private/secret.txt");
+    assert!(read(secret.to_str().unwrap()).is_err());
+}
