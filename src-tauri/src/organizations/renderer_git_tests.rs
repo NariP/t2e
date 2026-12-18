@@ -321,7 +321,7 @@ fn git_projects_keep_their_git_file_list_and_changes() {
 }
 
 #[test]
-fn phones_still_read_only_inside_the_conversation_folders() {
+fn phones_read_any_file_like_the_desktop() {
     let (_dir, root, _project, bot, _today) = plain_profile();
     let home = root.0.join("agent-home").join(&bot);
     let read =
@@ -336,17 +336,13 @@ fn phones_still_read_only_inside_the_conversation_folders() {
     );
     let inside = home.join("reference/index_v2_6.html");
     assert!(read(inside.to_str().unwrap()).is_ok());
-    for path in [
-        "outside/secret.txt",
-        "../../private/secret.txt",
-        "../../workspace.sqlite3",
-    ] {
-        assert_eq!(
-            read(path).unwrap_err(),
-            "Select a file inside the connected project.",
-            "{path}"
-        );
-    }
+    assert_eq!(
+        read("outside/secret.txt").unwrap()["after"],
+        json!({"text":"secret"})
+    );
     let secret = root.0.join("private/secret.txt");
-    assert!(read(secret.to_str().unwrap()).is_err());
+    assert_eq!(
+        read(secret.to_str().unwrap()).unwrap()["after"],
+        json!({"text":"secret"})
+    );
 }
