@@ -34,6 +34,7 @@ test("the floating task board uses the popover surface and bounded scrolling", a
     <div class="composer-drawer" style="--popover: #123456">
       <div style="height: 800px">Task</div>
     </div>`);
+  await page.addStyleTag({ content: ":root { --chat-width: 780px; }" });
   for (const name of ["composer-strip.css", "chat-composer.css"]) {
     await page.addStyleTag({ content: component(name) });
   }

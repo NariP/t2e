@@ -71,6 +71,7 @@
   --radius-xl: 16px;
 }
 :root {
+  --chat-width: 780px;
   font-family: "Geist Variable", "Apple SD Gothic Neo", sans-serif;
   --icon-label-gap: 8px;
   --icon-label-gap-compact: 6px;

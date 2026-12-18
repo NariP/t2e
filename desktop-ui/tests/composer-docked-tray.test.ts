@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 
 for (const [name, width, inset] of [
   ["today-briefing", "820px", "18px"],
-  ["bot-tasks", "780px", "16px"],
+  ["bot-tasks", "var(--chat-width)", "16px"],
 ]) {
   const css = readFileSync(
     new URL("../src/components/composer-strip.css", import.meta.url),

@@ -12,13 +12,10 @@
   min-width: 0;
 }
 
-.transcript-meta,
-.project-workspace .reply-thinking,
 .project-workspace .followup-list {
   width: 100%;
-  max-width: 780px;
+  max-width: var(--chat-width);
   margin-inline: auto;
-  box-sizing: border-box;
 }
 .transcript-meta {
   padding: 0 0 8px;
@@ -37,7 +34,7 @@
   flex-direction: column;
   align-items: flex-end;
   max-width: min(85%, 680px);
-  margin: 8px max(0px, calc((100% - 780px) / 2)) 20px auto;
+  margin: 8px 0 20px auto;
   padding: 0;
   background: transparent;
 }
@@ -96,24 +93,12 @@
 .inquiry-progress-row.is-cancelled {
   color: var(--muted-foreground);
 }
-.project-workspace .inquiry-progress {
-  width: 100%;
-  max-width: 780px;
-  margin-inline: auto;
-  box-sizing: border-box;
-}
 .bot-task-approvals {
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 8px 0;
   min-width: 0;
-}
-.project-workspace .bot-task-approvals {
-  width: 100%;
-  max-width: 780px;
-  margin-inline: auto;
-  box-sizing: border-box;
 }
 .bot-task-approvals section {
   display: flex;
@@ -141,8 +126,4 @@
   flex: 1;
   height: 1px;
   background: var(--border);
-}
-.project-workspace .transcript-day {
-  max-width: 780px;
-  margin-inline: auto;
 }
