@@ -549,8 +549,7 @@ test("Today opens with a closed drawer, shows the original and reads only the li
   );
   target.querySelector('a[aria-label="원문 보기"]').click();
   await view.find(() => opened[0] === "https://fixture.invalid/1", "mock original");
-  const action = (name) =>
-    [...target.querySelectorAll("button")].find((button) => button.textContent === name).click();
+  const action = (name) => target.querySelector(`button[aria-label="${name}"]`).click();
   action("답장하기");
   await view.find(() => doc.querySelector(".notice-reply-dialog textarea"), "reply editor");
   doc.dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

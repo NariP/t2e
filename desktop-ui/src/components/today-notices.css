@@ -40,7 +40,6 @@
   color: var(--foreground);
 }
 .notice-chat-card time {
-  margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
 .notice-chat-context {
@@ -81,7 +80,8 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 18px;
+  margin-top: 24px;
+  padding: 0;
 }
 .notice-chat-card footer a,
 .notice-chat-card footer [data-slot="button"] {
@@ -90,15 +90,6 @@
   font-size: 13px;
 }
 
-.notice-chat-time {
-  display: block;
-  margin: -2px 0 14px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-}
-.notice-chat-card footer {
-  margin-top: 24px;
-}
 .notice-chat-card footer:empty {
   display: none;
 }
@@ -174,18 +165,8 @@
   }
 }
 
-.notice-chat-card header .notice-chat-time {
-  display: inline;
-  margin: 0;
-  font-size: 12px;
-}
 .notice-chat-card header .notice-card-actions {
   margin-left: auto;
-}
-.notice-chat-card footer {
-  padding: 0;
-  min-height: 0;
-  height: auto;
 }
 .notice-chat-card.is-grouped h3 {
   margin-top: 10px;
@@ -210,4 +191,57 @@
     padding: 0 2px;
     font-size: 9px;
   }
+}
+.notice-chat-card.is-compact {
+  margin: 0;
+  padding: 7px 10px 8px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.notice-chat-card.is-compact + .is-compact {
+  border-top: 1px solid var(--border);
+}
+.notice-chat-card.is-compact header {
+  margin-bottom: 1px;
+}
+.is-compact :is(.notice-brand, .notice-brand img) {
+  width: 16px;
+  height: 16px;
+}
+.is-compact :is(.notice-account-badge, .notice-relation, .status-badge[data-slot="badge"]) {
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 17px;
+}
+.is-compact .notice-service {
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.is-compact .notice-location {
+  margin: 0;
+  font-size: 12px;
+}
+.notice-compact-text > * {
+  display: inline;
+  margin-right: 6px;
+  white-space: normal;
+}
+.notice-compact-text > .notice-chat-body {
+  font-size: inherit;
+  line-height: inherit;
+}
+.notice-compact-text > strong {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.is-compact .notice-summary-action {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  margin: 1px 0 0;
+  font-size: 12px;
+  line-height: 18px;
 }

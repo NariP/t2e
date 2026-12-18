@@ -119,6 +119,51 @@ const inbox = {
       reason: "",
       sourceId: "item",
     },
+    {
+      id: "notice-slack",
+      org,
+      service: "slack",
+      title: "채널 메시지",
+      body: "배포 전에 변경 사항을 한 번 더 확인해 주실 수 있을까요? 오늘 오후 회의 전까지 정리된 목록이 필요합니다. 확인 후 스레드에 남겨 주세요.",
+      url: "https://fixture.invalid/slack",
+      timestamp: "2026-01-02T03:40:00Z",
+      important: true,
+      read: false,
+      archived: false,
+      reason: "",
+      sourceId: "slack",
+      context: {
+        sender: "테스트 동료",
+        location: "#general",
+        kind: "channel",
+        mentionedYou: true,
+      },
+      classification: { label: "reply_important", confidence: 0.9, needsReply: true, score: 82 },
+    },
+    {
+      id: "notice-summary",
+      org,
+      service: "gmail",
+      title: "주간 보고서 검토 요청",
+      body: "첨부한 주간 보고서를 검토해 주세요.",
+      url: "https://fixture.invalid/mail",
+      timestamp: "2026-01-02T02:10:00Z",
+      important: true,
+      read: false,
+      archived: false,
+      reason: "",
+      sourceId: "mail",
+      context: { sender: "보고 담당", location: "", kind: "mail", mentionedYou: null },
+      classification: { label: "important", confidence: 0.9 },
+      summary: {
+        status: "ready",
+        request: "주간 보고서 검토",
+        action: "금요일까지 보고서 수치 확인 후 회신",
+        evidence: "첨부한 주간 보고서를 검토해 주세요.",
+        model: "fixture",
+        updatedAt: "2026-01-02T02:11:00Z",
+      },
+    },
   ],
 };
 const rpc = {
@@ -329,6 +374,13 @@ async function run(browser, root, width, theme, screens) {
         await menu.click();
         await page.getByRole("menuitem", { name: "실행 현황" }).waitFor();
         await record("menu");
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "알림 열기" }).click();
+        await page
+          .locator('.composer-drawer[aria-label="알림"] .notice-chat-card')
+          .first()
+          .waitFor();
+        await record("notices");
       }
     }
     assert.deepEqual(errors, []);

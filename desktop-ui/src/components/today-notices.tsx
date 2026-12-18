@@ -96,19 +96,17 @@ function getRelation(n: Notice, context: Notice["context"]) {
   }
 }
 
-export function NoticeChatCard({
-  notice: n,
-  readOnly = false,
-  grouped = false,
-  showOriginalLabel = false,
-}: { notice: Notice; readOnly?: boolean; grouped?: boolean; showOriginalLabel?: boolean }) {
+export function noticeServiceLabel(service: string) {
+  return services[service] || service;
+}
+
+export function useNoticeCard(n: Notice) {
   const { refresh } = useInbox("all");
   const { busy, error, run: execute, setError } = useAction("");
   const now = useNow(60000);
-  const { context, title, body, action, summaryState } = noticeCardDisplay(n);
+  const display = noticeCardDisplay(n);
   const bucket = talkBucket(n);
   const badge = bucket && bucket !== "low" ? talkBadges[bucket] : undefined;
-  const relation = getRelation(n, context);
   async function mark(change: { read?: boolean; archived?: boolean }) {
     await execute(
       async () => {
@@ -129,39 +127,69 @@ export function NoticeChatCard({
     );
   }
   const parsedTimestamp = n.timestamp ? Date.parse(n.timestamp) : Number.NaN;
-  const timeTitle = Number.isFinite(parsedTimestamp) ? formatDateTime(parsedTimestamp) : undefined;
+  const validTime = Number.isFinite(parsedTimestamp);
+  return {
+    ...display,
+    busy,
+    error,
+    badge,
+    relation: getRelation(n, display.context),
+    time: {
+      dateTime: validTime ? n.timestamp : undefined,
+      title: validTime ? formatDateTime(parsedTimestamp) : undefined,
+      label: noticeAge(n.timestamp, now),
+    },
+    mark: (change: { read?: boolean; archived?: boolean }) => void mark(change),
+    onOpen: (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (nativeWorkspace && !remoteWorkspace) {
+        e.preventDefault();
+        void open();
+      }
+    },
+  };
+}
+
+export function NoticeChatCard({
+  notice: n,
+  readOnly = false,
+  grouped = false,
+  showOriginalLabel = false,
+}: { notice: Notice; readOnly?: boolean; grouped?: boolean; showOriginalLabel?: boolean }) {
+  const {
+    context,
+    title,
+    body,
+    action,
+    summaryState,
+    busy,
+    error,
+    badge,
+    relation,
+    time,
+    mark,
+    onOpen,
+  } = useNoticeCard(n);
   return (
     <article
       className={`notice-chat-card${grouped ? " is-grouped" : ""}${n.read ? " is-read" : ""}`}
-      aria-label={`${services[n.service] || n.service} 알림`}
+      aria-label={`${noticeServiceLabel(n.service)} 알림`}
     >
       <header>
         <div className="notice-source-meta">
-          {!grouped && (
-            <NoticeService service={n.service} label={services[n.service] || n.service} />
-          )}
+          {!grouped && <NoticeService service={n.service} label={noticeServiceLabel(n.service)} />}
           <NoticeAccount org={n.org} />
           {n.service !== "google-calendar" && <BotNoticeChip notice={n} />}
         </div>
-        <time
-          className="notice-chat-time"
-          dateTime={Number.isFinite(parsedTimestamp) ? n.timestamp : undefined}
-          title={timeTitle}
-        >
-          {noticeAge(n.timestamp, now)}
+        <time className="notice-chat-time" dateTime={time.dateTime} title={time.title}>
+          {time.label}
         </time>
         <NoticeActions
           notice={n}
           showOriginalLabel={showOriginalLabel}
           busy={busy}
           readOnly={readOnly}
-          onMark={(change) => void mark(change)}
-          onOpen={(e) => {
-            if (nativeWorkspace && !remoteWorkspace) {
-              e.preventDefault();
-              void open();
-            }
-          }}
+          onMark={mark}
+          onOpen={onOpen}
         />
       </header>
       {n.service !== "google-calendar" && (

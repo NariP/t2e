@@ -8,8 +8,9 @@ import { Bell, ListChecks } from "lucide-react";
 import { useState } from "react";
 import { ComposerStrip } from "./composer-strip";
 import { CountBadge } from "./count-badge";
+import { NoticeCompactCard } from "./notice-compact-card";
 import { TodayBriefList, useTodayTasks } from "./today-brief-list";
-import { NoticeChatCard, useUnreadTodayNotices } from "./today-notices";
+import { useUnreadTodayNotices } from "./today-notices";
 import { Button } from "./ui/button";
 import { useTodayOverview } from "./use-today-overview";
 
@@ -51,9 +52,13 @@ function NoticeDrawer({ notices, readOnly }: { notices: Notice[]; readOnly: bool
         <ErrorLine>{message}</ErrorLine>
         {!notices.length && !message && <p className="muted">읽지 않은 알림이 없어요.</p>}
       </section>
-      {notices.map((n) => (
-        <NoticeChatCard key={n.id} notice={n} readOnly={readOnly || busy} showOriginalLabel />
-      ))}
+      {notices.length > 0 && (
+        <div className="notice-compact-list rounded-[10px] border border-border bg-card">
+          {notices.map((n) => (
+            <NoticeCompactCard key={n.id} notice={n} readOnly={readOnly || busy} />
+          ))}
+        </div>
+      )}
     </>
   );
 }

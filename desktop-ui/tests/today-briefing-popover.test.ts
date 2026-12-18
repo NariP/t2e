@@ -370,9 +370,11 @@ test("a single click after 30 messages reveals every unread item and synchronize
   assert.match(panel.textContent, /Arrival 0/);
   assert.match(panel.textContent, /Today event/);
   assert.doesNotMatch(panel.textContent, /더 보기|Filtered|Read/);
-  assert.ok(panel.querySelector('a[aria-label="원문 보기"]'));
-  assert.match(panel.textContent, /답장하기/);
-  assert.match(panel.textContent, /할 일 추가/);
+  const actions = ["원문 보기", "답장하기", "할 일 추가", "읽음으로 표시"].map((label) =>
+    panel.querySelector(`.notice-card-actions [aria-label="${label}"]`),
+  );
+  assert.ok(actions.every((el) => el?.dataset.size === "icon-xs" && !el.textContent.trim()));
+  assert.ok(!panel.querySelector(".notice-chat-card footer"));
   rows()[0].querySelector('[aria-label="읽음으로 표시"]').click();
   await view.find(() => synced(7), "drawer read");
   await view.click("모두 읽음");
