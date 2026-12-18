@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { outsideAttempts } from "../fixtures/network-guard.mjs";
 import { openApp } from "./app.mjs";
 import { dom, ledger, organizations, until } from "./conversation-helpers.mjs";
 import { fakeClis } from "./dev-tools-helpers.mjs";
@@ -701,28 +702,22 @@ async function vercelMockServer(t) {
   return { baseUrl: `http://127.0.0.1:${port}`, requests };
 }
 
-test("F13-08 Vercel release lists deployments from a local loopback API and promotes only after explicit confirmation", async (t) => {
-  const api = await vercelMockServer(t);
-  const app = await deploymentApp(
-    t,
-    [],
-    [
-      {
-        id: VERCEL_KEY,
-        owner: "personal",
-        scope: ["personal"],
-        label: "Vercel API Release",
-        service: "vercel",
-        identity: "web-team",
-        serviceScope: "team_fixture",
-        connectionKind: "api-key",
-        kind: "api-key",
-        secretRef: VERCEL_KEY,
-        archived: false,
-      },
-    ],
-    { T2E_VERCEL_API_BASE: api.baseUrl },
-  );
+const vercelApiAccount = {
+  id: VERCEL_KEY,
+  owner: "personal",
+  scope: ["personal"],
+  label: "Vercel API Release",
+  service: "vercel",
+  identity: "web-team",
+  serviceScope: "team_fixture",
+  connectionKind: "api-key",
+  kind: "api-key",
+  secretRef: VERCEL_KEY,
+  archived: false,
+};
+
+async function vercelApiApp(t, env = {}) {
+  const app = await deploymentApp(t, [], [vercelApiAccount], env);
   await app.backend.invoke("vault_control", { action: "initialize" });
   await app.backend.invoke("store_key", { id: VERCEL_KEY, value: "synthetic-vercel-token" });
   const created = await app.backend.invoke("artifact_library", {
@@ -767,7 +762,58 @@ test("F13-08 Vercel release lists deployments from a local loopback API and prom
       ],
     },
   });
+  return app;
+}
 
+const refreshVercel = (app) =>
+  app.backend.invoke("deployment_dashboard", {
+    org: "personal",
+    accountId: VERCEL_KEY,
+    target: null,
+    refresh: true,
+  });
+
+test("F13-08 Vercel API inventory reads the local API base and never reaches the internet", async (t) => {
+  const api = await vercelMockServer(t);
+  const app = await vercelApiApp(t, { T2E_VERCEL_API_BASE: api.baseUrl });
+  const inventory = await refreshVercel(app);
+  assert.equal(inventory.error, null);
+  assert.deepEqual(
+    api.requests.map((r) => [r.method, r.pathname, r.search, r.authorization]),
+    [["GET", "/v6/deployments", "?limit=30&teamId=team_fixture", "Bearer synthetic-vercel-token"]],
+  );
+  assert.deepEqual(outsideAttempts(), []);
+  assert.equal((await httpCalls(app)).length, 0);
+});
+
+test("F13-08 without a local API base Vercel API reads reach only the transport double", async (t) => {
+  const app = await vercelApiApp(t);
+  const inventory = await refreshVercel(app);
+  assert.ok(inventory.error);
+  await assert.rejects(
+    app.backend.invoke("cloud_release_list", { org: "personal", accountId: VERCEL_KEY }),
+  );
+  assert.deepEqual(
+    (await httpCalls(app)).map((c) => [c.method, c.url, c.bearer]),
+    [
+      [
+        "GET",
+        "https://api.vercel.com/v6/deployments?limit=30&teamId=team_fixture",
+        "synthetic-vercel-token",
+      ],
+      [
+        "GET",
+        "https://api.vercel.com/v6/deployments?limit=30&teamId=team_fixture",
+        "synthetic-vercel-token",
+      ],
+    ],
+  );
+  assert.deepEqual(outsideAttempts(), []);
+});
+
+test("F13-08 Vercel release lists deployments from a local loopback API and promotes only after explicit confirmation", async (t) => {
+  const api = await vercelMockServer(t);
+  const app = await vercelApiApp(t, { T2E_VERCEL_API_BASE: api.baseUrl });
   const { ui } = await dashboard(app);
   const card = await until(
     () => ui.all(".deployment-account").find((el) => el.textContent.includes("Vercel API Release")),

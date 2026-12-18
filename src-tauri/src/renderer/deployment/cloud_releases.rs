@@ -6,7 +6,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{io::Read, sync::OnceLock, time::Duration};
+use std::{sync::OnceLock, time::Duration};
 
 const OCI: &str = "oci";
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -112,7 +112,7 @@ fn resolved_base(override_url: Option<&str>, allow_override: bool) -> String {
         "https://api.vercel.com".into()
     }
 }
-fn vercel_base() -> String {
+pub(super) fn vercel_base() -> String {
     let allow = cfg!(debug_assertions) || std::env::var_os("T2E_PROFILE_ROOT").is_some();
     resolved_base(std::env::var("T2E_VERCEL_API_BASE").ok().as_deref(), allow)
 }
@@ -185,13 +185,23 @@ impl<'a> Provider<'a> {
         if let Some(t) = &self.team {
             url.query_pairs_mut().append_pair("teamId", t);
         }
-        let req = if let Some(body) = body {
-            self.client.post(url).json(&body)
-        } else {
-            self.client.get(url)
-        };
-        let response=req.bearer_auth(self.token.as_str()).send().map_err(|_|"Vercel 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 배포 목록을 확인해 주세요.")?;
-        let code = response.status().as_u16();
+        let reply = super::http::send(
+            &self.client,
+            &super::http::Request {
+                method: if body.is_some() { "POST" } else { "GET" },
+                url: url.as_str(),
+                bearer: self.token.as_str(),
+                body: body.as_ref(),
+            },
+            &[],
+            2_000_000,
+        )
+        .map_err(|failure| match failure {
+            super::http::Failure::Send => "Vercel 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 배포 목록을 확인해 주세요.",
+            super::http::Failure::Read => "응답 읽기 실패",
+            super::http::Failure::TooLarge => "응답 크기 초과",
+        })?;
+        let code = reply.status;
         if !(200..300).contains(&code) {
             return Err(match code {
                 401 | 403 => "Vercel 토큰 만료 또는 배포 권한을 확인해 주세요.".into(),
@@ -199,18 +209,10 @@ impl<'a> Provider<'a> {
                 _ => format!("Vercel 요청 실패 (HTTP {code})"),
             });
         }
-        let mut bytes = vec![];
-        response
-            .take(2_000_001)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "응답 읽기 실패")?;
-        if bytes.len() > 2_000_000 {
-            return Err("응답 크기 초과".into());
-        }
-        if bytes.is_empty() {
+        if reply.body.is_empty() {
             Ok(json!({}))
         } else {
-            serde_json::from_slice(&bytes).map_err(|_| "Vercel 응답 형식 오류".into())
+            serde_json::from_slice(&reply.body).map_err(|_| "Vercel 응답 형식 오류".into())
         }
     }
 }
