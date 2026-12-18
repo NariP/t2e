@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateSteps } from "../../integrations/browser-engine/src/executor.mjs";
 import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
-import { browserTest } from "./fixture.mjs";
+import { browserTest, painted } from "./fixture.mjs";
 
 const screen = (f) => f.service.handle({ ...f.req, args: { action: "screen", tabId: f.target } });
 const isValueError = (error) => error instanceof ValueError;
@@ -16,6 +16,7 @@ browserTest("one batch scrolls waits clicks once verifies and returns image", as
               b.onclick=()=>{window.clicks=(window.clicks||0)+1;document.querySelector('#result').textContent='Saved'};
               document.querySelector('#inside').append(b)},350);
           };</script>`);
+  await painted(f.page);
   const snap = await f.snapshot();
   const result = await f.execute(snap, [
     {
