@@ -119,7 +119,7 @@ test("cards keep their place between messages and unplaced pending cards go last
 test("a receipt expands its original details read-only", async (t) => {
   const view = await renderComponent(t, {
     setup: `
-      import { DecisionSlot } from "./components/inline-decisions";
+      import { DecisionRenderer, DecisionSlot } from "./components/inline-decisions";
       const entry = { key: "decision:d", id: "d", sessionId: "s", after: 1, record: ${JSON.stringify(
         record({ answer: "approve_run" }),
       )} };
@@ -129,7 +129,9 @@ test("a receipt expands its original details read-only", async (t) => {
     `,
     component: `<>
       <DecisionSlot entry={entry} />
-      <DecisionSlot entry={pending} from="Project · Task" renderPending={(a, session) => <article className="approval-card">{a.title} @ {session}</article>} />
+      <DecisionRenderer value={(a, session) => <article className="approval-card">{a.title} @ {session}</article>}>
+        <DecisionSlot entry={pending} from="Project · Task" />
+      </DecisionRenderer>
     </>`,
   });
   const line = view.screen.getByRole("button", { name: /이 작업 동안 허용/u });
@@ -150,9 +152,12 @@ test("every surface passes its pending card into the transcript instead of a doc
   for (const file of ["project-workspace.tsx", "today-workspace.tsx", "remote-app.tsx"]) {
     const code = component(file);
     assert.doesNotMatch(code, /PendingDock|BotTaskApprovals|approvals\.map/u, file);
-    assert.match(code, /renderDecision=\{\(a, \w+\) =>/u, file);
+    assert.match(code, /(?:<DecisionRenderer\s+value|renderDecision)=\{\(a, \w+\) =>/u, file);
   }
-  assert.match(component("remote-transcript.tsx"), /<VirtualMessages[^>]*renderDecision=/su);
+  assert.match(
+    component("remote-transcript.tsx"),
+    /<DecisionRenderer value=\{renderDecision\}>\s*<VirtualMessages/su,
+  );
   const timeline = component("virtual-messages.tsx");
   assert.match(
     timeline,
@@ -183,7 +188,7 @@ function bundle() {
         import {flushSync} from "react-dom";
         import {useRef, useState} from "react";
         import {useVirtualizer} from "@tanstack/react-virtual";
-        import {DecisionSlot} from "./components/inline-decisions";
+        import {DecisionRenderer, DecisionSlot} from "./components/inline-decisions";
         import {useTranscriptFollow} from "./lib/reading-positions";
         const approval = {id: "d", kind: "approval", title: "Run build", details: ""};
         const record = {id: "d", thread: "s", kind: "approval", state: "answered", answer: "approve", prompt: "Run build\\ncargo build", plan: false, after: 30};
@@ -218,7 +223,7 @@ function bundle() {
                   return (
                     <div key={item.key} ref={virtual.measureElement} data-index={item.index} className="virtual-message" style={{transform: "translateY(" + item.start + "px)"}}>
                       {row.decision
-                        ? <DecisionSlot entry={row.decision} release={count} renderPending={() => <article className="approval-card" style={{height: 220}}>Run build</article>} />
+                        ? <DecisionRenderer value={() => <article className="approval-card" style={{height: 220}}>Run build</article>}><DecisionSlot entry={row.decision} release={count} /></DecisionRenderer>
                         : <p data-i={row.i} style={{height: 60, margin: 0}}>Message {row.i}</p>}
                     </div>
                   );
@@ -239,7 +244,7 @@ function bundle() {
           }));
           builder.onLoad({ filter: /\/lib\/bots\.ts$/ }, () => ({
             contents:
-              "export const taskSessions = () => [], useBotViewOfChat = () => ({sessions: []}), useSyncedProjects = () => [];",
+              "export const taskSessions = () => [], useWorkspaceSelect = (select) => select({ sessions: [], projects: [], bots: [] });",
           }));
         },
       },

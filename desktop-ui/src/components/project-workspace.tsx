@@ -95,6 +95,7 @@ import { withKeys } from "@/lib/keys";
 import { useProjectMemories } from "@/lib/project-memories";
 import { useSessionGit } from "@/lib/session-git";
 import { GitActions } from "./git-actions";
+import { DecisionRenderer } from "./inline-decisions";
 import { SessionGitLine } from "./session-git-line";
 
 export type WorkSeed = {
@@ -1014,14 +1015,8 @@ export function ProjectWorkspace({
                       )}
                       {session && (
                         <Timed id="transcript">
-                          <VirtualMessages
-                            key={session.id}
-                            session={session}
-                            projectId={project.id}
-                            name={providerName(session.provider, true)}
-                            scrollRef={scroll}
-                            beforeReply={transcriptMeta}
-                            renderDecision={(a, sessionId) => (
+                          <DecisionRenderer
+                            value={(a, sessionId) => (
                               <ApprovalCard
                                 key={a.id}
                                 approval={a}
@@ -1041,7 +1036,16 @@ export function ProjectWorkspace({
                                 }
                               />
                             )}
-                          />
+                          >
+                            <VirtualMessages
+                              key={session.id}
+                              session={session}
+                              projectId={project.id}
+                              name={providerName(session.provider, true)}
+                              scrollRef={scroll}
+                              beforeReply={transcriptMeta}
+                            />
+                          </DecisionRenderer>
                         </Timed>
                       )}
                       <SubmittedMessage
