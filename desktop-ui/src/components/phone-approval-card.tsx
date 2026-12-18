@@ -43,6 +43,16 @@ export function PhoneApprovalCard({
       <Button disabled={!canApprove} onClick={() => void answer(true, answers)}>
         승인·답변
       </Button>
+      {a.kind !== "question" && a.presentation?.runGrant && (
+        <Button
+          variant="outline"
+          disabled={disabled}
+          title={a.presentation.runGrant}
+          onClick={() => void answer(true, { grant: "approve_run" })}
+        >
+          이 작업 동안 허용
+        </Button>
+      )}
       <Button variant="outline" disabled={disabled} onClick={() => void answer(false, {})}>
         거절
       </Button>

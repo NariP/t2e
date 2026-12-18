@@ -7,7 +7,7 @@ type Context = {
   reason?: string;
   cwd?: string;
   summary?: string;
-  tab?: { host: string; title: string };
+  tab?: { host: string; title: string; id?: string };
 };
 const fields = (v: unknown): Fields =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Fields) : {};
@@ -54,10 +54,14 @@ async function currentTab(
   if (!row || !URL.canParse(text(row.url))) return;
   const url = new URL(text(row.url));
   if (!["http:", "https:"].includes(url.protocol) || !url.host) return;
-  return { host: url.host, title: safeText(text(row.title)) };
+  return { host: url.host, title: safeText(text(row.title)), id: String(id) };
 }
 
-export async function appPresentation(
+export function stepSummary(value: string) {
+  return safeText(latest(value));
+}
+
+export async function appApproval(
   tool: string,
   input: unknown,
   request: AppRequest,
@@ -66,7 +70,7 @@ export async function appPresentation(
   const values = fields(input);
   const rule = approvalRule(tool, text(values.action));
   const tab = rule?.tab ? await currentTab(tool, values, request) : undefined;
-  return presentApproval(tool, input, { ...context, tab });
+  return { presentation: presentApproval(tool, input, { ...context, tab }), tab };
 }
 
 const labels = {

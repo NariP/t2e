@@ -146,6 +146,7 @@ const shellRules: Array<[pattern: RegExp, reason: string, destroy?: boolean, ask
 ];
 
 export function classifyShell(command: string,cwd='',options: RiskOptions={}): Risk{return judged(shell(command,cwd),options)}
+export function shellRisk(command: string,cwd=''): Risk{return shell(command,cwd)}
 export function withoutHeredocs(command: unknown): string{
  return String(command).replace(/<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n[\s\S]*?\n[ \t]*\2\b/g,'<<$2');
 }

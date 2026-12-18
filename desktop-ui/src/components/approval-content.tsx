@@ -64,6 +64,11 @@ function Preview({ data }: { data: Presentation }) {
           ))}
         </dl>
       )}
+      {data.task && (
+        <p className="approval-description approval-task">
+          <span>작업</span> {data.task}
+        </p>
+      )}
       {data.description && (
         <p className="approval-description">
           <span>하는 일</span> {data.description}

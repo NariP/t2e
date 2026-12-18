@@ -7,6 +7,8 @@ export type ApprovalPresentation = {
   title: string;
   reason: string;
   description?: string;
+  task?: string;
+  runGrant?: string;
   targets: { label: string; value: string }[];
   blocks: ApprovalBlock[];
   expanded: boolean;

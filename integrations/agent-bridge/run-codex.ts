@@ -2,6 +2,7 @@ import {pathToFileURL} from 'node:url';
 
 import {toolContent} from './tool-content.ts';
 import {executionApproval} from './execution-approval.ts';
+import {runApprovals} from './run-grants.ts';
 import {rateLimited, RATE_WAIT_MS} from './limit-detect.ts';
 import {runners} from './runners.ts';
 import {codexPermissions} from './codex-permissions.ts';
@@ -163,6 +164,7 @@ export async function runCodex(host: RunHost) {
       const first = !texts.has(p.itemId);
       const text = (texts.get(p.itemId) || "") + p.delta;
       texts.set(p.itemId, text);
+      runApprovals.noteProgress(text);
       if (first || Date.now() - lastTextEmit > 120) {
         emit({ type: "message", id: p.itemId, text });
         lastTextEmit = Date.now();

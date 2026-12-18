@@ -24,6 +24,7 @@ export interface RunConfig {
   api?: ApiConfig;
   cwd?: string;
   prompt?: string;
+  task?: string;
   context?: string;
   systemHint?: string;
   attachments?: Attachment[];
@@ -105,6 +106,7 @@ export interface LimitBucket {
 export interface AskReply {
   allow: boolean;
   answers?: Record<string, string>;
+  scope?: 'run';
 }
 export type Ask = (kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id?: string, signal?: AbortSignal) => Promise<AskReply>;
 

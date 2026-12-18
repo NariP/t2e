@@ -49,6 +49,7 @@ fn agent(permission: &str) -> Agent {
         bot: false,
         allow: vec!["publish".into()],
         read_only: false,
+        task: "Release checklist".into(),
     }
 }
 fn fake(dir: &Path, body: &str) -> Command {
@@ -130,6 +131,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
         .starts_with("memory_save:"));
     assert_eq!(memory["mutating"], true);
     assert_eq!(start["prompt"], "Fix the failing check");
+    assert_eq!(start["task"], "Release checklist");
     assert_eq!(start["context"], "Follow the workspace rules.");
     assert_eq!(start["allowActions"], json!(["publish"]));
     assert_eq!(start["conversationHistory"], agent.history);
@@ -288,6 +290,51 @@ printf '%s\n' '{"type":"message","id":"a","text":"ok"}' '{"type":"done","status"
     assert_eq!(task["strictMcp"], true);
     assert_eq!(task["context"], plain["context"]);
     assert_eq!(task["actions"], plain["actions"]);
+}
+
+#[test]
+fn a_run_wide_allow_is_offered_only_for_groupable_cards_and_reaches_the_runner() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"approval","id":"22222222-2222-4222-8222-222222222222","kind":"permission","title":"Bash","presentation":{"title":"Run","reason":"Ask","targets":[],"blocks":[],"expanded":false,"runGrant":"Read commands"}}'
+IFS= read -r answer
+printf '%s' "$answer" > "$OUT/answer"
+printf '%s\n' '{"type":"resolved","id":"22222222-2222-4222-8222-222222222222"}' '{"type":"message","id":"a","text":"Done"}' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let root = fixture.profile.path().to_path_buf();
+    let thread = fixture.thread.clone();
+    let answering = std::thread::spawn(move || {
+        let mut db = database(&root).unwrap();
+        for _ in 0..200 {
+            let pending = model::query(
+                &db,
+                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+            )
+            .unwrap();
+            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
+                assert_eq!(card["choices"], json!(["approve", "approve_run", "deny"]));
+                return model::mutate(
+                    &mut db,
+                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve_run"}))
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("The approval card did not appear");
+    });
+    let agent = agent("ask");
+    run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    assert_eq!(answering.join().unwrap()["state"], "answered");
+    let answer: Value =
+        serde_json::from_str(&fs::read_to_string(out.path().join("answer")).unwrap()).unwrap();
+    assert_eq!(answer["allow"], true);
+    assert_eq!(answer["scope"], "run");
 }
 
 #[test]

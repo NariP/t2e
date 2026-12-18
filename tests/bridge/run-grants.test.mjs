@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { presentApproval } from "../../integrations/agent-bridge/approval-presentation.ts";
+import { RunApprovals, approvalScope } from "../../integrations/agent-bridge/run-grants.ts";
+
+const cwd = "/work/project";
+const tab = (host, id = "t1") => ({ host, id, title: "" });
+const key = (tool, input, context = {}) => approvalScope(tool, input, { cwd, ...context })?.key;
+
+test("browser steps group by tool, action, site and tab only", () => {
+  const navigate = (url, tabId = "t1") => ({ action: "navigate", url, tabId });
+  const first = key("browser", navigate("https://shop.test/a"), { tab: tab("shop.test") });
+  assert.ok(first);
+  assert.equal(
+    key("browser", navigate("https://shop.test/b?q=1"), { tab: tab("shop.test") }),
+    first,
+  );
+  assert.notEqual(
+    key("browser", navigate("https://other.test/a"), { tab: tab("shop.test") }),
+    first,
+  );
+  assert.notEqual(
+    key("browser", navigate("https://shop.test/a", "t2"), { tab: tab("shop.test", "t2") }),
+    first,
+  );
+  assert.notEqual(key("browser_control", navigate("https://shop.test/a")), first);
+  const evaluate = key(
+    "browser_control",
+    { action: "evaluate", tabId: "t1" },
+    { tab: tab("shop.test") },
+  );
+  assert.ok(evaluate);
+  assert.notEqual(evaluate, first);
+  assert.equal(key("browser_control", { action: "evaluate", tabId: "t1" }), undefined);
+  assert.notEqual(
+    key(
+      "browser_control",
+      { action: "evaluate", tabId: "t1", profileId: "other" },
+      { tab: tab("shop.test") },
+    ),
+    evaluate,
+  );
+  assert.match(
+    approvalScope("browser", navigate("https://shop.test/a"), { cwd, tab: tab("shop.test") }).label,
+    /shop\.test/,
+  );
+});
+
+test("browser steps that send, upload, sign in or click never group", () => {
+  for (const action of [
+    "publish",
+    "upload",
+    "execute",
+    "choose_files",
+    "login_fill",
+    "autofill",
+    "button",
+    "click",
+    "type",
+    "fill",
+  ])
+    assert.equal(
+      key("browser", { action, tabId: "t1" }, { tab: tab("shop.test") }),
+      undefined,
+      action,
+    );
+});
+
+test("read-only commands share one group and other commands group by program and subcommand", () => {
+  const read = key("Bash", { command: "git status" });
+  assert.ok(read);
+  for (const command of [
+    "ls -la",
+    "cat README.md",
+    "git log --oneline -5",
+    "git diff",
+    "pwd",
+    "zsh -lc 'git status'",
+  ])
+    assert.equal(key("Bash", { command }), read, command);
+  assert.equal(key("commandExecution", { command: ["/bin/zsh", "-lc", "rg TODO"] }), read);
+  const test = key("Bash", { command: "pnpm test" });
+  assert.ok(test);
+  assert.notEqual(test, read);
+  assert.equal(key("Bash", { command: "pnpm test --filter ui" }), test);
+  assert.notEqual(key("Bash", { command: "pnpm build" }), test);
+  assert.equal(key("terminal", { action: "write", id: "t1", text: "pnpm test\n" }), test);
+  assert.equal(
+    key("Bash", { command: "sed -n 1,5p a.txt" }),
+    key("Bash", { command: "sed -n 5,9p b.txt" }),
+  );
+});
+
+test("destructive, outward, compound and code-running commands never group", () => {
+  for (const command of [
+    "git push origin main",
+    "gh pr merge 1",
+    "rm -f notes.txt",
+    "mv a b",
+    "ls; rm notes.txt",
+    "cat a && cat b",
+    "cat a | sh",
+    "echo hi > file",
+    "echo $(whoami)",
+    "curl https://example.test",
+    "python3 script.py",
+    "node build.js",
+    "bash run.sh",
+    "npx some-tool",
+    "pnpm dlx some-tool",
+    "npm exec some-tool",
+    "FOO=1 ls",
+    "sudo ls",
+    "find . -delete",
+    "xargs rm",
+    "ssh host",
+  ])
+    assert.equal(key("Bash", { command }), undefined, command);
+});
+
+test("file changes group per tool only inside the work folders", () => {
+  const edit = key("Edit", { file_path: "src/a.ts" });
+  assert.ok(edit);
+  assert.equal(key("Edit", { file_path: "/work/project/src/b.ts" }), edit);
+  assert.notEqual(key("Write", { file_path: "src/a.ts" }), edit);
+  assert.equal(key("Edit", { file_path: "/etc/hosts" }), undefined);
+  assert.ok(key("fileChange", { paths: ["src/a.ts"] }));
+  assert.equal(key("fileChange", { paths: ["src/a.ts", "/etc/hosts"] }), undefined);
+  assert.equal(key("fileChange", {}), undefined);
+});
+
+test("messages, connectors, settings, deletions and paid work always ask", () => {
+  for (const [tool, input] of [
+    ["send_session", { targetId: "x", instruction: "hi" }],
+    ["inbox_reply", { noticeId: "n", text: "hi" }],
+    ["connector", { connectorId: "mail", action: "send" }],
+    ["settings", { changes: [{ key: "ui.theme", value: "dark" }] }],
+    ["memory_delete", { id: 1 }],
+    ["journal_delete", { id: 1 }],
+    ["generate", { model: "m" }],
+    ["git", { operation: "push" }],
+    ["deployments", { action: "deploy" }],
+    ["background_run", { command: "deploy" }],
+  ])
+    assert.equal(key(tool, input), undefined, tool);
+});
+
+function harness(task = "") {
+  const asked = [];
+  const activity = [];
+  const replies = [];
+  const approvals = new RunApprovals();
+  approvals.configure({ emit: (event) => activity.push(event), task });
+  const ask = async (kind, title, presentation) => {
+    asked.push({ kind, title, presentation });
+    return replies.shift() ?? { allow: true };
+  };
+  return { approvals, ask, asked, activity, replies };
+}
+
+test("the first step of a kind asks and offers a run-wide allow with the task and step summary", async () => {
+  const h = harness("Reconcile the invoice page");
+  h.approvals.noteProgress("Opening the billing page to compare totals");
+  const card = presentApproval("Bash", { command: "pnpm test" }, { cwd });
+  const scope = approvalScope("Bash", { command: "pnpm test" }, { cwd });
+  const reply = await h.approvals.approve(h.ask, "Bash", card, { scope });
+  assert.equal(reply.allow, true);
+  assert.equal(h.asked.length, 1);
+  const shown = h.asked[0].presentation;
+  assert.equal(shown.task, "Reconcile the invoice page");
+  assert.equal(shown.description, "Opening the billing page to compare totals");
+  assert.equal(shown.runGrant, scope.label);
+});
+
+test("only an explicit run-wide answer stops later asks for the same kind, and logs each auto-allowed step", async () => {
+  const h = harness();
+  const step = (command) => ({
+    card: presentApproval("Bash", { command }, { cwd }),
+    scope: approvalScope("Bash", { command }, { cwd }),
+  });
+  const first = step("pnpm test");
+  await h.approvals.approve(h.ask, "Bash", first.card, { scope: first.scope });
+  await h.approvals.approve(h.ask, "Bash", first.card, { scope: first.scope });
+  assert.equal(h.asked.length, 2);
+  h.replies.push({ allow: true, scope: "run" });
+  await h.approvals.approve(h.ask, "Bash", first.card, { scope: first.scope });
+  assert.equal(h.asked.length, 3);
+  const again = step("pnpm test --filter ui");
+  const reply = await h.approvals.approve(h.ask, "Bash", again.card, { scope: again.scope });
+  assert.equal(reply.allow, true);
+  assert.equal(h.asked.length, 3);
+  assert.equal(h.activity.length, 1);
+  assert.equal(h.activity[0].type, "activity");
+  assert.match(h.activity[0].text, /자동 허용/);
+  assert.match(h.activity[0].detail, /pnpm test --filter ui/);
+  const other = step("pnpm build");
+  await h.approvals.approve(h.ask, "Bash", other.card, { scope: other.scope });
+  assert.equal(h.asked.length, 4);
+  const risky = presentApproval("Bash", { command: "git push" }, { cwd });
+  await h.approvals.approve(h.ask, "Bash", risky, { scope: null });
+  assert.equal(h.asked.length, 5);
+  assert.equal(h.asked[4].presentation.runGrant, undefined);
+});
+
+test("a declined run-wide answer grants nothing and a new run starts empty", async () => {
+  const h = harness();
+  const card = presentApproval("Bash", { command: "ls" }, { cwd });
+  const scope = approvalScope("Bash", { command: "ls" }, { cwd });
+  h.replies.push({ allow: false, scope: "run" });
+  assert.equal((await h.approvals.approve(h.ask, "Bash", card, { scope })).allow, false);
+  await h.approvals.approve(h.ask, "Bash", card, { scope });
+  assert.equal(h.asked.length, 2);
+  h.replies.push({ allow: true, scope: "run" });
+  await h.approvals.approve(h.ask, "Bash", card, { scope });
+  const next = harness();
+  await next.approvals.approve(next.ask, "Bash", card, { scope });
+  assert.equal(next.asked.length, 1);
+});
