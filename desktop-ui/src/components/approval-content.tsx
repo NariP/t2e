@@ -46,6 +46,20 @@ function Blocks({ blocks }: { blocks: Block[] }) {
   ));
 }
 
+function PlanSteps({ steps }: { steps: NonNullable<Presentation["steps"]> }) {
+  return (
+    <ol className="approval-steps m-0 grid list-decimal gap-1 pl-5">
+      {withKeys(steps, (s) => `${s.summary}:${s.target}`).map(({ key, item }) => (
+        <li key={key}>
+          <span>{item.summary}</span>{" "}
+          <bdi className="text-muted-foreground text-xs">{item.target}</bdi>
+          {item.caution && <b className="block text-destructive text-xs">{item.caution}</b>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function Preview({ data }: { data: Presentation }) {
   const folded = data.blocks.filter((b) => !visible(b));
   return (
@@ -74,6 +88,7 @@ function Preview({ data }: { data: Presentation }) {
           <span>하는 일</span> {data.description}
         </p>
       )}
+      {data.steps && data.steps.length > 0 && <PlanSteps steps={data.steps} />}
       <Blocks blocks={data.blocks.filter(visible)} />
       {folded.length > 0 && (
         <details open={data.expanded}>

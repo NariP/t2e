@@ -181,7 +181,7 @@ pub fn is_available(name: &str) -> bool {
         .iter()
         .any(|t| t.name == name)
 }
-pub const IN_BRIDGE: [&str; 4] = ["help", "wait", "task_result", "ui_catalog"];
+pub const IN_BRIDGE: [&str; 5] = ["help", "wait", "task_result", "ui_catalog", "approval_plan"];
 pub fn offered() -> Vec<&'static str> {
     let mut names = available();
     names.extend(IN_BRIDGE);

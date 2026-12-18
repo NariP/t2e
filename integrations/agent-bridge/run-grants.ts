@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { stepSummary } from "./approval-presentation.ts";
 import type { ApprovalPresentation } from "./approval-shape.ts";
 import { classifyFileWrite, shellRisk } from "./risk.ts";
@@ -167,14 +167,7 @@ function inside(paths: string[], context: ScopeContext) {
 }
 
 function fileScope(tool: string, input: Fields, context: ScopeContext): Scope | null {
-  const paths = [
-    input.file_path,
-    input.notebook_path,
-    input.path,
-    ...(Array.isArray(input.paths) ? input.paths : []),
-    ...Object.keys(fields(input.changes)),
-    input.grantRoot,
-  ].filter((p): p is string => typeof p === "string" && !!p);
+  const paths = [...filePaths(input), ...(typeof input.grantRoot === "string" && input.grantRoot ? [input.grantRoot] : [])];
   if (!inside(paths, context)) return null;
   return { key: `file|${tool}`, label: "작업 폴더 안 파일 변경" };
 }
@@ -219,6 +212,72 @@ export function approvalScope(tool: string, raw: unknown, context: ScopeContext 
   return null;
 }
 
+const norm = (value: string) => value.replace(/\s+/g, " ").trim();
+const absolute = (path: string, cwd?: string) =>
+  resolve(isAbsolute(path) ? path : resolve(cwd || process.cwd(), path));
+const appTargetFields = ["targetId", "to", "recipient", "noticeId", "connectorId", "name", "id", "path", "url", "key"];
+
+function appTarget(input: Fields) {
+  for (const name of appTargetFields) {
+    const value = input[name];
+    if ((typeof value === "string" && value.trim()) || typeof value === "number") return norm(String(value));
+  }
+  const first = Array.isArray(input.changes) ? fields(input.changes[0]) : {};
+  return norm(text(first.key));
+}
+
+function filePaths(input: Fields) {
+  return [
+    input.file_path,
+    input.notebook_path,
+    input.path,
+    ...(Array.isArray(input.paths) ? input.paths : []),
+    ...Object.keys(fields(input.changes)),
+  ].filter((p): p is string => typeof p === "string" && !!p);
+}
+
+export function planKeys(tool: string, raw: unknown, context: ScopeContext = {}): string[] | null {
+  const input = fields(raw);
+  if (commandTools.has(tool)) {
+    const line = unwrap(input.command);
+    return line ? [`cmd|${norm(line)}`] : null;
+  }
+  if (tool === "terminal" && text(input.action) === "write") {
+    const line = unwrap(input.text ?? input.input ?? input.command);
+    return line ? [`cmd|${norm(line)}`] : null;
+  }
+  if (fileTools.has(tool)) {
+    const paths = filePaths(input);
+    return paths.length ? paths.map((p) => `file|${absolute(p, context.cwd)}`) : null;
+  }
+  const action = text(input.action ?? input.operation);
+  if (browserTools.has(tool)) {
+    const host = addressed.has(action) ? hostOf(input.url) : (context.tab?.host ?? "");
+    return host ? [`browser|${tool}|${action}|${host}`] : null;
+  }
+  const target = appTarget(input);
+  return target ? [`app|${tool}|${action}|${target}`] : null;
+}
+
+export type PlannedStep = { tool: string; action?: string; target?: string; command?: string };
+
+export function plannedKey(step: PlannedStep, cwd?: string): string | null {
+  const target = norm(step.target ?? "");
+  if (step.command || commandTools.has(step.tool) || step.tool === "terminal") {
+    const line = unwrap(step.command ?? step.target);
+    return line ? `cmd|${norm(line)}` : null;
+  }
+  if (!target) return null;
+  if (fileTools.has(step.tool)) return `file|${absolute(target, cwd)}`;
+  const action = norm(step.action ?? "");
+  if (browserTools.has(step.tool)) return `browser|${step.tool}|${action}|${hostOf(target) || target}`;
+  return `app|${step.tool}|${action}|${target}`;
+}
+
+export function approvalStep(tool: string, raw: unknown, context: ScopeContext = {}) {
+  return { scope: approvalScope(tool, raw, context), plan: planKeys(tool, raw, context) };
+}
+
 function detailOf(presentation: ApprovalPresentation) {
   const command = presentation.blocks.find((b) => b.kind === "command")?.body;
   const target = presentation.targets.map((t) => `${t.label} ${t.value}`).join(" · ");
@@ -227,6 +286,7 @@ function detailOf(presentation: ApprovalPresentation) {
 
 export class RunApprovals {
   private granted = new Set<string>();
+  private planned = new Set<string>();
   private emit: Emit = () => {};
   private task = "";
   private progress = "";
@@ -248,9 +308,17 @@ export class RunApprovals {
     ask: Ask,
     title: string,
     presentation: ApprovalPresentation,
-    step: { scope: Scope | null },
+    step: { scope: Scope | null; plan?: string[] | null },
   ): Promise<AskReply> {
-    const { scope } = step;
+    const { scope, plan } = step;
+    if (plan?.length && plan.every((key) => this.planned.has(key))) {
+      this.emit({
+        type: "activity",
+        text: `계획대로 실행 · ${presentation.title}`.slice(0, 200),
+        detail: detailOf(presentation),
+      });
+      return { allow: true };
+    }
     if (scope && this.granted.has(scope.key)) {
       this.emit({
         type: "activity",
@@ -269,6 +337,16 @@ export class RunApprovals {
     const reply = await ask("permission", title, card);
     if (reply.allow && reply.scope === "run" && scope) this.granted.add(scope.key);
     return reply;
+  }
+
+  async approvePlan(
+    ask: Ask,
+    plan: { presentation: ApprovalPresentation; keys: string[] },
+  ): Promise<AskReply> {
+    const card = { ...plan.presentation, ...(this.task ? { task: this.task } : {}) };
+    const reply = await ask("permission", card.title, card);
+    if (reply.allow) for (const key of plan.keys) this.planned.add(key);
+    return { allow: reply.allow };
   }
 }
 

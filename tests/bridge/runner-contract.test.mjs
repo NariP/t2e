@@ -272,7 +272,14 @@ test("codex: the run offers exactly the tools the app sends at start, and none w
   const tools = JSON.parse(
     readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
   );
-  const actions = [...tools.map((tool) => tool.name), "help", "wait", "task_result", "ui_catalog"];
+  const actions = [
+    ...tools.map((tool) => tool.name),
+    "help",
+    "wait",
+    "task_result",
+    "ui_catalog",
+    "approval_plan",
+  ];
   const normal = launch("codex", { actions, tools });
   const readOnly = launch("codex", { readOnly: true, actions, tools });
   t.after(normal.kill);

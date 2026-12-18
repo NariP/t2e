@@ -53,3 +53,33 @@ test("cards that must ask every time have no run-wide allow", async (t) => {
   assert.ok(!view.screen.queryByRole("button", { name: "이 작업 동안 허용" }));
   assert.ok(!view.doc.querySelector(".approval-task"));
 });
+
+test("a plan card lists each step in order and marks outward steps", async (t) => {
+  const view = await card(t, {
+    id: "plan",
+    kind: "approval",
+    title: "작업 계획 승인",
+    details: "",
+    presentation: {
+      title: "작업 계획 승인",
+      reason: "계획한 단계를 한 번에 승인해요.",
+      targets: [],
+      blocks: [],
+      expanded: false,
+      description: "장바구니 확인 후 보고",
+      steps: [
+        { summary: "테스트 실행", target: "pnpm test" },
+        {
+          summary: "리뷰 대화에 보고",
+          target: "send_session thread-2",
+          caution: "주의: 다른 대화로 보내요",
+        },
+      ],
+    },
+  });
+  const items = [...view.doc.querySelectorAll(".approval-steps li")].map((li) => li.textContent);
+  assert.equal(items.length, 2);
+  assert.match(items[0], /테스트 실행.*pnpm test/);
+  assert.match(items[1], /리뷰 대화에 보고.*주의: 다른 대화로 보내요/);
+  assert.ok(!view.screen.queryByRole("button", { name: "이 작업 동안 허용" }));
+});

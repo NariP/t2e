@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { planPresentation } from "../../integrations/agent-bridge/approval-plan.ts";
 import { presentApproval } from "../../integrations/agent-bridge/approval-presentation.ts";
-import { RunApprovals, approvalScope } from "../../integrations/agent-bridge/run-grants.ts";
+import {
+  RunApprovals,
+  approvalScope,
+  approvalStep,
+} from "../../integrations/agent-bridge/run-grants.ts";
 
 const cwd = "/work/project";
 const tab = (host, id = "t1") => ({ host, id, title: "" });
@@ -215,4 +220,87 @@ test("a declined run-wide answer grants nothing and a new run starts empty", asy
   const next = harness();
   await next.approvals.approve(next.ask, "Bash", card, { scope });
   assert.equal(next.asked.length, 1);
+});
+
+test("an approved plan lets its own steps run and keeps asking for anything outside it", async () => {
+  const h = harness("Prepare the release notes");
+  const plan = planPresentation(
+    {
+      summary: "Run the checks and open the changelog page",
+      steps: [
+        { tool: "Bash", command: "pnpm  test", summary: "Run the unit tests" },
+        {
+          tool: "browser",
+          action: "navigate",
+          target: "https://docs.test/changelog",
+          summary: "Open the changelog",
+        },
+        { tool: "send_session", target: "thread-2", summary: "Tell the review thread" },
+      ],
+    },
+    { cwd },
+  );
+  assert.equal(plan.presentation.steps.length, 3);
+  assert.equal(plan.presentation.steps[0].caution, undefined);
+  assert.match(plan.presentation.steps[2].caution, /주의/);
+  assert.equal(plan.presentation.description, "Run the checks and open the changelog page");
+  h.replies.push({ allow: true });
+  assert.equal((await h.approvals.approvePlan(h.ask, plan)).allow, true);
+  assert.equal(h.asked.length, 1);
+  assert.equal(h.asked[0].presentation.task, "Prepare the release notes");
+  const run = (tool, input, context = {}) =>
+    h.approvals.approve(
+      h.ask,
+      tool,
+      presentApproval(tool, input, { cwd }),
+      approvalStep(tool, input, { cwd, ...context }),
+    );
+  await run("Bash", { command: "pnpm test" });
+  await run("commandExecution", { command: ["/bin/zsh", "-lc", "pnpm test"] });
+  await run("browser", { action: "navigate", url: "https://docs.test/other", tabId: "t1" });
+  await run("send_session", { targetId: "thread-2", instruction: "done" });
+  assert.equal(h.asked.length, 1);
+  assert.deepEqual(
+    h.activity.map((e) => e.text.split(" · ")[0]),
+    ["계획대로 실행", "계획대로 실행", "계획대로 실행", "계획대로 실행"],
+  );
+  await run("Bash", { command: "pnpm test --watch" });
+  await run("browser", { action: "evaluate", tabId: "t1" }, { tab: tab("docs.test") });
+  await run("send_session", { targetId: "thread-3", instruction: "done" });
+  await run("browser", { action: "navigate", url: "https://elsewhere.test/", tabId: "t1" });
+  assert.equal(h.asked.length, 5);
+});
+
+test("a declined plan allows nothing", async () => {
+  const h = harness();
+  const plan = planPresentation(
+    { summary: "Check", steps: [{ tool: "Bash", command: "ls", summary: "List" }] },
+    { cwd },
+  );
+  h.replies.push({ allow: false });
+  assert.equal((await h.approvals.approvePlan(h.ask, plan)).allow, false);
+  await h.approvals.approve(
+    h.ask,
+    "Bash",
+    presentApproval("Bash", { command: "ls" }),
+    approvalStep("Bash", { command: "ls" }, { cwd }),
+  );
+  assert.equal(h.asked.length, 2);
+});
+
+test("a plan needs a summary and one to thirty short steps", () => {
+  const step = { tool: "Bash", command: "ls", summary: "List" };
+  for (const input of [
+    {},
+    { summary: "", steps: [step] },
+    { summary: "x", steps: [] },
+    { summary: "x", steps: Array.from({ length: 31 }, () => step) },
+    { summary: "x", steps: [{ tool: "Bash", command: "ls", summary: "y".repeat(201) }] },
+    { summary: "x", steps: [{ command: "ls", summary: "List" }] },
+  ])
+    assert.throws(
+      () => planPresentation(input, { cwd }),
+      undefined,
+      JSON.stringify(input).slice(0, 80),
+    );
 });

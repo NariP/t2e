@@ -3,7 +3,8 @@ import {uiCatalog} from './agent-ui.ts';
 import {recoveryAdvice} from './adaptive-work.ts';
 import type {ApprovalPresentation} from './approval-shape.ts';
 import {appApproval} from './approval-presentation.ts';
-import {approvalScope, runApprovals} from './run-grants.ts';
+import {approvalStep, runApprovals} from './run-grants.ts';
+import {proposePlan} from './approval-plan.ts';
 import {taskOutcome} from './task-outcome.ts';
 import {OutputGuard} from './output-guard.ts';
 import type {AskReply, BridgeEvent, Finish, RunConfig, TaskOutcome} from './types.ts';
@@ -51,6 +52,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
   try{outcome=taskOutcome(parsed);return {recorded:true,outcome}}catch(e){return {error:errorText(e)}}
  }
+ if(args.action==='approval_plan')return proposePlan(parsed,config,ask);
  if(args.action==="wait" || args.action==="help" && parsed.action==="wait" && parsed.seconds!==undefined)
   return waitForRecheck(parsed,runAbort.signal,emit,waitBudget);
  if(args.action==="help" && parsed.action==="dev_servers" && parsed.operation){parsed={...parsed,action:parsed.operation};delete parsed.operation;args={...args,action:"dev_servers"};}
@@ -59,7 +61,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(args.action==="help"&&parsed.action==="wait_for"&&parsed.kind){delete parsed.action;args={...args,action:"wait_for"};}
  if(args.action==="help")return {...helpOnce(parsed.action,parsed.again===true)};
  args={...args,action:sharedTodoAction(args.action,parsed)};
- const permission=async(reason?:string)=>{const {presentation,tab}=await appApproval(args.action,parsed,appRequest,{reason,cwd:config.cwd});return runApprovals.approve(ask,'T2E '+args.action,presentation,{scope:approvalScope(args.action,parsed,{cwd:config.cwd,workDirs:config.workDirs,tab})});};
+ const permission=async(reason?:string)=>{const {presentation,tab}=await appApproval(args.action,parsed,appRequest,{reason,cwd:config.cwd});return runApprovals.approve(ask,'T2E '+args.action,presentation,approvalStep(args.action,parsed,{cwd:config.cwd,workDirs:config.workDirs,tab}));};
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};

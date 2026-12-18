@@ -52,7 +52,14 @@ test("dedicated tools and their instructions appear only when offered", () => {
 });
 
 test("the bridge offers exactly the start message's actions and takes help and approval from its declarations", () => {
-  const start = [...declared.map((tool) => tool.name), "help", "wait", "task_result", "ui_catalog"];
+  const start = [
+    ...declared.map((tool) => tool.name),
+    "help",
+    "wait",
+    "task_result",
+    "ui_catalog",
+    "approval_plan",
+  ];
   offer(start, declared);
   assert.deepEqual(dynamicTool().inputSchema.properties.action.enum, start);
   assert.deepEqual(toolHelp().actions, start);

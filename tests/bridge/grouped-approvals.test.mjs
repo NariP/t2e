@@ -165,3 +165,64 @@ test("Codex commands share the read-only group after a run-wide allow, but risky
     ["accept", "accept", "accept", "accept"],
   );
 });
+
+test("a planned batch is approved on one card and only its own steps skip asking", async (t) => {
+  const plan = toolCall("approval_plan", {
+    summary: "Check the cart and report",
+    steps: [
+      { tool: "commandExecution", command: "pnpm test", summary: "Run the tests" },
+      {
+        tool: "browser_control",
+        action: "navigate",
+        target: "https://shop.test/cart",
+        summary: "Open the cart",
+      },
+      { tool: "send_session", target: "thread-2", summary: "Report to the review thread" },
+    ],
+  });
+  const { events, results } = await run(
+    t,
+    [
+      plan,
+      command("pnpm test", "c1"),
+      toolCall("browser_control", {
+        action: "navigate",
+        org: "work",
+        tabId: "t1",
+        url: "https://shop.test/b",
+      }),
+      command("pnpm build", "c2"),
+    ],
+    () => ({ allow: true }),
+  );
+  assert.deepEqual(
+    events.map((e) => (e.type === "app_tool" ? `${e.type}:${e.args.action}` : e.type)),
+    ["approval", "activity", "activity", "app_tool:navigate", "approval"],
+  );
+  const card = events[0].presentation;
+  assert.equal(card.title, "작업 계획 승인");
+  assert.equal(card.description, "Check the cart and report");
+  assert.deepEqual(
+    card.steps.map((s) => Boolean(s.caution)),
+    [false, false, true],
+  );
+  assert.match(events[1].text, /계획대로 실행/);
+  assert.equal(results[0].success, true);
+  assert.deepEqual(
+    results.slice(1).map((r) => r.decision ?? r.success),
+    ["accept", true, "accept"],
+  );
+});
+
+test("plans are refused in read-only runs and never ask in full-allow runs", async (t) => {
+  const plan = toolCall("approval_plan", {
+    summary: "Check",
+    steps: [{ tool: "commandExecution", command: "ls", summary: "List" }],
+  });
+  const readOnly = await run(t, [plan], () => ({ allow: true }), { readOnly: true });
+  assert.deepEqual(readOnly.events, []);
+  assert.equal(readOnly.results[0].success, false);
+  const bypass = await run(t, [plan], () => ({ allow: true }), { permissionMode: "bypass" });
+  assert.deepEqual(bypass.events, []);
+  assert.equal(bypass.results[0].success, true);
+});
