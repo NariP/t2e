@@ -544,7 +544,7 @@ pub fn active_members(db: &Connection, org: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 pub fn allowed_actions(db: &Connection, thread: &str) -> Result<Vec<String>> {
-    if crate::inbox::alerts::requires_confirmation(db, thread)? {
+    if crate::inbox::alerts::alert_in_context(db, thread)? {
         return Ok(vec![]);
     }
     let mut stmt = db
@@ -558,7 +558,7 @@ pub fn allowed_actions(db: &Connection, thread: &str) -> Result<Vec<String>> {
     Ok(kinds)
 }
 pub fn may_skip_ask(db: &Connection, thread: &str, category: &str) -> Result<bool> {
-    if crate::inbox::alerts::requires_confirmation(db, thread)? {
+    if crate::inbox::alerts::alert_in_context(db, thread)? {
         return Ok(false);
     }
     db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN bot_ask b ON b.bot=t.space JOIN spaces s ON s.id=b.bot WHERE t.id=? AND s.kind='bot' AND b.kind=?)",params![thread,category],|r|r.get(0)).map_err(err)

@@ -759,7 +759,17 @@ fn bot_run_isolates_or_releases_the_slot_without_starting_in_the_source() {
 fn a_brief_names_the_task_and_is_handed_over_as_sections() {
     let f = fixture();
     core::direct(&f.db);
-    let brief = json!({"title":"Tidy the plan","goal":"Make the plan scannable.","steps":["Split the table"],"doneWhen":["Saved"]});
+    let missing = call(
+        &f.db,
+        "chat",
+        "bot_run",
+        json!({"requestId":"brief","projectId":f.project,"brief":{"title":"Tidy the plan","goal":"Make the plan scannable.","steps":["Split the table"]},"tier":"review"}),
+    );
+    assert!(
+        missing["error"].as_str().unwrap().contains("question"),
+        "{missing}"
+    );
+    let brief = json!({"title":"Tidy the plan","question":"Can the plan be read at a glance?","goal":"Make the plan scannable.","steps":["Split the table"],"doneWhen":["Saved"]});
     let started = call(
         &f.db,
         "chat",
@@ -777,7 +787,7 @@ fn a_brief_names_the_task_and_is_handed_over_as_sections() {
     assert_eq!(title, "Tidy the plan");
     assert_eq!(
         prompt,
-        "Make the plan scannable.\n\n## Steps\n1. Split the table\n\n## Done when\n- Saved"
+        "Make the plan scannable.\n\n## Answer first\nCan the plan be read at a glance?\nAs soon as you have the answer, report it with task_result {status:\"partial\",answer,evidence,evidenceKind,basis} before the remaining steps. evidenceKind is direct when a source directly records the asked fact and inferred (shown as 추정) when a related fact stands in; basis names that source or what the inference rests on.\n\n## Steps\n1. Split the table\n\n## Done when\n- Saved"
     );
 }
 

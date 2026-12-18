@@ -8,6 +8,8 @@ const PLAIN: usize = 400;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Brief {
     title: String,
+    #[serde(default)]
+    question: String,
     goal: String,
     steps: Vec<String>,
     #[serde(default)]
@@ -55,22 +57,34 @@ pub(super) fn read(args: &Value) -> Result<Task> {
     if args["brief"].is_null() {
         let text = args["prompt"].as_str().unwrap_or("").to_owned();
         if text.chars().count() > PLAIN {
-            return Err(format!("Nothing was started. prompt is only for up to {PLAIN} characters. Send the same work as brief:{{title,goal,steps,background?,files?,avoid?,doneWhen?,report?}} with the same requestId."));
+            return Err(format!("Nothing was started. prompt is only for up to {PLAIN} characters. Send the same work as brief:{{title,question,goal,steps,background?,files?,avoid?,doneWhen?,report?}} with the same requestId."));
         }
         return Ok(Task { title: None, text });
     }
     let brief: Brief = serde_json::from_value(args["brief"].clone()).map_err(|e| {
-        format!("Nothing was started. brief is {{title,goal,steps}} plus optional lists background, files, avoid, doneWhen and report: {e}")
+        format!("Nothing was started. brief is {{title,question,goal,steps}} plus optional lists background, files, avoid, doneWhen and report: {e}")
     })?;
     if brief.steps.iter().all(|step| step.trim().is_empty()) {
         return Err("brief.steps needs at least one action.".into());
     }
+    let question = one_line(&brief.question, 300, "question").map_err(|e| {
+        format!("Nothing was started. {e} Put the user's question or request there, verbatim or shortened.")
+    })?;
     let mut text = one_line(&brief.goal, 300, "goal")?;
     let korean = text.chars().any(|c| ('가'..='힣').contains(&c));
     let names = if korean {
-        ["배경", "할 일", "파일", "하지 말 것", "완료 기준", "보고"]
+        [
+            "먼저 답할 질문",
+            "배경",
+            "할 일",
+            "파일",
+            "하지 말 것",
+            "완료 기준",
+            "보고",
+        ]
     } else {
         [
+            "Answer first",
             "Background",
             "Steps",
             "Files",
@@ -79,13 +93,19 @@ pub(super) fn read(args: &Value) -> Result<Task> {
             "Report",
         ]
     };
+    let first = if korean {
+        "답을 얻는 즉시 남은 일보다 먼저 task_result {status:\"partial\",answer,evidence,evidenceKind,basis}로 보고한다. 물은 사실을 직접 기록한 출처가 있으면 evidenceKind는 direct, 비슷한 다른 사실로 짐작했으면 inferred(추정)이고 basis에 그 출처나 근거를 적는다."
+    } else {
+        "As soon as you have the answer, report it with task_result {status:\"partial\",answer,evidence,evidenceKind,basis} before the remaining steps. evidenceKind is direct when a source directly records the asked fact and inferred (shown as 추정) when a related fact stands in; basis names that source or what the inference rests on."
+    };
+    text.push_str(&format!("\n\n## {}\n{question}\n{first}", names[0]));
     for (heading, items, numbered) in [
-        (names[0], &brief.background, false),
-        (names[1], &brief.steps, true),
-        (names[2], &brief.files, false),
-        (names[3], &brief.avoid, false),
-        (names[4], &brief.done_when, false),
-        (names[5], &brief.report, false),
+        (names[1], &brief.background, false),
+        (names[2], &brief.steps, true),
+        (names[3], &brief.files, false),
+        (names[4], &brief.avoid, false),
+        (names[5], &brief.done_when, false),
+        (names[6], &brief.report, false),
     ] {
         section(&mut text, heading, items, numbered);
     }
@@ -103,14 +123,14 @@ mod tests {
     #[test]
     fn a_brief_becomes_a_titled_message_with_sections() {
         let task = read(&json!({"brief":{
-            "title":"컷 재구성","goal":"스토리보드를 85컷으로 고친다.",
+            "title":"컷 재구성","question":"85컷으로 나눌 수 있어?","goal":"스토리보드를 85컷으로 고친다.",
             "steps":["표를 나눈다","길이를 적는다"],"avoid":["렌더 실행"],"files":[]
         }}))
         .unwrap();
         assert_eq!(task.title.as_deref(), Some("컷 재구성"));
         assert_eq!(
             task.text,
-            "스토리보드를 85컷으로 고친다.\n\n## 할 일\n1. 표를 나눈다\n2. 길이를 적는다\n\n## 하지 말 것\n- 렌더 실행"
+            "스토리보드를 85컷으로 고친다.\n\n## 먼저 답할 질문\n85컷으로 나눌 수 있어?\n답을 얻는 즉시 남은 일보다 먼저 task_result {status:\"partial\",answer,evidence,evidenceKind,basis}로 보고한다. 물은 사실을 직접 기록한 출처가 있으면 evidenceKind는 direct, 비슷한 다른 사실로 짐작했으면 inferred(추정)이고 basis에 그 출처나 근거를 적는다.\n\n## 할 일\n1. 표를 나눈다\n2. 길이를 적는다\n\n## 하지 말 것\n- 렌더 실행"
         );
     }
 
@@ -119,10 +139,13 @@ mod tests {
         assert!(read(&json!({"prompt":"Fix the typo"})).is_ok());
         assert!(read(&json!({"prompt":"a".repeat(401)})).is_err());
         for brief in [
-            json!({"title":"a","goal":"b"}),
-            json!({"title":"a","goal":"b","steps":[" "]}),
-            json!({"title":"","goal":"b","steps":["c"]}),
-            json!({"title":"a","goal":"b","steps":["c"],"notes":"d"}),
+            json!({"title":"a","question":"q","goal":"b"}),
+            json!({"title":"a","question":"q","goal":"b","steps":[" "]}),
+            json!({"title":"","question":"q","goal":"b","steps":["c"]}),
+            json!({"title":"a","question":"q","goal":"b","steps":["c"],"notes":"d"}),
+            json!({"title":"a","goal":"b","steps":["c"]}),
+            json!({"title":"a","question":" ","goal":"b","steps":["c"]}),
+            json!({"title":"a","question":"q".repeat(301),"goal":"b","steps":["c"]}),
         ] {
             assert!(read(&json!({"brief":brief})).is_err());
         }
