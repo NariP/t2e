@@ -61,6 +61,7 @@ import { LoginCodeStatus } from "./chat-blocks/login-code";
 import { useComposerAttachments } from "./composer-attachments";
 import { JournalPanel } from "./journal-panel";
 import { savedModelSelection, useChatRoute } from "./model-settings";
+import { PendingDock } from "./pending-dock";
 import type { WorkSeed } from "./project-workspace";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
@@ -691,31 +692,6 @@ export function TodayWorkspace({
                 </Button>
               )}
               {hasDeploymentActivity(assistant) && <DeploymentChatCard session={assistant} />}
-              <LoginCodeStatus status={assistant?.loginCodeStatus} />
-              {assistant?.approvals.map((a) => (
-                <ApprovalCard
-                  key={a.id}
-                  approval={a}
-                  onAnswer={async (allow, answers) => {
-                    await attempt(
-                      () =>
-                        answerWithRefresh(
-                          () =>
-                            call("answer_work", {
-                              sessionId: assistant.id,
-                              approvalId: a.id,
-                              allow,
-                              answers,
-                            }),
-                          () => workspaceStore.refresh(),
-                        ),
-                      (e) => {
-                        setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
-                      },
-                    );
-                  }}
-                />
-              ))}
               {assistant?.error && !submission.isPreviousFailure(assistant) && (
                 <ErrorLine>
                   {errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}
@@ -728,9 +704,35 @@ export function TodayWorkspace({
           </div>
         </div>
         <div className="today-composer-dock">
-          {conversation && follow.away && (
-            <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
-          )}
+          <PendingDock
+            latest={conversation && follow.away && <LatestMessageButton onClick={follow.latest} />}
+          >
+            <LoginCodeStatus status={assistant?.loginCodeStatus} />
+            {assistant?.approvals.map((a) => (
+              <ApprovalCard
+                key={a.id}
+                approval={a}
+                onAnswer={async (allow, answers) => {
+                  await attempt(
+                    () =>
+                      answerWithRefresh(
+                        () =>
+                          call("answer_work", {
+                            sessionId: assistant.id,
+                            approvalId: a.id,
+                            allow,
+                            answers,
+                          }),
+                        () => workspaceStore.refresh(),
+                      ),
+                    (e) => {
+                      setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
+                    },
+                  );
+                }}
+              />
+            ))}
+          </PendingDock>
           <TodayBriefingPopover {...summary} />
           <ChatComposer
             formRef={editForm}

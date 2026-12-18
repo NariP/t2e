@@ -424,13 +424,6 @@ body:has(.remote-app[data-page="work"]) {
 .remote-transcript .markdown td {
   overflow-wrap: anywhere;
 }
-.remote-latest {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1;
-}
 body:has(.remote-app),
 body:has(.remote-login) {
   min-width: 0;

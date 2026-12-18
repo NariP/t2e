@@ -4,6 +4,7 @@ const emptyNotices: Notice[] = [];
 import type { Session } from "@/lib/workspace";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { LatestMessageButton } from "./latest-message-button";
+import { PendingDock } from "./pending-dock";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 
@@ -17,8 +18,10 @@ export function RemoteTranscript({
   canExecute,
   today = false,
   top,
+  dock,
 }: {
   top?: ReactNode;
+  dock?: ReactNode;
   today?: boolean;
   canExecute: boolean;
   outgoingId?: string;
@@ -68,7 +71,9 @@ export function RemoteTranscript({
           </div>
         </div>
       </div>
-      {follow.away && <LatestMessageButton className="remote-latest" onClick={follow.latest} />}
+      <PendingDock latest={follow.away && <LatestMessageButton onClick={follow.latest} />}>
+        {dock}
+      </PendingDock>
     </div>
   );
 }

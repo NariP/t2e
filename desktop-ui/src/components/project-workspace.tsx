@@ -56,12 +56,14 @@ import { useWorkspaceError } from "@/lib/use-workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
+import { BotTaskApprovals } from "./bot-task-approvals";
 import { LoginCodeStatus } from "./chat-blocks/login-code";
 import {
   type DraftAttachment,
   moveAttachmentDraft,
   useComposerAttachments,
 } from "./composer-attachments";
+import { PendingDock } from "./pending-dock";
 import { ProjectArtifacts } from "./project-artifacts";
 import { Timed } from "./render-probe";
 import { SettingsConfirmation } from "./settings-panel";
@@ -1042,7 +1044,20 @@ export function ProjectWorkspace({
                           {errorMessage(session.error, "대화 작업을 마치지 못했어요.")}
                         </ErrorLine>
                       )}
+                    </div>
+                    {pendingSettings && (
+                      <SettingsConfirmation
+                        items={pendingSettings}
+                        onDone={() => setPendingSettings(null)}
+                      />
+                    )}
+                    <PendingDock
+                      latest={follow.away && <LatestMessageButton onClick={follow.latest} />}
+                    >
                       <LoginCodeStatus status={session?.loginCodeStatus} />
+                      {session?.kind === "bot-chat" && (
+                        <BotTaskApprovals sessionId={session.id} canExecute />
+                      )}
                       {session?.approvals.map((a) => (
                         <ApprovalCard
                           key={a.id}
@@ -1063,13 +1078,7 @@ export function ProjectWorkspace({
                           }
                         />
                       ))}
-                    </div>
-                    {pendingSettings && (
-                      <SettingsConfirmation
-                        items={pendingSettings}
-                        onDone={() => setPendingSettings(null)}
-                      />
-                    )}
+                    </PendingDock>
                     {!paused && session && project && (
                       <ConversationStrip
                         key={session.id}
@@ -1098,17 +1107,7 @@ export function ProjectWorkspace({
                       onSend={() => void sendDraft()}
                       deferSend={route.pending ? route.submitWhenReady : undefined}
                       slash={slash}
-                      header={
-                        <>
-                          {follow.away && (
-                            <LatestMessageButton
-                              className="transcript-latest"
-                              onClick={follow.latest}
-                            />
-                          )}
-                          {compactionNotice}
-                        </>
-                      }
+                      header={compactionNotice}
                       afterFiles={
                         quote && session && <ReplyChip sessionId={session.id} quote={quote} />
                       }
