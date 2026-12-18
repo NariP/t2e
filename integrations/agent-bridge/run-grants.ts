@@ -285,16 +285,24 @@ function detailOf(presentation: ApprovalPresentation) {
   return (command || target || presentation.title).replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
+export const PLAN_FIRST_AFTER = 3;
+export const PLAN_FIRST =
+  "승인 카드를 이미 3번 띄웠어요. 남은 단계를 approval_plan {summary,steps}으로 한 장에 올려 승인받은 뒤 계속하세요. 계획에 적은 명령과 글자 그대로(공백만 정리) 같은 명령만 묻지 않아요.";
+
 export class RunApprovals {
   private granted = new Set<string>();
   private planned = new Set<string>();
   private emit: Emit = () => {};
   private task = "";
   private progress = "";
+  private planFirst = false;
+  private cards = 0;
+  private planApproved = false;
 
-  configure(options: { emit: Emit; task?: string }) {
+  configure(options: { emit: Emit; task?: string; planFirst?: boolean }) {
     this.emit = options.emit;
     this.task = stepSummary(options.task ?? "");
+    this.planFirst = options.planFirst ?? false;
   }
 
   noteProgress(value: string) {
@@ -328,6 +336,15 @@ export class RunApprovals {
       });
       return { allow: true };
     }
+    if (this.planFirst && !this.planApproved && this.cards >= PLAN_FIRST_AFTER) {
+      this.emit({
+        type: "activity",
+        text: `계획 먼저 · ${presentation.title}`.slice(0, 200),
+        detail: detailOf(presentation),
+      });
+      return { allow: false, refusal: PLAN_FIRST };
+    }
+    this.cards += 1;
     const description = presentation.description || stepSummary(this.progress);
     const card: ApprovalPresentation = {
       ...presentation,
@@ -346,7 +363,10 @@ export class RunApprovals {
   ): Promise<AskReply> {
     const card = { ...plan.presentation, ...(this.task ? { task: this.task } : {}) };
     const reply = await ask("permission", card.title, card);
-    if (reply.allow) for (const key of plan.keys) this.planned.add(key);
+    if (reply.allow) {
+      this.planApproved = true;
+      for (const key of plan.keys) this.planned.add(key);
+    }
     return { allow: reply.allow };
   }
 }

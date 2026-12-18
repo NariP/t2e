@@ -71,8 +71,8 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(quietSelfEdits.has(args.action)){}
  else if(config.permissionMode==='guarded'){
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
-  if(risk.risk==='high'){const approval=await permission(risk.reason);if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
- } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await permission();if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};}
+  if(risk.risk==='high'){const approval=await permission(risk.reason);if(!approval.allow)return {error:approval.refusal??'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
+ } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await permission();if(!approval.allow)return {error:approval.refusal??'사용자가 실행을 취소했습니다.'};}
  let result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed),toolWait(args.action,parsed))));
  if(quietSelfEdits.has(args.action)&&!(result as {error?: unknown}).error)emit({type:'activity',...memoryActivity(parsed)});
  ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});
@@ -148,7 +148,7 @@ input.on("line", async (line) => {
       config = message as RunConfig;
       offer(config.actions, config.tools, Boolean(config.botChat));
       helpOnce=helpReader(config.givenHelp??{},(action,digest)=>emit({type:"help_given",action,digest}));
-      runApprovals.configure({emit, task: config.task});
+      runApprovals.configure({emit, task: config.task, planFirst: !config.readOnly&&!config.botChat&&config.permissionMode!=='bypass'});
       if(message.type==="light"){try{emit({type:"light",data:await answerLight(config as Parameters<typeof answerLight>[0],cleanEnv(),claudeQuery)})}catch(error){emit({type:"light",data:{error:errorText(error),code:(error as {code?: string}).code||null}})}finish("completed");return;}
       if(message.type==="session_inquiry"){emit({type:"session_inquiry",data:await answerInquiry(config,cleanEnv(),claudeQuery)});finish("completed");return;}
       if(message.type==="external_sessions"){emit({type:"external_sessions",data:await externalSessions(config)});finish("completed");return;}

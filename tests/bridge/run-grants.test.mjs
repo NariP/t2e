@@ -317,3 +317,80 @@ test("terminal run groups and matches a plan exactly like terminal write", () =>
   );
   assert.equal(key("terminal", { action: "run", id: "t1", text: loop }), undefined);
 });
+
+function planFirst() {
+  const h = harness("Check the build");
+  h.approvals.configure({
+    emit: (event) => h.activity.push(event),
+    task: "Check the build",
+    planFirst: true,
+  });
+  const run = (command) =>
+    h.approvals.approve(
+      h.ask,
+      "Bash",
+      presentApproval("Bash", { command }, { cwd }),
+      approvalStep("Bash", { command }, { cwd }),
+    );
+  return { ...h, run };
+}
+
+test("after three cards without an approved plan, the next uncovered step is refused with a plan request", async () => {
+  const h = planFirst();
+  h.replies.push({ allow: true, scope: "run" });
+  await h.run("pnpm test");
+  await h.run("git push");
+  await h.run("cat a | wc -l");
+  assert.equal(h.asked.length, 3);
+  assert.equal((await h.run("pnpm test --filter ui")).allow, true);
+  const refused = await h.run("python3 job.py > out.txt");
+  assert.equal(refused.allow, false);
+  assert.match(refused.refusal, /approval_plan/);
+  assert.equal(h.asked.length, 3);
+  assert.match(h.activity.at(-1).text, /계획 먼저/);
+});
+
+test("an approved plan lifts the refusal and its loop and pipe commands match by exact text", async () => {
+  const h = planFirst();
+  for (const command of ["git push", "rm -rf build", "curl -s https://api.test"])
+    await h.run(command);
+  assert.equal((await h.run("python3 job.py")).allow, false);
+  const loop = "for f in a b; do  cat $f | wc -l; done";
+  const plan = planPresentation(
+    {
+      summary: "Count lines",
+      steps: [
+        { tool: "Bash", command: loop, summary: "Count both files" },
+        { tool: "terminal", command: "python3 job.py && cat out.txt", summary: "Run the job" },
+      ],
+    },
+    { cwd },
+  );
+  h.replies.push({ allow: true });
+  await h.approvals.approvePlan(h.ask, plan);
+  const asked = h.asked.length;
+  assert.equal((await h.run("for f in a b; do cat $f |  wc -l; done")).allow, true);
+  const terminal = { action: "run", id: "t1", text: "python3 job.py  && cat out.txt" };
+  const viaTerminal = await h.approvals.approve(
+    h.ask,
+    "T2E terminal",
+    presentApproval("terminal", terminal, { cwd }),
+    approvalStep("terminal", terminal, { cwd }),
+  );
+  assert.equal(viaTerminal.allow, true);
+  assert.equal(h.asked.length, asked);
+  assert.equal((await h.run("for f in a b c; do cat $f | wc -l; done")).allow, true);
+  assert.equal(h.asked.length, asked + 1);
+});
+
+test("a run configured without plan-first keeps asking past three cards", async () => {
+  const h = harness();
+  for (let n = 0; n < 5; n++)
+    await h.approvals.approve(
+      h.ask,
+      "Bash",
+      presentApproval("Bash", { command: `git push origin b${n}` }, { cwd }),
+      approvalStep("Bash", { command: `git push origin b${n}` }, { cwd }),
+    );
+  assert.equal(h.asked.length, 5);
+});

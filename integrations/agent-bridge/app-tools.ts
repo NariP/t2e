@@ -91,7 +91,7 @@ const workRules=`Working rules:
 - When an authorized method fails, find what remains and whether a write already happened, then use a materially different supported method in the same run. Retry an unchanged method at most once. Stop only for a missing decision, sign-in or CAPTCHA, denied permission, an uncertain side effect, exhausted alternatives or cancellation.
 - Never bypass a denied permission, switch accounts, or replay an uncertain publish, upload or payment. Never widen the task's scope.
 - Before the final answer record task_result {status:completed|incomplete|needs_input,summary,evidence,remaining}. Use completed only when all requested work is done and observed; an exit, a draft or a click is not completion. Otherwise name the exact blocker.
-- Propose several approval steps at once with approval_plan.
+- Propose several approval steps at once with approval_plan. After three approval cards without an approved plan, T2E refuses further steps that need approval until you submit approval_plan; planned commands match only by exact text (whitespace aside).
 - Keep tool output small: read line ranges, filter long output, and narrow a cut result instead of repeating the call.`;
 const waitRule=`- For a pause of seconds use wait (at most ${MAX_WAITS_PER_RUN} calls and ${MAX_WAIT_SECONDS_PER_RUN} seconds per run), then check the real status.`;
 const waitForRule=`- For anything longer (another conversation, a background command, a generation, a deploy) register wait_for and end your turn; T2E wakes this conversation with the result. A promise to check later without wait_for schedules nothing.`;

@@ -1314,7 +1314,12 @@ pub fn turn_with_options(
             preface: run_context::preface(all),
             memory: sections,
             history: history.text.clone(),
-            permission: if crate::inbox::alerts::requires_confirmation(&tx, &request.id)? {
+            permission: if crate::inbox::alerts::confirmation(
+                &tx,
+                &request.id,
+                !followups::is_internal(&tx, &request.id, &request.request)?
+                    && !text.starts_with(crate::inbox::alerts::HANDOFF),
+            )? {
                 "ask".into()
             } else {
                 permission
