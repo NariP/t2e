@@ -16,6 +16,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { useDirectory } from "../organizations/store";
 import { GitStep } from "./GitStep";
 import { GuideActions, type GuideStep, GuideStepper } from "./GuideStepper";
+import { ProfileRow } from "./ProfileRow";
 import { ProviderCards, providerChoices } from "./ProviderCards";
 import { guide } from "./bridge";
 import {
@@ -163,22 +164,20 @@ function ChromePicker({
           {ko ? "연결된 Chrome 프로필이 없어요." : "No Chrome profiles connected."}
         </p>
       ) : (
-        <ul className="guide-chrome-list flex flex-col gap-1.5 text-[13px]">
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
           {profiles.map((profile) => (
-            <li className="guide-chrome-row" key={profile.id}>
-              {profile.name}{" "}
-              <Button
-                variant="outline"
-                disabled={task.busy}
-                onClick={() =>
-                  task.run(async () => {
-                    await guide.revoke(organization, profile);
-                  })
-                }
-              >
-                {ko ? "연결 해제" : "Disconnect"}
-              </Button>
-            </li>
+            <ProfileRow
+              key={profile.id}
+              profile={profile}
+              same={profiles}
+              action={ko ? "연결 해제" : "Disconnect"}
+              busy={task.busy}
+              onAction={() =>
+                task.run(async () => {
+                  await guide.revoke(organization, profile);
+                })
+              }
+            />
           ))}
         </ul>
       )}
@@ -188,7 +187,7 @@ function ChromePicker({
         </Button>
       )}
       {!pending && candidates !== null && (
-        <div className="guide-chrome-list">
+        <div className="mt-2 flex flex-col gap-1.5 text-[13px]">
           <p className="text-[13px] leading-relaxed text-muted-foreground">
             {ko ? "연결할 Chrome 프로필을 고르세요." : "Choose a Chrome profile to pair."}
           </p>
@@ -199,24 +198,27 @@ function ChromePicker({
                 : "No profiles found on this Mac. Create a profile in Chrome and try again."}
             </p>
           )}
-          {available?.map((profile) => (
-            <Button
-              key={profile.id}
-              className="guide-chrome-row"
-              variant={onPaired ? "ghost" : "default"}
-              disabled={task.busy}
-              onClick={() =>
-                task.run(async () => {
-                  const ticket = await guide.beginPair(organization, profile);
-                  setPending({ organization, profile, ticket });
-                })
-              }
-            >
-              {profile.name}
-            </Button>
-          ))}
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {available?.map((profile) => (
+              <ProfileRow
+                key={profile.id}
+                profile={profile}
+                same={candidates}
+                action={ko ? "연결" : "Pair"}
+                busy={task.busy}
+                onAction={() =>
+                  task.run(async () => {
+                    const ticket = await guide.beginPair(organization, profile);
+                    setPending({ organization, profile, ticket });
+                  })
+                }
+              />
+            ))}
+          </ul>
           <Button
-            variant="outline"
+            className="self-start"
+            size="sm"
+            variant="ghost"
             disabled={task.busy}
             onClick={() => {
               setCandidates(null);

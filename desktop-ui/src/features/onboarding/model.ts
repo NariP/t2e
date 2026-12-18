@@ -7,7 +7,7 @@ export const runnerChoices = [
 ] as const;
 export type RunnerId = (typeof runnerChoices)[number]["id"];
 export type Language = "en" | "ko";
-export type ChromeProfile = { id: string; name: string };
+export type ChromeProfile = { id: string; name: string; account?: string };
 export type PairStatus = "paired" | "waiting" | "paused" | "disconnected";
 export type PairTicket = { code: string; expiresInSeconds: number; packagePath: string };
 export type LoginState =

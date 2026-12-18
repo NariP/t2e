@@ -374,7 +374,9 @@ test("a previously paired Chrome profile continues to Git without pairing again"
   const view = await setup(t, { runner: "codex", language: "ko", chrome });
   await view.button("이전");
   await view.button("연결 해제");
-  const row = view.doc.querySelector(".guide-body .guide-chrome-list .guide-chrome-row");
+  const row = [...view.doc.querySelectorAll(".guide-body li")].find((item) =>
+    item.textContent?.includes("Personal"),
+  );
   assert.ok(row?.textContent.includes("Personal"));
   assert.ok(!view.doc.querySelector('.connection-guide [data-slot="card"]'));
   const action = view.doc.querySelector(".guide-actions button:last-child");
