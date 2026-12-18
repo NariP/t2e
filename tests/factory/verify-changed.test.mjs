@@ -13,6 +13,20 @@ const sources = new Map([
   ["tests/rust-fixture.test.mjs", 'import "./desktop/fixture-host.mjs";'],
   ["tests/desktop/fixture-host.mjs", ""],
   ["src-tauri/src/lib.rs", ""],
+  ["src-tauri/declarations/core-tools.json", ""],
+  ["src-tauri/declarations/engines.json", ""],
+  ["integrations/agent-bridge/agent.ts", 'import "./batch.ts";'],
+  ["integrations/agent-bridge/dev-servers.ts", 'import "./batch.ts";'],
+  [
+    "integrations/agent-bridge/batch.ts",
+    'import tools from "../../src-tauri/declarations/core-tools.json" with { type: "json" };',
+  ],
+  ["tests/bridge/approvals.test.mjs", ""],
+  [
+    "tests/tools-file.test.mjs",
+    'readFileSync(new URL("../src-tauri/declarations/core-tools.json", import.meta.url));',
+  ],
+  ["tests/servers.test.mjs", 'spawn("node", [resolve(".out/agent-bridge/dev-servers.mjs")]);'],
 ]);
 const tests = [...sources.keys()].filter((file) => file.endsWith(".test.mjs"));
 
@@ -49,4 +63,31 @@ test("edits to test files select the tests themselves", () => {
     plan.tests.filter(({ run }) => run).map(({ file }) => file),
     ["tests/unrelated.test.mjs"],
   );
+});
+
+test("a declaration change runs its readers, bridge bundle users and the bridge suites", () => {
+  const plan = changedTestPlan(sources, tests, ["src-tauri/declarations/core-tools.json"]);
+  assert.deepEqual(
+    plan.tests.filter(({ run }) => run).map(({ file }) => file),
+    ["tests/bridge/approvals.test.mjs", "tests/tools-file.test.mjs", "tests/servers.test.mjs"],
+  );
+  assert.deepEqual(plan.crates, ["src-tauri/Cargo.toml"]);
+});
+
+test("a declaration only the app reads runs the bridge suites and the app crate", () => {
+  const plan = changedTestPlan(sources, tests, ["src-tauri/declarations/engines.json"]);
+  assert.deepEqual(
+    plan.tests.filter(({ run }) => run).map(({ file }) => file),
+    ["tests/bridge/approvals.test.mjs"],
+  );
+  assert.deepEqual(plan.crates, ["src-tauri/Cargo.toml"]);
+});
+
+test("files outside the declaration folder keep the every-test fallback", () => {
+  for (const change of ["src-tauri/schema.sql", "src-tauri/other/unknown.json"]) {
+    assert.ok(
+      changedTestPlan(sources, tests, [change]).tests.every(({ run }) => run),
+      change,
+    );
+  }
 });
