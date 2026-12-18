@@ -113,8 +113,8 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
             .ok_or("Only the assigning bot can resume a task.")?;
         let mut result = delegation::resume(&tx, &bot, project, child, prompt, request)?;
         tx.commit().map_err(error)?;
-        if let Some(followup_id) = result["followupId"].as_i64() {
-            let sent = crate::workspace::bridge::steer(ctx.root, ctx.db, child, followup_id)?;
+        if let Some(queue) = result["queue"].as_i64() {
+            let sent = crate::workspace::bridge::steer(ctx.root, ctx.db, child, queue)?;
             (ctx.notify)(Effect::Drain(child));
             result["delivery"] = json!(if sent { "steered" } else { "queued" });
         }
@@ -152,14 +152,8 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
                 )
                 .map_err(error)?;
         }
-        let merge_allowed = crate::today::bots::allowed_actions(ctx.db, child)
-            .map(|actions| actions.iter().any(|kind| kind == "merge"))
-            .unwrap_or(false);
         let text = match &isolation {
-            Some(info) => format!(
-                "{prompt}\n\n{}",
-                project_git::worktree_instruction_with_merge(info, merge_allowed)
-            ),
+            Some(info) => format!("{prompt}\n\n{}", project_git::worktree_instruction(info)),
             None => brief.text.clone(),
         };
         (ctx.notify)(Effect::Start {

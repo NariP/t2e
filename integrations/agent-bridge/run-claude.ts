@@ -18,8 +18,8 @@ import {claudeTools} from './app-tools.ts';
 import {claudeContent} from "./attachments.ts";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { EffortLevel, HookCallback, McpServerConfig, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import {execFileSync} from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readClaudeAuth } from './claude-auth-cache.ts';
 import type {EngineMessage, RunHost} from './run-host.ts';
 import type {RunConfig} from './types.ts';
 interface ClaudeInput {
@@ -52,7 +52,14 @@ export async function runClaude(host: RunHost) {
   const config=host.config;
   const env: NodeJS.ProcessEnv = {...outputCaps,...cleanEnv()};
   delete env[CODE_MODE];
-  const auth = readClaudeAuth(config.claudePath, env);
+  const auth = JSON.parse(
+    execFileSync(config.claudePath ?? "claude", ["auth", "status", "--json"], {
+      cwd: process.env.HOME || undefined,
+      env,
+      timeout: 15000,
+      encoding: "utf8",
+    }),
+  );
   if (
     !auth.loggedIn ||
     auth.authMethod !== "claude.ai" ||

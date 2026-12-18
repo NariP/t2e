@@ -130,8 +130,8 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         _ => None,
     };
     let value = model::mutate(&mut db, request)?;
-    if let (Some(child), Some(followup_id)) = (resumed, value["followupId"].as_i64()) {
-        bridge::steer(&profile.0, &db, &child, followup_id)?;
+    if let (Some(child), Some(queue)) = (resumed, value["queue"].as_i64()) {
+        bridge::steer(&profile.0, &db, &child, queue)?;
     }
     if let Some((thread, id)) = first {
         if let Some(id) = id.or_else(|| value["id"].as_i64()) {
